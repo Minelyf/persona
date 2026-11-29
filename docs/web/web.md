@@ -3493,6 +3493,12 @@ hub flag is `module.voice`; switched off (Settings › General › Optional feat
 there is no button, no bar and no mark, and nothing of it loads. Browser dictation runs independently of the voice module, so nothing of the
 composer moved with it.
 
+Desktop dictation is separate from voice chat. A secure browser with speech recognition or a Mac shell with its native
+helper offers a microphone beside Send. Its single-line bar streams recognized words into the selected draft position;
+Cancel restores the original draft and Stop keeps the words for editing. Neither sends a message. Switching conversations
+keeps recognized words in the original draft. The browser may use its speech service, while the Mac helper prefers on-device
+recognition when available. The microphone is hidden where dictation is unavailable.
+
 - **Entry**: the composer's voice button. With an empty box and an idle agent it takes the send button's place (round, as iOS's `ComposerVoiceButton`); while typing or working it is a plain icon before send / stop.
   It is offered when the hub lists a running voice extension (`GET /api/v1/extensions`, or `/plugins` on an older hub) whose `GET …/<id>/info` says protocol 2 or newer with nothing left to set up, the chat can be sent to (`sessionCan(…, "send")`, the composer's own rule), and the browser can record (`modules/voice/availability.ts` `evaluate`).
   The web's **+** picks files at once (it has no menu as on iOS), so where something can be done about it the button stays and explains instead of starting: the extension needs setting up (**Open settings** goes to its page), it is too old, the page is not a secure context, or the browser lacks the APIs.
@@ -3775,7 +3781,7 @@ Compared item by item with iOS as the reference and Android for comparison. #297
 | Terminal: typing in view-only, colors / fonts, custom key-bar keys / auto-hide / input box mode / completion, touch gestures | No | — | Computers have a physical keyboard; on phones use the App |
 | Port forwarding (localhost links in answers) | Differently | #150, #504 | The phone listens locally and forwards via the hub; a browser can't listen on ports, so on an agent's page a localhost link, or the port chip under its answer, opens the **Preview** panel instead: a headless browser on that computer draws the page ([preview.md](preview.md)) |
 | Voice chat (protocol 2: captions, runs, questions answered by voice, cards to click, Stop the agent, resume after a drop) | Yes | #2273 | See "Voice chat"; needs HTTPS (or this computer's own address); no model sheet in the call's ⋯; the explanation is on the voice button (the web's + has no menu) |
-| Dictation | Desktop | Composer microphone | Browser speech recognition appends text to the editable draft |
+| Dictation | Desktop | Composer microphone | Browser speech recognition or the Mac shell streams words into the editable draft; Stop keeps them and Cancel restores the draft |
 
 ### Persona assistant
 

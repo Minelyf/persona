@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopIslandState, DesktopNotification, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
+import type { DesktopBridge, DesktopDictationEvent, DesktopIslandState, DesktopNotification, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
 
 // Fixed, self-contained CommonJS capabilities; no arbitrary IPC, tokens, socket messages or Node access.
 // The annotation makes every version-1 capability, including its signature, a compile-time requirement.
@@ -8,6 +8,15 @@ import type { DesktopBridge, DesktopIslandState, DesktopNotification, DesktopPre
 ipcRenderer.send("desktop:page-started");
 const api = Object.freeze({
   version: 1,
+  dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },
+  startDictation(options?: { readonly lang?: string }) { return ipcRenderer.invoke("desktop:dictation-start", options); },
+  stopDictation() { ipcRenderer.send("desktop:dictation-stop"); },
+  cancelDictation() { ipcRenderer.send("desktop:dictation-cancel"); },
+  onDictationEvent(callback: (event: DesktopDictationEvent) => void) {
+    const listener = (_event: Electron.IpcRendererEvent, event: DesktopDictationEvent) => callback(event);
+    ipcRenderer.on("desktop:dictation-event", listener);
+    return () => { ipcRenderer.removeListener("desktop:dictation-event", listener); };
+  },
   platform: process.platform,
   deviceName: "Persona desktop",
   setBadge(count: number) { ipcRenderer.send("desktop:badge", count); },

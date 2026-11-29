@@ -7,6 +7,7 @@ artifactName: Persona-${version}-${os}-${arch}.${ext}
 npmRebuild: false
 afterPack: "./scripts/macos-after-pack.cjs"
 asar: true
+asarUnpack: ["dist/native/**"]
 electronFuses:
   resetAdHocDarwinSignature: true
   runAsNode: false
@@ -30,6 +31,9 @@ mac:
   # build/icon.png and build/icon.ico come from scripts/assets/make_icon.py desktop (docs/desktop/desktop.md "Icons")
   icon: build/icon.png
   category: public.app-category.productivity
+  extendInfo:
+    NSMicrophoneUsageDescription: Persona uses the microphone for dictation.
+    NSSpeechRecognitionUsageDescription: Persona uses speech recognition for dictation.
   minimumSystemVersion: "15.0"
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

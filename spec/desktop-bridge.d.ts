@@ -67,7 +67,20 @@ export type DesktopSurfaceStyle = "default" | "liquid-glass";
 /** Web appearance choice synced with Electron nativeTheme.themeSource so macOS vibrancy matches the page (#16776). */
 export type DesktopThemeSource = "system" | "light" | "dark";
 
+export type DesktopDictationErrorCode = "not-allowed" | "speech-denied" | "audio-capture" | "unavailable" | "failed";
+export type DesktopDictationEvent =
+  | { readonly type: "ready" }
+  | { readonly type: "level"; readonly rms: number }
+  | { readonly type: "transcript"; readonly text: string; readonly final: boolean }
+  | { readonly type: "done"; readonly text: string }
+  | { readonly type: "error"; readonly code: DesktopDictationErrorCode; readonly message?: string };
+
 export interface DesktopBridge {
+  dictationSupported?(): boolean;
+  startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
+  stopDictation?(): void;
+  cancelDictation?(): void;
+  onDictationEvent?(callback: (event: DesktopDictationEvent) => void): () => void;
   readonly version: 1;
   readonly platform: string;
   readonly deviceName: string;

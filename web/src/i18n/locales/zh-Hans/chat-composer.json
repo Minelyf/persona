@@ -46,5 +46,9 @@
   "see_files": "请查看附件",
   "confirm_run_title": "执行 {word}？",
   "confirm_ok": "确定",
-  "confirm_cancel": "取消"
+  "confirm_cancel": "取消",
+  "dictate_cancel": "取消语音输入（Esc）",
+  "dictate_speech_permission": "请允许使用语音识别后再试。",
+  "dictate_no_mic": "未检测到可用的麦克风。",
+  "dictate_network": "浏览器语音服务不可用。"
 }

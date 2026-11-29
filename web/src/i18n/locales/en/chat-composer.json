@@ -46,5 +46,9 @@
   "see_files": "Please look at the attached files",
   "confirm_run_title": "Run {word}?",
   "confirm_ok": "Confirm",
-  "confirm_cancel": "Cancel"
+  "confirm_cancel": "Cancel",
+  "dictate_cancel": "Cancel dictation (Esc)",
+  "dictate_speech_permission": "Allow speech recognition to dictate.",
+  "dictate_no_mic": "No microphone is available.",
+  "dictate_network": "The browser speech service is unavailable."
 }

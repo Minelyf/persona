@@ -293,7 +293,7 @@ export const Composer = memo(function Composer({
   const box = useRef<HTMLDivElement>(null);
   // The box grows to six lines, then scrolls; the dock's CSS cap protects exceptionally short viewports.
   // Cache only the measured height cap and overflow, shared by both widths; phones also offer Expand.
-  const dictationStrip = useRef<HTMLDivElement>(null);
+  const dictationSnapshot = useRef<{ doc: InlineDocument; selection: InlineSelection; end: number } | null>(null);
   const [dictating, setDictating] = useState(false);
   const compact = useMedia(COMPACT_COMPOSER);
   const [grow, setGrow] = useState({ cap: 0, over: false });
@@ -1175,7 +1175,7 @@ export const Composer = memo(function Composer({
           value={doc}
           disabled={disabled}
           {...ime.handlers}
-          readOnly={loadingDraft}
+          readOnly={loadingDraft || dictating}
           onFocus={() => {
             if (!editor) activateComposer(handle);
             setFocused(true);
@@ -1350,8 +1350,7 @@ export const Composer = memo(function Composer({
             <span className="min-w-0 truncate">{t("chat-composer.blocked_hint", { label: blocked.label })}</span>
           </div>
         )}
-        <div ref={dictationStrip} />
-        <div className="flex items-center gap-1 [@media(pointer:coarse)]:gap-2">
+        <div data-dictating={dictating || undefined} className={cx("flex items-center gap-1 [@media(pointer:coarse)]:gap-2", dictating && "[&>*:not([data-dictation-control])]:!hidden")}>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files).finally(() => (e.target.value = ""))} />
           {/* cindy's +: bare until hover, as the model pill; it opens the + / @ panel (files, Plan mode, sessions…) */}
           <button
@@ -1388,13 +1387,43 @@ export const Composer = memo(function Composer({
             </button>
           )}
           {!compact && !editor && !disabled && !blocked && !loadingDraft && (
-            <ComposerDictation strip={dictationStrip} onActive={setDictating} key={draftKey} className={TOOL} onText={text => {
-              if (!canWriteDraft()) return;
-              const before = editorText(draftNow.current);
-              const space = /[a-z0-9]$/i.test(before) && /^[a-z0-9]/i.test(text) ? " " : "";
-              input.current?.replaceRange([before.length, before.length], [space + text]);
-              input.current?.focus({ preventScroll: true });
-            }} />
+            <ComposerDictation key={draftKey} className={TOOL} onActive={setDictating}
+                onStart={() => {
+                  const before = draftNow.current;
+                  const length = editorText(before).length;
+                  const [a, b] = document.activeElement === input.current?.element ? input.current.selection() : [length, length];
+                  const selection: InlineSelection = a < 0 || b > length ? [length, length] : [a, b];
+                  dictationSnapshot.current = { doc: before, selection, end: selection[0] };
+                }}
+                onText={text => {
+                  const snapshot = dictationSnapshot.current;
+                  if (!snapshot || !canWriteDraft()) return;
+                  const [start, end] = snapshot.selection;
+                  const before = sliceInline(snapshot.doc, 0, start), after = sliceInline(snapshot.doc, end);
+                  const left = editorText(before), right = editorText(after);
+                  const prefix = /[a-z0-9]$/i.test(left) && /^[a-z0-9]/i.test(text) ? " " : "";
+                  const suffix = /[a-z0-9]$/i.test(text) && /^[a-z0-9]/i.test(right) ? " " : "";
+                  const next = text ? joinInline(before, [prefix + text + suffix], after) : snapshot.doc;
+                  snapshot.end = start + prefix.length + text.length;
+                  draftNow.current = next;
+                  setDraft(next);
+                  requestAnimationFrame(() => {
+                    if (dictationSnapshot.current !== snapshot || keyNow.current !== draftKey) return;
+                    const field = input.current;
+                    field?.setSelectionRange(snapshot.end, snapshot.end);
+                    if (field?.element) field.element.scrollTop = field.element.scrollHeight;
+                  });
+                  unsaved.current = { key: draftKey, text: writeInlineDraft(next), current: canWriteDraft };
+                  storeDraft(draftKey, skillDraft(getContexts(draftKey), writeInlineDraft(next)));
+                }}
+                onDone={cancelled => {
+                  const snapshot = dictationSnapshot.current;
+                  if (!snapshot) return;
+                  if (cancelled) { draftNow.current = snapshot.doc; setDraft(snapshot.doc); unsaved.current = { key: draftKey, text: writeInlineDraft(snapshot.doc), current: canWriteDraft }; storeDraft(draftKey, skillDraft(getContexts(draftKey), writeInlineDraft(snapshot.doc))); }
+                  const [start, end] = cancelled ? snapshot.selection : [snapshot.end, snapshot.end];
+                  dictationSnapshot.current = null;
+                  setTimeout(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(start, end); }, 0);
+                }} />
           )}
           {editor ? null : roundAction ? (
             <button

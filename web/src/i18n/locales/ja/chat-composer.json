@@ -46,5 +46,9 @@
   "see_files": "添付ファイルを見てください",
   "confirm_run_title": "{word} を実行しますか？",
   "confirm_ok": "確定",
-  "confirm_cancel": "キャンセル"
+  "confirm_cancel": "キャンセル",
+  "dictate_cancel": "音声入力をキャンセル（Esc）",
+  "dictate_speech_permission": "音声認識の使用を許可してください。",
+  "dictate_no_mic": "使用できるマイクがありません。",
+  "dictate_network": "ブラウザの音声サービスを利用できません。"
 }

@@ -1,4 +1,9 @@
 {
+  "dictate": "Start dictation",
+  "dictate_stop": "Stop dictation",
+  "dictate_finishing": "Finishing dictation",
+  "dictate_permission": "Allow microphone access to dictate.",
+  "dictate_retry": "Dictation could not finish. Try again.",
   "skills_changed": "Execution environment changed. Your draft is kept; remove selected skills and select them again.",
   "reference_load_failed": "Couldn't load the references. Your draft is still available. Try again.",
   "cmd_continue_word": "/continue",

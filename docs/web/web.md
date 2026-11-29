@@ -3490,7 +3490,7 @@ the hub's voice extension (`kind: voice`, protocol 2) runs the fast realtime mod
 reaches the chat only through the chat slots ("Modules"): the composer's button (`composer.trailingAction`), the captions
 (`chat.tail`), the bar and the ended row (`chat.bar`) and the card's mark (`interaction.asked`), in `chat/slots.tsx`. Its
 hub flag is `module.voice`; switched off (Settings › General › Optional features, or a hub that publishes module flags without it)
-there is no button, no bar and no mark, and nothing of it loads. The web composer has no dictation, so nothing of the
+there is no button, no bar and no mark, and nothing of it loads. Browser dictation runs independently of the voice module, so nothing of the
 composer moved with it.
 
 - **Entry**: the composer's voice button. With an empty box and an idle agent it takes the send button's place (round, as iOS's `ComposerVoiceButton`); while typing or working it is a plain icon before send / stop.
@@ -3514,7 +3514,7 @@ composer moved with it.
 - **Thread**: the last six captions are temporary rows at the end of the thread ("Voice · This call only"), kept in this tab only; the card being asked about by voice says **Asking by voice** in its kicker row; plan and permission cards stay clickable. The main conversation's task dock and route chip step aside during the call.
 - **Lifecycle**: one call per tab. Leaving the conversation (another chat, another page) or closing the tab ends it; a hidden tab keeps it (desktop multitasking) unless the browser suspends the audio, which ends it as "The browser paused the audio".
   A call that ended by itself leaves "Voice ended · <why>" over the composer with **Continue** or **Retry** (and **Open settings** / **Details** where they apply) until the page leaves the conversation; End leaves nothing. Ten idle minutes end it as on iOS.
-- **Not on the web yet**: the model sheet in ⋯ (Settings › Model configuration › `plugin.<id>` sets it), dictation (the browser's own), haptics.
+- **Not on the web yet**: the model sheet in ⋯ (Settings › Model configuration › `plugin.<id>` sets it), haptics.
 
 ## On phones (#1996)
 
@@ -3775,7 +3775,7 @@ Compared item by item with iOS as the reference and Android for comparison. #297
 | Terminal: typing in view-only, colors / fonts, custom key-bar keys / auto-hide / input box mode / completion, touch gestures | No | — | Computers have a physical keyboard; on phones use the App |
 | Port forwarding (localhost links in answers) | Differently | #150, #504 | The phone listens locally and forwards via the hub; a browser can't listen on ports, so on an agent's page a localhost link, or the port chip under its answer, opens the **Preview** panel instead: a headless browser on that computer draws the page ([preview.md](preview.md)) |
 | Voice chat (protocol 2: captions, runs, questions answered by voice, cards to click, Stop the agent, resume after a drop) | Yes | #2273 | See "Voice chat"; needs HTTPS (or this computer's own address); no model sheet in the call's ⋯; the explanation is on the voice button (the web's + has no menu) |
-| Dictation | N/A | — | Use the system input method / the browser's built-in dictation |
+| Dictation | Desktop | Composer microphone | Browser speech recognition appends text to the editable draft |
 
 ### Persona assistant
 

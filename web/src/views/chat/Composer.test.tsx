@@ -1270,3 +1270,33 @@ describe("Composer suggestion chunk", () => {
     }
   }, 20_000);
 });
+
+it("keeps desktop dictation in the draft until the edited text is sent", async () => {
+  let recognition!: MockRecognition;
+  class MockRecognition {
+    onresult!: (event: unknown) => void;
+    onend!: () => void;
+    start() { recognition = this; }
+    stop() {
+      this.onresult({ results: [{ 0: { transcript: "spoken words" }, isFinal: true }] });
+      this.onend();
+    }
+    abort() {}
+  }
+  vi.stubGlobal("SpeechRecognition", MockRecognition);
+  try {
+    const send = vi.fn(async () => true);
+    render("dictate", send);
+    act(() => void sendDraft("dictate", { type: "replace", text: "Draft: " }));
+    const mic = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.dictate")}"]`)!;
+    act(() => mic.click());
+    expect(recognition).toBeDefined();
+    expect(mic.getAttribute("aria-pressed")).toBe("true");
+    act(() => mic.click());
+    expect(host.querySelector("textarea")!.value).toBe("Draft: spoken words");
+    expect(send).not.toHaveBeenCalled();
+    act(() => void sendDraft("dictate", { type: "replace", text: "Edited words" }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!.click());
+    expect(send.mock.calls[0]).toEqual([expect.objectContaining({ text: "Edited words" })]);
+  } finally { vi.unstubAllGlobals(); }
+});

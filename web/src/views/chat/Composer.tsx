@@ -41,6 +41,7 @@ import { cx, EASE, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ContextChips, ContextChipList } from "../link/ContextChips";
 import { ForwardBars } from "./ForwardCard";
+import { ComposerDictation } from "./ComposerDictation";
 import { ComposerField, preloadInlineField } from "./ComposerField";
 import type { ComposerImageStageHandle } from "./ComposerImageStage";
 import type { InlineMentionInputHandle } from "./InlineMentionInput";
@@ -1381,6 +1382,14 @@ export const Composer = memo(function Composer({
             >
               <Icon name={action.icon} size={15} stroke={2} />
             </button>
+          )}
+          {!compact && !editor && !disabled && !blocked && !loadingDraft && (
+            <ComposerDictation key={draftKey} className={TOOL} onText={text => {
+              if (!canWriteDraft()) return;
+              const end = editorText(draftNow.current).length;
+              input.current?.replaceRange([end, end], [text]);
+              input.current?.focus({ preventScroll: true });
+            }} />
           )}
           {editor ? null : roundAction ? (
             <button

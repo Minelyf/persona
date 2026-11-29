@@ -1,4 +1,9 @@
 {
+  "dictate": "开始语音输入",
+  "dictate_stop": "结束语音输入",
+  "dictate_finishing": "正在完成转写",
+  "dictate_permission": "请允许使用麦克风后再试。",
+  "dictate_retry": "语音转写未完成，请重试。",
   "skills_changed": "执行环境已变化，草稿已保留。请移除所选技能并重新选择。",
   "reference_load_failed": "无法加载引用。草稿已保留，请重试。",
   "cmd_continue_word": "/继续",

@@ -1,4 +1,9 @@
 {
+  "dictate": "音声入力を開始",
+  "dictate_stop": "音声入力を終了",
+  "dictate_finishing": "文字起こしを完了中",
+  "dictate_permission": "音声入力にはマイクの使用を許可してください。",
+  "dictate_retry": "音声入力を完了できませんでした。もう一度お試しください。",
   "skills_changed": "実行環境が変わりました。下書きは保持されています。選択したスキルを削除して選び直してください。",
   "reference_load_failed": "参照を読み込めませんでした。下書きは残っています。もう一度お試しください。",
   "cmd_continue_word": "/続行",

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyAssistantDictationConfig } from "../../lib/dictation-config";
+const hubMock = vi.hoisted(() => ({ instances: [] as { callbacks: { ready: () => void; text: (text: string) => void; error: (code: string) => void }; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }[] }));
+vi.mock("./dictation-hub", () => ({ HubDictationSession: class {
+  start = vi.fn(async () => {}); stop = vi.fn(); cancel = vi.fn(); dispose = vi.fn();
+  constructor(public callbacks: { ready: () => void; text: (text: string) => void; error: (code: string) => void }) { hubMock.instances.push(this); }
+} }));
 import { DictationEngine, dictationAvailable, joinTranscript, normalizeLanguage } from "./dictation-engine";
 
 class MockRecognition {
@@ -13,9 +19,44 @@ class MockRecognition {
   result(text: string, final = false) { this.onresult?.({ results: [{ 0: { transcript: text }, isFinal: final }] } as never); }
 }
 const callbacks = () => ({ phase: vi.fn(), text: vi.fn(), error: vi.fn(), level: vi.fn(), done: vi.fn() });
-beforeEach(() => { vi.useFakeTimers(); MockRecognition.instances = []; vi.stubGlobal("isSecureContext", true); vi.stubGlobal("SpeechRecognition", MockRecognition); });
+beforeEach(() => { vi.useFakeTimers(); MockRecognition.instances = []; hubMock.instances = []; applyAssistantDictationConfig({}); vi.stubGlobal("isSecureContext", true); vi.stubGlobal("SpeechRecognition", MockRecognition); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe("dictation", () => {
+  it("prefers the hub and falls back silently before text", () => {
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn() } });
+    applyAssistantDictationConfig({ dictation_transcription_mode: "auto", dictation_transcription_ready: true });
+    const c = callbacks(), e = new DictationEngine(c); e.start();
+    expect(hubMock.instances).toHaveLength(1); expect(MockRecognition.instances).toHaveLength(0);
+    hubMock.instances[0].callbacks.error("upstream_busy");
+    expect(MockRecognition.instances).toHaveLength(1); expect(c.error).not.toHaveBeenCalled(); e.cancel();
+  });
+  it("keeps device and hub choices explicit", () => {
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn() } });
+    applyAssistantDictationConfig({ dictation_transcription_mode: "device", dictation_transcription_ready: true });
+    const local = new DictationEngine(callbacks()); local.start(); expect(MockRecognition.instances).toHaveLength(1); local.cancel();
+    applyAssistantDictationConfig({ dictation_transcription_mode: "hub", dictation_transcription_ready: true });
+    const c = callbacks(), remote = new DictationEngine(c); remote.start();
+    hubMock.instances[0].callbacks.error("upstream_failed"); expect(c.error).toHaveBeenCalledWith("upstream_failed"); expect(MockRecognition.instances).toHaveLength(1);
+  });
+  it.each(["not-allowed", "audio-capture"])("reports microphone errors without falling back: %s", code => {
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn() } });
+    applyAssistantDictationConfig({ dictation_transcription_mode: "auto", dictation_transcription_ready: true });
+    const c = callbacks(), e = new DictationEngine(c); e.start(); hubMock.instances[0].callbacks.error(code);
+    expect(c.error).toHaveBeenCalledWith(code); expect(MockRecognition.instances).toHaveLength(0);
+  });
+  it("does not replace recognized hub text with a device fallback", () => {
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn() } });
+    applyAssistantDictationConfig({ dictation_transcription_mode: "auto", dictation_transcription_ready: true });
+    const c = callbacks(), e = new DictationEngine(c); e.start();
+    hubMock.instances[0].callbacks.text("already heard"); hubMock.instances[0].callbacks.error("upstream_failed");
+    expect(c.text).toHaveBeenCalledWith("already heard"); expect(c.error).toHaveBeenCalledWith("upstream_failed"); expect(MockRecognition.instances).toHaveLength(0);
+  });
+  it("exposes ready hub dictation without browser speech", () => {
+    vi.stubGlobal("SpeechRecognition", undefined);
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn() } });
+    applyAssistantDictationConfig({ dictation_transcription_mode: "auto", dictation_transcription_ready: true });
+    expect(dictationAvailable()).toBe(true);
+  });
   it("joins English boundaries without adding spaces around CJK", () => {
     expect(joinTranscript("hello", "world")).toBe("hello world");
     expect(joinTranscript("你好", "世界")).toBe("你好世界");

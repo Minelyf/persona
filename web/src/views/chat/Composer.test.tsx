@@ -4,6 +4,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPairedToken } from "../../lib/api";
+import { applyAssistantDictationConfig } from "../../lib/dictation-config";
 import { loadPages } from "../../lib/lazy-page";
 import { addQuote, getQuotes, parseQuotes, sendDraft, setQuotes, splitQuotes, storedQuotes } from "../../lib/drafts";
 import { toast } from "../../ui/atoms";
@@ -1279,6 +1280,20 @@ async function waitForDictation(ready: () => boolean) {
   }
   expect(ready()).toBe(true);
 }
+
+it("reveals the microphone when hub dictation becomes ready without browser speech", () => {
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("SpeechRecognition", undefined);
+  vi.stubGlobal("webkitSpeechRecognition", undefined);
+  vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn() } });
+  try {
+    act(() => applyAssistantDictationConfig({}));
+    render("hub-dictation-available");
+    expect(host.querySelector(`[aria-label="${t("chat-composer.dictate")}"]`)).toBeNull();
+    act(() => applyAssistantDictationConfig({ dictation_transcription_mode: "auto", dictation_transcription_ready: true }));
+    expect(host.querySelector(`[aria-label="${t("chat-composer.dictate")}"]`)).not.toBeNull();
+  } finally { act(() => applyAssistantDictationConfig({})); vi.unstubAllGlobals(); }
+});
 
 it("keeps dictation in the draft until the edited text is sent", async () => {
   let recognition!: MockRecognition;

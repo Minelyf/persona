@@ -50,5 +50,6 @@
   "dictate_cancel": "取消语音输入（Esc）",
   "dictate_speech_permission": "请允许使用语音识别后再试。",
   "dictate_no_mic": "未检测到可用的麦克风。",
-  "dictate_network": "浏览器语音服务不可用。"
+  "dictate_network": "浏览器语音服务不可用。",
+  "dictate_service_unavailable": "语音转写服务不可用，请检查设置后重试。"
 }

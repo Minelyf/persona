@@ -7,22 +7,24 @@ import { DictationWave } from "./DictationWave";
 
 export function DictationBar({ onText, onDone, onPhase }: { onText: (text: string) => void; onDone: (cancelled: boolean) => void; onPhase: (active: boolean) => void }) {
   const [phase, setPhase] = useState<DictationPhase>("starting");
+  const [backend, setBackend] = useState<"hub" | "native" | "browser">();
+  const backendRef = useRef<"hub" | "native" | "browser" | undefined>(undefined);
   const [seconds, setSeconds] = useState(0), [spinner, setSpinner] = useState(false);
   const level = useRef(0);
   const callbacks = useRef({ onText, onDone, onPhase }); callbacks.current = { onText, onDone, onPhase };
   const engine = useRef<DictationEngine | null>(null);
   useEffect(() => {
     callbacks.current.onPhase(true);
-    const e = new DictationEngine({ phase: setPhase, text: text => callbacks.current.onText(text), level: n => { level.current = n; },
+    const e = new DictationEngine({ phase: setPhase, backend: value => { backendRef.current = value; setBackend(value); }, text: text => callbacks.current.onText(text), level: n => { level.current = n; },
       done: cancelled => { callbacks.current.onPhase(false); callbacks.current.onDone(cancelled); },
-      error: code => { const key = code === "not-allowed" || code === "service-not-allowed" ? "dictate_permission" : code === "speech-denied" ? "dictate_speech_permission" : code === "audio-capture" ? "dictate_no_mic" : code === "network" ? "dictate_network" : "dictate_retry"; toast(t(`chat-composer.${key}`), "error"); } });
+      error: code => { const key = code === "not-allowed" || code === "service-not-allowed" ? "dictate_permission" : code === "speech-denied" ? "dictate_speech_permission" : code === "audio-capture" ? "dictate_no_mic" : ["upstream_busy", "no_upstream", "unavailable", "upstream_unavailable", "upstream_failed", "upstream_forbidden"].includes(code) || (code === "network" && backendRef.current === "hub") ? "dictate_service_unavailable" : code === "network" ? "dictate_network" : "dictate_retry"; toast(t(`chat-composer.${key}`), "error"); } });
     engine.current = e; e.start();
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); e.cancel(); } };
     window.addEventListener("keydown", escape, true);
     return () => { window.removeEventListener("keydown", escape, true); e.dispose(); callbacks.current.onPhase(false); };
   }, []);
   useEffect(() => {
-    if (phase !== "listening" || window.personaDesktop) return;
+    if (phase !== "listening" || backend !== "browser") return;
     let disposed = false, stream: MediaStream | undefined, context: AudioContext | undefined, frame = 0;
     const decay = setInterval(() => { level.current *= 0.8; }, 100);
     void (async () => {
@@ -44,7 +46,7 @@ export function DictationBar({ onText, onDone, onPhase }: { onText: (text: strin
       } catch { /* The speech activity envelope remains available. */ }
     })();
     return () => { disposed = true; clearInterval(decay); cancelAnimationFrame(frame); stream?.getTracks().forEach(track => track.stop()); void context?.close(); };
-  }, [phase]);
+  }, [phase, backend]);
   useEffect(() => { if (phase !== "listening") return; const id = setInterval(() => setSeconds(n => n + 1), 1000); return () => clearInterval(id); }, [phase]);
   useEffect(() => { if (phase !== "finishing") { setSpinner(false); return; } const id = setTimeout(() => setSpinner(true), 150); return () => clearTimeout(id); }, [phase]);
   return <div data-dictation-control data-dictation-strip className="flex h-[30px] min-w-0 flex-1 items-center gap-2" style={{ animation: "fade-in 150ms ease-out" }}>

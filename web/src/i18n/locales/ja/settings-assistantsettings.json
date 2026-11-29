@@ -204,5 +204,17 @@
   "memory_uncategorized": "未分類",
   "memory_other_category": "その他",
   "memory_delete_title": "このメモリを削除しますか？",
-  "memory_read_only": "このメモリは編集できません。"
+  "memory_read_only": "このメモリは編集できません。",
+  "dictation_title": "音声入力",
+  "dictation_engine": "文字起こし方法",
+  "dictation_auto": "自動",
+  "dictation_hub": "Hub で文字起こし",
+  "dictation_device": "このデバイスのみ",
+  "dictation_service": "音声文字起こしサービス",
+  "dictation_default": "デフォルト（会議のサービスまたは内蔵）",
+  "dictation_ready": "Hub の文字起こしを利用できます。",
+  "dictation_not_ready": "Hub の文字起こしはまだ利用できません。自動モードではこのデバイスを使います。",
+  "dictation_not_ready_hub": "Hub の文字起こしはまだ利用できません。利用可能なサービスか、このデバイスを選んでください。",
+  "dictation_unconfirmed": "音声入力の設定を確認できませんでした。もう一度お試しください。",
+  "dictation_service_missing": "利用できない音声文字起こしサービス"
 }

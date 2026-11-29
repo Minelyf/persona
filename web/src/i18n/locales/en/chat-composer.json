@@ -50,5 +50,6 @@
   "dictate_cancel": "Cancel dictation (Esc)",
   "dictate_speech_permission": "Allow speech recognition to dictate.",
   "dictate_no_mic": "No microphone is available.",
-  "dictate_network": "The browser speech service is unavailable."
+  "dictate_network": "The browser speech service is unavailable.",
+  "dictate_service_unavailable": "The speech service is unavailable. Check your settings and try again."
 }

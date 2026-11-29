@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { BrowserWindow, Menu, app, dialog, nativeTheme, protocol, screen, shell, powerMonitor, Notification } from "electron";
-import { parseDeepLink, parseHubAddress, inHub } from "./urls.js";
+import { parseDeepLink, parseHubAddress, inHub, hubMediaPermission } from "./urls.js";
 import { AdminWindow, keepNavigation, openNewWindowLink } from "./hub-links.js";
 import type { HubAddress } from "./urls.js";
 import { appPairingURL } from "./pairing.js";
@@ -142,11 +142,12 @@ function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => voi
     if (!keepNavigation(hub, url, targets)) event.preventDefault();
   });
   contents.on("will-attach-webview", event => event.preventDefault());
-  contents.session.setPermissionRequestHandler((_contents, permission, callback) => {
+  contents.session.setPermissionRequestHandler((_contents, permission, callback, details) => {
     // The web notification preference still resolves; the OS notification itself comes from Electron.
-    callback(permission === "notifications");
+    callback(permission === "notifications" || (permission === "media" && hubMediaPermission(hub, details.isMainFrame, details.requestingUrl)));
   });
-  contents.session.setPermissionCheckHandler((_contents, permission) => permission === "notifications");
+  contents.session.setPermissionCheckHandler((_contents, permission, _origin, details) =>
+    permission === "notifications" || (permission === "media" && hubMediaPermission(hub, details.isMainFrame, details.requestingUrl)));
 }
 
 /** Hub Admin's window (#16992): the Assistant window's hub session (its sign-in cookies, TLS pin and permission

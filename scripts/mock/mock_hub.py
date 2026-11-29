@@ -2804,6 +2804,7 @@ ASSISTANT_CONFIG = {"machine_id": "server", "launcher": "claude", "timezone": "A
                     "meeting_attendance_default": os.environ.get("MOCK_MEETING_ATTENDANCE_DEFAULT", "off"),
                     "meeting_transcription_default": os.environ.get("MOCK_MEETING_TRANSCRIPTION_DEFAULT", "device"),
                     "meeting_glossary": [], "meeting_transcription_extension": "",
+                    "dictation_transcription_mode": "auto", "dictation_transcription_extension": "",
                     # How long recording audio stays (#16412, formerly recording_days; MOCK_RECORDING_DAYS), a recording's
                     # text (forever until a PUT changes it) and a meeting's minutes after its transcript went (#3780,
                     # MOCK_MINUTES_DAYS): 0 means forever; finite minutes windows are never fewer than the text's.
@@ -2836,6 +2837,7 @@ def assistant_state(space="", archived=False):
            "conversations": [s for s in ASSISTANT if s["machine_id"] == cfg["machine_id"] and s.get("space", "") == space
                              and (archived or not s.get("archived"))]}
     if not os.environ.get("MOCK_LEGACY_HUB"):
+        out.update(dictation_transcription_mode=cfg["dictation_transcription_mode"], dictation_transcription_extension=cfg["dictation_transcription_extension"], dictation_transcription_ready=True)
         out["integrations_v2"] = MANAGER_INTEGRATIONS_V2.get(MANAGERS["default"], INTEGRATIONS_V2_DEFAULT)
         out.update(work_guide=MANAGER_WORK_GUIDES.get(MANAGERS["default"], False), agent_tasks=cfg["agent_tasks"], task_lessons=cfg["task_lessons"], close_ended_terminals=cfg["close_ended_terminals"], inbox_signals=cfg["inbox_signals"], archive_closed_days=cfg["archive_closed_days"],
                    idle_close_hours=cfg["idle_close_hours"], kb_topics=cfg["kb_topics"],
@@ -4889,7 +4891,8 @@ def assistant_for_manager(h):
     # Another manager is one from before meeting attendance and the retention settings: none of their fields.
     st = {k: v for k, v in st.items() if k not in ("main", "notes", "meeting_attendance_default", "recording_days", "recording_audio_days",
                                                            "recording_text_days", "minutes_days",
-                                                           "meeting_transcription_default", "meeting_glossary", "meeting_transcription_extension", "meeting_transcription_ready")}
+                                                           "meeting_transcription_default", "meeting_glossary", "meeting_transcription_extension", "meeting_transcription_ready",
+                                                           "dictation_transcription_mode", "dictation_transcription_extension", "dictation_transcription_ready")}
     if "work_guide" in st:
         st["work_guide"] = MANAGER_WORK_GUIDES.get(mid, False)
         st["integrations_v2"] = MANAGER_INTEGRATIONS_V2.get(mid, INTEGRATIONS_V2_DEFAULT)
@@ -7503,6 +7506,49 @@ def transcription_control(h, method):
                                               "gaps": transcription_gaps(t), "held": t["held"], "socket": t.get("socket") is not None,
                                               "transcription": transcription_view(rid)}
                                        for rid, t in TRANSCRIPTIONS.items()}}) or True
+
+
+def dictation_socket(h):
+    """A synthetic live dictation stream; audio is discarded as soon as it arrives."""
+    if is_read_only(h): return h.send_json({"code": "forbidden"}, 403)
+    key = h.headers.get("Sec-WebSocket-Key", "")
+    if not key: return h.send_json({"code": "bad_request"}, 400)
+    accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+    h.send_response(101, "Switching Protocols")
+    h.send_header("Upgrade", "websocket"); h.send_header("Connection", "Upgrade")
+    h.send_header("Sec-WebSocket-Accept", accept); h.end_headers(); h.wfile.flush()
+    def send(obj):
+        data = json.dumps(obj).encode()
+        h.wfile.write(bytes([0x81, len(data)]) + data); h.wfile.flush()
+    started = False
+    frames = 0
+    h.connection.settimeout(300)
+    try:
+        while True:
+            head = h.rfile.read(2)
+            if len(head) != 2: break
+            op, n = head[0] & 15, head[1] & 127
+            if n in (126, 127): n = int.from_bytes(h.rfile.read(2 if n == 126 else 8), "big")
+            if n > 65536 or not head[1] & 128: break
+            mask, data = h.rfile.read(4), h.rfile.read(n)
+            if len(mask) != 4 or len(data) != n: break
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 8: break
+            if op == 1:
+                message = json.loads(data)
+                if message.get("type") == "start" and not started:
+                    started = True; send({"type": "ready"})
+                elif message.get("type") == "stop" and started:
+                    send({"type": "done"}); break
+                else: break
+            elif op == 2 and started:
+                frames += 1
+                if frames == 1: send({"type": "interim", "text": "Hello"})
+                if frames == 2: send({"type": "sentence", "text": "Hello there."})
+    except (OSError, ValueError, TimeoutError):
+        pass
+    finally:
+        h.close_connection = True
 
 
 def transcription_socket(h, rid):
@@ -27499,6 +27545,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if MOCK_LARK and (p.startswith("/api/v1/lark/") or p == "/mock/lark") and fs_get(self, p, q): return  # area: feishu chat page
         if not p.startswith("/mock/") and self.bad_network(): return
+        if p == "/api/v1/assistant/dictation":
+            return dictation_socket(self)
         if p == "/api/v1/ws":
             return self.websocket()
         if plugins_route(self, p, None): return
@@ -29946,6 +29994,16 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/assistant" and self.command == "PUT":  # Settings › Assistant: only the fields sent change
             body = json.loads(self.last_body or b"{}")
             transcription_config = {}
+            if any(k in body for k in ("dictation_transcription_mode", "dictation_transcription_extension")) and is_read_only(self):
+                return self.send_json({"code": "forbidden"}, 403)
+            mode = body.get("dictation_transcription_mode", "auto")
+            ref = body.get("dictation_transcription_extension", "")
+            if mode not in ("auto", "hub", "device"): return self.send_json({"code": "bad_dictation_mode"}, 400)
+            if not isinstance(ref, str): return self.send_json({"code": "bad_dictation_extension"}, 400)
+            if ref:
+                ext, sep, cid = ref.partition("/")
+                if not sep or "/" in cid or cid not in PLUGINS.get(ext, {}).get("contributes", {}).get("transcription", []):
+                    return self.send_json({"code": "bad_dictation_extension"}, 400)
             if meeting_transcription_on():
                 keys = ("meeting_transcription_default", "meeting_glossary", "meeting_transcription_extension")
                 if any(k in body for k in keys) and transcription_forbidden(self):
@@ -29984,6 +30042,8 @@ class H(BaseHTTPRequestHandler):
             if body.get("machine_id") and not any(m["id"] == body["machine_id"] for m in MACHINES):
                 return self.send_json({"error": "unknown machine"}, 400)
             if error := update_labs(self, body): return self.send_json(*error)
+            for key in ("dictation_transcription_mode", "dictation_transcription_extension"):
+                if key in body: ASSISTANT_CONFIG[key] = body[key]
             for key in ("idle_close_hours", "archive_closed_days", "default_permission_mode"):
                 if key in body:
                     ASSISTANT_CONFIG[key] = body[key]

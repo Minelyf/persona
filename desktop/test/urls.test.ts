@@ -2,7 +2,17 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { externalBrowserURL, hubRoute, inHub, parseDeepLink, parseHubAddress } from "../src/urls.js";
+import { externalBrowserURL, hubMediaPermission, hubRoute, inHub, parseDeepLink, parseHubAddress } from "../src/urls.js";
+
+test("media access belongs to the configured hub's main document", () => {
+  const hub = parseHubAddress("https://hub.example/persona");
+  assert.equal(hubMediaPermission(hub, true, "https://hub.example/persona/"), true);
+  assert.equal(hubMediaPermission(hub, false, "https://hub.example/persona/"), false);
+  assert.equal(hubMediaPermission(hub, true, "https://other.example/persona/"), false);
+  assert.equal(hubMediaPermission(hub, true, "https://hub.example/other/"), false);
+  assert.equal(hubMediaPermission(hub, true, undefined), false);
+  assert.equal(hubMediaPermission(undefined, true, "https://hub.example/persona/"), false);
+});
 
 test("hub root and reverse-proxy subpath are preserved", () => {
   assert.equal(parseHubAddress("https://hub.example/persona").url.href, "https://hub.example/persona/");

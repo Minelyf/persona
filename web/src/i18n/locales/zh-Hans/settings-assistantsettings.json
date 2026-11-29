@@ -204,5 +204,17 @@
   "memory_uncategorized": "未分类",
   "memory_other_category": "其他",
   "memory_delete_title": "删除这条记忆？",
-  "memory_read_only": "这条记忆暂时无法编辑。"
+  "memory_read_only": "这条记忆暂时无法编辑。",
+  "dictation_title": "语音输入",
+  "dictation_engine": "转写方式",
+  "dictation_auto": "自动",
+  "dictation_hub": "Hub 语音转写",
+  "dictation_device": "仅本机识别",
+  "dictation_service": "语音转写服务",
+  "dictation_default": "默认（跟随会议服务或内置服务）",
+  "dictation_ready": "Hub 语音转写已就绪。",
+  "dictation_not_ready": "Hub 语音转写尚未就绪，自动模式将使用本机识别。",
+  "dictation_not_ready_hub": "Hub 语音转写尚未就绪。请选择可用的语音转写服务或使用本机识别。",
+  "dictation_unconfirmed": "助手未确认语音输入设置，请重试。",
+  "dictation_service_missing": "语音转写服务不可用"
 }

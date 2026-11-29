@@ -545,8 +545,9 @@ var Routes = []string{
 // manager's extensions layer hands them to the assistant (extmgr.Options.AssistantSocket). The assistant serves exactly
 // these on its socket handler (assistant.Service.ServeSocket).
 const (
-	A2ARPC  = "POST /api/v1/a2a/{mid}/{sid}/rpc"
-	A2ACard = "GET /api/v1/a2a/{mid}/{sid}/.well-known/agent-card.json"
+	DictationSocket = "GET /api/v1/assistant/dictation"
+	A2ARPC          = "POST /api/v1/a2a/{mid}/{sid}/rpc"
+	A2ACard         = "GET /api/v1/a2a/{mid}/{sid}/.well-known/agent-card.json"
 )
 
-var SocketRoutes = []string{"GET /api/v1/recordings/{id}/audio", A2ARPC, A2ACard}
+var SocketRoutes = []string{"GET /api/v1/recordings/{id}/audio", DictationSocket, A2ARPC, A2ACard}

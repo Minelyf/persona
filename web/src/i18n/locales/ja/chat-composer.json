@@ -50,5 +50,6 @@
   "dictate_cancel": "音声入力をキャンセル（Esc）",
   "dictate_speech_permission": "音声認識の使用を許可してください。",
   "dictate_no_mic": "使用できるマイクがありません。",
-  "dictate_network": "ブラウザの音声サービスを利用できません。"
+  "dictate_network": "ブラウザの音声サービスを利用できません。",
+  "dictate_service_unavailable": "音声文字起こしサービスを利用できません。設定を確認してもう一度お試しください。"
 }

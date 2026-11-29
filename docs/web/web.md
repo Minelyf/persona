@@ -3493,8 +3493,12 @@ hub flag is `module.voice`; switched off (Settings › General › Optional feat
 there is no button, no bar and no mark, and nothing of it loads. Browser dictation runs independently of the voice module, so nothing of the
 composer moved with it.
 
-Desktop dictation is separate from voice chat. A secure browser with speech recognition or a Mac shell with its native
-helper offers a microphone beside Send. Its single-line bar streams recognized words into the selected draft position;
+Desktop dictation is separate from voice chat. A secure browser with microphone access and a ready hub transcription
+service, a browser with speech recognition, or a Mac shell with its native helper offers a microphone beside Send.
+In Settings › Assistant › Voice dictation, Automatic prefers the ready hub service and falls back to the device if the
+service cannot start before any words are recognized. The person can instead choose the hub or this device and select
+an installed speech service; the default follows the meeting service. An older hub leaves the settings hidden.
+Its single-line bar streams recognized words into the selected draft position;
 Cancel restores the original draft and Stop keeps the words for editing. Neither sends a message. Switching conversations
 keeps recognized words in the original draft. The browser may use its speech service, while the Mac helper prefers on-device
 recognition when available. The microphone is hidden where dictation is unavailable.

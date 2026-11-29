@@ -24,6 +24,11 @@ export function inHub(hub: HubAddress, candidate: string | URL): boolean {
   return url.origin === hub.url.origin && url.pathname.startsWith(hub.url.pathname);
 }
 
+/** Only the hub's main document may request microphone or camera access. */
+export function hubMediaPermission(hub: HubAddress | undefined, mainFrame: boolean, requestingURL: string | undefined): boolean {
+  return !!hub && mainFrame && !!requestingURL && inHub(hub, requestingURL);
+}
+
 /** An external link is opened only by the system browser, never given a new Electron window. */
 export function externalBrowserURL(candidate: string): string | undefined {
   try {

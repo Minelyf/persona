@@ -1,4 +1,6 @@
 import type { DesktopBridge } from "../../../../spec/desktop-bridge";
+import { getDictationConfig, hubDictationAvailable } from "../../lib/dictation-config";
+import { HubDictationSession } from "./dictation-hub";
 export type DictationPhase = "idle" | "starting" | "listening" | "finishing";
 type Recognition = {
   lang: string; continuous: boolean; interimResults: boolean;
@@ -10,6 +12,7 @@ type Recognition = {
 };
 type RecognizerWindow = Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
 export function dictationAvailable(): boolean {
+  if (hubDictationAvailable()) return true;
   if (window.personaDesktop) return window.personaDesktop.dictationSupported?.() === true;
   const w = window as RecognizerWindow;
   return window.isSecureContext === true && !!(w.SpeechRecognition || w.webkitSpeechRecognition);
@@ -32,15 +35,45 @@ export class DictationEngine {
   private interim = "";
   private restarts = 0;
   private runStarted = 0;
-  constructor(private readonly callbacks: { phase: (p: DictationPhase) => void; text: (s: string) => void; error: (e: string) => void; level: (n: number) => void; done: (cancelled: boolean) => void }) {}
+  private hub: HubDictationSession | undefined;
+  private hasHubText = false;
+  constructor(private readonly callbacks: { phase: (p: DictationPhase) => void; text: (s: string) => void; error: (e: string) => void; level: (n: number) => void; done: (cancelled: boolean) => void; backend?: (backend: "hub" | "native" | "browser") => void }) {}
   private setPhase(p: DictationPhase) { this.phase = p; this.callbacks.phase(p); }
   private text() { return joinTranscript(this.committed, joinTranscript(this.final, this.interim)); }
   private publish() { this.callbacks.text(this.text()); }
   start() {
     if (this.phase !== "idle") return;
     this.setPhase("starting");
+    const config = getDictationConfig();
+    if (config.mode === "hub" || (config.mode === "auto" && hubDictationAvailable())) {
+      if (!hubDictationAvailable()) { this.fail("unavailable"); return; }
+      this.callbacks.backend?.("hub");
+      const hub = new HubDictationSession({
+        ready: () => { if (this.hub === hub && this.phase === "starting") this.setPhase("listening"); },
+        text: text => { if (this.hub === hub) { this.hasHubText ||= !!text; this.callbacks.text(text); } },
+        level: level => { if (this.hub === hub) this.callbacks.level(level); },
+        error: code => {
+          if (this.hub !== hub) return;
+          this.hub = undefined;
+          const fallback = config.mode === "auto" && !this.hasHubText && !["not-allowed", "audio-capture", "service-not-allowed"].includes(code);
+          if (fallback && this.deviceAvailable() && this.phase !== "finishing") { this.setPhase("starting"); this.startDevice(); }
+          else this.fail(code);
+        },
+        done: () => { if (this.hub === hub) { this.hub = undefined; this.finish(false); } },
+      });
+      this.hub = hub; void hub.start(); return;
+    }
+    this.startDevice();
+  }
+  private deviceAvailable(): boolean {
+    if (window.personaDesktop) return window.personaDesktop.dictationSupported?.() === true;
+    const w = window as RecognizerWindow;
+    return window.isSecureContext === true && !!(w.SpeechRecognition || w.webkitSpeechRecognition);
+  }
+  private startDevice() {
     const bridge = window.personaDesktop as DesktopBridge | undefined;
     if (bridge) {
+      this.callbacks.backend?.("native");
       if (!bridge.startDictation || !bridge.onDictationEvent) { this.fail("unavailable"); return; }
       this.unsubscribe = bridge.onDictationEvent(event => {
         if (this.phase === "idle") return;
@@ -51,7 +84,7 @@ export class DictationEngine {
         else if (event.type === "error") this.fail(event.code);
       });
       void bridge.startDictation({ lang: normalizeLanguage(document.documentElement.lang) }).then(result => { if (!result.ok && this.phase !== "idle") this.fail(result.error ?? "unavailable"); }).catch(() => { if (this.phase !== "idle") this.fail("failed"); });
-    } else this.startBrowser();
+    } else { this.callbacks.backend?.("browser"); this.startBrowser(); }
   }
   private startBrowser() {
     const w = window as RecognizerWindow;
@@ -90,6 +123,7 @@ export class DictationEngine {
   }
   stop() {
     if (this.phase === "idle" || this.phase === "finishing") return;
+    if (this.hub) { this.setPhase("finishing"); this.hub.stop(); return; }
     if (this.phase === "starting") { this.finish(false); return; }
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
@@ -101,6 +135,7 @@ export class DictationEngine {
   }
   cancel() { if (this.phase !== "idle") this.finish(true); }
   dispose() {
+    this.hub?.dispose(); this.hub = undefined;
     if (this.timer) clearTimeout(this.timer);
     if (this.recognizer) { const r = this.recognizer; this.recognizer = null; this.detach(r); try { r.abort(); } catch { /* Already ended. */ } }
     window.personaDesktop?.cancelDictation?.();
@@ -111,6 +146,7 @@ export class DictationEngine {
     if (this.phase === "idle") return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    this.hub?.cancel(); this.hub = undefined;
     if (this.recognizer) { const r = this.recognizer; this.recognizer = null; this.detach(r); try { r.abort(); } catch { /* Already ended. */ } }
     if (window.personaDesktop) window.personaDesktop.cancelDictation?.();
     this.unsubscribe?.(); this.unsubscribe = undefined;

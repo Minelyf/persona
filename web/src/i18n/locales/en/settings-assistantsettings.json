@@ -206,5 +206,17 @@
   "memory_uncategorized": "Uncategorized",
   "memory_other_category": "Other",
   "memory_delete_title": "Delete this memory?",
-  "memory_read_only": "Editing isn't available for this memory."
+  "memory_read_only": "Editing isn't available for this memory.",
+  "dictation_title": "Voice dictation",
+  "dictation_engine": "Transcription engine",
+  "dictation_auto": "Automatic",
+  "dictation_hub": "Hub transcription",
+  "dictation_device": "This device",
+  "dictation_service": "Speech service",
+  "dictation_default": "Default (meeting service or built-in)",
+  "dictation_ready": "Hub transcription is ready.",
+  "dictation_not_ready": "Hub transcription is not ready. Automatic mode will use this device.",
+  "dictation_not_ready_hub": "Hub transcription is not ready. Choose an available speech service or use this device.",
+  "dictation_unconfirmed": "The assistant did not confirm the dictation setting. Please retry.",
+  "dictation_service_missing": "Unavailable speech service"
 }

@@ -164,6 +164,7 @@ func (s *Service) transcriptionChoice(v Settings) string {
 // transcriptionReadinessChanged: the extensions' registry changed: the answer is probed again (and stands meanwhile),
 // and a live job of an extension no longer installed as the owner named it is ended.
 func (s *Service) transcriptionReadinessChanged() {
+	s.dictationReadinessChanged()
 	c := &s.transcriptionReady
 	c.mu.Lock()
 	c.stale = true
@@ -176,6 +177,7 @@ func (s *Service) transcriptionReadinessChanged() {
 
 // transcriptionReadinessReset: the transcribers changed (SetExtensions): no answer stands until one is probed.
 func (s *Service) transcriptionReadinessReset() {
+	s.dictationReadinessChanged()
 	c := &s.transcriptionReady
 	c.mu.Lock()
 	c.resetLocked(c.choice)
@@ -308,6 +310,7 @@ func (s *Service) transcriptionReadyLoop(ctx context.Context) {
 	ticker := time.NewTicker(transcriptionReadyInterval)
 	defer ticker.Stop()
 	s.refreshTranscriptionReady(ctx)
+	s.dictationReadyNow(s.settings(ctx))
 	for {
 		select {
 		case <-ctx.Done():
@@ -320,6 +323,7 @@ func (s *Service) transcriptionReadyLoop(ctx context.Context) {
 		case <-wake:
 		}
 		s.refreshTranscriptionReady(ctx)
+		s.dictationReadyNow(s.settings(ctx))
 	}
 }
 

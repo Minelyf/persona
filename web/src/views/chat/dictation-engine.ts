@@ -9,8 +9,16 @@ type Recognition = {
   start(): void; stop(): void; abort(): void;
 };
 type RecognizerWindow = Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+const desktopSupport = new WeakMap<object, boolean>();
+function desktopDictationSupported(bridge: NonNullable<Window["personaDesktop"]>): boolean {
+  const cached = desktopSupport.get(bridge);
+  if (cached !== undefined) return cached;
+  const supported = bridge.dictationSupported?.() === true;
+  desktopSupport.set(bridge, supported);
+  return supported;
+}
 export function dictationAvailable(): boolean {
-  if (window.personaDesktop) return window.personaDesktop.dictationSupported?.() === true;
+  if (window.personaDesktop) return desktopDictationSupported(window.personaDesktop);
   const w = window as RecognizerWindow;
   return window.isSecureContext === true && !!(w.SpeechRecognition || w.webkitSpeechRecognition);
 }

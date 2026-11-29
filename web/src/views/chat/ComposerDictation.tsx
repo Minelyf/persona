@@ -4,8 +4,16 @@ import { Icon } from "../../ui/icons";
 
 const load = () => import("./DictationBar");
 const Bar = lazy(() => load().then(m => ({ default: m.DictationBar })));
+const desktopSupport = new WeakMap<object, boolean>();
+function desktopDictationSupported(bridge: NonNullable<Window["personaDesktop"]>) {
+  const cached = desktopSupport.get(bridge);
+  if (cached !== undefined) return cached;
+  const supported = bridge.dictationSupported?.() === true;
+  desktopSupport.set(bridge, supported);
+  return supported;
+}
 export function dictationAvailable() {
-  if (window.personaDesktop) return window.personaDesktop.dictationSupported?.() === true;
+  if (window.personaDesktop) return desktopDictationSupported(window.personaDesktop);
   const w = window as Window & { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
   return window.isSecureContext === true && !!(w.SpeechRecognition || w.webkitSpeechRecognition);
 }

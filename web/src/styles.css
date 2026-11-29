@@ -1037,3 +1037,11 @@ select:not([multiple], [size], .appearance-none) {
 
 /* The phone's tab bar (views/PhoneTabBar.tsx) gives its room to the composer while the keyboard is up (lib/viewport.ts). */
 :root[data-kb] [data-phone-tabs] { display: none; }
+
+/* The speech service reports activity, not microphone amplitude. */
+.dictation-wave { transform-box: fill-box; transform-origin: center; transform: scaleY(.24); }
+.dictation-wave[data-speaking="true"] { transform: scaleY(1); }
+@media (prefers-reduced-motion: no-preference) {
+  .dictation-wave[data-speaking="true"] { animation: dictation-speaking .72s ease-in-out infinite alternate; }
+}
+@keyframes dictation-speaking { from { transform: scaleY(.45); } to { transform: scaleY(1); } }

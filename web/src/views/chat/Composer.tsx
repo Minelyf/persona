@@ -293,6 +293,7 @@ export const Composer = memo(function Composer({
   const box = useRef<HTMLDivElement>(null);
   // The box grows to six lines, then scrolls; the dock's CSS cap protects exceptionally short viewports.
   // Cache only the measured height cap and overflow, shared by both widths; phones also offer Expand.
+  const dictationStrip = useRef<HTMLDivElement>(null);
   const [dictating, setDictating] = useState(false);
   const compact = useMedia(COMPACT_COMPOSER);
   const [grow, setGrow] = useState({ cap: 0, over: false });
@@ -1349,6 +1350,7 @@ export const Composer = memo(function Composer({
             <span className="min-w-0 truncate">{t("chat-composer.blocked_hint", { label: blocked.label })}</span>
           </div>
         )}
+        <div ref={dictationStrip} />
         <div className="flex items-center gap-1 [@media(pointer:coarse)]:gap-2">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files).finally(() => (e.target.value = ""))} />
           {/* cindy's +: bare until hover, as the model pill; it opens the + / @ panel (files, Plan mode, sessions…) */}
@@ -1386,7 +1388,7 @@ export const Composer = memo(function Composer({
             </button>
           )}
           {!compact && !editor && !disabled && !blocked && !loadingDraft && (
-            <ComposerDictation onActive={setDictating} key={draftKey} className={TOOL} onText={text => {
+            <ComposerDictation strip={dictationStrip} onActive={setDictating} key={draftKey} className={TOOL} onText={text => {
               if (!canWriteDraft()) return;
               const before = editorText(draftNow.current);
               const space = /[a-z0-9]$/i.test(before) && /^[a-z0-9]/i.test(text) ? " " : "";

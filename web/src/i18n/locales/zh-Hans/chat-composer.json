@@ -1,4 +1,6 @@
 {
+  "dictate_starting": "正在启动麦克风…",
+  "dictate_listening": "正在聆听…",
   "dictate": "开始语音输入",
   "dictate_stop": "结束语音输入",
   "dictate_finishing": "正在完成转写",

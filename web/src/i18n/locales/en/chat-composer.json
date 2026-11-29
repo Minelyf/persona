@@ -1,4 +1,6 @@
 {
+  "dictate_starting": "Starting microphone…",
+  "dictate_listening": "Listening…",
   "dictate": "Start dictation",
   "dictate_stop": "Stop dictation",
   "dictate_finishing": "Finishing dictation",

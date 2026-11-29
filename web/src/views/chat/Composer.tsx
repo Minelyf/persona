@@ -293,6 +293,7 @@ export const Composer = memo(function Composer({
   const box = useRef<HTMLDivElement>(null);
   // The box grows to six lines, then scrolls; the dock's CSS cap protects exceptionally short viewports.
   // Cache only the measured height cap and overflow, shared by both widths; phones also offer Expand.
+  const [dictating, setDictating] = useState(false);
   const compact = useMedia(COMPACT_COMPOSER);
   const [grow, setGrow] = useState({ cap: 0, over: false });
   const [expanded, setExpanded] = useState(false);
@@ -831,7 +832,7 @@ export const Composer = memo(function Composer({
   };
   useImperativeHandle(commentImagesRef, () => addCommentImages);
 
-  const canSend = (draft.trim().length > 0 || pastedBlocks.length > 0 || atts.length > 0 || filesReady || contexts.length > 0 || quote) && !uploading && !disabled && !loadingDraft;
+  const canSend = !dictating && (draft.trim().length > 0 || pastedBlocks.length > 0 || atts.length > 0 || filesReady || contexts.length > 0 || quote) && !uploading && !disabled && !loadingDraft;
   // Claude's suggested next message (iOS SuggestionPill): while the box is empty and the agent waits for a message
   // (not working, not on a card); a tap fills it
   // in, "Send now" sends it as it is (the node drops it once the agent works again)
@@ -865,6 +866,7 @@ export const Composer = memo(function Composer({
   };
 
   const submit = async (value = doc, now = false) => {
+    if (dictating) return;
     if (!canWriteDraft() || ime.tracker.current.active) return;
     const text = editorText(value);
     if (pickerCommand(text)) return;
@@ -1384,10 +1386,11 @@ export const Composer = memo(function Composer({
             </button>
           )}
           {!compact && !editor && !disabled && !blocked && !loadingDraft && (
-            <ComposerDictation key={draftKey} className={TOOL} onText={text => {
+            <ComposerDictation onActive={setDictating} key={draftKey} className={TOOL} onText={text => {
               if (!canWriteDraft()) return;
-              const end = editorText(draftNow.current).length;
-              input.current?.replaceRange([end, end], [text]);
+              const before = editorText(draftNow.current);
+              const space = /[a-z0-9]$/i.test(before) && /^[a-z0-9]/i.test(text) ? " " : "";
+              input.current?.replaceRange([before.length, before.length], [space + text]);
               input.current?.focus({ preventScroll: true });
             }} />
           )}

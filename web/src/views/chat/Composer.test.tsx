@@ -1291,6 +1291,7 @@ it("keeps desktop dictation in the draft until the edited text is sent", async (
     const mic = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-composer.dictate")}"]`)!;
     act(() => mic.click());
     expect(recognition).toBeDefined();
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!.disabled).toBe(true);
     expect(mic.getAttribute("aria-pressed")).toBe("true");
     act(() => mic.click());
     expect(host.querySelector("textarea")!.value).toBe("Draft: spoken words");

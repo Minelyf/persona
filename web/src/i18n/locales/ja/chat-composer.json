@@ -1,4 +1,6 @@
 {
+  "dictate_starting": "マイクを起動中…",
+  "dictate_listening": "聞き取り中…",
   "dictate": "音声入力を開始",
   "dictate_stop": "音声入力を終了",
   "dictate_finishing": "文字起こしを完了中",

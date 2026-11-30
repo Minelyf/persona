@@ -25,6 +25,7 @@ func (d *Devices) transferRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/files/transfer/{id}", d.getTransferHTTP)
 	api.HandleFunc("DELETE /api/v1/files/transfer/{id}", d.deleteTransfer)
 	api.HandleFunc("GET /api/v1/files/transfer-audit", d.getTransferAudit)
+	api.HandleFunc("GET /api/v1/net/audit", d.getNetAudit)
 }
 
 // fileTransferAuditReader reads the audit of the Agents' transfers (db.DB).

@@ -144,11 +144,21 @@ func (s *Service) finishModel(ctx context.Context, id string, params map[string]
 	if b.PermissionMode != "" {
 		params["permission_mode"] = b.PermissionMode
 	}
+	if _, done := params["exec"]; !done && !externalProvider(b.Provider) {
+		s.withBindingTurn(ctx, params, name, b.Model, b.Effort)
+	}
 	// The profile and permission mode new conversations start in are not what a running process runs on (#4633): choosing one restarts nothing.
 	b.ConfigDir = ""
 	b.PermissionMode = ""
 	raw, _ := json.Marshal(b)
 	sum := sha256.Sum256(append([]byte(s.modelBindingFingerprint(ctx, b)), raw...))
 	params["model_fingerprint"] = hex.EncodeToString(sum[:])
+	// proc_fingerprint is model_fingerprint as a process key (docs/assistant/execution-spec.md, "Switch levels"):
+	// without the model and effort, which a node switches in the running process, and without the launcher's model
+	// list. A node from before reads only model_fingerprint and restarts on them as it always did.
+	b.Model, b.Effort = "", ""
+	raw, _ = json.Marshal(b)
+	sum = sha256.Sum256(append([]byte(s.processBindingFingerprint(ctx, b)), raw...))
+	params["proc_fingerprint"] = hex.EncodeToString(sum[:])
 	return nil
 }

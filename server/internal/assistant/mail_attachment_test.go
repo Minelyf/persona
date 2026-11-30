@@ -9,8 +9,8 @@ import (
 )
 
 // A node's mail.attachment (the bytes mail_save_attachment saves on its machine) gets the checks of mcp.call before
-// the extensions are asked: never for a work machine, as the assistant only for an assistant conversation, for a
-// guest only when it was given the tool.
+// the extensions are asked: as the assistant only for an assistant conversation, for a guest only when it was given
+// the tool; a computer with legacy trust="work" is treated like any personal computer.
 func TestMailAttachmentRequestChecksTheCaller(t *testing.T) {
 	s, d, _, ext := privacyService(t)
 	ctx := context.Background()
@@ -36,8 +36,7 @@ func TestMailAttachmentRequestChecksTheCaller(t *testing.T) {
 		machine string
 		req     proto.MailAttachmentRequest
 	}{
-		{"work", proto.MailAttachmentRequest{SessionID: "ordinary"}},
-		{"work", proto.MailAttachmentRequest{SessionID: "main", Assistant: true}},
+		{"work", proto.MailAttachmentRequest{SessionID: "main", Assistant: true}},       // not the assistant's machine
 		{"server", proto.MailAttachmentRequest{SessionID: "ordinary", Assistant: true}}, // not an assistant conversation
 		{"other", proto.MailAttachmentRequest{SessionID: "main", Assistant: true}},      // not the assistant's machine
 		{"server", proto.MailAttachmentRequest{SessionID: "guest-1"}},                   // a guest not given the tool
@@ -56,6 +55,7 @@ func TestMailAttachmentRequestChecksTheCaller(t *testing.T) {
 		req     proto.MailAttachmentRequest
 	}{
 		{"other", proto.MailAttachmentRequest{SessionID: "ordinary"}},
+		{"work", proto.MailAttachmentRequest{SessionID: "ordinary"}},
 		{"server", proto.MailAttachmentRequest{SessionID: "main", Assistant: true}},
 	} {
 		out, err := ask(allowed.machine, allowed.req)
@@ -63,7 +63,7 @@ func TestMailAttachmentRequestChecksTheCaller(t *testing.T) {
 			t.Fatalf("%s %+v: %+v %v", allowed.machine, allowed.req, out, err)
 		}
 	}
-	if len(ext.attachments) != 2 || ext.attachments[1].AccountID != "acc1" || !ext.attachments[1].Assistant || ext.attachments[0].Assistant {
+	if len(ext.attachments) != 3 || ext.attachments[2].AccountID != "acc1" || !ext.attachments[2].Assistant || ext.attachments[0].Assistant || ext.attachments[1].Assistant {
 		t.Fatalf("asked %+v", ext.attachments)
 	}
 }

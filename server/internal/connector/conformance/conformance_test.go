@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"encoding/json"
 	"reflect"
 	"regexp"
 	"testing"
@@ -58,4 +59,21 @@ func splitTag(tag string) (name, rest string, ok bool) {
 		}
 	}
 	return tag, "", false
+}
+
+func TestCheckStatusStarting(t *testing.T) {
+	st, err := checkStatus(json.RawMessage(`{"state":"starting"}`))
+	if err != nil || st.State != connector.StateStarting {
+		t.Fatalf("starting without error: st=%+v err=%v", st, err)
+	}
+	st, err = checkStatus(json.RawMessage(`{"state":"starting","error":"Preparing runtime."}`))
+	if err != nil || st.State != connector.StateStarting || st.Error != "Preparing runtime." {
+		t.Fatalf("starting with error: st=%+v err=%v", st, err)
+	}
+	if _, err := checkStatus(json.RawMessage(`{"state":"ok","error":"oops"}`)); err == nil {
+		t.Fatal("expected ok with error to fail")
+	}
+	if _, err := checkStatus(json.RawMessage(`{"state":"not_signed_in"}`)); err == nil {
+		t.Fatal("expected not_signed_in without error or guide to fail")
+	}
 }

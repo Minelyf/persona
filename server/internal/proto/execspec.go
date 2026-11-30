@@ -558,6 +558,8 @@ const (
 	ReasonChannelOutOfScope CombinationReasonCode = "channel_out_of_scope"
 	// ReasonRuntimeUnmanaged blocks: no managed launcher runs the runtime, so it runs on no managed channel.
 	ReasonRuntimeUnmanaged CombinationReasonCode = "runtime_unmanaged"
+	// ReasonNotAssistantCapable blocks: the runtime or launcher cannot run Persona assistant chats on this computer.
+	ReasonNotAssistantCapable CombinationReasonCode = "not_assistant_capable"
 	// ReasonBridgedExperimental notes an experimental cross-protocol bridge.
 	ReasonBridgedExperimental CombinationReasonCode = "bridged_experimental"
 	// ReasonBridgeWarning notes one of the channel's own words about the edge.
@@ -578,7 +580,8 @@ const (
 func (c CombinationReasonCode) Blocks() bool {
 	switch c {
 	case ReasonRuntimeUnknown, ReasonChannelUnknown, ReasonNoCommonProtocol, ReasonModelNotOffered,
-		ReasonMachineUnknown, ReasonRuntimeNotReady, ReasonChannelNotReady, ReasonChannelOutOfScope, ReasonRuntimeUnmanaged:
+		ReasonMachineUnknown, ReasonRuntimeNotReady, ReasonChannelNotReady, ReasonChannelOutOfScope, ReasonRuntimeUnmanaged,
+		ReasonNotAssistantCapable:
 		return true
 	}
 	return false
@@ -608,20 +611,20 @@ type CombinationVerdict struct {
 	WireModel string `json:"wire_model,omitempty"`
 	// WireEffort is the effort the runtime gets (after clamping); empty: the model's default.
 	WireEffort string `json:"wire_effort,omitempty"`
-	// Launcher is the launcher alias that runs it, for clients and starts that know only launchers; empty when none
-	// does (it never decides the level).
-	Launcher string `json:"launcher,omitempty"`
 	// Recommended says it belongs in the default (everyday) recommendations: not blocked and not experimental.
 	Recommended bool `json:"recommended"`
 	// Reasons are why it is blocked or what to know, blocking ones first.
 	Reasons []CombinationReason `json:"reasons,omitempty"`
 	// Alternatives are combinations that would run instead, best first (a blocked verdict's suggestions).
 	Alternatives []ExecutionSpec `json:"alternatives,omitempty"`
+	// SwitchLevel is, when the request named the execution it switches from (ExecutionValidateRequest.From), what
+	// switching to this one takes.
+	SwitchLevel SwitchLevel `json:"switch_level,omitempty"`
 }
 
-// ExecutionCatalog is GET /api/v1/execution/catalog: the three declarations the matrix is computed from, and the
-// launcher aliases, so a client can filter the four selectors against each other. Verdicts come from
-// POST /api/v1/execution/validate or, for every alias on one computer, from Combinations.
+// ExecutionCatalog is GET /api/v1/execution/catalog: the three declarations the matrix is computed from, so a client
+// can filter the four selectors against each other, and the launcher aliases, read-only. Verdicts come from
+// POST /api/v1/execution/validate.
 type ExecutionCatalog struct {
 	// Runtimes are the runtime declarations.
 	Runtimes []RuntimeCapability `json:"runtimes"`
@@ -629,10 +632,12 @@ type ExecutionCatalog struct {
 	Channels []ChannelSupply `json:"channels"`
 	// Machines are the computers' readiness.
 	Machines []MachineReadiness `json:"machines"`
-	// Aliases are the launchers, each as the alias of the combination it runs, by name.
+	// Aliases are the launchers, each as the alias of the combination it runs, by name: read-only, for the names
+	// `personad launch` and older computers use. No pick or verdict is made of them.
 	Aliases []LauncherAlias `json:"aliases"`
-	// Combinations are, with ?machine=, the verdict of every launcher alias's own combination there.
-	Combinations []CombinationVerdict `json:"combinations,omitempty"`
+	// Verdicts are, with ?machine=, the verdict there of every (runtime, channel) pair the declarations run, once for
+	// each model and effort its channel lists (once with its alias's default when it lists none).
+	Verdicts []CombinationVerdict `json:"verdicts,omitempty"`
 }
 
 // LauncherAlias is a launcher as the alias of its runtime and channel, with its own default model and effort.
@@ -649,17 +654,46 @@ type ExecutionValidateRequest struct {
 	Spec ExecutionSpec `json:"spec"`
 	// Machine is the computer to judge it on; empty: on none (no readiness checks).
 	Machine string `json:"machine,omitempty"`
+	// Purpose narrows validation to a specific product surface when given (for example "assistant").
+	Purpose string `json:"purpose,omitempty"`
+	// From is the execution a conversation runs now; given, the verdict says what switching from it takes.
+	From *ExecutionSpec `json:"from,omitempty"`
 }
 
-// LastGoodSpec is a conversation's last known good execution: the four dimensions (and their launcher alias) its
-// last turn that ended without an error ran on.
+// LastGoodSpec is a conversation's last known good execution: the four dimensions its last turn that ended without an
+// error ran on.
 type LastGoodSpec struct {
 	// Spec is the four dimensions.
 	Spec ExecutionSpec `json:"spec"`
-	// Launcher is the launcher alias it ran on.
-	Launcher string `json:"launcher"`
 	// Machine is the computer it ran on.
 	Machine string `json:"machine"`
 	// At is when that turn ended.
 	At time.Time `json:"at"`
 }
+
+// ExecTurn is the execution a conversation's turn runs on, as the hub sends it to a computer (assistant.send's and
+// assistant.warm's "exec"): the four dimensions, with the model canonical, and what the runtime gets for them. A
+// computer that does not know it reads the launcher, model and effort beside it, which the hub sets to the alias and
+// the wire values (docs/protocol/rolling-upgrade-compatibility.md).
+type ExecTurn struct {
+	// Spec is the four dimensions; its model is the canonical one, never the upstream's id.
+	Spec ExecutionSpec `json:"spec"`
+	// WireModel is the model id the runtime passes upstream (a suffixed effort folded in).
+	WireModel string `json:"wire_model,omitempty"`
+	// WireEffort is the effort the runtime gets; empty when the effort is in WireModel or the model's default.
+	WireEffort string `json:"wire_effort,omitempty"`
+}
+
+// SwitchLevel is what switching a conversation from one execution to another takes (docs/assistant/execution-spec.md
+// "Switch levels"): the hub decides it, clients only show it.
+type SwitchLevel string
+
+// SwitchLive: the running process takes the new model or effort; nothing restarts, nothing is summarized.
+const SwitchLive SwitchLevel = "live"
+
+// SwitchResume: the process restarts on the same session (another channel of the same runtime, or a change the runtime
+// does not switch live); nothing is summarized and no segment is made.
+const SwitchResume SwitchLevel = "resume"
+
+// SwitchHandoff: another computer or runtime: a summary goes to a new segment.
+const SwitchHandoff SwitchLevel = "handoff"

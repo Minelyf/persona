@@ -118,7 +118,8 @@ func (h *Hub) toolPersonaSettings(ctx context.Context, from string, m *Machine, 
 	shown, _ := json.Marshal(map[string]string{"setting": s.title, "action": a.Action})
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: m.cfg.ID, SessionID: sessionID, Kind: proto.IxPermission,
 		ToolName: "persona_settings", Summary: change.summary, ToolInput: shown, Fields: change.fields, SessionTitle: "Persona",
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(15 * time.Minute).UTC()}
+		DecisionClass: proto.SettingDecisionClass(s.key, a.Action, len(change.fields) > 0),
+		CreatedAt:     time.Now().UTC(), ExpiresAt: time.Now().Add(15 * time.Minute).UTC()}
 	original := *change
 	out, err := h.waitPreparedSetting(ctx, from, ix, m.cfg.ID+"\x00"+sessionID+"\x00"+s.key,
 		func(ctx context.Context, r proto.Resolution) (string, error) {

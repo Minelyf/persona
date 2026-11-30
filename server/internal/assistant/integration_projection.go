@@ -45,14 +45,15 @@ type integrationNode struct {
 
 // All keys in the book belong to one assistant. Producer ids have meaning only with their resource kind.
 type integrationBook struct {
-	manager          assistantwire.IntegrationManagerID
-	nodes            map[integrationKey]*integrationNode
-	owners           map[integrationKey]integrationKey
-	declared         map[integrationKey][]integrationKey
-	declaresKind     map[integrationKey]map[assistantwire.IntegrationKind]bool
-	serviceConnector map[integrationKey]integrationKey
-	availability     []assistantwire.IntegrationSourceAvailability
-	readFailed       map[assistantwire.IntegrationSource]bool
+	manager                assistantwire.IntegrationManagerID
+	nodes                  map[integrationKey]*integrationNode
+	owners                 map[integrationKey]integrationKey
+	declared               map[integrationKey][]integrationKey
+	declaresKind           map[integrationKey]map[assistantwire.IntegrationKind]bool
+	serviceConnector       map[integrationKey]integrationKey
+	availability           []assistantwire.IntegrationSourceAvailability
+	readFailed             map[assistantwire.IntegrationSource]bool
+	usesExtensionOwnership bool // a projected attachment depends on the extension snapshot
 }
 
 func newIntegrationBook(manager assistantwire.IntegrationManagerID, input integrationInput) *integrationBook {
@@ -335,6 +336,7 @@ func (b *integrationBook) addSubscription(v assistantwire.IntegrationSubscriptio
 }
 
 func (b *integrationBook) attachExtension(n *integrationNode, resource integrationKey, registered assistantwire.IntegrationResourceID) {
+	b.usesExtensionOwnership = true
 	if b.failed(assistantwire.IntegrationKindExtension) {
 		n.item.RelationshipIssue = assistantwire.IntegrationRelationshipIssueOwnerUnavailable
 		return
@@ -386,6 +388,31 @@ func (b *integrationBook) catalog() assistantwire.IntegrationCatalog {
 	slices.SortFunc(out.Items, func(a, b assistantwire.IntegrationCatalogItem) int {
 		return cmp.Or(cmp.Compare(a.Ref.Kind, b.Ref.Kind), cmp.Compare(a.Ref.ID, b.Ref.ID))
 	})
+	return out
+}
+
+func (b *integrationBook) detailAvailability(node *integrationNode, sources uint8) []assistantwire.IntegrationSourceAvailability {
+	out := []assistantwire.IntegrationSourceAvailability{}
+	for _, entry := range b.availability {
+		var source uint8
+		switch entry.Source {
+		case assistantwire.IntegrationSourceExtensions:
+			source = readIntegrationExtensions
+		case assistantwire.IntegrationSourceChannels:
+			source = readIntegrationChannels
+		case assistantwire.IntegrationSourceConnectors:
+			source = readIntegrationConnectors
+		case assistantwire.IntegrationSourceSubscriptions:
+			source = readIntegrationSubscriptions
+		case assistantwire.IntegrationSourceService:
+			if entry.Ref != nil && *entry.Ref == node.item.Ref {
+				source = readIntegrationServiceStatus
+			}
+		}
+		if sources&source != 0 {
+			out = append(out, entry)
+		}
+	}
 	return out
 }
 

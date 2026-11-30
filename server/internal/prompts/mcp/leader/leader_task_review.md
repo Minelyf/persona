@@ -30,11 +30,12 @@ Close, send back or hand up one of the worker tasks you handed out with task_pla
             "required":["id"],
             "properties": {
               "id":{"type":"string"},
-              "follow_up_todo_id":{"type":"string","description":"Supervised to-do with the exact next action in done_when."},
-              "needs_user_todo_id":{"type":"string","description":"Child to-do with a needs_user card whose reason is the exact next action."},
-              "wait_target":{"type":"string","description":"A single finding may match the park evidence's target."},
-              "done_evidence":{"type":"string","description":"Evidence that this finding was resolved."},
-              "owner_drop_decision_id":{"type":"string","description":"Owner's manual decision, question 'Drop investigation finding <id>?', choice 'Drop', with reason."}
+              "follow_up_todo_id":{"type":"string","description":"Single supervised to-do for the exact next action in done_when (legacy)."},
+              "follow_up_todo_ids":{"type":"array","items":{"type":"string"},"description":"Supervised to-dos splitting the next action; bind via part_of, done_when, or explicit next-action reference in title/notes. Exclusive with follow_up_todo_id."},
+              "needs_user_todo_id":{"type":"string","description":"Child to-do whose needs_user card reason is the exact next action."},
+              "wait_target":{"type":"string","description":"May match one park evidence target."},
+              "done_evidence":{"type":"string","description":"Resolution evidence; the exact next action must be in done_when or a completed bound follow-up. Becomes the supervisor check."},
+              "owner_drop_decision_id":{"type":"string","description":"Owner's manual 'Drop investigation finding <id>?' decision with reason."}
             }
           }
         }

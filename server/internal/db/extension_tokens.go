@@ -20,7 +20,8 @@ const (
 	ExtensionTokenDisabled = "disabled"
 	// ExtensionTokenUninstalled: it was removed.
 	ExtensionTokenUninstalled = "uninstalled"
-	// ExtensionTokenManagerRestart: live when the manager that issued it stopped; revoked as it started again.
+	// ExtensionTokenManagerRestart: still live when the manager that issued it ended without stopping its runs (it
+	// crashed or was killed); revoked as it started again. A manager that stops revokes its runs' tokens as stopped.
 	ExtensionTokenManagerRestart = "manager_restart"
 )
 

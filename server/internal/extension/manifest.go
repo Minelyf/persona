@@ -61,6 +61,7 @@ type Manifest struct {
 	ExtensionPack []PackMember    `json:"extension_pack,omitempty"`
 	Configuration json.RawMessage `json:"configuration,omitempty"`
 	Secrets       []SecretSpec    `json:"secrets,omitempty"`
+	SetupGuide    setupGuide      `json:"setup_guide,omitzero"`
 	// SettingsCheck: the program checks a change of its settings or secrets before the hub saves it (settings.check,
 	// configured.go, #5906).
 	SettingsCheck bool        `json:"settings_check,omitempty"`
@@ -190,6 +191,8 @@ type SecretSpec struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 	Required    bool   `json:"required,omitempty"`
+	// Section groups the secret with configuration fields in the same settings section.
+	Section settingsSection `json:"section,omitzero"`
 	// Hint "last4": once set, the settings show its last four characters (configured.go, #5906).
 	Hint string `json:"hint,omitempty"`
 }

@@ -115,8 +115,8 @@ func TestGroupGuestRefusesEverythingElse(t *testing.T) {
 	}
 }
 
-// A work machine never hosts a group guest: it lists no tools and refuses every call.
-func TestGroupGuestGetsNoWorkMachine(t *testing.T) {
+// A computer with legacy trust="work" hosts a group guest just like any personal computer.
+func TestGroupGuestAllowsLegacyWorkMachine(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newFleetTest(t)
 	ft.d.add("work", "Work").trust = "work"
@@ -125,15 +125,29 @@ func TestGroupGuestGetsNoWorkMachine(t *testing.T) {
 	if err := s.guestSetGroup(ctx, "work", "sess-work", "oc_a/om_1", []string{botGroupReplyTool}); err != nil {
 		t.Fatal(err)
 	}
-	if got := sessionToolNames(t, s, "work", "sess-work"); len(got) != 0 {
-		t.Fatalf("a work machine listed tools: %v", got)
+	if got := sessionToolNames(t, s, "work", "sess-work"); !slices.Equal(got, []string{botGroupReplyTool}) {
+		t.Fatalf("a legacy work machine's guest tools: %v", got)
 	}
-	res, handled, err := s.NodeRequest(ctx, "work", "mcp.call", botHandoffCall("sess-work", botGroupReplyTool))
+	if err := ft.st.PutSetting(ctx, "bots.feishu.guest_convs", map[string]any{
+		"oc_a/om_1": map[string]any{
+			"key": "oc_a/om_1", "chat_id": "oc_a", "started_at": time.Now(), "last_at": time.Now(),
+			"turn": map[string]any{"id": "bg_1", "state": "accepted", "at": time.Now()},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var posted []json.RawMessage
+	ft.f.answerApp(AppFeishu, assistantwire.FeishuText, func(params json.RawMessage) (any, error) {
+		posted = append(posted, append(json.RawMessage(nil), params...))
+		return map[string]any{}, nil
+	})
+	raw, _ := json.Marshal(map[string]any{"session_id": "sess-work", "name": botGroupReplyTool, "args": map[string]any{"text": "here is the answer"}})
+	res, handled, err := s.NodeRequest(ctx, "work", "mcp.call", raw)
 	if err != nil || !handled {
 		t.Fatal(err, handled)
 	}
-	if out, _ := res.(proto.ToolResult); !out.IsError {
-		t.Fatalf("a work machine ran the tool: %+v", out)
+	if out, _ := res.(proto.ToolResult); out.IsError || len(posted) != 1 || !bytes.Contains(posted[0], []byte(`"guest":"bg_1"`)) {
+		t.Fatalf("a legacy work machine did not run the guest tool: %+v, posted %s", out, posted)
 	}
 }
 
@@ -179,8 +193,8 @@ func TestGroupGuestDroppedWhenTheStartFails(t *testing.T) {
 }
 
 // A group guest starts in the guest directory with no profile of the owner's (no snapshot, no memory, no skills),
-// and a work machine never hosts one.
-func TestGroupGuestGetsNoSnapshotAndNoWorkMachine(t *testing.T) {
+// including on a computer carrying legacy trust="work".
+func TestGroupGuestGetsNoSnapshotAndAllowsLegacyWorkMachine(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newFleetTest(t)
 	ft.f.hello.Assistant = assistantwire.Placement{MachineID: "mac", Machines: []string{"mac"}}
@@ -204,14 +218,14 @@ func TestGroupGuestGetsNoSnapshotAndNoWorkMachine(t *testing.T) {
 	if len(ft.f.prepared) != 0 {
 		t.Fatalf("the owner's assistant directory was prepared: %v", ft.f.prepared)
 	}
-	// The only machine left is a work one, so the guest has nowhere to start.
+	// A computer carrying legacy trust="work" hosts the guest the same way.
 	ft.d.add("work", "Work").trust = "work"
 	ft.f.hello.Assistant = assistantwire.Placement{MachineID: "work", Machines: []string{"work"}}
 	ft.f.sessions["work"] = nil
-	if _, _, err := s.StartGroupGuest(ctx, "oc_a/om_2", "answer this", "", nil); err == nil {
-		t.Fatal("a work machine hosted the guest")
+	if _, _, err := s.StartGroupGuest(ctx, "oc_a/om_2", "answer this", "", nil); err != nil {
+		t.Fatalf("a legacy work machine did not host the guest: %v", err)
 	}
-	if len(ft.f.sends) != 1 {
-		t.Fatalf("the guest started on the work machine: %d starts", len(ft.f.sends))
+	if len(ft.f.sends) != 2 {
+		t.Fatalf("the guest did not start on the legacy work machine: %d starts", len(ft.f.sends))
 	}
 }

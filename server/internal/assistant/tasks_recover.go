@@ -85,7 +85,7 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			}
 			failed, err := s.failTodoIf(ctx, pt.TodoID, reason, func(t Todo) bool {
 				return unstartedTodo(t) && (t.PlanID == p.ID || pt.ReuseTodo == t.ID) && t.Origin == p.Conversation
-			})
+			}, pt.run)
 			if err != nil {
 				failures = append(failures, err)
 			}

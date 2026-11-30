@@ -18,6 +18,10 @@
   "quota_week": "weekly {percent}",
   "quota_warn": "Quota is running low; ultracode uses it up faster",
   "send_waits": "Sends once the ultracode change applies after this turn",
+  "plan_label_default": "ultracode default",
+  "plan_default": "Uses the launch defaults. Click to request ultracode",
+  "plan_label_on": "ultracode on",
+  "plan_label_off": "ultracode off",
   "plan_on": "Starts with ultracode: every task runs as a multi-agent workflow, which uses a lot of quota. Click to start without it",
   "plan_off": "Starts without ultracode. Click to start with it: every task runs as a multi-agent workflow, which uses a lot of quota",
   "plan_blocked": "Starts without ultracode: {reason}"

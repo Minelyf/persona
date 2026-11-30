@@ -18,7 +18,7 @@ import (
 // An extension's settings in persona_settings (#2385): extension.<id> for every extension the user can configure that has
 // a form, read and changed in a conversation the way Settings › Extensions does it. get lists each field (its title,
 // kind, choices and value); set takes only the fields to change, is held to the schema before the card, shows each
-// field before → after on the phone, and once approved saves through the registry's SetConfig (the extension restarts
+// field before → after on the phone, and once approved saves through the registry's SaveConfig (the extension restarts
 // with it). Secrets never pass here; an extension set in manager.json is not listed (it is changed there).
 
 const extensionSettingPrefix = "extension."
@@ -55,10 +55,10 @@ func extensionDisplayName(p *extension.Extension) string {
 	return p.Record.ID
 }
 
-// savedSettings is p's configuration as saved (no defaults), by field.
-func (h *Manager) savedSettings(p *extension.Extension) map[string]json.RawMessage {
+// savedSettings decodes the saved configuration by field.
+func savedSettings(raw json.RawMessage) map[string]json.RawMessage {
 	saved := map[string]json.RawMessage{}
-	_ = json.Unmarshal(h.extensions.reg.SavedConfig(p), &saved)
+	_ = json.Unmarshal(raw, &saved)
 	return saved
 }
 
@@ -70,7 +70,7 @@ func (h *Manager) extensionSettingsText(id string) (string, error) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Settings of %s (%s); set changes only the fields given, null puts one back to its default:\n", extensionDisplayName(p), p.Record.ID)
-	saved := h.savedSettings(p)
+	saved := savedSettings(h.extensions.reg.SavedConfig(p))
 	for _, f := range assistantExtensionFields(p.Schema.Fields) {
 		if isVolc(h.modules(), p) && f.Name == volcMeetingsField {
 			continue // the owner's choice of meeting transcription, never set here
@@ -244,7 +244,7 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 	if err := json.Unmarshal(v, &patch); err != nil || patch == nil {
 		return nil, errors.New(`value must be an object of the fields to change, like {"<field>": <value>}`)
 	}
-	p := h.extensions.reg.Get(id)
+	p := h.extensions.reg.Snapshot(id)
 	if p == nil {
 		return nil, fmt.Errorf("no extension %s", id)
 	}
@@ -259,7 +259,7 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 	if p.ReadOnly() {
 		return nil, fmt.Errorf("%s is set in manager.json: change it there (or in the admin page)", id)
 	}
-	before := h.savedSettings(p)
+	before := savedSettings(p.Record.Config)
 	fields := assistantExtensionFields(p.Schema.Fields)
 	next, err := patchSettings(fields, before, patch)
 	if err != nil {
@@ -276,11 +276,13 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 	}
 	return &selfChange{summary: strings.Join(lines, "\n"),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
-			p := h.extensions.reg.Get(id)
+			reg := h.extensions.reg
+			p := reg.Snapshot(id)
 			if p == nil {
 				return "", fmt.Errorf("no extension %s", id)
 			}
-			now := h.savedSettings(p)
+			saved, revision := reg.ConfigSnapshot(p)
+			now := savedSettings(saved)
 			// What the card showed is still so: one of these fields changed meanwhile (on another device) is not
 			// overwritten with a value the user did not see next to it.
 			for k := range patch {
@@ -299,7 +301,7 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 			if err := h.checkExtensionSettings(p, raw); err != nil {
 				return "", err
 			}
-			cleared, err := h.extensions.reg.SetConfigPreservingEntries(ctx, id, raw, "assistant")
+			cleared, err := reg.SaveConfig(ctx, id, raw, "assistant", true, revision)
 			if err != nil {
 				return "", settingsError(err)
 			}

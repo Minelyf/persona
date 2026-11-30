@@ -643,9 +643,6 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 	if _, ok := s.device(ctx, machine); !ok || machine == "" {
 		return "", "", errNoInboxMachine
 	}
-	if s.isWorkMachine(machine) {
-		return "", "", errWorkAssistant
-	}
 	// Device/KB preparation may block. Reauthorize the live row after it and before Start creates an outward session:
 	// content, processing turn and policy revision must still be exactly those used to build the prompt.
 	freshCfg, configErr := s.inboxConfigFresh(ctx)
@@ -685,7 +682,7 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 // launcher missing, or a node that must be updated first. Anything else (a timeout, a dropped RPC, an offline or
 // waking machine, an unknown error) leaves the result unknown and is retried.
 func definiteStartError(err error) bool {
-	if errors.Is(err, errNoInboxMachine) || errors.Is(err, ErrNoDevice) || errors.Is(err, errWorkAssistant) {
+	if errors.Is(err, errNoInboxMachine) || errors.Is(err, ErrNoDevice) {
 		return true
 	}
 	var re *rpc.Error
@@ -770,8 +767,6 @@ func (s *Service) sweepInboxAgents(ctx context.Context, cfg InboxAgentConfig, no
 		reason := ""
 		returnToWaiting := false
 		switch {
-		case s.isWorkMachine(a.MachineID):
-			reason = i18n.T(s.lang(ctx), "assistant-start.work_machine")
 		case state == HandlingAgent:
 			if link != nil {
 				sess, found, reachable := s.inboxAgentSession(ctx, link.MachineID, link.SessionID)

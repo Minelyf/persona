@@ -149,7 +149,7 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 			}
 		}
 
-		for _, caller := range [][2]string{{"mac", ""}, {"mac", "unlinked"}, {"mac", "worker-guest"}, {"work", "worker"}} {
+		for _, caller := range [][2]string{{"mac", ""}, {"mac", "unlinked"}, {"mac", "worker-guest"}} {
 			machine, session := caller[0], caller[1]
 			for _, tool := range tools(t, machine, session) {
 				if slices.Contains(agentKnowledgeToolNames, tool.Name) {
@@ -161,6 +161,14 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 				t.Errorf("%v used a private knowledge tool", caller)
 			}
 		}
+		// A computer carrying legacy work metadata gets the same agent knowledge tools as a personal computer.
+		for _, name := range agentKnowledgeToolNames {
+			if !slices.ContainsFunc(tools(t, "work", "worker"), func(tool proto.Tool) bool { return tool.Name == name }) {
+				t.Errorf("legacy work computer did not discover %s", name)
+			}
+		}
+		assertResult(t, call(t, "work", "worker", assistantwire.KBAgentRead, map[string]string{"path": project}), "# Project synthesis\n- Timeline: shipped a bounded rollout.")
+		assertResult(t, call(t, "work", "worker", assistantwire.KBAgentSearch, map[string]string{"query": query, "scope": "topics"}), `{"paths":["`+topic+`"],"truncated":false}`)
 
 		if err := os.Remove(projectNote); err != nil {
 			t.Fatal(err)

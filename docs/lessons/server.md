@@ -1,5 +1,12 @@
 # Lessons: hub / node and networking
 
+## Detached runner lifetime and replay
+
+Detached process hosting needs a separate lifetime boundary, not only a process group: Linux service cleanup
+reaches the entire cgroup, while Windows supervisor jobs need both explicit child breakaway and permission on
+the enclosing job. A bounded replay journal must reject an expired cursor explicitly and subscribe to live output
+under the same lock used to read the replay tail (`docs/operations/node-update.md`, "Internal runner foundation").
+
 ## Reds only Postgres or a later hour shows: NUL map keys, fixture times near today (2026-11-29, #18274, #18276)
 
 - A map key joined with NUL came back in the failure-notice book (#18174): every save of `assistant.failure_notices`
@@ -3343,3 +3350,23 @@ built-in connection, give its sessions an authority (here Orca's own update read
 the connection by something only the node knows (the bridge's hello instance), never by its runtime id or a zero peer
 PID. A test fixture with its own runtime registry does not show this: in production `n.runtimes` is the runtime
 host's registry (`node/runtimehost.go`).
+
+## Canonical to-do state during rolling upgrades (#18463)
+
+A legacy manager can still change a to-do after a canonical state is written. Keep the source facts for each state
+axis with the new value and compare them on read. Use the same to-do-first row lock order as repository binding writes
+before checking the repository revision, and lock the supervision row before writing its new round.
+
+Verification outside the transaction must carry the revision it checked into the final write. A fresh read of the
+revision at commit time alone can accept an earlier set of links. The regression edits a link during a forge lookup
+and checks that the original acceptance leaves the to-do open. On writes returning completion timestamps directly,
+round them to database precision so a reload still recognizes the same receipt or failure round.
+
+Persist an execution guard with work that can be applied after a restart, including saved judgments and a direct
+launch's creation receipt. A task may enter another run under the same ID. Reading its current epoch at replay
+time gives the old result the new run's identity.
+
+An observation can wait behind a topology transaction and arrive after an upstream reopen. Bind blocker writes
+to the edge epoch and the observed completion under ordered to-do row locks. Lock ordering prevents deadlocks
+among overlapping edits. A dependency cycle can also arise from disjoint concurrent edits, so graph changes
+serialize before checking reachability. The wake receipt and its settlement commit together.

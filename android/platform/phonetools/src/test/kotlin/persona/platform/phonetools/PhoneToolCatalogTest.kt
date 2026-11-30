@@ -4,6 +4,7 @@ import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.Configuration
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -19,6 +20,7 @@ import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 
 /**
  * The hub merges phone tools of the same name from every phone and may send a call to either (server/internal/hub
@@ -36,6 +38,27 @@ class PhoneToolCatalogTest {
         val android = PhoneToolCatalog.all.map { it.spec.name }
         assertEquals(android.size, android.toSet().size)
         assertEquals(ios.keys, android.toSet() - "phone_notifications_list")
+    }
+
+    @Test fun notificationAndHealthCopyNamesPersonaNotTheRuntimeBrand() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val keys = listOf(
+            R.string.phonetools_messages_channel,
+            R.string.phonetools_health_rationale_read,
+            R.string.phonetools_health_rationale_store,
+            R.string.phonetools_health_rationale_off_detail,
+        )
+        for (language in listOf("en", "zh", "ja")) {
+            val configuration = Configuration(context.resources.configuration).apply {
+                setLocale(Locale.forLanguageTag(language))
+            }
+            val resources = context.createConfigurationContext(configuration).resources
+            for (key in keys) {
+                val text = resources.getString(key)
+                assertFalse("$language ${resources.getResourceEntryName(key)}: $text", text.contains("Claude"))
+                assertTrue("$language ${resources.getResourceEntryName(key)}: $text", text.contains("Persona"))
+            }
+        }
     }
 
     /**

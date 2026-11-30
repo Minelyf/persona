@@ -224,7 +224,7 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 	cfg := s.admissionSettings(ctx)
 	direction := s.taskDirection(ctx, t)
 	launcher := s.startLauncher(ctx, t.Launcher)
-	lim := s.limitsFor(ctx, t.Machine, direction, t.Project, cfg).withLauncher(cfg, launcher)
+	lim := s.withPoolLimit(ctx, s.limitsFor(ctx, t.Machine, direction, t.Project, cfg).withLauncher(cfg, launcher), t.Pool, launcher)
 	if stage == placementReport {
 		s.admission.mu.Lock()
 		s.placementViolationLocked(placementOf(ctx), t.Machine, direction, lim)
@@ -248,7 +248,7 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 			}
 			from, _ := s.machineByName(ctx, t.Machine)
 			s.reroutePlanTask(ctx, t, from, alt, violation.Text(s.lang(ctx)))
-			lim = s.limitsFor(ctx, t.Machine, direction, t.Project, cfg).withLauncher(cfg, launcher)
+			lim = s.withPoolLimit(ctx, s.limitsFor(ctx, t.Machine, direction, t.Project, cfg).withLauncher(cfg, launcher), t.Pool, launcher)
 		}
 		if stage == placementPreflight {
 			return nil, nil
@@ -318,10 +318,6 @@ func (s *Service) placePlanStart(ctx context.Context, t *PlanTask, own startPick
 	if assistantWorkspace(m, t.Cwd) {
 		return Device{}, i18n.Err("rpc-errors.agent_assistant_workspace")
 	}
-	if err := s.leaderOnWorkMachine(t, m); err != nil {
-		placementOf(ctx).hit(m.ID, "leader_work_machine", nil)
-		return Device{}, err
-	}
 	if !m.Reachable {
 		placementOf(ctx).hit(m.ID, "offline", nil)
 		return Device{}, machineOffline(m.Name)
@@ -351,9 +347,6 @@ func (s *Service) placePlanStart(ctx context.Context, t *PlanTask, own startPick
 		m, ok = s.machineByName(ctx, t.Machine)
 		if !ok {
 			return Device{}, fmt.Errorf("unknown machine %q", t.Machine)
-		}
-		if err := s.leaderOnWorkMachine(t, m); err != nil {
-			return Device{}, err
 		}
 		if !m.Reachable {
 			return Device{}, machineOffline(m.Name)

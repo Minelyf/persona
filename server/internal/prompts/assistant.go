@@ -1147,11 +1147,9 @@ type TaskDone struct {
 
 func RenderTaskDone(d TaskDone) string { return render("assistant/task_done", d) }
 
-// RenderTaskDelivery is the delivery standard a task's agent is handed after its prompt (assistant/task_delivery,
-// docs/assistant/todos.md "Delivery"): done is live and checked, and its last line says how far it got. closeout: the
-// closeout's form follows in the same prompt (agents/closeout_brief), so the line goes before that block, not last.
-func RenderTaskDelivery(closeout bool) string {
-	return render("assistant/task_delivery", struct{ Closeout bool }{closeout})
+// RenderTaskDelivery describes live delivery and how the Agent reports its evidence.
+func RenderTaskDelivery(lang string) string {
+	return render("assistant/task_delivery", struct{ Lang string }{lang})
 }
 
 // TaskAttachments ends a message to an agent with the files and pictures the user gave the assistant for it (#2437):

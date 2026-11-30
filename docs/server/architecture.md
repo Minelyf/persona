@@ -125,6 +125,7 @@ The parts (the hub, the managers, the node on each computer, extensions) talk on
 | `aiwire` | A model setting (`aiwire.Config`) |
 | `dialogwire` | A terminal dialog read off a screen, as the node and the apps see it |
 | `repositorywire` | A task's requested refs, repository layouts and the preparation snapshot a manager hands to a node, with the alias and ref rules both apply; `assistant/repository` aliases them |
+| `noderunner/runnerproto` | Local `runner_v1` handshake, output/control frames, runtime metadata and the reserved off-by-default runner configuration; no business state (`docs/operations/node-update.md` "Internal runner foundation") |
 | `nodeproto` | The node protocol handshake: the protocol version and capability names a node announces (`docs/protocol/protocol.md` "Node handshake") |
 | `proto`, `rpc`, `relayproto` | The client API and node protocol types, the JSON-RPC framing, the push relay |
 | `githubwire` | What the extension manager and the GitHub connector module pass (manager.json's `github` section, the token source, the CI-check snapshot the assistant reads) and the `Connector` the manager drives (`docs/architecture/core-and-modules.md` "Provider seams") |
@@ -288,7 +289,9 @@ its parameters. The exceptions are `ID()` (the package's own `<X>ID` type, or a 
 aggregates and stores refer to it by), `Wire()`, `Build()` on a builder (an outcome of the package's type), a builder
 stage's next stage and `Accept`. A computation that yields another type is a domain service, a package-level function
 taking core values, never a method. No exported function or method but `ID` and `Wire` hands a field out as it is: a
-body that is only `return n.title` is a getter whatever it is named, a `NewX` or a domain service included. Receivers
+body that returns an input's field — directly (`return n.title`), through a local variable or named return, on every
+branch of an `if`/`switch`, through a type conversion or `Clone`, or through a same-package forwarding helper — is a
+getter whatever it is named, a `NewX` or a domain service included. Receivers
 are values, and a method writes no slice or map it shares with the receiver: it clones first. Ask ahead of an action
 with a `CanX` beside `X`. A change that removes a getter adds, in the same change, the behaviour that answers the
 caller's question.
@@ -548,27 +551,32 @@ log call; a pointer, slice, map or channel of them holds only them, a map's keys
 `prompts`' type is plain data only in what it holds: what can be called on it is read from its declaration, and the
 methods of an interface (those it embeds included), a func type, and the func- and interface-typed exported fields of
 a struct, through the types of those packages it holds, take and return only what an adapter may hand out, or the type
-is a getter one layer out (`kbwire.ItemSource`, whose `DocTitle` returns a `string`). It hands out nothing else
-through its parameters either: what it writes through a pointer, slice, map or channel, passes to a callback, writes
-into what a callback returns, or passes to an interface it declares or to a contract's, `db`'s or `prompts`'
-interface, func or func field, or to what those return, is one of those (`Act`'s `save func(Record) error` passes;
-`mailwire.Store`, whose `PutSetting` takes `any`, does not, and neither does `connectorwire.Items`, whose `ItemSource`
-returns a `kbwire.ItemSource` whose `DocTitle` takes text). It takes no parameter of type `any`, `interface{}` or a
-type parameter, which can carry a pointer to anything, and no parameter of another package's type but one it may hand
-out: a named map or slice (`http.Header`, `url.Values`), a struct with a map inside (`*http.Request`) or an interface
-whose methods take what the adapter passes them (`context.Context`'s `Value`) all reach the caller, and the rule does
-not read other packages' declarations. No exported struct of its own but `Record` has an exported field, and it has no
-exported variable (a getter any caller can also replace) or constant, and no exported alias or named slice, map,
-array, func or chan type; its named basic types are counted as application code's. It exports no type named like one
-of its core's.
+is a getter one layer out (`kbwire.ItemSource`, whose `DocTitle` returns a `string`). A field or element of type `any`
+or `interface{}` in a contract's, `db`'s or `prompts`' type (including an embedded `any` or `interface{}` in an
+interface) is refused too, as it can carry a pointer or callback; structured raw JSON passes as `json.RawMessage`. It
+hands out nothing else through its parameters either: what it writes through a pointer, slice, map or channel, passes
+to a callback, writes into what a callback returns, or passes to an interface it declares or to a contract's, `db`'s or
+`prompts`' interface, func or func field, or to what those return, is one of those (`Act`'s `save func(Record) error`
+passes; `mailwire.Store`, whose `PutSetting` takes `any`, does not, and neither does `connectorwire.Items`, whose
+`ItemSource` returns a `kbwire.ItemSource` whose `DocTitle` takes text). It takes no parameter of type `any`,
+`interface{}` or a type parameter, which can carry a pointer to anything, and no parameter of another package's type but
+one it may hand out: a named map or slice (`http.Header`, `url.Values`), a struct with a map inside (`*http.Request`) or
+an interface whose methods take what the adapter passes them (`context.Context`'s `Value`) all reach the caller, and the
+rule does not read other packages' declarations. No exported struct of its own but `Record` has an exported field, and
+it has no exported variable (a getter any caller can also replace) or constant, and no exported alias or named slice,
+map, array, func or chan type; its named basic types are counted as application code's. It exports no type named like
+one of its core's.
 
 What the rule does not read is a review's to check, and the adapter's signature still names the domain value it starts
 from: `io.Writer` and `http.ResponseWriter`, which an answer is written to (`sinks` in
-`server/internal/archguard/domainrules/outside.go`); a contract of another module (`sdk/go/wire`, outside the server's
-tree), whose types pass as data; and, inside a contract's, `db`'s or `prompts`' type, a field or element of type `any`
-or `interface{}`, or of a type from a package that is none of these, read as data (`time.Time`) unless `knownInterfaces`
-in `server/internal/archguard/domainrules/core.go` lists it (`io.Reader`), in which case it is refused. #15088 tracks
-reading them.
+`server/internal/archguard/domainrules/outside.go`); a contract of another module that `server/go.mod` does not replace
+locally (contracts in locally replaced modules such as `sdk/go/wire` are resolved through `server/go.mod`'s `replace`
+directives and read like in-tree contracts); and, inside a contract's, `db`'s or `prompts`' type, a field or element of
+a type from an external package outside the tree and local `replace` directives, read as data (`time.Time`) unless
+`knownInterfaces` in `server/internal/archguard/domainrules/core.go` lists it by full import path (`io.Reader`,
+`io/fs.FS`, `net/http.RoundTripper`, …; `TestContractExternalInterfacesListed` pins that every external interface named
+by a real contract, `db` or `prompts` type is listed there), in which case it is refused (types from other in-tree or
+locally replaced packages are read like contracts). #15088 tracks reading the remaining ones.
 
 ```go
 // FromWire is the session a wire reference names.
@@ -612,7 +620,10 @@ Contexts meet in the application.
 
 Where application modules meet, the seam is an `application seam` package: it exports no field or variable and takes
 no `any`, `interface{}` or map of them, so a wrong port is a compile error, never a nil branch at run time. Hooks
-receive domain values. An exported method on an exported seam struct keeps its receiver's fields private.
+receive domain values. Exported seam structs (and non-alias defined types over local structs) also follow
+`core-field-name` and `core-distinct-shape`: a one-field struct names its field for the type (`ModuleName{moduleName}`
+or `ModuleID{module}`) and no two exported structs share a field list, so callers cannot convert one seam value into
+another across packages. An exported method on an exported seam struct keeps its receiver's fields private.
 For example, a loop name can answer whether it matches a name, and a registry can run its loops. Returning
 the name's text or the registry's loop list lets another module read that state directly.
 The check follows local type definitions and receiver aliases. When build variants declare the same type,
@@ -739,13 +750,13 @@ stated above; #15088 lists the ones known.
 | `core-tag` | no struct tags in a core or the kit | the package |
 | `core-bare-type` | no exported type over a basic, slice, map, array, func or chan type | the package |
 | `core-alias` | no exported alias | the package |
-| `core-field-name` | a one-field struct's field is named for its type | the package |
-| `core-distinct-shape` | no two exported structs of a package share a field list | the package |
+| `core-field-name` | in a core or seam, an exported one-field struct's field is named for its type | the package |
+| `core-distinct-shape` | in a core or seam, no two exported structs (including non-alias defined types over a local struct) share a field list | the package |
 | `core-primitive-field` | a struct with more than one field holds no primitive, a kit type's argument, a name of the package's own and a computing standard-library named primitive type (`sort.StringSlice`, `strings.Builder`, `bytes.Buffer`, …) included | the package |
 | `core-primitive-signature` | primitives, a kit type's argument, a name of the package's own and a computing standard-library named primitive type included, only as `ParseX` parameters, `bool` results and `Wire`'s result | the package |
 | `core-collection` | slices and maps in exported signatures, a kit type's argument, a name of the package's own and a computing standard-library named slice type (`sort.StringSlice`, `bytes.Buffer`, …) included, only as `NewX` and `RestoreX` parameters | the package |
 | `core-interface-param` | no func or interface parameter, a func type of the package's own included, but the package's own visitors and sealed interfaces | the package |
-| `core-accessor` | in a core, every exported method returns nothing, a bool, its receiver's type or an outcome of it, and no exported function or method but `ID` and `Wire` has a body that is one `return` of its inputs' fields. On an exported seam struct, an exported method whose body is one `return` cannot return a field declared on its receiver directly | the package |
+| `core-accessor` | in a core, every exported method returns nothing, a bool, its receiver's type or an outcome of it, and no exported function or method but `ID` and `Wire` has a body whose returns only hand out its inputs' fields (directly, via local variables or named returns, across `if`/`switch` branches, through type conversions or `Clone`, or through same-package forwarding helpers). On an exported seam struct, an exported method cannot hand out a field declared on its receiver in the same ways | the package |
 | `core-pointer-receiver` | no pointer receivers | the package |
 | `core-receiver-write` | no write through a receiver's slice or map | the package |
 | `core-codec-method` | no codec method | the package |
@@ -770,7 +781,7 @@ stated above; #15088 lists the ones known.
 | `out-literal` | no literal of a core's or the kit's type outside it, tests and the zero literal included | the core |
 | `out-conversion` | no conversion to a core's or the kit's type outside it | the core |
 | `out-wire-ref` | no `.Wire` outside adapters and testkit, called or not | the package it is in |
-| `out-parse-call` | a core's `Parse` and `Restore` only from it, its tests, adapters and testkit | the core |
+| `out-parse-call` | a core's `Parse` and `Restore` (direct calls, calls through a core's package variables or aliases to them, and method expressions on a core's types) only from it, its tests, adapters and testkit | the core |
 | `out-visitor-impl` | a `Visit` method that takes a core's or the kit's type, a parameterless `Visit` method matching an imported core's or the kit's visitor interface, or any `Visit` method of a generic type in a package that imports a core or the kit, only in adapters, testkit and the core's own tests | the core |
 | `out-clock-read` | `instant.ReadClock` only in `domainkit/clock` and its testkit | `domainkit/instant` |
 | `out-slot-mint` | `slot.NewSlot` only in adapters and testkit | `domainkit/slot` |
@@ -780,7 +791,7 @@ stated above; #15088 lists the ones known.
 | `out-log-use` | an adapter's `Log` result only as an argument of a logging call | the package it is in |
 | `recover-site` | every production `.go` file under `server/` that calls the builtin `recover()` has a line with its reason in `server/internal/archguard/testdata/recover_sites.txt`, and every line's file still calls it; archguard's `TestRecoverOnlyAtListedSites` checks it ("Validated and sealed") | fails at once |
 | `catch-site` | every production `.go` file under `server/` that refers to `defect.Catch` has a line with its reason in `server/internal/archguard/testdata/catch_sites.txt`, and every line's file still does; archguard's `TestCatchOnlyAtListedSites` checks it ("Validated and sealed") | fails at once |
-| `typed-visitor-impl` | a type that implements a core's `*Visitor` interface, whatever its methods' parameters are spelled, only in adapters, testkit and cores: read where it is declared in a package that reaches the core (imported, or through an adapter that hands out the core's values), and where such a package uses a type declared elsewhere, a generic one instantiated included | fails at once |
+| `typed-visitor-impl` | a type that implements a core's `*Visitor` interface, whatever its methods' parameters are spelled, only in adapters, testkit and cores: read across every non-adapter, non-testkit, non-core package of the tree (including helpers that reach no core and convert a concrete or embedded-struct visitor at run time inside generic code), and where a package that reaches the core uses a type declared elsewhere, a generic one instantiated included | fails at once |
 | `typed-discard` | no `outcome.Of` or failure dropped, by a call written as a statement or an assignment to `_`, outside cores | fails at once |
 | `typed-codec` | no core value, nor a value that holds one, passed to `fmt`, `log`, `slog`, `json.Marshal`, `MarshalIndent` or `Encode`, or a template's `Execute`, or passed to an `any` / `...any` parameter (such as a custom `logf func(string, ...any)`) or converted, assigned, returned, sent or placed into `any` (`context.WithValue`'s value argument aside) | fails at once |
 | `typed-map-range` | no range over a value whose type is a map in a core, a field or a named map type included | fails at once |

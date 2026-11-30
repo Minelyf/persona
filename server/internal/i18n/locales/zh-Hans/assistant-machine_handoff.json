@@ -1,0 +1,10 @@
+{
+  "invalid": "请选择 1 至 50 个不同的 Agent，以及两台不同的电脑。",
+  "unavailable": "暂时无法保存切机任务，请重试。",
+  "computers": "请选择另一台在线的电脑接手。",
+  "main_unavailable": "暂时无法打开主对话显示进度，请在主对话可用时重试。",
+  "request_changed": "这次切机已按另一组选项记录，请单独确认新的选择。",
+  "workspace": "目标电脑需要能访问同一个工作目录。",
+  "agent_changed": "这个 Agent 已不再是该待办唯一关联的 Agent。",
+  "prior_unconfirmed": "再次切机前，请先确认上一次接手的 Agent 是否已启动。"
+}

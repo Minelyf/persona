@@ -327,6 +327,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	ix.OwnerApprovalPhrases = nil
 	ix.NoHandBack = false
 	ix.OutwardWrite = ix.OutwardWrite && ix.Kind == proto.IxPermission
+	ix.DecisionClass = ""
 	if reservedCard(ix) {
 		return proto.Resolution{}, errReservedCard
 	}

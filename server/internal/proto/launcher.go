@@ -108,6 +108,18 @@ type LauncherCheck struct {
 	AssistantTurn bool `json:"assistant_turn,omitempty"`
 }
 
+// FailOnCLIError turns a passing check whose whole answer is the CLI's error line (CLIErrorKind: a used-up quota, a
+// signed-out account, the service's own error) into the failure it is: the line becomes Error, and nothing answered
+// (#18444). The test used to say such a launcher works while every request on it failed.
+func (c *LauncherCheck) FailOnCLIError() {
+	if !c.OK {
+		return
+	}
+	if kind, _ := CLIErrorKind(c.Answer); kind != "" {
+		c.OK, c.Error, c.Answer = false, strings.TrimSpace(c.Answer), ""
+	}
+}
+
 // ClaudeAuthStatus is what a node's claude.auth_status found: `claude auth status --json` run as the launcher runs
 // claude (docs/assistant/onboarding.md 4.3). It spends no tokens. Only these fields leave the machine: never the account's
 // email or organization, never a key (KeySource names where a key came from, e.g. ANTHROPIC_API_KEY).
@@ -195,6 +207,11 @@ type AgentModel struct {
 	// context window on this launcher (Claude Code's tier aliases on a gateway whose tiers name one model, #10365,
 	// assistant/models_launchers_fold.go). Each still picks this row: a saved pick of one keeps working.
 	Aliases []string `json:"aliases,omitempty"`
+	// EffortModels: the upstream takes this model's effort as a model id suffix, and the manager folded those ids into
+	// this one row (docs/assistant/model-config.md "One row per model"): the id each effort runs as, by effort. They
+	// are in Aliases too. A pick is this row's id and an effort; the hub sends the suffixed id (the effort is not passed
+	// on its own), and a running session that names one of them runs this row at that effort.
+	EffortModels map[string]string `json:"effort_models,omitempty"`
 }
 
 type LauncherEnv struct {
@@ -273,6 +290,10 @@ type ManagedLauncher struct {
 	Withheld bool `json:"withheld,omitempty"`
 	// Rev changes whenever the provider is saved: a node drops what it pulled of an older one.
 	Rev string `json:"rev,omitempty"`
+	// ProcRev (launchers.catalog only) changes when what a running process was started with does: everything Rev
+	// follows but the model list (docs/assistant/execution-spec.md, "Switch levels"). A node keys its processes by it,
+	// so a change of the models alone restarts none; "" (an older hub) keys them by the whole entry, as before.
+	ProcRev string `json:"proc_rev,omitempty"`
 	// Channel is the managed channel this launcher is a read-only alias of (docs/assistant/execution-spec.md): its key,
 	// Base URL, headers, proxy and scope are the channel's, shared by every runtime the channel runs. "" is a launcher
 	// of its own, as before channels.

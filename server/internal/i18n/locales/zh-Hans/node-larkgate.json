@@ -8,5 +8,6 @@
   "topic_suffix": "（话题回复）",
   "original": "原消息：{text}",
   "mentions": "@提及：{mentions}",
-  "outgoing": "正文：\n{text}"
+  "outgoing": "正文：\n{text}",
+  "refresh_unavailable": "暂时无法加载最新的扩展权限，已阻止这次操作；请稍后重试。"
 }

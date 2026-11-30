@@ -267,11 +267,6 @@ func (h *Manager) fetchBrowserDownload(ctx context.Context, callerMachine, sessi
 			return proto.TextResult(fmt.Sprintf("the caller's machine %s is offline", dst.cfg.ID), true)
 		}
 	}
-	for _, m := range []*Machine{src, dst} {
-		if m.config().trust == "work" {
-			return proto.TextResult(fmt.Sprintf("%s is a work computer. Browser downloads are only available on personal computers", m.name()), true)
-		}
-	}
 	if h.machineExtension(egoExtensionID).Confirm {
 		summary := i18n.T(h.userLang(), "hub-browser.confirm_download", i18n.Args{
 			"filename": a.Filename, "source": src.name(), "destination": dst.name(),

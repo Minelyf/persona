@@ -130,3 +130,55 @@ func TestTodoRecoveryStateCRUD(t *testing.T) {
 		t.Fatalf("expected cascade delete to remove recovery row, found=%t err=%v", found, err)
 	}
 }
+
+func TestTodoRecoveryLegacyCheckpointDoesNotMoveAnIntent(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "todo_legacy_checkpoint"
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := d.CreateTodo(ctx, TodoRow{ID: id, Title: "Track recovery checkpoints", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.pool.Exec(ctx, `INSERT INTO todo_recovery_state (todo_id, machine_id, session_id, last_active_boot_epoch)
+		VALUES ($1, 'worker', 'original', 'older-boot')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordTodoActiveCheckpoint(ctx, TodoRecoveryState{
+		TodoID: id, MachineID: "worker", SessionID: "sibling", LastActiveBootEpoch: "sibling-boot", UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.ListTodoRecoveryStates(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("legacy and sibling checkpoints = %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		reserved := row
+		reserved.InterruptEpoch, reserved.OperationID = "interruption", "operation-"+row.SessionID
+		if ok, err := d.UpdateTodoRecoveryState(ctx, row, reserved); err != nil || !ok {
+			t.Fatalf("persist intent on %s: %t, %v", row.SessionID, ok, err)
+		}
+	}
+	// An older manager can replace its single row without knowing about any delivery fields.
+	if _, err := d.pool.Exec(ctx, `UPDATE todo_recovery_state SET session_id = 'replacement',
+		last_active_boot_epoch = 'rollback-boot' WHERE todo_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = d.ListTodoRecoveryStates(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("checkpoints after legacy write = %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		switch row.SessionID {
+		case "replacement":
+			if row.LastActiveBootEpoch != "rollback-boot" || row.OperationID != "" || row.InterruptEpoch != "" {
+				t.Errorf("legacy writer moved an unrelated intent: %+v", row)
+			}
+		case "sibling":
+			if row.LastActiveBootEpoch != "sibling-boot" || row.OperationID != "operation-sibling" || row.InterruptEpoch != "interruption" {
+				t.Errorf("legacy writer altered the sibling intent: %+v", row)
+			}
+		default:
+			t.Errorf("unexpected checkpoint: %+v", row)
+		}
+	}
+}

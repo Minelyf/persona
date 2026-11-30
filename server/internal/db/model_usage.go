@@ -42,7 +42,7 @@ func (d *DB) AddModelCall(ctx context.Context, at time.Time, c ModelCall) error 
 	if c.Failed {
 		failed = 1
 	}
-	_, err := d.pool.Exec(ctx, `WITH gone AS (DELETE FROM model_usage WHERE day < $1)
+	return d.execNonReplayableWrite(ctx, `WITH gone AS (DELETE FROM model_usage WHERE day < $1)
 		INSERT INTO model_usage (day, purpose, route, provider, model, calls, failures, input_tokens, output_tokens,
 			cache_read_input_tokens, cache_creation_input_tokens)
 		VALUES ($2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11)
@@ -54,7 +54,6 @@ func (d *DB) AddModelCall(ctx context.Context, at time.Time, c ModelCall) error 
 			cache_creation_input_tokens = model_usage.cache_creation_input_tokens + EXCLUDED.cache_creation_input_tokens`,
 		day.AddDate(0, 0, -ModelUsageKeep), day, c.Purpose, c.Route, c.Provider, c.Model, failed,
 		c.InputTokens, c.OutputTokens, c.CacheReadInputTokens, c.CacheCreationInputTokens)
-	return err
 }
 
 // ModelUsageByPurpose adds up each purpose's calls over the last days UTC days up to now's (today included).

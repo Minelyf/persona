@@ -31,6 +31,8 @@
   "mail_target_changed": "邮件回复目标已变化，请刷新后重试。",
   "mail_target_required": "请提供邮箱账号和邮件 UID。",
   "translation_empty": "模型没有返回译文，请重试。",
+  "translation_refused": "翻译模型拒绝翻译这段内容。可以在 设置 › 模型配置 里给翻译换一个模型。",
+  "translation_quota": "翻译模型的额度用完了。等额度重置后再试，或在 设置 › 模型配置 里给翻译换一个模型。",
   "translation_message_size": "翻译的回复需要包含 1–{max} 个字符。",
   "mail_unconfigured": "还没设置邮箱。",
   "not_processing": "这段对话不属于收件箱内容。",

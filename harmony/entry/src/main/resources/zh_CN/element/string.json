@@ -10851,6 +10851,10 @@
     {
       "name": "storage_map_error_failed",
       "value": "无法加载磁盘空间分布。"
+    },
+    {
+      "name": "connector_status_starting",
+      "value": "正在启动"
     }
   ]
 }

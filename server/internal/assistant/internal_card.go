@@ -11,6 +11,28 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// askUserDecisionClass maps validated ask_user owner arguments to their trusted DecisionClass.
+func askUserDecisionClass(whyOwner, ownerAction string) proto.DecisionClass {
+	switch ownerAction {
+	case "personal_unlock", "login", "second_factor", "experience_check":
+		return proto.DecisionInPerson
+	case "spending":
+		return proto.DecisionMoney
+	}
+	switch whyOwner {
+	case whyPriority, whyAcceptance:
+		return proto.DecisionDirection
+	case whyOnlyOwnerKnow:
+		return proto.DecisionOwnerKnows
+	case whyVisible:
+		return proto.DecisionOutward
+	case whyIrreversible:
+		return proto.DecisionIrreversible
+	default:
+		return ""
+	}
+}
+
 // questionOwnerSource reads decision rights at the ask_user source. The metadata is
 // kept in ToolInput, so asynchronous questions retain it across manager restarts.
 func questionOwnerSource(ix proto.Interaction) string {
@@ -44,7 +66,7 @@ func questionOwnerSource(ix proto.Interaction) string {
 // internalCard admits only decisions within the supervisor's authority. A source
 // tag never overrides a secret, an outward write or an owner-only operation.
 func (s *Service) internalCard(ix proto.Interaction) bool {
-	if secretOrForm(ix) || ix.Private || ix.OutwardWrite || ix.OwnerProposal || ix.ApprovalBatchID != "" {
+	if secretOrForm(ix) || ix.Private || ix.OutwardWrite || ix.DecisionClass.Valid() || ix.OwnerProposal || ix.ApprovalBatchID != "" {
 		return false
 	}
 	src := s.inputCardSource(ix, false)

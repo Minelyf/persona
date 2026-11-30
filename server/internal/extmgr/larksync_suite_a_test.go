@@ -135,6 +135,10 @@ func (f *suiteAOpen) serve(w http.ResponseWriter, r *http.Request) {
 		suiteAData(w, map[string]any{"user": map[string]any{"name": names[strings.TrimPrefix(p, "/open-apis/contact/v3/users/")]}})
 	case p == "/open-apis/search/v2/message":
 		suiteAData(w, map[string]any{"items": []any{}})
+	case p == "/open-apis/search/v2/doc_wiki/search":
+		suiteAData(w, map[string]any{"res_units": []any{}})
+	case p == "/open-apis/minutes/v1/minutes/search":
+		suiteAData(w, map[string]any{"items": []any{}})
 	case p == "/open-apis/drive/v1/files":
 		files := []any{}
 		if view.drive {

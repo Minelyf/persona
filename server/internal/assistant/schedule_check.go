@@ -144,8 +144,9 @@ func (s *Service) approveRoutineCheck(ctx context.Context, machine, self string,
 		reply, err := s.ask(ctx, proto.Interaction{
 			ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission,
 			ToolName: "schedule_routine", ToolInput: input, SessionTitle: "Persona",
-			Summary:   i18n.T(s.lang(ctx), "assistant-schedule.run_if_approval"),
-			CreatedAt: now, ExpiresAt: now.Add(settingCardWait),
+			DecisionClass: proto.DecisionDirection,
+			Summary:       i18n.T(s.lang(ctx), "assistant-schedule.run_if_approval"),
+			CreatedAt:     now, ExpiresAt: now.Add(settingCardWait),
 		})
 		return reply.UserAllowed(), err
 	})

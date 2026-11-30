@@ -278,9 +278,6 @@ func (s *Service) sendHandoff(ctx context.Context, text, op string) (SessionRef,
 
 // sendHandoffTo sends text to an existing assistant conversation once per op (session.send_once).
 func (s *Service) sendHandoffTo(ctx context.Context, to SessionRef, text, op string) error {
-	if s.isWorkMachine(to.MachineID) {
-		return errWorkAssistant
-	}
 	s.UserSpoke(ctx, to) // unarchived, and its title the user's to keep
 	params, err := s.SendParams(ctx, SendParams{MachineID: to.MachineID, SessionID: to.SessionID,
 		Params: map[string]any{"session_id": to.SessionID, "text": text, "client_msg_id": op}})
@@ -402,10 +399,6 @@ func renderHandoffNoteIn(n inboxNote, owner, id, title, language string) string 
 func (s *Service) tellHandoff(ctx context.Context, id, title string, to SessionRef, n inboxNote) {
 	ctx = context.WithoutCancel(ctx)
 	go func() {
-		if s.isWorkMachine(to.MachineID) {
-			s.logf("inbox: tell %s about %s: a work machine", short(to.SessionID), id)
-			return
-		}
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		hello := s.hello(cctx)

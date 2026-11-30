@@ -61,23 +61,27 @@ func (m *memBlockerQueueStore) TaskPlansQueuedForTodo(_ context.Context, todoID 
 func (m *memBlockerQueueStore) UpsertTodoBlocker(ctx context.Context, r db.TodoBlockerRow) (*db.TodoBlockerRow, error) {
 	return m.b.UpsertTodoBlocker(ctx, r)
 }
-func (m *memBlockerQueueStore) EnsureTodoBlocker(ctx context.Context, r db.TodoBlockerRow) (*db.TodoBlockerRow, error) {
-	return m.b.EnsureTodoBlocker(ctx, r)
+func (m *memBlockerQueueStore) Blockers(ctx context.Context, id string) ([]db.TodoBlockerRow, error) {
+	return m.b.Blockers(ctx, id)
 }
+
+func (m *memBlockerQueueStore) Bind(ctx context.Context, r db.TodoBlockerRow) (*db.TodoBlockerRow, error) {
+	return m.b.Bind(ctx, r)
+}
+
+func (m *memBlockerQueueStore) Remove(ctx context.Context, r db.TodoBlockerRow, wake bool) (*db.TodoBlockerRow, error) {
+	return m.b.Remove(ctx, r, wake)
+}
+
+func (m *memBlockerQueueStore) Observe(ctx context.Context, r db.TodoBlockerRow, at time.Time, basis *db.TodoRow) (*db.TodoBlockerRow, error) {
+	return m.b.Observe(ctx, r, at, basis)
+}
+
 func (m *memBlockerQueueStore) ListActiveTodoBlockers(ctx context.Context) ([]db.TodoBlockerRow, error) {
 	return m.b.ListActiveTodoBlockers(ctx)
 }
 func (m *memBlockerQueueStore) ListTodoReadinessBlockers(ctx context.Context, todoIDs []string) ([]db.TodoBlockerRow, error) {
 	return m.b.ListTodoReadinessBlockers(ctx, todoIDs)
-}
-func (m *memBlockerQueueStore) ListMergeTrainBlockers(ctx context.Context) ([]db.TodoBlockerRow, error) {
-	return m.b.ListMergeTrainBlockers(ctx)
-}
-func (m *memBlockerQueueStore) ListMergeTrainPRBlockers(ctx context.Context, prURL, repoKey string) ([]db.TodoBlockerRow, error) {
-	return m.b.ListMergeTrainPRBlockers(ctx, prURL, repoKey)
-}
-func (m *memBlockerQueueStore) UpdateActiveTodoBlockerCondition(ctx context.Context, id, condition string, at time.Time) (*db.TodoBlockerRow, error) {
-	return m.b.UpdateActiveTodoBlockerCondition(ctx, id, condition, at)
 }
 func (m *memBlockerQueueStore) ListTodoBlockersByTodo(ctx context.Context, todoID string) ([]db.TodoBlockerRow, error) {
 	return m.b.ListTodoBlockersByTodo(ctx, todoID)
@@ -212,7 +216,7 @@ func TestTodosV2BlockerQueueDefersStartAndAutoStartsOnPRMerge(t *testing.T) {
 
 	// Once the external PR merges, ReconcileTodoBlockers resolves the blocker and triggers sweepAdmissionQueue
 	// which automatically launches the deferred agent.
-	summary, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: prURL, State: "merged"})
+	summary, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: prURL, State: "merged", CheckedAt: time.Now()})
 	if err != nil {
 		t.Fatalf("ReconcileTodoBlockers: %v", err)
 	}
@@ -396,7 +400,7 @@ func TestTodosV2BlockersHTTPRoutes(t *testing.T) {
 	if err := json.Unmarshal(wAdd.Body.Bytes(), &addResp); err != nil {
 		t.Fatalf("decode POST response: %v body=%s", err, wAdd.Body.String())
 	}
-	if addResp.Blocker.ID == "" || addResp.Blocker.Kind != todoBlockerKindExternalPR ||
+	if addResp.Blocker.ID == "" || addResp.Blocker.Kind != "external_pr" ||
 		addResp.Blocker.TargetRef != "https://github.com/example/repo/pull/404" ||
 		addResp.Blocker.State != db.TodoBlockerStateActive || addResp.Blocker.Attempts != 0 {
 		t.Fatalf("unexpected POST blocker response: %+v", addResp.Blocker)

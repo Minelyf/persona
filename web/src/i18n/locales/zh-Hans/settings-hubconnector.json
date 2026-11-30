@@ -9,6 +9,7 @@
   "checking": "正在检查…",
   "no_status": "无法获取状态",
   "signed_in_via": "登录方式",
+  "connection_via": "连接方式",
   "last_sync": "最近一次同步",
   "hub_side_note": "登录信息需在助手的配置文件（manager.json）中设置，此处仅显示连接状态。",
   "fix_title": "修复方式",

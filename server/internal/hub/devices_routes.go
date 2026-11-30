@@ -119,10 +119,16 @@ func (h *Hub) adminUsageRoutesRelayed(mux *http.ServeMux) {
 
 // deviceRoutesRelayed relays the apps' requests on the routes that are the manager's (devicewire.Routes: its own
 // settings of each machine and what only it can do) to it, as the assistant's (forwardHTTP); while it is not
-// connected they are answered 503 assistant_offline.
+// connected they are answered 503 assistant_offline. A route of a machine ({mid}) goes to the machine's manager; one
+// of the manager's computers as a whole (the Persona-only session filter) to the manager the request names, else the
+// default.
 func (h *Hub) deviceRoutesRelayed(api *http.ServeMux) {
 	for _, pattern := range devicewire.Routes {
 		fullOnly := pattern == linkSwitchRoute // not an app's pairing code standing in for one (link_switch.go)
+		if !strings.Contains(pattern, "{mid}") {
+			api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { h.forwardAwaited(w, r, h.byRequest) })
+			continue
+		}
 		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if pattern == devicewire.HeldOutboxRoute && !personSent(r.Context()) {
 				writeErrCode(w, http.StatusForbidden, proto.CodeReadOnly, i18n.Err("outbox.read_only"))

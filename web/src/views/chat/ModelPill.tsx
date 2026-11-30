@@ -75,6 +75,7 @@ export function ModelPill({
   disabled,
   open,
   onOpen,
+  onPreload,
   workflow,
   buttonRef,
 }: {
@@ -91,6 +92,8 @@ export function ModelPill({
   open?: boolean;
   /** Opens (or closes) the panel at the pill; absent: the pill is a label. */
   onOpen?: (anchor: HTMLElement) => void;
+  /** Prefetches panel code/catalog on hover or focus without bloating initial first-screen bundles. */
+  onPreload?: () => void;
   /** The workflow mark after the effort (ultracode on, a Codex thread on its "ultra" effort; #3428). */
   workflow?: { label?: string; title?: string };
   buttonRef?: Ref<HTMLButtonElement>;
@@ -191,6 +194,8 @@ export function ModelPill({
       disabled={disabled}
       // the caret stays in the message box (Tab still focuses the pill)
       onMouseDown={(e) => e.preventDefault()}
+      onPointerEnter={onPreload}
+      onFocus={onPreload}
       onClick={(e) => onOpen(e.currentTarget)}
       className={cx(
         shell,
@@ -391,12 +396,18 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
   }, [shown, mid, scope]);
+  const preloadPanel = useCallback(() => {
+    void AssistantModelPanel.preload();
+    if (mid) {
+      void import("../../lib/execution").then((m) => void m.readExecutionCatalog(mid, "assistant").catch(() => {}));
+    }
+  }, [mid]);
   if (!mid) return null;
   const view = assistantPillView(chat, setup, info, modelList(mid, catalogLauncher, "assistant", modelHost));
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
-      <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} workflow={workflow} buttonRef={button} />
+      <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
       {shown && anchor && <AssistantModelPanel chat={chat} mid={mid} anchor={anchor} onClose={close} />}
     </>
   );

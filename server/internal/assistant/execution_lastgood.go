@@ -71,7 +71,7 @@ func (s *Service) lastGoodOf(ctx context.Context, sid string) (proto.LastGoodSpe
 
 // sameLastGood: a and b are the same execution (when aside).
 func sameLastGood(a, b proto.LastGoodSpec) bool {
-	return a.Spec == b.Spec && a.Launcher == b.Launcher && a.Machine == b.Machine
+	return a.Spec == b.Spec && a.Machine == b.Machine
 }
 
 // keepLastGood keeps g as conversation sid's last known good execution. The same one again is written only once it
@@ -124,16 +124,15 @@ func (s *Service) lastGoodTurnSettled(ctx context.Context, machine, sid string) 
 	if !ok || sess.Launcher == "" || sess.TurnError != "" || proto.IsExternalLauncher(sess.Launcher) {
 		return
 	}
-	g := proto.LastGoodSpec{Spec: proto.ExecutionSpec{Model: sess.Model, Effort: sess.Effort}, Launcher: sess.Launcher,
-		Machine: machine, At: time.Now().UTC()}
-	if old, ok := s.lastGoodOf(ctx, sid); ok && old.Launcher == g.Launcher && old.Machine == g.Machine &&
-		old.Spec.Model == g.Spec.Model && old.Spec.Effort == g.Spec.Effort && g.At.Sub(old.At) < lastGoodRefresh {
-		return // the same as kept: no need to read the declarations again
+	// The session says the launcher alias and the wire model it ran; the book keeps the four dimensions, the model
+	// canonical. A launcher no declaration stands for is not kept: it could not be picked again as a spec.
+	d := s.execDecl(ctx)
+	spec, ok := d.specOfLauncher(sess.Launcher, sess.Model, sess.Effort)
+	if !ok {
+		return
 	}
-	if spec, ok := s.execDecl(ctx).specOfLauncher(sess.Launcher, sess.Model, sess.Effort); ok {
-		g.Spec = spec
-	}
-	s.keepLastGood(ctx, sid, g)
+	spec = d.judge(spec, "").spec
+	s.keepLastGood(ctx, sid, proto.LastGoodSpec{Spec: spec, Machine: machine, At: time.Now().UTC()})
 }
 
 // lastGoodRoutes: GET /api/v1/assistant/conversations/{id}/model/last-good ({last_good}: null when none is kept), and
@@ -163,14 +162,13 @@ func (s *Service) lastGoodRoutes() {
 			return
 		}
 		g, ok := s.lastGoodOf(r.Context(), id)
-		if !ok {
+		if !ok || g.Spec.Runtime == "" || g.Spec.Channel == "" { // one kept before specs: it names no combination
 			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-execution.err_no_last_good"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		in := proto.ModelPick{Launcher: g.Launcher, Model: g.Spec.Model, Effort: g.Spec.Effort, Runtime: g.Spec.Runtime,
-			Channel: g.Spec.Channel}
+		in := proto.ModelPick{Model: g.Spec.Model, Effort: g.Spec.Effort, Runtime: g.Spec.Runtime, Channel: g.Spec.Channel}
 		if !slices.Contains(pickEfforts, in.Effort) {
 			in.Effort = "" // one a pick can't carry: the launcher's own
 		}

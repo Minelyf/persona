@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ---- the channels: the Feishu bot and the chat app bots (docs/extensions/channels.md, docs/extensions/bots.md) ----
@@ -62,6 +63,11 @@ const (
 	// DeviceSessionSendOnce: the node's session.send params (with client_msg_id) → {}: sent under the apps' once-only
 	// guard — a message id already delivered is not sent again, one whose send was cut off is refused.
 	DeviceSessionSendOnce = "session.send_once"
+	// DeviceChannelStart is a node-scoped once-only guard for a plugin channel's
+	// first turn. An empty request opens a replay window before the manager pins it.
+	DeviceChannelStart     = "assistant.channel_start"
+	CodeChannelStartEpoch  = "channel_start_epoch_changed"
+	CodeChannelSendInDoubt = "channel_send_in_doubt"
 
 	// ClarificationProofParam carries an opaque, one-time hub- or extension-manager-issued proof on
 	// session.send_once. ClarificationInteractionParam binds it to the prepared card. Both are stripped
@@ -204,6 +210,72 @@ type ChannelReceive struct {
 	// Action is the owner's action: what answers a card with this message passes it (InteractionsResolve).
 	Action string `json:"action,omitempty"`
 }
+
+type ChannelStartID string
+
+type ChannelStartRequest struct {
+	Epoch  string               `json:"epoch"`
+	ID     ChannelStartID       `json:"id"`
+	Params *ChannelStartPayload `json:"params,omitempty"`
+}
+
+// ChannelStartPayload is the prepared assistant.send input for a plugin
+// channel's first turn. SessionID is checked empty before the node starts it.
+type ChannelStartPayload struct {
+	SessionID               wireids.SessionID        `json:"session_id,omitempty"`
+	NewSessionID            wireids.SessionID        `json:"new_session_id,omitempty"`
+	ClientMsgID             wireids.ClientMsgID      `json:"client_msg_id,omitempty"`
+	Cwd                     string                   `json:"cwd,omitempty"`
+	Launcher                string                   `json:"launcher,omitempty"`
+	Text                    string                   `json:"text,omitempty"`
+	Images                  []proto.Image            `json:"images,omitempty"`
+	SkillOwner              string                   `json:"skill_owner,omitempty"`
+	Model                   string                   `json:"model,omitempty"`
+	Effort                  string                   `json:"effort,omitempty"`
+	ServiceTier             string                   `json:"service_tier,omitempty"`
+	ModelFingerprint        string                   `json:"model_fingerprint,omitempty"`
+	ModelSource             ChannelStartModelSource  `json:"model_source,omitzero"`
+	ConfigDir               string                   `json:"config_dir,omitempty"`
+	Runtime                 string                   `json:"runtime,omitempty"`
+	External                *proto.ExternalExecution `json:"external,omitempty"`
+	PermissionMode          string                   `json:"permission_mode,omitempty"`
+	DefaultPermissionMode   string                   `json:"default_permission_mode,omitempty"`
+	PermissionModeExplicit  bool                     `json:"permission_mode_explicit,omitempty"`
+	Origin                  string                   `json:"origin,omitempty"`
+	OriginKnown             bool                     `json:"origin_known,omitempty"`
+	IsMain                  bool                     `json:"is_main,omitempty"`
+	MainCompactWindow       int                      `json:"main_compact_window,omitempty"`
+	FollowsSetting          bool                     `json:"follows_setting,omitempty"`
+	Public                  bool                     `json:"public,omitempty"`
+	Interactive             bool                     `json:"claude_interactive,omitempty"`
+	CacheKeepalive          *CacheKeepalive          `json:"cache_keepalive,omitempty"`
+	MessageSource           *proto.MessageSource     `json:"message_source,omitempty"`
+	SupervisionInstructions *string                  `json:"supervision_instructions,omitempty"`
+}
+
+// ChannelStartModelSource carries the model request's accounting attributes.
+// The node interprets these values in its existing assistant.send path.
+type ChannelStartModelSource struct {
+	Role    ChannelStartModelRole `json:"role"`
+	Todo    wireids.TodoID        `json:"todo,omitempty"`
+	Routine string                `json:"routine,omitempty"`
+	Session wireids.SessionID     `json:"session,omitempty"`
+}
+
+type ChannelStartModelRole string
+
+type ChannelStartResult struct {
+	Epoch string `json:"epoch"`
+}
+
+// ChannelAdmissionState is the durable handoff state of a plugin input.
+type ChannelAdmissionState string
+
+const (
+	ChannelAccepted  ChannelAdmissionState = "accepted"
+	ChannelDelivered ChannelAdmissionState = "delivered"
+	ChannelFailed    ChannelAdmissionState = "failed"
+)
 
 // ChannelUnbound is channels.unbound's params.
 type ChannelUnbound struct {

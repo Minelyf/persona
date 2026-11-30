@@ -1,4 +1,4 @@
-Atomically merge an open source to-do into an open target to-do under todos_v2: transfers repository/PR/issue links, active blockers, and decisions, reparents children without cycles, rewrites downstream after edges, appends provenance notes, and closes the source to-do. Refuses when source has an active agent unless force_with_active_agent=true. Explicit topology primitive only; requires todos_v2=true.{{template "shared/mcp_language" .}}
+Atomically merge an open source to-do into an open target to-do under todos_v2: transfers repository/PR/issue links, active blockers, and decisions, reparents children without cycles, retargets downstream prerequisites, and closes the source with a merged_into reference to the target. Refuses when source has an active agent unless force_with_active_agent=true. Explicit topology primitive only; requires todos_v2=true.{{template "shared/mcp_language" .}}
 
 ```json
 {

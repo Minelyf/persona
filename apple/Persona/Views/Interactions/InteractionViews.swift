@@ -6,7 +6,7 @@ import PersonaWire
 extension InteractionKind {
     var title: String {
         switch self {
-        case .question: String(localized: "Claude Has a Question")
+        case .question: String(localized: "Persona Has a Question")
         case .plan: String(localized: "Plan Awaiting Approval")
         case .permission: String(localized: "Waiting for Your Approval")
         case .screen: String(localized: "Needs Your Answer")
@@ -45,6 +45,7 @@ extension Interaction {
             default: break
             }
         }
+        if kind == .question, agent == "claude" { return String(localized: "Claude Has a Question") }
         return kind.title
     }
 
@@ -1197,8 +1198,9 @@ struct PlanForm: View {
 
     @ViewBuilder private var answers: some View {
         if rejecting {
-            // The card's own agent: a runtime's plan (DSH…) names it, as AgentPermissionForm does; nil is Claude Code.
-            TextField(String(localized: "Tell \(agentName ?? "Claude") what to change…"), text: $feedback, axis: .vertical)
+            // The card's own agent: a runtime's plan (DSH…) names it, as AgentPermissionForm does; the default is nil.
+            TextField(agentName.map { String(localized: "Tell \($0) what to change…") }
+                      ?? String(localized: "Tell the agent what to change…"), text: $feedback, axis: .vertical)
                 .lineLimit(2...6)
                 .padding(Theme.Space.m)
                 .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))

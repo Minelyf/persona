@@ -25,7 +25,9 @@ type Connector interface {
 
 // States of a connector (Status.State).
 const (
-	StateOK            = "ok"
+	StateOK = "ok"
+	// StateStarting: the connector is starting or preparing its runtime environment; not ready yet, not broken.
+	StateStarting      = "starting"
 	StateNotConfigured = "not_configured"
 	StateNotSignedIn   = "not_signed_in"
 	StateNoPermission  = "no_permission"
@@ -42,7 +44,8 @@ type Status struct {
 	Account string `json:"account,omitempty"`
 	// Via says where the sign-in comes from ("gh login from <machine>").
 	Via string `json:"via,omitempty"`
-	// Error is one sentence for people when State is not ok ("The gh login on <machine> has expired…"); never a secret.
+	// Error is one sentence for people when State is not ok (a neutral progress or wait sentence for StateStarting
+	// or StateRateLimited, rather than an error: "The gh login on <machine> has expired…"); never a secret.
 	Error string `json:"error,omitempty"`
 	// Guide is how to fix it, a step a sentence, when the user can ("Open System Settings › …"); shown under Error.
 	Guide []string `json:"guide,omitempty"`

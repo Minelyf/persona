@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/subscriptions"
@@ -17,9 +18,36 @@ type integrationMail struct {
 	Mail
 	accounts []mailwire.MailAccount
 	err      error
+	onRead   func()
 }
 
-func (m integrationMail) ListAccounts() ([]mailwire.MailAccount, error) { return m.accounts, m.err }
+func (m integrationMail) ListAccounts() ([]mailwire.MailAccount, error) {
+	if m.onRead != nil {
+		m.onRead()
+	}
+	return m.accounts, m.err
+}
+
+func TestIntegrationServiceRegistrationsDoNotReadMailAccounts(t *testing.T) {
+	needsMailModule(t)
+	h := newTestManager(t)
+	reads := 0
+	h.mail = integrationMail{accounts: []mailwire.MailAccount{{Status: "ok"}}, onRead: func() { reads++ }}
+	services := h.IntegrationServiceRegistrations(t.Context())
+	if reads != 0 {
+		t.Fatalf("registration lookup read mail accounts %d times", reads)
+	}
+	for _, service := range services {
+		if service.ID != "mail" {
+			continue
+		}
+		if service.Connector != "mail" || service.Read(t.Context()).Availability != integrationAvailable() || reads != 1 {
+			t.Fatalf("mail registration or probe failed, reads: %d", reads)
+		}
+		return
+	}
+	t.Fatal("mail registration is missing")
+}
 
 func TestIntegrationMailAccountErrorPreservesSources(t *testing.T) {
 	needsMailModule(t)
@@ -155,5 +183,18 @@ func TestIntegrationSubscriptionsUseEffectiveAlertState(t *testing.T) {
 		if !ok || sub.AlertState != tc.want || sub.AlertMessage != wantMessage {
 			t.Errorf("%s: got %q and %q, want %q and %q", tc.id, sub.AlertState, sub.AlertMessage, tc.want, wantMessage)
 		}
+	}
+}
+
+func TestConnectorIntegrationStateStarting(t *testing.T) {
+	got := connectorIntegrationState(connector.StateStarting)
+	want := integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
+	if got != want {
+		t.Fatalf("connectorIntegrationState(StateStarting) = %+v, want %+v", got, want)
+	}
+	errGot := connectorIntegrationState(connector.StateError)
+	errWant := integrationUnavailable(assistantwire.IntegrationReasonRuntimeError)
+	if errGot != errWant {
+		t.Fatalf("connectorIntegrationState(StateError) = %+v, want %+v", errGot, errWant)
 	}
 }

@@ -132,3 +132,16 @@ export function sortTriageGroups(groups: TriageGroup[], sort: TodoListSort): Tri
   keyed.sort((a, b) => (sort === "priority" && a.rank !== b.rank ? a.rank - b.rank : 0) || (a.due !== b.due ? a.due - b.due : 0) || a.i - b.i);
   return keyed.map((k) => k.group);
 }
+
+/** Sorts a flat list of to-dos (used by By-direction and By-project sections) with the same rule as `sortTriageGroups`. */
+export function sortTodosForList(todos: readonly Todo[], sort: TodoListSort): Todo[] {
+  if (sort === "recent") return [...todos];
+  const keyed = todos.map((todo, i) => ({
+    todo,
+    i,
+    due: todoDueBy(todo) ?? Infinity,
+    rank: priorityRank(todo),
+  }));
+  keyed.sort((a, b) => (sort === "priority" && a.rank !== b.rank ? a.rank - b.rank : 0) || (a.due !== b.due ? a.due - b.due : 0) || a.i - b.i);
+  return keyed.map((k) => k.todo);
+}

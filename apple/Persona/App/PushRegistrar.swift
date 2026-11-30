@@ -28,7 +28,7 @@ final class PushRegistrar {
     struct System {
         /// Paired with a hub that takes pushes (not the demo, not simulator automation).
         var paired: @MainActor () -> Bool
-        /// Asks for permission, with the system's prompt the first time.
+        /// Asks for permission, with the system's prompt the first time (only from Persona's own ask, #18008).
         var request: @MainActor () async -> Bool
         /// Whether notifications are allowed now, without asking (nil: not asked yet).
         var allowed: @MainActor () async -> Bool?
@@ -96,14 +96,27 @@ final class PushRegistrar {
         self.health = health
     }
 
-    /// Asks for permission and registers if it is given: at launch, after pairing and on a sign-out that leaves a hub.
-    /// Registers each time, so a newly paired hub learns this device's token.
+    /// Registers if notifications are already allowed: at launch, after pairing and on a sign-out that leaves a hub.
+    /// Registers each time, so a newly paired hub learns this device's token. Never shows the system's prompt (HIG-069,
+    /// #18008): a permission not asked yet waits for `requestPermission()`, which Persona's own one-sentence ask calls
+    /// when notifications start to matter (`PushPermissionAsk`). Installs that allowed them keep registering silently.
     @discardableResult
     func registerIfPossible() -> Task<Void, Never>? {
         guard system.paired() else { return nil }
         return queue { [self] in
-            // Asked here, not when the first notification is due: a push that comes while the app is closed shows
-            // only if this was allowed before.
+            let allowed = await system.allowed()
+            health.update { $0.notificationsAllowed = allowed }
+            if allowed == true { register() }
+        }
+    }
+
+    /// The user tapped Turn On under Persona's explanation (`PushPermissionAskNotice`): the system's prompt the first
+    /// time (asked here, not when the first notification is due: a push that comes while the app is closed shows only
+    /// if this was allowed before), then registers if it is given.
+    @discardableResult
+    func requestPermission() -> Task<Void, Never>? {
+        guard system.paired() else { return nil }
+        return queue { [self] in
             let granted = await system.request()
             health.update { $0.notificationsAllowed = granted }
             if granted { register() }
@@ -113,7 +126,7 @@ final class PushRegistrar {
     /// The app came back to the front (#1861). Notifications allowed in Settings after a denial take effect now: this
     /// registers, which tells every hub this device's token, as a launch does. Before, nothing registered until the app
     /// was quit and opened again, so the hub had no token for it. Never prompts: a permission not asked yet is left to
-    /// the launch's or the pairing's request.
+    /// Persona's own ask (`requestPermission`).
     ///
     /// Already registered (#9612): a registration that did not reach a hub is tried again once its backoff is over,
     /// and at most once an hour each hub is asked whether it still has a push route for this device's credential

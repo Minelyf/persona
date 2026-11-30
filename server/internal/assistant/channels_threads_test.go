@@ -66,7 +66,7 @@ func (s *Service) threadBindingForTest(ctx context.Context, id string, m channel
 	}
 	s.chans.mu.Lock()
 	defer s.chans.mu.Unlock()
-	binding, err := s.resolveThreadBindingLocked(ctx, id, m, v, v2)
+	binding, err := s.resolveThreadBindingLocked(ctx, id, m, v, v2, s.saveChannelsLocked)
 	return binding, v, err
 }
 
@@ -75,7 +75,12 @@ func (s *Service) channelReceive(id string, m channel.Message, action string) {
 	if err != nil {
 		panic(err)
 	}
-	s.receiveChannelMessage(binding, m, action)
+	ctx := context.Background()
+	run, err := s.receiveChannelMessage(ctx, binding, m, action, nil)
+	if err != nil && s.threadBindingCurrent(binding) {
+		_ = s.channelTell(ctx, id, m.ID, channelFailureNotice(s.botLang(ctx), err), channel.OutNote)
+	}
+	s.followTestChannelTurn(ctx, binding, run)
 }
 
 func (s *Service) channelForward(ctx context.Context, id string, m channel.Message) error {
@@ -83,7 +88,36 @@ func (s *Service) channelForward(ctx context.Context, id string, m channel.Messa
 	if err != nil {
 		return err
 	}
-	return s.forwardChannelMessage(ctx, binding, v, m)
+	run, err := s.forwardChannelMessage(ctx, binding, v, m, nil)
+	s.followTestChannelTurn(ctx, binding, run)
+	return err
+}
+
+func (s *Service) followTestChannelTurn(ctx context.Context, binding threadBindingRef, run *channel.Run) {
+	if run == nil {
+		return
+	}
+	if binding.isThread() {
+		if topic := s.storedThreadBindingByIDForTest(binding); !s.refreshThreadBinding(topic, run.MachineID, run.SessionID) {
+			return
+		} else {
+			binding = topic
+		}
+	} else if target, _ := s.channelTarget(ctx, binding.channel); target.isNew && !target.main {
+		_ = s.setChannelTarget(ctx, binding, channel.Target{
+			Kind: channel.TargetConversation, MachineID: run.MachineID, SessionID: run.SessionID,
+		})
+	}
+	s.startChannelRunForBinding(run, &binding)
+}
+
+func (s *Service) storedThreadBindingByIDForTest(binding threadBindingRef) threadBindingRef {
+	s.chans.mu.Lock()
+	defer s.chans.mu.Unlock()
+	if topic, ok := s.chans.threadTopic(binding); ok {
+		binding.generation = topic.Generation
+	}
+	return binding
 }
 
 func (s *Service) channelCommand(ctx context.Context, id string, m channel.Message, text string) (bool, string) {
@@ -91,7 +125,8 @@ func (s *Service) channelCommand(ctx context.Context, id string, m channel.Messa
 	if err != nil {
 		panic(err)
 	}
-	return s.handleChannelCommand(ctx, &binding, m.ID, text, func() channel.View { return v })
+	handled, rest, _ := s.handleChannelCommand(ctx, &binding, m.ID, text, func() channel.View { return v }, nil)
+	return handled, rest
 }
 
 func (s *Service) storedThreadBindingForTest(id, key string, v2 bool) threadBindingRef {
@@ -111,7 +146,7 @@ func (s *Service) seedThreadBinding(id, key, machine, session string) bool {
 	s.chans.mu.Lock()
 	s.loadChannelsLocked(context.Background())
 	p := s.chans.prefsForUpdate(id)
-	ref, err := s.resolveThreadTopicLocked(threadBindingRef{channel: id, channelGeneration: s.chans.bindings.generation(id), idleTTL: channelThreadsKeepFor}, p, threadRouteKeys{primary: key})
+	ref, err := s.resolveThreadTopicLocked(threadBindingRef{channel: id, channelGeneration: s.chans.bindings.generation(id), idleTTL: channelThreadsKeepFor}, p, threadRouteKeys{primary: key}, s.saveChannelsLocked)
 	s.chans.mu.Unlock()
 	return err == nil && s.refreshThreadBinding(ref, machine, session)
 }

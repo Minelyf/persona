@@ -8,13 +8,9 @@ import (
 
 func TestSuperviseTodoV2WakeupGolden(t *testing.T) {
 	const headPR = "https://github.com/example/app/pull/17"
-	const nextPR = "https://github.com/example/app/pull/18"
 	wakes := []SuperviseTodoV2Wakeup{
 		{Kind: "blockers_unblocked", BlockerPRs: []string{headPR}},
 		{Kind: "blockers_unblocked"},
-		{Kind: "mergetrain_turn", PR: nextPR, PreviousPR: headPR, PreviousClosed: true, NeedsApproval: true},
-		{Kind: "mergetrain_turn", PR: nextPR, PreviousPR: headPR},
-		{Kind: "mergetrain_turn", PR: nextPR, PreviousPR: headPR, PreviousDismissed: true},
 		{Kind: "write_conflict", PeerID: "todo_peer", PeerTitle: "Update build settings", Overlaps: []string{"ci/build", "ci/test"}},
 	}
 	var rendered strings.Builder

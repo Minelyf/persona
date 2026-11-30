@@ -177,3 +177,28 @@ it("saves the Settings › Agents sort and Filter switches, hub-synced, and hide
   expect(host.querySelector("[data-probe]")!.textContent).toBe("false/false");
   await act(async () => { root.unmount(); });
 });
+
+it("bounds automatic activity reads while explicit refreshes stay immediate", async () => {
+  vi.useFakeTimers();
+  try {
+    await refreshAgentsDisplay();
+    expect(requests).toHaveLength(1);
+    await refreshAgentsDisplay(true);
+    await refreshAgentsDisplay(true);
+    expect(requests).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(59_999);
+    await refreshAgentsDisplay(true);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await refreshAgentsDisplay(true);
+    expect(requests).toHaveLength(2);
+
+    await refreshAgentsDisplay();
+    expect(requests).toHaveLength(3);
+    await refreshAgentsDisplay(true);
+    expect(requests).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

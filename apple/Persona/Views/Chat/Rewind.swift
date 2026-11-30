@@ -148,7 +148,7 @@ nonisolated enum Rewind {
             if e.status == 403 { return String(localized: "Rewinding needs a device with full access") }
             return e.localizedDescription
         }
-        if (error as? URLError)?.code == .timedOut { return String(localized: "Rewind timed out: Claude on the computer didn't respond as expected") }
+        if (error as? URLError)?.code == .timedOut { return String(localized: "Rewind timed out: Persona on the computer didn't respond as expected") }
         return error.localizedDescription
     }
 }

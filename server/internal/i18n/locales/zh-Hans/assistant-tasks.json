@@ -126,7 +126,6 @@
   "placement_hit_not_candidate": "不在 candidate_machines 中",
   "placement_hit_os_mismatch": "系统 {actual} 不满足要求 {required}",
   "placement_hit_capability_mismatch": "缺少能力 {capability}",
-  "placement_hit_leader_work_machine": "工作信任电脑不能运行任务负责人",
   "placement_hit_assistant_workspace": "目录为助手工作区",
   "placement_directory_missing": "{machine} 上的工作目录 {directory} 不存在。",
   "placement_directory_unknown": "无法检查 {machine} 上的工作目录 {directory}。",

@@ -1588,7 +1588,11 @@ data class Interaction(
             // Another agent's card that can't name it says only that it asks (DESIGN_SYSTEM.md 5.6), never "Claude".
             "question" -> questions?.firstOrNull()?.question?.let(CoreText::plain)
                 ?: agentDisplayName?.let { CoreText.of(Key.HeadlineQuestion, it) }
-                ?: if (fromOtherAgent) CoreText.of(Key.AskQuestion) else CoreText.of(Key.HeadlineQuestion, "Claude")
+                ?: when {
+                    fromOtherAgent -> CoreText.of(Key.AskQuestion)
+                    agent == "claude" -> CoreText.of(Key.HeadlineQuestion, "Claude")
+                    else -> CoreText.of(Key.HeadlineQuestion, "Persona")
+                }
             "elicitation" -> CoreText.of(Key.HeadlineElicitation)
             "plan" -> CoreText.of(Key.FleetPlanWaiting)
             // A hand-off's unknown input is never a headline; a password card names its computer.

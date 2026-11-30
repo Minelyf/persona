@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { currentLanguage, t } from "../i18n";
-import { settingsHref } from "../views/settings/href";
+import { settingsHref } from "./settings-href";
 import { api, ApiError, credentialOwner, getToken, HubTimeoutError, invalidateInFlightGets, onCredentialChange, READ_TIMEOUT_MS, subscribeCredentialOwner } from "./api";
 import { BASE } from "./base";
 import { BUILTIN_MANAGER, chosenManager, MANAGER_HEADER, managerHeaderFor, shownManager, useShownManager } from "./manager-choice";

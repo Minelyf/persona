@@ -250,4 +250,38 @@ describe("shared blocker selection & filtering", () => {
     expect(matchesSharedBlocker({ id: "t4" }, blockers[0])).toBe(false);
     expect(matchesSharedBlocker({ id: "t4" }, undefined)).toBe(true);
   });
+
+  it("preserves server target_status and enriches needs_you for internal todo blockers (#18345)", () => {
+    const todosById = new Map([
+      ["todo_prereq_1", { id: "todo_prereq_1", title: "Approve schema" }],
+      ["todo_prereq_2", { id: "todo_prereq_2", title: "Ship migration" }],
+    ]);
+    const parsed = parseSharedBlockers(
+      [
+        {
+          key: "todo:todo_prereq_1",
+          kind: "todo",
+          todo_id: "todo_prereq_1",
+          target_status: "open",
+          label: "Approve schema",
+          todo_ids: ["t1", "t2"],
+          count: 2,
+        },
+        {
+          key: "todo:todo_prereq_2",
+          kind: "todo",
+          todo_id: "todo_prereq_2",
+          target_status: "done",
+          label: "Ship migration",
+          todo_ids: ["t3", "t4"],
+          count: 2,
+        },
+      ],
+      undefined,
+      todosById,
+      new Set(["todo_prereq_1"]),
+    );
+    expect(parsed.find((b) => b.todo_id === "todo_prereq_1")?.target_status).toBe("needs_you");
+    expect(parsed.find((b) => b.todo_id === "todo_prereq_2")?.target_status).toBe("done");
+  });
 });

@@ -47,8 +47,10 @@ var setDirs = []struct {
 }{{HubSet, "hub"}, {ManagerSet, "manager"}}
 
 type DB struct {
-	pool *pgxpool.Pool
-	sets Sets
+	pool          *pgxpool.Pool
+	sets          Sets
+	todoStateOnce sync.Once
+	todoState     TodoStateMachine
 	// olderHub: the hub's database is shared with the default manager's settings table, which a hub build from before
 	// hub_settings reads (followOlderHub): the hub's keys are kept there too.
 	olderHub  atomic.Bool

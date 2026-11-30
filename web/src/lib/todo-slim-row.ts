@@ -189,8 +189,11 @@ function isPrerequisiteWait(todo: Todo, wait: TodoWait, resolvedFromTodo: boolea
 function prBlockerCue(wait: TodoWait): { tone: SlimCueTone; label: string } | undefined {
   const blockers = wait.pr_blockers;
   if (!blockers?.length) return undefined;
+  // Severity aligned with server/internal/assistant/todo_repo_gate.go: ci > conflict > changes.
+  if (blockers.includes("checks_failing") || (blockers as readonly string[]).includes("checks_failed")) {
+    return { tone: "red", label: t("todos.slim_pr_ci_failed") };
+  }
   if (blockers.includes("conflicts")) return { tone: "red", label: t("todos.slim_pr_conflicts") };
-  if (blockers.includes("checks_failing")) return { tone: "red", label: t("todos.slim_pr_ci_failed") };
   if (blockers.includes("changes_requested")) return { tone: "orange", label: t("todos.slim_pr_changes") };
   if (blockers.includes("review_required")) return { tone: "muted", label: t("todos.slim_wait_merge_review") };
   if (blockers.includes("checks_pending")) return { tone: "muted", label: t("todos.slim_pr_checks_pending") };
@@ -199,10 +202,10 @@ function prBlockerCue(wait: TodoWait): { tone: SlimCueTone; label: string } | un
 
 function gateFallbackCueForLine1PR(todo: Todo): SlimSecondaryCue {
   switch (todo.repo_gate?.state) {
-    case "blocked_conflict":
-      return { tone: "red", text: t("todos.slim_pr_conflicts"), testId: "todo-slim-cue" };
     case "blocked_ci":
       return { tone: "red", text: t("todos.slim_pr_ci_failed"), testId: "todo-slim-cue" };
+    case "blocked_conflict":
+      return { tone: "red", text: t("todos.slim_pr_conflicts"), testId: "todo-slim-cue" };
     case "blocked_changes":
       return { tone: "orange", text: t("todos.slim_pr_changes"), testId: "todo-slim-cue" };
     case "awaiting_review":
@@ -338,6 +341,8 @@ export function slimSecondaryCue(
     held: ReturnType<typeof heldDelivery>;
     due?: string;
     overdue: boolean;
+    /** Skip the overdue due-date fallback on line 2 when line 1 already displays the red overdue date. */
+    hideOverdueDue?: boolean;
     now?: number;
     line1PrText?: string;
     todosById?: ReadonlyMap<string, Pick<Todo, "id" | "title">>;
@@ -387,6 +392,17 @@ export function slimSecondaryCue(
     }
   }
 
+  if (options.effectiveSection === "working") {
+    const progress = view.urgentText.trim();
+    if (progress) {
+      return {
+        tone: view.orphaned ? "orange" : "muted",
+        text: view.orphaned && view.urgentLead ? `${view.urgentLead}${view.urgentText}`.trim() : progress,
+        testId: "todo-slim-cue",
+      };
+    }
+  }
+
   if (options.effectiveSection === "parked") {
     const parked = parkedLine(todo);
     if (parked) {
@@ -412,7 +428,7 @@ export function slimSecondaryCue(
     }
   }
 
-  if (options.due) {
+  if (options.due && !(options.overdue && options.hideOverdueDue)) {
     return {
       tone: options.overdue ? "red" : "muted",
       text: t(options.overdue ? "todos.was_due" : "todos.due", { when: options.due }),

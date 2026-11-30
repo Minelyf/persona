@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -213,7 +212,8 @@ func (s *Service) handOverSideTask(ctx context.Context, t Todo, side, to, reason
 	}
 }
 
-// sideHandoverNotice writes a one-time notice into main chat's feed and pushes the owner explaining why the task moved.
+// sideHandoverNotice writes a one-time notice into main chat's feed and records an internal relay
+// so main chat knows why the task moved without pushing internal supervision housekeeping to the owner.
 func (s *Service) sideHandoverNotice(ctx context.Context, t Todo, side, to, reason string) {
 	cfg := s.settings(ctx)
 	l := s.lang(ctx)
@@ -233,15 +233,16 @@ func (s *Service) sideHandoverNotice(ctx context.Context, t Todo, side, to, reas
 	if !fresh {
 		return
 	}
-	s.deliver(Notification{
-		ID:        "ntf_side_handover_" + t.ID + "_" + side,
-		Kind:      assistantwire.NotifyPush,
-		Level:     assistantwire.LevelP1,
-		DeviceID:  cfg.MachineID,
-		SessionID: to,
-		Title:     title,
-		Body:      body,
-	})
+	if _, ok := s.keepRelayLater(to, relayMsg{
+		From:      "side_handover",
+		FromTitle: title,
+		Tool:      "side_handover",
+		Text:      body,
+		At:        time.Now().UTC(),
+		Internal:  true,
+	}); ok {
+		s.publish(ctx)
+	}
 }
 
 // handOverReview makes conversation to (the main one) the supervisor of task t, which waited for side conversation

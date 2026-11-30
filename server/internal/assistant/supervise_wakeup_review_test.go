@@ -226,7 +226,10 @@ func TestUndeliveredDecisionIdleIgnoresFutureWake(t *testing.T) {
 	f.setSessions("box", proto.Session{SessionID: sid, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone,
 		State: proto.StateNeedsYou, PendingInteractions: 1, LastText: "synthetic question", UpdatedAt: now.Add(-time.Minute),
 		Loop: &proto.LoopInfo{Kind: "wakeup", NextAt: now.Add(time.Hour)}})
-	res := s.decisionNotDelivered(context.Background(), todo.ID, now.Add(-time.Minute), "use the safe option", errors.New("synthetic send failure"))
+	res, err := s.decisionNotDelivered(context.Background(), todo.ID, now.Add(-time.Minute), "use the safe option", errors.New("synthetic send failure"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !res.taken || res.undelivered == nil {
 		t.Fatalf("decision failure was not handed off: %+v", res)
 	}
@@ -246,7 +249,10 @@ func TestUndeliveredDecisionIdleSurvivesOrdinaryIdle(t *testing.T) {
 	f.setSessions("box", proto.Session{SessionID: sid, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone,
 		State: proto.StateUnread, TurnError: "synthetic turn failure", UpdatedAt: now.Add(-time.Minute),
 		Loop: &proto.LoopInfo{Kind: "wakeup", NextAt: now.Add(time.Hour)}})
-	res := s.decisionNotDelivered(context.Background(), todo.ID, now.Add(-time.Minute), "use the safe option", errors.New("synthetic send failure"))
+	res, err := s.decisionNotDelivered(context.Background(), todo.ID, now.Add(-time.Minute), "use the safe option", errors.New("synthetic send failure"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !res.taken || res.undelivered == nil {
 		t.Fatalf("decision failure was not handed off: %+v", res)
 	}

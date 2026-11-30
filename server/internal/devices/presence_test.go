@@ -175,9 +175,9 @@ func TestLinkPresenceTTLIsCapped(t *testing.T) {
 	eventually(t, 5*time.Second, "notifications off", func() bool { p := desktopOf(m, time.Now()); return p != nil && !p.Notifies })
 }
 
-// Only a computer that gets the summary as it is counts (attentionFor's rule): its Persona Link asked for it, it is not
-// waiting to be confirmed, not a work computer. While the hub cannot say which computers wait (the summary freezes, so
-// no new card reaches it) it does not count; a work computer is known all the same.
+// Only a computer that gets the summary as it is counts (attentionFor's rule): its Persona Link asked for it and it is
+// not waiting to be confirmed. While the hub cannot say which computers wait (the summary freezes, so no new card
+// reaches it) it does not count. A legacy trust="work" computer behaves like any other confirmed computer.
 func TestPresenceCountsOnlyWhereTheSummaryGoes(t *testing.T) {
 	d := newTestDevices(t)
 	d.SetAttention(notifying(0))
@@ -220,11 +220,14 @@ func TestPresenceCountsOnlyWhereTheSummaryGoes(t *testing.T) {
 
 	d = newTestDevices(t)
 	work, _ := json.Marshal(MachineConfig{ID: "lap", Name: "Laptop", Kind: kindLink, Trust: "work"})
-	c, l = heldLink(t, d, devicewire.Config{HubID: "hub-test", HubName: "test", Machines: []json.RawMessage{work}, PendingUnknown: true})
+	workCfg := devicewire.Config{HubID: "hub-test", HubName: "test", Machines: []json.RawMessage{work}}
+	c, l = heldLink(t, d, workCfg)
 	c.send(t, presenceMsg(true, true, 60_000))
-	eventually(t, 5*time.Second, "the presence taken", func() bool { return hasPresence(l.m) })
+	eventually(t, 5*time.Second, "legacy work computer counts as desktop", func() bool { return isDesktop(l.m) })
+	workCfg.PendingUnknown = true
+	d.Configure(workCfg)
 	if isDesktop(l.m) {
-		t.Fatal("a work computer counts while the hub cannot say")
+		t.Fatal("a computer counts while the hub cannot say")
 	}
 }
 

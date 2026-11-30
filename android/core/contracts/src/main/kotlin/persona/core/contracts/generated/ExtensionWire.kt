@@ -79,6 +79,7 @@ data class ExtensionManifest(
      */
     val configuration: JsonElement? = null,
     val secrets: List<ExtensionSecretSpec>? = null,
+    @SerialName("setup_guide") val setupGuide: ExtensionSetupGuideSpec? = null,
     /**
      * The program checks a change of its settings or secrets before the hub saves it (settings.check).
      */
@@ -387,11 +388,37 @@ data class ExtensionSecretSpec(
     val name: String = "",
     val title: String = "",
     val description: String? = null,
+    /**
+     * Optional settings section, using the same vocabulary as configuration fields. An empty string is equivalent to
+     * omission.
+     */
+    val section: String? = null,
     val required: Boolean? = null,
     /**
      * last4: once set, the settings show its last four characters.
      */
     val hint: JsonElement? = null,
+)
+
+/**
+ * Plain-text instructions for setting up the extension, in the order its author declares.
+ */
+@Serializable
+data class ExtensionSetupGuideSpec(
+    val title: String = "",
+    val summary: String? = null,
+    val steps: List<ExtensionSetupGuideStep> = emptyList(),
+)
+
+@Serializable
+data class ExtensionSetupGuideStep(
+    val title: String = "",
+    val description: String? = null,
+    /**
+     * An absolute HTTPS link with a host and no credentials, whitespace, or backslashes.
+     */
+    val url: String? = null,
+    @SerialName("link_label") val linkLabel: String? = null,
 )
 
 /**

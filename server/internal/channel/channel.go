@@ -260,10 +260,11 @@ type View struct {
 	Account         *Account     `json:"account,omitempty"`
 	Description     string       `json:"description,omitempty"`
 	Capabilities    Capabilities `json:"capabilities"`
-	Target          *Target      `json:"target,omitempty"`
+	Target          *Target      `json:"target,omitempty"` // saved default destination, with the channel default when unset
 	ThreadMode      ThreadMode   `json:"thread_mode,omitempty"`
 	ThreadIdleHours int          `json:"thread_idle_hours,omitempty"`
 	Features        []Feature    `json:"features,omitempty"`
+	Revision        string       `json:"revision,omitempty"` // opaque version of the committed channel settings
 	Bind            Bind         `json:"bind"`
 	// Surfaces are the app channel's ends (iOS, Mac, …), for people.
 	Surfaces    []string  `json:"surfaces,omitempty"`

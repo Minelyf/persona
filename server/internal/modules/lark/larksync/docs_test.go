@@ -82,8 +82,9 @@ func TestMarkdownTablesAndBound(t *testing.T) {
 }
 
 // docPlatform answers a Drive holding docx doxA, sheet shtS and bitable bscB, and a wiki space whose node wikN wraps
-// doxA and whose node wikM wraps docx doxM. Newest edits first: "old" ends the root's listing, so an entry after it
-// would never be read. rev is doxA's revision (changed by the test between runs).
+// doxA and whose node wikM wraps docx doxM. Newest edits first: "old" (edited 100 days ago, before any backfill
+// window) ends the root's listing once a complete walk is done. rev is doxA's revision (changed by the test between
+// runs).
 type docPlatform struct {
 	*fakeOpen
 	rev, blocks atomic.Int64
@@ -150,6 +151,11 @@ func newDocPlatform(t *testing.T, clk *fakeClock) *docPlatform {
 	p.data("/open-apis/docx/v1/documents/doxM/blocks", map[string]any{"items": []any{
 		map[string]any{"block_id": "doxM", "block_type": 1, "children": []string{"x"}},
 		map[string]any{"block_id": "x", "parent_id": "doxM", "block_type": 2, "text": map[string]any{"elements": []any{map[string]any{"text_run": map[string]any{"content": "child body"}}}}},
+	}})
+	p.data("/open-apis/docx/v1/documents/old", map[string]any{"document": map[string]any{"revision_id": 7, "title": "Old"}})
+	p.data("/open-apis/docx/v1/documents/old/blocks", map[string]any{"items": []any{
+		map[string]any{"block_id": "old", "block_type": 1, "children": []string{"o"}},
+		map[string]any{"block_id": "o", "parent_id": "old", "block_type": 2, "text": map[string]any{"elements": []any{map[string]any{"text_run": map[string]any{"content": "old body"}}}}},
 	}})
 	// "never" cannot be read: no permission on that one document. It is kept as its title only.
 	p.handle("/open-apis/docx/v1/documents/never", func(w http.ResponseWriter, _ *http.Request) {
@@ -221,10 +227,11 @@ func TestDocumentsDriveWikiAndContent(t *testing.T) {
 	if !ok || nv.Body != "" || nv.Revision != 0 || nv.Title != "Never read" {
 		t.Errorf("unreadable doc = %+v, want its title at revision 0", nv)
 	}
-	if _, ok := docByKey(res.Docs, larksyncwire.KeyDoc+"old"); ok {
-		t.Error("a document older than the backfill was read")
+	if od, ok := docByKey(res.Docs, larksyncwire.KeyDoc+"old"); !ok || od.Body != "old body" || od.Revision != 7 {
+		t.Errorf("a document older than any backfill window = %+v, want read by the first complete walk", od)
 	}
-	if res.Cursors["drive"] != secs(testNow.Add(-10*time.Minute)) || res.Cursors["wiki:sp1"] != secs(testNow.Add(-10*time.Minute)) {
+	if res.Cursors["drive"] != secs(testNow.Add(-10*time.Minute)) || res.Cursors["wiki:sp1"] != secs(testNow.Add(-10*time.Minute)) ||
+		res.Cursors["drive:full"] != "1" || res.Cursors["wiki:sp1:full"] != "1" {
 		t.Errorf("cursors = %v", res.Cursors)
 	}
 	rec, ok := idx.get(larksyncwire.KeyDoc + "doxA")

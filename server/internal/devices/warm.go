@@ -123,6 +123,7 @@ func (m *Machine) warmExpired(ch chan struct{}) {
 		return
 	}
 	m.endWarmLocked()
+	m.clearRouteLeasesLocked()
 	m.via, m.path = "", ""
 	for i := range m.sessions {
 		if m.sessions[i].Status != proto.StatusOffline {

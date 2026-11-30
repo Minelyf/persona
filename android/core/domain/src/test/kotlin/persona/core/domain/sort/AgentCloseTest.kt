@@ -17,14 +17,14 @@ class AgentCloseTest {
         val session = Session(machineId = "macbook", sessionId = "s", title = "补齐网络层的单元测试", spaceName = "weather", slotName = "tests")
         val confirmation = session.closeConfirmation("MacBook")
         assertEquals("关闭这个 Agent？", (confirmation.title).zhAny())
-        assertEquals("「补齐网络层的单元测试」\nMacBook / weather › tests\n\n会退出 MacBook 上的 Claude，并关掉它在终端里的标签页「tests」" +
-            "（分屏的标签页只关它这一格）。正在做的事会中断；对话记录会保留，之后可以在 Agents 的「历史」里继续。", (confirmation.message).zhAny())
+        assertEquals("「补齐网络层的单元测试」\nMacBook / weather › tests\n\n这会退出 MacBook 上的 Claude 并关闭其标签页「tests」。" +
+            "如果终端已分屏，只关闭它所在的部分。正在进行的工作会停止，会话会保留，可以从 Agents 的历史记录中恢复。", (confirmation.message).zhAny())
     }
 
     @Test fun withoutATabOrAMachineNameItStillReads() {
         val codex = Session(machineId = "server", sessionId = "s", cwd = "/srv/shop", agent = "codex")
         val message = codex.closeConfirmation(null).message.zh()
-        assertTrue(message.startsWith("「shop」\nserver\n\n会退出 server 上的 Codex，并关掉它所在的终端窗格。"))
+        assertTrue(message.startsWith("「shop」\nserver\n\n这会退出 server 上的 Codex 并关闭其终端。"))
     }
 
     // #6294: a runtime's session has no terminal tab or pane to close, though a Paseo row names its workspace in slot_name;

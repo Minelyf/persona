@@ -7,11 +7,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -837,6 +840,75 @@ func TestTodoContextHandoffPostgresPersistence(t *testing.T) {
 	}
 }
 
+func TestTodoContextHandoffPostgresWriteFailureKeepsPredecessor(t *testing.T) {
+	for _, path := range []string{"owner", "plan"} {
+		t.Run(path, func(t *testing.T) {
+			url := newMigratedDatabase(t, db.ManagerSet)
+			database, err := db.Open(t.Context(), url, db.ManagerSet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(database.Close)
+			e, todo, brief := setupHandoffFixture(t, database, "claude", "claude", "default", proto.Session{
+				SessionID: "agent01", Status: proto.StatusWorking, State: proto.StateWorking,
+			})
+			stops := 0
+			setHub(e.s, &stopHookHub{Hub: e.f, onStop: func(string) { stops++ }})
+			conn, err := pgx.Connect(t.Context(), url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close(context.Background())
+			if _, err := conn.Exec(t.Context(), "ALTER TABLE todo_context_handoffs ADD CONSTRAINT test_reject_snapshot CHECK (false) NOT VALID"); err != nil {
+				t.Fatal(err)
+			}
+
+			switch path {
+			case "owner":
+				response := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
+					`{"operation_id":"op_write_failure","launcher":"codex"}`, "")
+				if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "handoff_persist_failed") {
+					t.Fatalf("handoff = %d %s", response.Code, response.Body.String())
+				}
+			case "plan":
+				args, err := json.Marshal(map[string]any{"tasks": []map[string]any{{
+					"title": "Continue the task", "prompt": "Finish the remaining verification.",
+					"machine": "box", "cwd": "/code/app", "launcher": "codex", "role": "worker",
+					"continues": todo.ID, "continues_why": "Switch launchers to finish verification",
+				}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := e.s.toolTaskPlan(t.Context(), "m1", args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan, err := e.s.startPlan(ownerStart(t.Context()), planIDRe.FindString(result), nil, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(plan.Tasks[0].Error, "test_reject_snapshot") {
+					t.Fatalf("plan start error = %q", plan.Tasks[0].Error)
+				}
+			}
+			if stops != 0 || len(e.f.starts) != 0 {
+				t.Fatalf("failed snapshot write stopped %d predecessors and launched %d replacements", stops, len(e.f.starts))
+			}
+			current := todoNow(e.s, todo.ID)
+			if len(current.Agents) != 1 || current.Agents[0].SessionID != "agent01" || !current.Agents[0].active() {
+				t.Fatalf("failed snapshot write changed the predecessor link: %+v", current.Agents)
+			}
+			saved, err := database.ListTodoContextHandoffs(t.Context(), todo.ID)
+			if err != nil || len(saved) != 0 {
+				t.Fatalf("handoffs after rejected write = %+v, %v", saved, err)
+			}
+			if currentBrief, ok := e.s.briefOfTodo(todo.ID); !ok || !currentBrief.scopeRevision().Equal(brief.scopeRevision()) {
+				t.Fatal("failed snapshot write changed the brief revision")
+			}
+		})
+	}
+}
+
 // Regression tests for PR #14334 review findings on task_plan ordering and owner handoff validation/state.
 
 func TestTodoContextHandoffPlanContinuationOrderingGuards(t *testing.T) {
@@ -1229,58 +1301,54 @@ func (h *stopHookHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMes
 	return h.Hub.DeviceCall(ctx, p)
 }
 
-func TestTodoContextHandoffRefreshesMetadataAfterLockAndStop(t *testing.T) {
-	e, todo, _ := setupHandoffFixture(t, nil, "claude", "claude", "default", proto.Session{
-		SessionID: "agent01",
-		Status:    proto.StatusWorking,
-		State:     proto.StateWorking,
-		TurnError: "stale initial error",
+func TestTodoContextHandoffSnapshotIsCommittedBeforeStop(t *testing.T) {
+	database := taskRecoveryDatabase(t)
+	e, todo, brief := setupHandoffFixture(t, database, "claude", "claude", "default", proto.Session{
+		SessionID: "agent01", Status: proto.StatusWorking, State: proto.StateWorking, TurnError: "pre-stop failure",
 	})
-	var priorID string
+	prior, _, err := e.s.persistTodoContextHandoff(t.Context(), TodoContextHandoff{
+		ID: "handoff_prior", OperationID: "op_prior", TodoID: todo.ID, Summary: "prior handoff",
+		DeliveryStatus: handoffDeliveryRejected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen *db.TodoContextHandoffRow
 	setHub(e.s, &stopHookHub{
 		Hub: e.f,
 		onStop: func(machine string) {
-			// Simulate final predecessor failure & an intervening handoff record arriving by the time stop completes.
-			e.sessions(machine, proto.Session{
-				SessionID:      "agent01",
-				MachineID:      machine,
-				Cwd:            "/code/app",
-				Agent:          "claude",
-				Launcher:       "claude",
-				PermissionMode: "default",
-				Status:         proto.StatusDone,
-				State:          proto.StateIdle,
-				TurnError:      "API Error: 503 fresh post-stop failure",
-				UpdatedAt:      time.Now().UTC(),
-			})
-			saved, _, err := e.s.persistTodoContextHandoff(context.Background(), TodoContextHandoff{
-				OperationID:    "op_intervening_prior",
-				TodoID:         todo.ID,
-				Summary:        "prior handoff",
-				DeliveryStatus: handoffDeliveryRejected,
-			})
-			if err == nil {
-				priorID = saved.ID
+			var readErr error
+			seen, readErr = database.GetTodoContextHandoffByOperation(t.Context(), todo.ID, "op_before_stop")
+			if readErr != nil {
+				t.Error(readErr)
 			}
+			e.sessions(machine, proto.Session{
+				MachineID: machine, SessionID: "agent01", Cwd: "/code/app",
+				Agent: "claude", Launcher: "claude", PermissionMode: "default",
+				Status: proto.StatusDone, State: proto.StateIdle, TurnError: "post-stop failure",
+			})
 		},
 	})
 
-	w := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
-		`{"operation_id":"op_fresh_meta","launcher":"codex"}`, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("handoff = %d %s", w.Code, w.Body.String())
+	response := todoHandoffHTTPReq(t, e.s, "POST", "/api/v1/todos/"+todo.ID+"/handoff",
+		`{"operation_id":"op_before_stop","launcher":"codex"}`, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("handoff = %d %s", response.Code, response.Body.String())
 	}
-	var resp struct {
+	var result struct {
 		Handoff TodoContextHandoff `json:"handoff"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(resp.Handoff.Summary, "API Error: 503 fresh post-stop failure") {
-		t.Fatalf("handoff recorded stale failure instead of post-stop failure:\n%s", resp.Handoff.Summary)
+	if seen == nil || seen.ID != result.Handoff.ID || seen.DeliveryStatus != handoffDeliveryPending ||
+		seen.BriefRevision != handoffBriefRevision(&brief) || seen.SupersedesID != prior.ID ||
+		seen.Summary != result.Handoff.Summary || !strings.Contains(seen.Summary, "pre-stop failure") ||
+		strings.Contains(seen.Summary, "post-stop failure") {
+		t.Fatalf("snapshot visible at stop = %+v", seen)
 	}
-	if priorID == "" || resp.Handoff.SupersedesID != priorID {
-		t.Fatalf("supersedes_id = %q, want %q (refreshed under lock/after stop)", resp.Handoff.SupersedesID, priorID)
+	if starts := startCalls(e.f); len(starts) != 1 || starts[0]["op_id"] != seen.ID {
+		t.Fatalf("standard launch did not use the committed handoff identity: %+v", starts)
 	}
 }
 
@@ -1332,12 +1400,21 @@ func (f *failingHandoffStore) UpdateTodoContextHandoffDelivery(_ context.Context
 	if !ok {
 		return nil, errors.New("not found")
 	}
-	r.TargetMachine = targetMachine
-	r.TargetSession = targetSession
-	r.TargetAgent = targetAgent
+	if targetMachine != "" {
+		r.TargetMachine = targetMachine
+	}
+	if targetSession != "" {
+		r.TargetSession = targetSession
+	}
+	if targetAgent != "" {
+		r.TargetAgent = targetAgent
+	}
 	r.DeliveryStatus = deliveryStatus
 	r.DeliveryError = deliveryError
 	r.UpdatedAt = at
+	if deliveryStatus == handoffDeliveryAccepted && r.DeliveredAt == nil {
+		r.DeliveredAt = &at
+	}
 	f.rows[id] = r
 	cp := r
 	return &cp, nil
@@ -1372,6 +1449,12 @@ func (f *failingHandoffStore) ListTodoContextHandoffs(_ context.Context, todoID 
 			out = append(out, r)
 		}
 	}
+	slices.SortFunc(out, func(a, b db.TodoContextHandoffRow) int {
+		if byTime := b.CreatedAt.Compare(a.CreatedAt); byTime != 0 {
+			return byTime
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
 	return out, nil
 }
 
@@ -1379,7 +1462,7 @@ func (f *failingHandoffStore) ListTodoDecisions(_ context.Context, _ string, _ b
 	return nil, nil
 }
 
-func (f *failingHandoffStore) LinkTodoAgentWithSource(_ context.Context, _, _, _, _, _, _, _, _, _ string, _ time.Time) ([]string, error) {
+func (f *failingHandoffStore) LinkTodoAgentWithSource(_ context.Context, _, _, _, _, _, _, _, _, _ string, _ time.Time, _ ...*db.TodoRun) ([]string, error) {
 	f.mu.Lock()
 	f.linkAttempts++
 	err := f.failLinkAgent

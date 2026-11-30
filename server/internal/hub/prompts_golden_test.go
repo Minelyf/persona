@@ -300,7 +300,10 @@ func TestGoldenTaskDone(t *testing.T) {
 	golden(t, "task_done.delivery", prompts.RenderTaskDone(prompts.TaskDone{Owner: "示例用户", Delivery: true}))
 	// The reason in the user's language: the apps show it on the task (#3180).
 	golden(t, "task_done.language", prompts.RenderTaskDone(prompts.TaskDone{Owner: "示例用户", Language: "English"}))
-	golden(t, "task_delivery", prompts.RenderTaskDelivery(false)) // handed to a task's agent after its prompt (#3306)
+	golden(t, "task_delivery", prompts.RenderTaskDelivery(""))
+	for _, lang := range []string{"en", "zh-Hans", "ja"} {
+		golden(t, "task_delivery."+lang, prompts.RenderTaskDelivery(lang))
+	}
 	// The user's files, copied to the agent's computer (#2437).
 	golden(t, "task_attachments", prompts.RenderTaskAttachments(prompts.TaskAttachments{Copied: true,
 		Files:    []string{"/home/me/.persona/uploads/terminal/2026-11-09/ab12-notes.txt"},

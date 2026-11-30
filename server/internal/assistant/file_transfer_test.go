@@ -10,7 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// newFileTransferTest is a manager carrying "mac" (the caller's) and "box", both online, and "lab", a work computer.
+// newFileTransferTest is a manager carrying "mac" (the caller's), "box", and "lab" (legacy trust="work"), all online.
 func newFileTransferTest(t *testing.T) *fleetTest {
 	t.Helper()
 	ft := newFleetTest(t)
@@ -90,9 +90,12 @@ func TestFileTransferSendsAndFetches(t *testing.T) {
 }
 
 // What the tool cannot do is refused before anything moves: a missing or relative path, this computer itself, an
-// unknown computer (the answer lists the others), a work computer. The devices' refusal is passed on.
+// unknown computer (the answer lists the others), and an unconfirmed computer. The devices' refusal is passed on.
 func TestFileTransferRefusals(t *testing.T) {
 	ft := newFileTransferTest(t)
+	ft.d.add("pend", "Pending")
+	ft.f.devices = append(ft.f.devices, Device{ID: "pend", Name: "Pending", Online: true})
+	ft.s.trustSrc = &trustStore{pending: []string{"pend"}}
 	for _, c := range []struct{ args, says string }{
 		{`{"direction":"copy","machine":"box","path":"~/a"}`, `direction must be "send", "fetch" or "list"`},
 		{`{"direction":"send","path":"~/a"}`, "machine is required"},
@@ -100,8 +103,8 @@ func TestFileTransferRefusals(t *testing.T) {
 		{`{"direction":"send","machine":"box","path":"a.txt"}`, "must be absolute or start with ~/"},
 		{`{"direction":"fetch","machine":"box","path":"~/a","dest":"in"}`, "dest \"in\" must be absolute"},
 		{`{"direction":"send","machine":"mac","path":"~/a"}`, "that is the computer you run on"},
-		{`{"direction":"send","machine":"nope","path":"~/a"}`, "there is no computer \"nope\" (computers: box (online))"},
-		{`{"direction":"fetch","machine":"lab","path":"~/a"}`, "Lab is a work computer"},
+		{`{"direction":"send","machine":"nope","path":"~/a"}`, "there is no computer \"nope\" (computers: box (online), lab (online))"},
+		{`{"direction":"fetch","machine":"pend","path":"~/a"}`, "Pending is not confirmed in Persona yet"},
 	} {
 		r := ft.fileTransfer("mac", "agent-1", c.args, false)
 		if !r.IsError || !strings.Contains(resultText(r), c.says) || !strings.Contains(resultText(r), "nothing was copied") {
@@ -120,34 +123,43 @@ func TestFileTransferRefusals(t *testing.T) {
 	}
 }
 
-// A work computer's Agents do not get to move files, nor do Inbox-model turns.
-func TestFileTransferIsNotForWorkComputersOrInboxTurns(t *testing.T) {
+// Computers carrying legacy trust="work" can send and fetch files like any personal computer; Inbox-model turns are still refused.
+func TestFileTransferAllowsLegacyWorkAndRefusesInboxTurns(t *testing.T) {
 	ft := newFileTransferTest(t)
 	r := ft.fileTransfer("lab", "agent-9", `{"direction":"send","machine":"box","path":"~/a"}`, false)
-	if !r.IsError {
-		t.Fatalf("a work computer's call: %q", resultText(r))
+	if r.IsError {
+		t.Fatalf("a legacy work computer's send: %q", resultText(r))
+	}
+	r = ft.fileTransfer("mac", "agent-1", `{"direction":"fetch","machine":"lab","path":"~/b"}`, false)
+	if r.IsError {
+		t.Fatalf("fetching from a legacy work computer: %q", resultText(r))
+	}
+	if got := ft.transfersAsked(); len(got) != 2 || got[0].From != "lab" || got[0].To != "box" || got[1].From != "lab" || got[1].To != "mac" {
+		t.Fatalf("legacy work transfers: %+v", got)
 	}
 	r = ft.s.mcpCallWithOrigin(context.Background(), "mac", "inbox-1", fileTransferTool,
 		json.RawMessage(`{"direction":"send","machine":"box","path":"~/a"}`), true, OriginInbox)
 	if !r.IsError || !strings.Contains(resultText(r), "Inbox conversations cannot call file_transfer") {
 		t.Fatalf("an Inbox turn: %q", resultText(r))
 	}
-	if got := ft.transfersAsked(); len(got) != 0 {
-		t.Fatalf("moved: %+v", got)
+	if got := ft.transfersAsked(); len(got) != 2 {
+		t.Fatalf("inbox turn moved files: %+v", got)
 	}
 }
 
-// list names the other computers that can take part, with their state and home: not this one, not a work computer.
+// list names the other confirmed computers that can take part, with their state and home: including legacy work computers, excluding this one and unconfirmed ones.
 func TestFileTransferListsTheComputers(t *testing.T) {
 	ft := newFileTransferTest(t)
 	ft.d.add("old", "Old").away = true
+	ft.d.add("pend", "Pending")
+	ft.s.trustSrc = &trustStore{pending: []string{"pend"}}
 	out := resultText(ft.fileTransfer("mac", "agent-1", `{"direction":"list"}`, false))
-	for _, want := range []string{"You are on Mac.", "- box, Box, online, /home/u", "- old, Old, offline, /home/u"} {
+	for _, want := range []string{"You are on Mac.", "- box, Box, online, /home/u", "- lab, Lab, online, /home/u", "- old, Old, offline, /home/u"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list %q lacks %q", out, want)
 		}
 	}
-	if strings.Contains(out, "lab") || strings.Contains(out, "- mac") {
-		t.Errorf("list names this or a work computer: %q", out)
+	if strings.Contains(out, "pend") || strings.Contains(out, "- mac") {
+		t.Errorf("list names this or an unconfirmed computer: %q", out)
 	}
 }

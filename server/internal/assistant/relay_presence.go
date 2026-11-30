@@ -531,7 +531,7 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 		}
 	}
 	if pruned {
-		s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 	}
 	b.mu.Unlock()
 	if pruned {

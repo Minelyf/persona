@@ -90,7 +90,7 @@ func (m *memLogicalStore) WithDrainedConversationEpoch(context.Context, string, 
 func (m *memLogicalStore) BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error {
 	return nil
 }
-func (m *memLogicalStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, int) error {
+func (m *memLogicalStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
 	return nil
 }
 func (m *memLogicalStore) ActivateConversationSegment(context.Context, string, string, string, int64) error {
@@ -131,15 +131,19 @@ func (m *memLogicalStore) ConversationSegmentDispatched(context.Context, string,
 func (m *memLogicalStore) MarkConversationSegmentDispatched(context.Context, string, string, string) error {
 	return nil
 }
-func (m *memLogicalStore) SetConversationPick(_ context.Context, machine, session string, _ int64, launcher, model, effort string) error {
+func (m *memLogicalStore) SetConversationPick(_ context.Context, machine, session string, _ int64, pick db.ConversationPick) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if c := m.convs[[2]string{machine, session}]; c != nil {
 		for i := range c.Segments {
 			if c.Segments[i].State == "active" {
-				c.Segments[i].Launcher = launcher
-				c.Segments[i].Model = model
-				c.Segments[i].Effort = effort
+				c.Segments[i].Launcher = pick.Launcher
+				if c.Routes == nil {
+					c.Routes = map[string]db.SegmentRoute{}
+				}
+				c.Routes[c.Segments[i].ID] = db.SegmentRoute{Runtime: pick.Runtime, Channel: pick.Channel}
+				c.Segments[i].Model = pick.Model
+				c.Segments[i].Effort = pick.Effort
 			}
 		}
 	}

@@ -83,7 +83,6 @@ type Host interface {
 	TitleFixed(machine, id string, started time.Time, kind, topic string)
 	CanonicalMachine(machine string) string
 	SameMachine(a, b string) bool
-	IsWorkMachine(machine string) bool
 	AttendeeMachine(ctx context.Context, machine string) (ours, online bool)
 	AttendeeRow(ctx context.Context, machine, id string) (proto.Session, bool, error)
 	TurnSettling(machine, id string, now time.Time) bool
@@ -205,9 +204,8 @@ func (s *Recordings) beginAssistantStart(machine string) func() {
 func (s *Recordings) titleFixed(machine, id string, started time.Time, kind, topic string) {
 	s.h.TitleFixed(machine, id, started, kind, topic)
 }
-func (s *Recordings) canonical(machine string) string   { return s.h.CanonicalMachine(machine) }
-func (s *Recordings) sameMachine(a, b string) bool      { return s.h.SameMachine(a, b) }
-func (s *Recordings) isWorkMachine(machine string) bool { return s.h.IsWorkMachine(machine) }
+func (s *Recordings) canonical(machine string) string { return s.h.CanonicalMachine(machine) }
+func (s *Recordings) sameMachine(a, b string) bool    { return s.h.SameMachine(a, b) }
 func (s *Recordings) attendeeMachine(ctx context.Context, machine string) (ours, online bool) {
 	return s.h.AttendeeMachine(ctx, machine)
 }

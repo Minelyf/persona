@@ -198,9 +198,11 @@ const compareTaskQueueSQL = `UPDATE task_plans SET tasks = jsonb_set(tasks, ARRA
 	CASE WHEN $7::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('placement',$7::jsonb) END), updated_at = $6
 	WHERE id = $1 AND state = 'started' AND tasks->$2::integer->>'todo_id' = $3 AND tasks->$2::integer->'queue' = $4::jsonb`
 
-// CompareTaskQueue changes one authorized start's queue only if it is still the entry the dispatcher read.
-func (d *DB) CompareTaskQueue(ctx context.Context, id string, index int, todoID string, before, after, placement json.RawMessage, at time.Time) (bool, error) {
-	tag, err := d.pool.Exec(ctx, compareTaskQueueSQL, id, index, todoID, []byte(before), []byte(after), at, []byte(placement))
+// CompareTaskQueue changes a queued start only if both its queue and run still match.
+func (d *DB) CompareTaskQueue(ctx context.Context, id string, index int, todoID string, before, after, placement json.RawMessage, run *TodoRun, at time.Time) (bool, error) {
+	observed, _ := json.Marshal(run)
+	tag, err := d.pool.Exec(ctx, compareTaskQueueSQL+` AND COALESCE(tasks->$2::integer->'todo_run', 'null'::jsonb) = $8::jsonb`,
+		id, index, todoID, []byte(before), []byte(after), at, []byte(placement), observed)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -296,8 +298,7 @@ func insertFeed(ctx context.Context, tx pgx.Tx, f FeedRow) error {
 }
 
 // Feed lists a conversation's items after since (zero: from the start), oldest first, at most limit, and the
-// message cards put in before since but sent after it (their body changed, not their time). Each half reads its own
-// index (assistant_feed_conversation, assistant_feed_sent): one OR over both read every row of the conversation.
+// older message, plan, and machine handoff cards that changed after since, at their original positions.
 func (d *DB) Feed(ctx context.Context, conversation string, since time.Time, limit int) ([]FeedRow, error) {
 	q := `SELECT id, conversation, at, kind, ref, body FROM assistant_feed
 		WHERE conversation = $1 AND at > $2 ORDER BY at, id LIMIT $3`
@@ -311,6 +312,13 @@ func (d *DB) Feed(ctx context.Context, conversation string, since time.Time, lim
 		(SELECT id, conversation, at, kind, ref, body FROM assistant_feed
 			WHERE conversation = $1 AND kind = 'message' AND updated_at > $2 AND at <= $2
 			AND (sent_at IS NULL OR sent_at <= $2))
+		UNION ALL
+		(SELECT f.id, f.conversation, f.at, f.kind, f.ref, f.body FROM task_plans p
+			JOIN assistant_feed f ON f.ref = p.id AND f.conversation = p.conversation
+			WHERE p.conversation = $1 AND f.kind = 'plan' AND f.at <= $2 AND p.updated_at > $2)
+		UNION ALL
+		(SELECT id, conversation, at, kind, ref, body FROM assistant_feed
+			WHERE conversation = $1 AND kind = 'machine_handoff' AND updated_at > $2 AND at <= $2)
 		ORDER BY at, id LIMIT $3`
 	}
 	rows, err := d.pool.Query(ctx, q, conversation, since, limit)

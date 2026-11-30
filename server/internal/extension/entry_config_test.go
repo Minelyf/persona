@@ -118,12 +118,12 @@ func TestEntryConfigLifecycle(t *testing.T) {
 		t.Fatal("refused write changed entries")
 	}
 
-	// An older client can omit a list, or submit a stale array: neither may delete newer entries.
-	if _, err := r.SetConfigPreservingEntries(ctx, "example-notes", json.RawMessage(`{"include_shared":false}`), "native"); err != nil {
+	// An entry-preserving writer can omit a list or include an array from an older form.
+	if err := savePreservingTestEntries(ctx, r, json.RawMessage(`{"include_shared":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	stale := `{"accounts":[{"_id":"` + first + `","name":"One","address":"https://one.example.com/v1"}],"include_shared":true}`
-	if _, err := r.SetConfigPreservingEntries(ctx, "example-notes", json.RawMessage(stale), "native"); err != nil {
+	if err := savePreservingTestEntries(ctx, r, json.RawMessage(stale)); err != nil {
 		t.Fatal(err)
 	}
 	if got := savedEntries(t, r); len(got) != 2 || got[0].ID != first || got[1].ID != second {
@@ -296,7 +296,7 @@ func TestEntryConfigRejectsNullEntries(t *testing.T) {
 	}
 }
 
-func TestEntryConfigLegacyWriteAllowsNewRequiredEntryFields(t *testing.T) {
+func TestEntryConfigPreservingWriteAllowsNewRequiredEntryFields(t *testing.T) {
 	ctx := context.Background()
 	r, _, _ := newTestRegistry(t)
 	installEntryPackage(t, r)
@@ -320,8 +320,8 @@ func TestEntryConfigLegacyWriteAllowsNewRequiredEntryFields(t *testing.T) {
 	if _, err := r.Upgrade(ctx, "example-notes", pv.ID, pv.Digest, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.SetConfigPreservingEntries(ctx, "example-notes", json.RawMessage(`{"include_shared":true}`), "native"); err != nil {
-		t.Fatalf("an untouched saved entry blocked a legacy write: %v", err)
+	if err := savePreservingTestEntries(ctx, r, json.RawMessage(`{"include_shared":true}`)); err != nil {
+		t.Fatalf("an untouched saved entry blocked a preserving write: %v", err)
 	}
 	strict := `{"accounts":[{"_id":"` + id + `","name":"One","address":"https://one.example.com"}],"include_shared":false}`
 	if err := r.SetConfig(ctx, "example-notes", json.RawMessage(strict), "test"); err == nil || !strings.Contains(err.Error(), "accounts[0].region") {
@@ -329,7 +329,13 @@ func TestEntryConfigLegacyWriteAllowsNewRequiredEntryFields(t *testing.T) {
 	}
 }
 
-func TestEntryConfigConcurrentLegacyWrites(t *testing.T) {
+func savePreservingTestEntries(ctx context.Context, r *Registry, raw json.RawMessage) error {
+	_, revision := r.ConfigSnapshot(r.Snapshot("example-notes"))
+	_, err := r.SaveConfig(ctx, "example-notes", raw, "app", true, revision)
+	return err
+}
+
+func TestEntryConfigConcurrentPreservingWrites(t *testing.T) {
 	r, _, _ := newTestRegistry(t)
 	installEntryPackage(t, r)
 	saveEntryConfig(t, r, `{"accounts":[{"name":"One","address":"https://one.example.com"}]}`)
@@ -341,7 +347,7 @@ func TestEntryConfigConcurrentLegacyWrites(t *testing.T) {
 			defer wg.Done()
 			for edit := range 20 {
 				raw := json.RawMessage(fmt.Sprintf(`{"include_shared":%t}`, (worker+edit)%2 == 0))
-				if _, err := r.SetConfigPreservingEntries(context.Background(), "example-notes", raw, "native"); err != nil {
+				if err := savePreservingTestEntries(context.Background(), r, raw); err != nil {
 					if errors.Is(err, ErrSettingsMoved) {
 						continue // another prepared write won the configuration compare-and-swap
 					}
@@ -357,7 +363,7 @@ func TestEntryConfigConcurrentLegacyWrites(t *testing.T) {
 		t.Error(err)
 	}
 	if got := savedEntries(t, r); len(got) != 1 {
-		t.Fatalf("concurrent legacy writes changed entries: %+v", got)
+		t.Fatalf("concurrent preserving writes changed entries: %+v", got)
 	}
 }
 
@@ -500,7 +506,7 @@ func TestEntrySecretsSetConcurrentConfigWrites(t *testing.T) {
 		defer wg.Done()
 		for edit := range 100 {
 			raw := json.RawMessage(fmt.Sprintf(`{"include_shared":%t}`, edit%2 == 0))
-			if _, err := r.SetConfigPreservingEntries(ctx, "example-notes", raw, "native"); err != nil {
+			if err := savePreservingTestEntries(ctx, r, raw); err != nil {
 				errs <- err
 				return
 			}

@@ -7,7 +7,9 @@ import { handleUnauthorized, pastHub, setToken } from "../lib/api";
 import { resetManagerChoice, setRosterDefault } from "../lib/manager-choice";
 import { getState } from "../lib/store";
 import type { Todo } from "../lib/todos";
-import { TodosView } from "./Todos";
+import { HandoverDialog, TodosView } from "./Todos";
+
+await HandoverDialog.preload();
 
 type Request = { path: string; init: RequestInit; resolve: (response: Response) => void; reject: (error: unknown) => void };
 const checks: Request[] = [];

@@ -10851,6 +10851,10 @@
     {
       "name": "storage_map_error_failed",
       "value": "ディスク使用状況を読み込めませんでした。"
+    },
+    {
+      "name": "connector_status_starting",
+      "value": "起動中"
     }
   ]
 }

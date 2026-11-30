@@ -19,10 +19,9 @@ import (
 // event), once the start went through.
 
 // handOffMemory is what task t, handed to machine, carries of the ledger and the memory extension's entries: entries
-// for any executor that apply on machine, personal ones (every one of the extension's) only on the owner's own
-// computer, none on a work computer.
+// for any executor that apply on machine, and personal ones (every one of the extension's) on the owner's own computer.
 func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string) assembled {
-	if s.memoryEntrySrc() == nil && s.memoryExtension == nil || s.isWorkMachine(machine) {
+	if s.memoryEntrySrc() == nil && s.memoryExtension == nil {
 		return assembled{}
 	}
 	personal := machine != "" && machine == s.settings(ctx).MachineID

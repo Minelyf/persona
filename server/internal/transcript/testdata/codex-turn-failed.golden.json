@@ -12,6 +12,16 @@
       "id": "line6#0",
       "seq": 6,
       "ts": "2026-01-01T00:00:00.748Z",
+      "role": "assistant",
+      "kind": "text",
+      "text": "API Error: azgqlwernr status 371 Kxngypi Qhburzbjhoj: fxibtwub yszlmfeerz, qnk: kimj://192.0.2.1:47654/o4/tljmnqhvx",
+      "is_error": true,
+      "source_fingerprint": "73fa0651dac6d9b9bdc3229695368e1c"
+    },
+    {
+      "id": "line6#1",
+      "seq": 6,
+      "ts": "2026-01-01T00:00:00.748Z",
       "role": "system",
       "kind": "turn_duration",
       "turn_duration": {

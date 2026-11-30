@@ -524,7 +524,7 @@ func (s *Service) projectContext(ctx context.Context, machine, dir string) strin
 
 // projectContextSlugs is projectContext and the slugs of the projects dir belongs to.
 func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) (string, []string) {
-	if strings.TrimSpace(dir) == "" || s.isWorkMachine(machine) {
+	if strings.TrimSpace(dir) == "" {
 		return "", nil
 	}
 	e, err := s.kbGet(ctx)
@@ -538,9 +538,6 @@ func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) 
 // projectContextForTodoSlugs applies task ownership before directory inference. It is the read counterpart of the
 // worker-memory writer, so a spawned worker whose cwd belongs to another project still sees its explicit direction.
 func (s *Service) projectContextForTodoSlugs(ctx context.Context, machine, dir string, t Todo) (string, []string) {
-	if s.isWorkMachine(machine) {
-		return "", nil
-	}
 	e, err := s.kbGet(ctx)
 	if err != nil || e == nil {
 		return "", nil
@@ -678,9 +675,6 @@ func (s *Service) projectHandoffContext(ctx context.Context, machine, dir, lead 
 }
 
 func (s *Service) projectHandoffContextForTodo(ctx context.Context, machine, dir, lead string, t Todo) string {
-	if s.isWorkMachine(machine) {
-		return ""
-	}
 	if id, _, ok := s.directionForTodo(ctx, t); ok {
 		lead = id
 	}

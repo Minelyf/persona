@@ -120,7 +120,8 @@ func TestWidgetLifecycleInvalidatesViewsAndWakesReportedDevices(t *testing.T) {
 					t.Fatal("uninstalled extension remains in registry")
 				}
 			case "config":
-				request("PUT", "/api/v1/extensions/example-sys/-/config", `{"config":{}}`)
+				detail := request("GET", "/api/v1/extensions/example-sys/-/", "")
+				request("PUT", "/api/v1/extensions/example-sys/-/config", configEditAtRevision(t, detail, `{"config":{"label":"Updated"}}`))
 			}
 			want := map[string]int{"phone/example-sys/today": 1, "phone/example-sys/removed": 1, "watch/example-sys/today": 1}
 			if got := takeWidgetPushes(t, h); !reflect.DeepEqual(got, want) {

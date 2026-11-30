@@ -17,7 +17,7 @@ import { currentLanguage, t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { BASE } from "../../lib/base";
 import { navigate } from "../../lib/router";
-import { settingsHref } from "../settings/href";
+import { settingsHref } from "../../lib/settings-href";
 import {
   choosePersona, patchPersonaStore, PersonaAvatar, personaChoiceMark, PersonaDot, personaSnapshot, readPersonasAgain,
   recordPersonaEdit, refreshPersonas, takePersonaChoice, usePersona, usePersonaStore,

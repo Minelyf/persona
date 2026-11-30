@@ -150,6 +150,41 @@ func restartedOn(t *testing.T, st Store) (*Service, *fakeHub) {
 	return s, f
 }
 
+func TestTaskJudgmentReplayChecksSavedRun(t *testing.T) {
+	for _, restartRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed run=%t", restartRun), func(t *testing.T) {
+			ctx := t.Context()
+			database := taskRecoveryDatabase(t)
+			s, _, todo := newSupervisedServiceOn(t, database)
+			first, err := database.ReadTodoRun(ctx, todo.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := turnRow(proto.StatusDone, 3, "The work is complete.")
+			s.takeTurn(ctx, todo, row, nil, turnClose{}, false, todo.CreatedAt, turnDone)
+			s.turnJudged(ctx, todo.ID, taskDoneCheck{run: &first, Verdict: verdictDone, Reason: "The work is complete."}, nil, "")
+			if restartRun {
+				if _, err := database.QueueTodoRun(ctx, todo.ID, true, &first); err != nil {
+					t.Fatal(err)
+				}
+			}
+			again, hub := restartedOn(t, database)
+			hub.setSessions(row.MachineID, row)
+			if err := again.ensureTodosLoaded(ctx); err != nil {
+				t.Fatal(err)
+			}
+			saved, ok := again.turnOf(ctx, todo.ID)
+			if !ok || saved.Judged == nil || saved.Judged.Run == nil || *saved.Judged.Run != first {
+				t.Fatalf("judgment lost its run across restart: %+v", saved.Judged)
+			}
+			again.turnAgain(ctx, todoNow(again, todo.ID), saved, row, row.LastText, saved.Judged.At.Add(time.Millisecond), true)
+			if got := todoNow(again, todo.ID); (got.Check == nil) != restartRun {
+				t.Fatalf("restored check = %+v after changed run=%t", got.Check, restartRun)
+			}
+		})
+	}
+}
+
 // turnsQuiet waits until manager s is in the middle of nothing for task todo: no turn end being settled or judged, no
 // sweep's look going. A restart is taken from there, so that the two managers of a test never work at once.
 func turnsQuiet(t *testing.T, s *Service, todo string) {

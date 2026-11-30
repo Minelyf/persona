@@ -148,8 +148,9 @@ func TestExtensionTokenRecord(t *testing.T) {
 }
 
 // The record across a real extension's life (#1156): issued at its start, replaced when an upgrade grants it less,
-// revoked when the manager starts again, when it is switched off and when it is uninstalled. No restart brings back a
-// token, nor issues one to an extension that is off.
+// revoked when the manager stops (its run stops with it, #18405), when it is switched off and when it is uninstalled. No
+// restart brings back a token, nor issues one to an extension that is off. A manager that ended without stopping its
+// runs is TestExtensionTokenRecord's manager_restart.
 func TestExtensionTokenRecordAcrossRestarts(t *testing.T) {
 	database, owner := tokenRecordOn(t)
 	h, _ := extensionTestHub(t)
@@ -230,11 +231,11 @@ func TestExtensionTokenRecordAcrossRestarts(t *testing.T) {
 		t.Fatalf("the scope kept: %+v", a)
 	}
 
-	// The manager starts again with the extension running: what the last run issued is revoked before the extension
-	// starts with a new one, and opens nothing.
+	// The manager stops with the extension running and starts again: what the last run issued was revoked as its run
+	// stopped, recorded before the stop returned, and opens nothing on the new run.
 	h, mux, master = restart(h)
 	tok3 := started(h, mux, master, tok2)
-	if why := reason(tok2); why != db.ExtensionTokenManagerRestart {
+	if why := reason(tok2); why != db.ExtensionTokenStopped {
 		t.Fatalf("the last run's token: %q", why)
 	}
 	if got := live(); !slices.Equal(got, []string{hashToken(tok3)}) {

@@ -205,7 +205,11 @@ struct UnifiedSidebarColumn<Agents: View>: View {
             switch state.part {
             case .whole:
                 persona(.main).frame(minWidth: .zero, maxWidth: .infinity)
+                // A row scrolled up under the main conversation fades out above its line instead of being cut by it
+                // (#18438). At rest nothing is under the fog: the Pages heading's own room above its name. The foot's
+                // fog is the Agents list's own, under the notice it floats there.
                 list(persona(.rows))
+                    .overlay(alignment: .top) { ListEdgeFog(edge: .top, color: UnifiedSidebar.columnColor) }
                 SidebarNeedsJump(state: state)
             case .persona:
                 persona(.main).frame(minWidth: .zero, maxWidth: .infinity)
@@ -236,6 +240,11 @@ struct UnifiedSidebarColumn<Agents: View>: View {
             .scrollContentBackground(.hidden)
             .contentMargins(.horizontal, Theme.Space.l, for: .scrollContent)
             .environment(\.defaultMinListRowHeight, Theme.Space.flush)
+            // Under the main conversation's line and down to the foot, as the whole sidebar's list (#18438), with the
+            // fog's room at the end so the last row can scroll clear of it.
+            .contentMargins(.bottom, ListEdgeFog.height, for: .scrollContent)
+            .overlay(alignment: .top) { ListEdgeFog(edge: .top, color: UnifiedSidebar.columnColor) }
+            .overlay(alignment: .bottom) { ListEdgeFog(edge: .bottom, color: UnifiedSidebar.columnColor) }
     }
 
     /// A piece of the Persona sidebar, every place it lists opening beside the sidebar.
@@ -374,6 +383,7 @@ struct SidebarRouteDestinations<Page: View>: ViewModifier {
     func body(content: Content) -> some View {
         if enabled {
             content.navigationDestination(for: SidebarRoute.self) { route in page(route).splitDetailPage() }
+                .navigationDestination(for: AssistantProfileRoute.self) { $0.destination.splitDetailPage() }
                 // A task's detail opened from inside the page (#13156), pushed as `detailPresentation` pushed it by view.
                 .navigationDestination(for: TaskDetailRoute.self) { r in
                     Group {

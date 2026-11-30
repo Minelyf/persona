@@ -3,6 +3,7 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -106,5 +107,23 @@ func TestSelfSettingsSourceTriageRules(t *testing.T) {
 	}
 	if c := config(); c["triage_rules"] != nil || c["account"] != float64(2) {
 		t.Fatalf("cleared: %v", c)
+	}
+}
+
+func TestSelfSettingsSourceTriageRulesRejectStaleApproval(t *testing.T) {
+	h := sourcesHub(t)
+	change, err := h.setExtensionTriageRules("example-chat", "Rules", json.RawMessage(`"Approved rules"`))
+	if err != nil || change == nil || change.apply == nil {
+		t.Fatalf("prepare approval: %v", err)
+	}
+	reg := h.extensions.reg
+	if err := reg.SetConfig(t.Context(), "example-chat", json.RawMessage(`{"account":2,"triage_rules":"User rules"}`), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change.apply(t.Context(), nil); !errors.Is(err, extension.ErrSettingsMoved) {
+		t.Fatalf("stale approval: %v", err)
+	}
+	if got := h.extensionTriageRules("example-chat"); got != "User rules" {
+		t.Fatalf("user rules changed: %q", got)
 	}
 }

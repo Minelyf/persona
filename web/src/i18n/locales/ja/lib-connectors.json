@@ -1,5 +1,6 @@
 {
   "state_ok": "接続済み",
+  "state_starting": "起動中",
   "state_not_configured": "未設定",
   "state_not_signed_in": "未ログイン",
   "state_no_permission": "権限なし",

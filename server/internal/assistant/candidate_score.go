@@ -159,8 +159,9 @@ func shrink(n int, observed, prior float64) float64 {
 }
 
 // scoreCandidates chooses among in (the tier's candidates in order) by prior. Pure. One candidate is the caller's to
-// short-circuit (reason only); here it is scored like any other.
-func scoreCandidates(in []scoreInput, prior candidateStats) candidateChoice {
+// short-circuit (reason only); here it is scored like any other. Under the ordered policy the first eligible candidate
+// in declared order wins even when another has a better score.
+func scoreCandidates(in []scoreInput, prior candidateStats, policy string) candidateChoice {
 	tPrior, fpPrior := scorePriorMinutes, scorePriorPass
 	if prior.N > 0 {
 		tPrior, fpPrior = prior.MinutesP50, prior.FirstPass
@@ -199,6 +200,12 @@ func scoreCandidates(in []scoreInput, prior candidateStats) candidateChoice {
 	}
 	if len(eligible) == 0 {
 		out.Index, out.Reason = in[firstUsable].Index, dispatchOverPace
+		return out
+	}
+	if policy == candidatePolicyOrdered {
+		chosen := eligible[0]
+		out.Index = in[chosen].Index
+		out.Reason = choiceReason(out.Scores, chosen, eligible[0])
 		return out
 	}
 	least := math.Inf(1)
@@ -270,8 +277,8 @@ func (s *Service) scoreTier(ctx context.Context, in tierRankInput) candidateChoi
 	for i, c := range in.List {
 		usable := i < len(in.Checks) && in.Checks[i].Available
 		inputs[i] = scoreInput{Index: i, Launcher: c.Launcher, Model: c.Model, Usable: usable,
-			Headroom: s.candidateHeadroomAt(ctx, accounts, in.Machine, c.Launcher, c.Model, now),
+			Headroom: s.candidateHeadroomAtFor(ctx, accounts, in.Machine, c.Launcher, c.Model, now, in.Policy),
 			Stats:    stats.By[candidateStatsKey{c.Launcher, c.Model}]}
 	}
-	return scoreCandidates(inputs, stats.Prior)
+	return scoreCandidates(inputs, stats.Prior, in.Policy)
 }

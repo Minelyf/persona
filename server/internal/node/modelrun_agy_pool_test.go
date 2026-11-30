@@ -58,6 +58,8 @@ type fakeAgyTraceEvent struct {
 	Prompt            string   `json:"prompt,omitempty"`
 	AuthMethod        string   `json:"auth_method,omitempty"`
 	ClientReply       string   `json:"client_reply,omitempty"`
+	GeminiKey         string   `json:"gemini_key,omitempty"`
+	GeminiBaseURL     string   `json:"gemini_base_url,omitempty"`
 }
 
 func appendFakeTrace(path string, ev fakeAgyTraceEvent) {
@@ -159,6 +161,8 @@ func runFakeAgyHelper(args []string) int {
 		AgentMD:           string(agentMDBytes),
 		SettingsJSON:      string(settingsBytes),
 		HasAgentsMD:       agentsMDErr == nil,
+		GeminiKey:         os.Getenv("GEMINI_API_KEY"),
+		GeminiBaseURL:     os.Getenv("GOOGLE_GEMINI_BASE_URL"),
 	})
 
 	mode := os.Getenv("FAKE_ACP_MODE")
@@ -846,10 +850,8 @@ func TestPromptMatchesSlashCommandBoundaries(t *testing.T) {
 // plus gemini-api-key authenticate and builtinAgyBacked direct exec).
 func TestModelRunAgyWarmReuseAndSessionCleanup(t *testing.T) {
 	fx := setupFakeAgyWarm(t, nil)
-	if err := os.WriteFile(filepath.Join(fx.realAgy, "settings.json"), []byte(`{"modelProvider":"gemini"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", fx.realAgy)
+	setAgyWarmManaged(fx.node, proto.ManagedLauncher{Name: "agy-gw", Agent: agyAgent, BaseURL: "https://gateway.example", APIKey: "fixture-gemini-key"})
 
 	wantUsage := aiwire.Usage{
 		InputTokens:              120,
@@ -861,7 +863,7 @@ func TestModelRunAgyWarmReuseAndSessionCleanup(t *testing.T) {
 	var firstWorkerDir string
 	for i := range 3 {
 		got, err := runModelWithNode(t, fx.node, proto.ModelRunParams{
-			Launcher: "agy",
+			Launcher: "agy-gw",
 			Model:    "gemini-4-hydrogen-low",
 			Effort:   "low",
 			Prompt:   fmt.Sprintf("turn-%d", i),
@@ -882,8 +884,8 @@ func TestModelRunAgyWarmReuseAndSessionCleanup(t *testing.T) {
 		if i == 0 {
 			pool := fx.node.agyPool()
 			pool.mu.Lock()
-			if pool.worker != nil {
-				firstWorkerDir = pool.worker.workerDir
+			if pool.soleWorkerLocked() != nil {
+				firstWorkerDir = pool.soleWorkerLocked().workerDir
 			}
 			pool.mu.Unlock()
 		}
@@ -915,6 +917,10 @@ func TestModelRunAgyWarmReuseAndSessionCleanup(t *testing.T) {
 	}
 	if !strings.Contains(st.SettingsJSON, `"toolPermission":"strict"`) || !strings.Contains(st.SettingsJSON, `"modelProvider":"gemini"`) {
 		t.Fatalf("unexpected isolated settings.json: %s", st.SettingsJSON)
+	}
+	// The launcher's channel reaches the worker in its own environment only.
+	if st.GeminiKey != "fixture-gemini-key" || st.GeminiBaseURL != "https://gateway.example" {
+		t.Fatalf("managed channel not in the worker's environment: key set=%v base=%q", st.GeminiKey != "", st.GeminiBaseURL)
 	}
 	if len(auths) != 1 || auths[0].AuthMethod != "gemini-api-key" {
 		t.Fatalf("expected 1 gemini-api-key authenticate, got %+v", auths)
@@ -1140,8 +1146,8 @@ func TestModelRunAgyWarmSecurityInterceptionDestroysWorker(t *testing.T) {
 			}
 			pool := fx.node.agyPool()
 			pool.mu.Lock()
-			pid1 := pool.worker.pid
-			dir1 := pool.worker.workerDir
+			pid1 := pool.soleWorkerLocked().pid
+			dir1 := pool.soleWorkerLocked().workerDir
 			pool.mu.Unlock()
 
 			// Trigger security violation -> must fail closed and destroy worker.
@@ -1158,7 +1164,7 @@ func TestModelRunAgyWarmSecurityInterceptionDestroysWorker(t *testing.T) {
 				t.Fatalf("%s: rebuild failed: %#v %v", tc.name, got, err)
 			}
 			pool.mu.Lock()
-			pid2 := pool.worker.pid
+			pid2 := pool.soleWorkerLocked().pid
 			pool.mu.Unlock()
 			if pid2 == pid1 {
 				t.Fatalf("%s: expected new worker PID after destroy, stayed %d", tc.name, pid1)
@@ -1270,8 +1276,8 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		}
 		pool := fx.node.agyPool()
 		pool.mu.Lock()
-		dir1 := pool.worker.workerDir
-		pid1 := pool.worker.pid
+		dir1 := pool.soleWorkerLocked().workerDir
+		pid1 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 
 		_, err = runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "BLOCK_GATE_TIMEOUT", TimeoutMS: 250})
@@ -1299,7 +1305,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 			t.Fatalf("rebuild after timeout failed: %#v %v", got, err)
 		}
 		pool.mu.Lock()
-		pid2 := pool.worker.pid
+		pid2 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 		if pid2 == pid1 {
 			t.Fatalf("expected new PID after timeout destroy")
@@ -1319,7 +1325,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		}
 		pool := fx.node.agyPool()
 		pool.mu.Lock()
-		dir1 := pool.worker.workerDir
+		dir1 := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -1352,7 +1358,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		}
 		pool := fx.node.agyPool()
 		pool.mu.Lock()
-		dir1 := pool.worker.workerDir
+		dir1 := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 
 		_, err := runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "TRIGGER_AUTH_ERR"})
@@ -1371,8 +1377,8 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		}
 		pool := fx.node.agyPool()
 		pool.mu.Lock()
-		dir1 := pool.worker.workerDir
-		pid1 := pool.worker.pid
+		dir1 := pool.soleWorkerLocked().workerDir
+		pid1 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 
 		if _, err := runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "TRIGGER_CRASH"}); err == nil {
@@ -1386,7 +1392,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 			t.Fatalf("recovery after crash failed: %#v %v", got, err)
 		}
 		pool.mu.Lock()
-		pid2 := pool.worker.pid
+		pid2 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 		if pid2 == pid1 {
 			t.Fatalf("expected new PID after crash, stayed %d", pid1)
@@ -1423,8 +1429,8 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 		}
 		pool := fx.node.agyPool()
 		pool.mu.Lock()
-		pid1 := pool.worker.pid
-		dir1 := pool.worker.workerDir
+		pid1 := pool.soleWorkerLocked().pid
+		dir1 := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 
 		// Update oauth token (changes size + mtime).
@@ -1439,8 +1445,8 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		pool.mu.Lock()
-		pid2 := pool.worker.pid
-		dir2 := pool.worker.workerDir
+		pid2 := pool.soleWorkerLocked().pid
+		dir2 := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 		if pid2 == pid1 {
 			t.Fatalf("expected worker replacement after oauth token change, PID stayed %d", pid1)
@@ -1449,15 +1455,15 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 			t.Fatalf("old workerDir leaked after oauth invalidation: %s", dir1)
 		}
 
-		// Update settings.json (modelProvider change).
-		if err := os.WriteFile(filepath.Join(fx.realAgy, "settings.json"), []byte(`{"modelProvider":"gemini"}`), 0o600); err != nil {
+		// Update settings.json (the custom models it keeps change).
+		if err := os.WriteFile(filepath.Join(fx.realAgy, "settings.json"), []byte(`{"customModelsConfig":{"models":["fixture"]}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "t3"}); err != nil {
 			t.Fatal(err)
 		}
 		pool.mu.Lock()
-		pid3 := pool.worker.pid
+		pid3 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 		if pid3 == pid2 {
 			t.Fatalf("expected worker replacement after settings change, PID stayed %d", pid2)
@@ -1485,8 +1491,8 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		pool.mu.Lock()
-		pid1 := pool.worker.pid
-		dir1 := pool.worker.workerDir
+		pid1 := pool.soleWorkerLocked().pid
+		dir1 := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 
 		select {
@@ -1503,7 +1509,7 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		pool.mu.Lock()
-		pid2 := pool.worker.pid
+		pid2 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 		if pid2 == pid1 {
 			t.Fatalf("expected new PID after idle eviction, stayed %d", pid1)
@@ -1521,8 +1527,8 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		pool.mu.Lock()
-		pid1 := pool.worker.pid
-		dir1 := pool.worker.workerDir
+		pid1 := pool.soleWorkerLocked().pid
+		dir1 := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 
 		if _, err := runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "r2"}); err != nil {
@@ -1530,7 +1536,7 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 		}
 		// After reaching maxRequests=2, worker must already be gracefully destroyed.
 		pool.mu.Lock()
-		wAfter2 := pool.worker
+		wAfter2 := pool.soleWorkerLocked()
 		pool.mu.Unlock()
 		if wAfter2 != nil {
 			t.Fatalf("expected worker rotated out after reaching maxRequests=2")
@@ -1543,7 +1549,7 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		pool.mu.Lock()
-		pid2 := pool.worker.pid
+		pid2 := pool.soleWorkerLocked().pid
 		pool.mu.Unlock()
 		if pid2 == pid1 {
 			t.Fatalf("expected fresh PID after rotation, stayed %d", pid1)
@@ -1573,8 +1579,8 @@ func TestModelRunAgyWarmInvalidationTTLRotationAndServeClose(t *testing.T) {
 		}
 		pool := n.agyPool()
 		pool.mu.Lock()
-		pid := pool.worker.pid
-		dir := pool.worker.workerDir
+		pid := pool.soleWorkerLocked().pid
+		dir := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 
 		// End the hub connection so Node.Serve exits and runs defer n.closeAgyModelRunPool().
@@ -1621,11 +1627,11 @@ func TestModelRunAgyWarmStopReasons(t *testing.T) {
 			}
 			pool := fx.node.agyPool()
 			pool.mu.Lock()
-			if pool.worker == nil {
+			if pool.soleWorkerLocked() == nil {
 				pool.mu.Unlock()
 				t.Fatalf("stopReason=%q: expected warm worker kept alive", reason)
 			}
-			pid1 := pool.worker.pid
+			pid1 := pool.soleWorkerLocked().pid
 			pool.mu.Unlock()
 
 			// Subsequent turn must reuse the exact same warm worker PID.
@@ -1634,7 +1640,7 @@ func TestModelRunAgyWarmStopReasons(t *testing.T) {
 				t.Fatalf("follow-up after %s failed: %#v %v", tc.name, got2, err2)
 			}
 			pool.mu.Lock()
-			pid2 := pool.worker.pid
+			pid2 := pool.soleWorkerLocked().pid
 			pool.mu.Unlock()
 			if pid2 != pid1 {
 				t.Fatalf("stopReason=%q destroyed warm worker: pid1=%d pid2=%d", reason, pid1, pid2)
@@ -1657,8 +1663,8 @@ func TestModelRunAgyWarmStopReasons(t *testing.T) {
 			}
 			pool := fx.node.agyPool()
 			pool.mu.Lock()
-			pid1 := pool.worker.pid
-			dir1 := pool.worker.workerDir
+			pid1 := pool.soleWorkerLocked().pid
+			dir1 := pool.soleWorkerLocked().workerDir
 			pool.mu.Unlock()
 
 			_, err := runModelWithNode(t, fx.node, proto.ModelRunParams{
@@ -1678,7 +1684,7 @@ func TestModelRunAgyWarmStopReasons(t *testing.T) {
 				t.Fatalf("recover after %s failed: %#v %v", reason, got2, err2)
 			}
 			pool.mu.Lock()
-			pid2 := pool.worker.pid
+			pid2 := pool.soleWorkerLocked().pid
 			pool.mu.Unlock()
 			if pid2 == pid1 {
 				t.Fatalf("stopReason=%s did not replace worker: stayed pid %d", reason, pid1)
@@ -2082,12 +2088,12 @@ func TestModelRunAgyRealBench(t *testing.T) {
 			t.Fatalf("%s failed: %v", wc.label, err)
 		}
 		pool.mu.Lock()
-		if pool.worker == nil {
+		if pool.soleWorkerLocked() == nil {
 			pool.mu.Unlock()
 			t.Fatalf("%s: expected warm worker to remain alive in pool", wc.label)
 		}
-		pid := pool.worker.pid
-		wdir := pool.worker.workerDir
+		pid := pool.soleWorkerLocked().pid
+		wdir := pool.soleWorkerLocked().workerDir
 		pool.mu.Unlock()
 		if idx == 0 {
 			warmPID = pid

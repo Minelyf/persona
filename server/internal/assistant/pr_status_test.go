@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
+
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func TestPRStatusPublishesAfterBlockerAndMergeTrainWrites(t *testing.T) {
+func TestPRStatusPublishesObservedFactsAfterExplicitBlockerWrites(t *testing.T) {
 	st := todoTestDB(t)
 	s, _ := newQuietServiceOn(t, st)
 	ctx := t.Context()
@@ -28,31 +30,31 @@ func TestPRStatusPublishesAfterBlockerAndMergeTrainWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddTodoBlocker(ctx, waiter.ID, todoBlockerKindExternalPR, pr, ""); err != nil {
+	if _, err := s.AddTodoBlocker(ctx, waiter.ID, todoBlockerKindPRMerged, pr, ""); err != nil {
 		t.Fatal(err)
 	}
 	todosTold(t, s)
-	type observed struct{ conflict, waiting int }
+	type observed struct {
+		conflict bool
+		waiting  int
+	}
 	var pushes []observed
 	var mu sync.Mutex
 	s.tpush.mu.Lock()
 	s.tpush.after = func(_ time.Duration, send func()) {
-		train, trainErr := st.ListTodoBlockersByTodo(ctx, upstream.ID)
+		current, ok := s.todoNow(upstream.ID)
+		facts := prFacts(current, pr)
 		wait, waitErr := st.ListTodoBlockersByTodo(ctx, waiter.ID)
 		mu.Lock()
 		var state observed
-		for _, row := range train {
-			if row.State == db.TodoBlockerStateActive {
-				state.conflict++
-			}
-		}
+		state.conflict = facts != nil && facts.Conflicts
 		for _, row := range wait {
 			if row.State == db.TodoBlockerStateActive {
 				state.waiting++
 			}
 		}
-		if trainErr != nil || waitErr != nil {
-			t.Errorf("read blockers when publishing: %v, %v", trainErr, waitErr)
+		if !ok || facts == nil || waitErr != nil {
+			t.Errorf("read PR facts and blockers when publishing: facts = %+v, wait error = %v", facts, waitErr)
 		}
 		pushes = append(pushes, state)
 		mu.Unlock()
@@ -70,8 +72,9 @@ func TestPRStatusPublishesAfterBlockerAndMergeTrainWrites(t *testing.T) {
 		status TodoPRStatus
 		want   observed
 	}{
-		{TodoPRStatus{URL: pr, State: "open", HeadOID: "current", Conflicts: true, CheckedAt: now}, observed{1, 1}},
-		{TodoPRStatus{URL: pr, State: "closed", CheckedAt: now.Add(time.Second)}, observed{}},
+		{TodoPRStatus{URL: pr, State: "open", HeadOID: "current", Conflicts: true, CheckedAt: now}, observed{conflict: true, waiting: 1}},
+		{TodoPRStatus{URL: pr, State: "closed", CheckedAt: now.Add(time.Second)}, observed{waiting: 1}},
+		{TodoPRStatus{URL: pr, State: "merged", CheckedAt: now.Add(2 * time.Second)}, observed{}},
 	} {
 		if err := s.applyPRStatus(ctx, upstream, step.status); err != nil {
 			t.Fatal(err)
@@ -551,7 +554,8 @@ func pendingPRConflictFor(s *Service, id, url string) (superviseSignal, bool) {
 }
 
 // Advance both the shared and recipient clocks without sleeps or a timer racing the state changes under test.
-func sendPendingPRConflicts(s *Service) {
+func sendPendingPRConflicts(t testing.TB, s *Service) {
+	t.Helper()
 	b := &s.supervise
 	b.mu.Lock()
 	if b.timer != nil {
@@ -568,6 +572,7 @@ func sendPendingPRConflicts(s *Service) {
 	b.last = time.Time{}
 	b.mu.Unlock()
 	s.sendDigest(context.Background())
+	waitForTodoRelayDrain(t, s)
 }
 
 func TestPRStatusConflictSignalsWithoutRunningAgents(t *testing.T) {
@@ -597,7 +602,7 @@ func TestPRStatusConflictSignalsWithoutRunningAgents(t *testing.T) {
 			if tc.want && (!g.urgent() || g.level() != supervisionTriage) {
 				t.Fatalf("conflict is not actionable and urgent: %+v", g)
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			notices := f.notices()
 			if !tc.want {
 				if len(notices) != 0 {
@@ -675,7 +680,7 @@ func TestPRStatusConflictQueuedSignalRechecksCurrentFacts(t *testing.T) {
 				t.Fatalf("a stale queued conflict was delivered: %q", f.notices())
 			}
 			if changed == "resolved" {
-				sendPendingPRConflicts(s)
+				sendPendingPRConflicts(t, s)
 				if len(f.notices()) != 0 {
 					t.Fatal("resolved conflict escaped the pending queue recheck")
 				}
@@ -728,7 +733,7 @@ func TestPRStatusConflictTellsEachHeadOnlyOnce(t *testing.T) {
 	for i, head := range []string{"head-a", "head-a", "head-b", "head-a"} {
 		s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: head, Conflicts: true}}
 		s.sweepPRStatuses(context.Background(), time.Now().Add(time.Duration(i)*deployRecheck))
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		want := 1
 		if i >= 2 {
 			want = 2
@@ -756,14 +761,14 @@ func TestPRStatusConflictResolvedWhileSupervisorBusyIsNotDelivered(t *testing.T)
 			want := 0
 			if existing {
 				s.signal(superviseSignal{Todo: task.ID, Kind: sigStalled, Key: "earlier", Detail: "Earlier status event."})
-				sendPendingPRConflicts(s)
+				sendPendingPRConflicts(t, s)
 				want = 1
 			}
 			status := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now()}
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			if _, pending := pendingPRConflict(s, task.ID); !pending || s.queuedFor("conv1") != want || len(f.notices()) != 0 {
 				t.Fatal("the conflict was not left pending outside the rendered relay queue")
 			}
@@ -786,7 +791,7 @@ func TestPRStatusConflictResolvedWhileSupervisorBusyIsNotDelivered(t *testing.T)
 			if existing {
 				waitFor(t, "the unrelated relay to drain", func() bool { return len(f.notices()) == want })
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			if len(f.notices()) != want {
 				t.Fatalf("a resolved conflict escaped while its supervisor was busy: %q", f.notices())
 			}
@@ -809,20 +814,16 @@ func TestPRStatusConflictRetriesAfterBusySupervisor(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sendPendingPRConflicts(s)
-	var history map[string]superviseFingerprint
-	if _, err := st.Setting(ctx, superviseDedupKey, &history); err != nil || len(history) != 0 {
-		t.Fatalf("a busy supervisor permanently consumed the conflict: %+v, %v", history, err)
-	}
+	sendPendingPRConflicts(t, s)
+	key := wakeDeliveryKey(superviseSignal{Todo: task.ID, Kind: sigPRConflict, Key: task.PRURL + "@head-a"})
+	requireTodoDeliveryState(t, s, key, todoruntime.Queued())
 	supervisor.Status = "idle"
 	f.setSessions("server", supervisor)
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	if len(f.notices()) != 1 || s.queuedFor("conv1") != 0 {
 		t.Fatalf("the still-current conflict did not retry once: %q", f.notices())
 	}
-	if _, err := st.Setting(ctx, superviseDedupKey, &history); err != nil || len(history) != 1 {
-		t.Fatalf("the delivered conflict was not kept: %+v, %v", history, err)
-	}
+	requireTodoDeliveryState(t, s, key, todoruntime.Acked())
 }
 
 // prsForge answers each PR from its own facts, by number.
@@ -934,7 +935,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 	if _, holds := s.digestEntry(ctx, g12, ""); !holds {
 		t.Fatal("earlier PR conflict was dropped by digestEntry revalidation")
 	}
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	if notices := f.notices(); len(notices) != 1 || !strings.Contains(notices[0], first) || !strings.Contains(notices[0], "head-12a") {
 		t.Fatalf("supervisor did not receive earlier PR conflict: %q", notices)
 	}
@@ -952,7 +953,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 	if _, ok := pendingPRConflictFor(s, task.ID, current); !ok {
 		t.Fatal("current PR #14 conflict missing while sibling #13 also conflicts")
 	}
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	notices := f.notices()
 	if len(notices) != 2 || !strings.Contains(notices[1], second) || !strings.Contains(notices[1], current) || strings.Contains(notices[1], first) {
 		t.Fatalf("multi-PR conflict batch = %q, want #13 and #14 without re-notifying #12@head-12a", notices)
@@ -960,7 +961,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 
 	// Sweep 3: repeated sweep with unchanged heads must not spam.
 	s.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	if got := len(f.notices()); got != 2 {
 		t.Fatalf("repeated multi-PR sweep sent duplicate notices: %d", got)
 	}
@@ -1012,12 +1013,12 @@ func TestPRStatusConflictPollsAndWakesPRsOnlyTask(t *testing.T) {
 	if !ok || g.Key != linkedPR+"@head-linked-1" {
 		t.Fatalf("PRs-only task did not queue conflict: %+v, %v", g, ok)
 	}
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	if notices := f.notices(); len(notices) != 1 || !strings.Contains(notices[0], linkedPR) || !strings.Contains(notices[0], "head-linked-1") {
 		t.Fatalf("PRs-only task did not wake supervisor: %q", notices)
 	}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	if len(f.notices()) != 1 {
 		t.Fatalf("PRs-only task repeated conflict for the same head: %q", f.notices())
 	}
@@ -1054,7 +1055,7 @@ func TestPRStatusConflictWakesDuringMergeParkAndDeduplicates(t *testing.T) {
 			} else if _, ok := pendingPRConflictFor(s, task.ID, task.PRURL); !ok {
 				t.Fatal("merge-parked conflict did not queue sigPRConflict")
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			task, _ = s.todoNow(task.ID)
 			if task.PRStatus == nil || !task.PRStatus.Conflicts || task.Supervision.parking() == nil {
 				t.Fatalf("fact=%+v park=%+v", task.PRStatus, task.Supervision.parking())
@@ -1067,7 +1068,7 @@ func TestPRStatusConflictWakesDuringMergeParkAndDeduplicates(t *testing.T) {
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			if len(f.notices()) != 1 {
 				t.Fatalf("repeated parked conflict head spammed supervisor: %q", f.notices())
 			}
@@ -1077,7 +1078,7 @@ func TestPRStatusConflictWakesDuringMergeParkAndDeduplicates(t *testing.T) {
 			if err := s.applyPRStatus(ctx, todoNow(s, task.ID), status); err != nil {
 				t.Fatal(err)
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			if notices := f.notices(); len(notices) != 2 || !strings.Contains(notices[1], "conflicting-head-2") {
 				t.Fatalf("new conflicting head while parked did not wake once: %q", notices)
 			}

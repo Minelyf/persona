@@ -212,6 +212,10 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 	if strings.TrimSpace(t.Notes) != "" {
 		b.WriteString("notes:\n" + clip(strings.TrimSpace(t.Notes), 4000) + "\n")
 	}
+	if n := t.Supervision.unconfirmedOwnerInstructions(t.Agents); t.DoneAt == nil && n > 0 &&
+		s.canReviewLedger(ctx, self, t, t.Supervision) {
+		fmt.Fprintf(&b, "unconfirmed_owner_instructions: %d\n", n)
+	}
 	if t.Supervision != nil {
 		b.WriteString("done_when (current reports, not a task acceptance):\n")
 		for i, c := range t.Supervision.Criteria {
@@ -268,7 +272,7 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 				if _, earlier := earlierOutcomeSummary(t, d); earlier {
 					question = "Earlier phase outcome"
 				}
-				fmt.Fprintf(&b, "- %s → %s", clip(oneLine(question), 160), clip(oneLine(d.Choice), 160))
+				fmt.Fprintf(&b, "- [%s] %s → %s", d.ID, clip(oneLine(question), 160), clip(oneLine(d.Choice), 160))
 				if at, ok := completionOfDecision(d); ok {
 					_, earlier := earlierPhase(t, d)
 					phase := "current completion"
@@ -311,8 +315,6 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		PartOf             json.RawMessage `json:"part_of"`
 		After              json.RawMessage `json:"after"`
 		BlockedByPR        []string        `json:"blocked_by_pr"`
-		UnlockStage        string          `json:"unlock_stage"`
-		UnlockContracts    []string        `json:"unlock_contracts"`
 		RepositoryBindings json.RawMessage `json:"repository_bindings"`
 		TopicMessageID     string          `json:"topic_message_id"`
 	}
@@ -326,7 +328,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 	if a.TopicMessageID != "" {
 		if a.Due != "" || a.Remind != "" || a.Priority != "" || a.Project != "" || a.Kind != "" ||
 			a.Audience != "" || a.DirectionID != "" || a.PartOf != nil || a.After != nil || a.RepositoryBindings != nil ||
-			len(a.BlockedByPR) > 0 || a.UnlockStage != "" || len(a.UnlockContracts) > 0 {
+			len(a.BlockedByPR) > 0 {
 			return "", errors.New("creating a Lark topic to-do takes only title, notes and topic_message_id")
 		}
 		run, ok := s.decidingTopicRun(ctx, machine, self, a.TopicMessageID)
@@ -374,13 +376,9 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		plan.DirectionID = &dir
 	}
 	cfg := s.settings(ctx)
-	blockers := todoBlockerBindings{mirrorAfter: cfg.todosV2On()}
+	var blockers todoBlockerBindings
 	if cfg.todosV2On() {
-		blockers.prs, err = parseBlockedByPRURLs(a.BlockedByPR)
-		if err != nil {
-			return "", err
-		}
-		blockers.unlock.stage, blockers.unlock.contracts, err = parseUnlockStageRule(a.UnlockStage, a.UnlockContracts)
+		blockers, err = parseBlockedByPRURLs(a.BlockedByPR)
 		if err != nil {
 			return "", err
 		}
@@ -407,22 +405,10 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		return "", err
 	}
 	plan.PartOf, plan.After = links.PartOf, links.After
-	if cfg.todosV2On() && plan.DirectionID == nil {
-		if callerConv := strings.TrimSpace(self); callerConv != "" && callerConv != cfg.Main && slices.Contains(cfg.Leaders, callerConv) {
-			dir := callerConv
-			plan.DirectionID = &dir
-		} else if plan.PartOf != nil && *plan.PartOf != "" {
-			if parent, ok := s.todoNow(*plan.PartOf); ok {
-				if parentDir := strings.TrimSpace(parent.DirectionID); parentDir != "" {
-					plan.DirectionID = &parentDir
-				}
-			}
-		}
-	}
 	row := newPlannedTodo(title, strings.TrimSpace(a.Notes), plan)
 	row.Kind = kind
 	if t, ok := s.openTodoLike(title, kind, plan); ok {
-		if err := checkTodoCreateRetry(ctx, s.todoBlockerDB(), t, row, bindings, blockers); err != nil {
+		if err := checkTodoCreateRetry(ctx, s.listTodoBlockers, t, row, bindings, blockers); err != nil {
 			return "", err
 		}
 		return "Already there, not created again: " + todoLine(t, now, loc), nil
@@ -615,11 +601,6 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 			s.logf("todo %s: reset restart recovery: %v", t.ID, recErr)
 		}
 	}
-	if complete && s.settings(ctx).todosV2On() {
-		if _, blkErr := s.ReconcileTodoBlockers(ctx, t.ID); blkErr != nil {
-			s.logf("todo %s: reconcile todos_v2 blockers: %v", t.ID, blkErr)
-		}
-	}
 	if complete {
 		return "Completed: " + todoLine(out, now, loc), nil
 	}
@@ -649,8 +630,12 @@ func (s *Service) toolTodoDelete(ctx context.Context, machine, self string, args
 // model is told (nothing changed).
 func (s *Service) confirmTodoCard(ctx context.Context, machine, self, tool, summary string, args json.RawMessage, todoID string) (string, error) {
 	now := time.Now().UTC()
+	class := proto.DecisionDirection
+	if tool == "todo_delete" {
+		class = proto.DecisionIrreversible
+	}
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission, ToolName: tool,
-		Summary: summary, ToolInput: args, SessionTitle: "Persona", CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
+		Summary: summary, ToolInput: args, SessionTitle: "Persona", DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
 	if conv, ok := s.session(ctx, machine, self); ok {
 		ix.Cwd = conv.Cwd
 	}

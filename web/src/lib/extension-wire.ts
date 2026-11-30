@@ -51,6 +51,7 @@ export interface Manifest {
    */
   configuration?: unknown;
   secrets?: SecretSpec[];
+  setup_guide?: SetupGuideSpec;
   /** The program checks a change of its settings or secrets before the hub saves it (settings.check). */
   settings_check?: boolean;
   permissions?: Permissions;
@@ -297,9 +298,31 @@ export interface SecretSpec {
   name: string;
   title: string;
   description?: string;
+  /**
+   * Optional settings section, using the same vocabulary as configuration fields. An empty string is equivalent to
+   * omission.
+   */
+  section?: string;
   required?: boolean;
   /** last4: once set, the settings show its last four characters. */
   hint?: unknown;
+}
+
+/**
+ * Plain-text instructions for setting up the extension, in the order its author declares.
+ */
+export interface SetupGuideSpec {
+  title: string;
+  summary?: string;
+  steps: SetupGuideStep[];
+}
+
+export interface SetupGuideStep {
+  title: string;
+  description?: string;
+  /** An absolute HTTPS link with a host and no credentials, whitespace, or backslashes. */
+  url?: string;
+  link_label?: string;
 }
 
 /**

@@ -28,7 +28,7 @@ export function checklist(reason: OfflineReason): string[] {
   return Array.from({ length: CHECKS[r] }, (_, i) => t(`machines-alerts.check_${r}_${i + 1}`));
 }
 
-export function OfflineSection({ machine, reason, onReconnect, onRedeploy }: { machine: Machine; reason: OfflineReason; onReconnect: (id: string) => Promise<void> | void; onRedeploy: () => void }) {
+export function OfflineSection({ machine, reason, onReconnect, onRedeploy, onHandoff }: { machine: Machine; reason: OfflineReason; onReconnect: (id: string) => Promise<void> | void; onRedeploy: () => void; onHandoff?: () => void }) {
   const [details, setDetails] = useState(false);
   const [busy, setBusy] = useState(false);
   const failure = classifyConnection({ ...machine, online: false });
@@ -52,6 +52,9 @@ export function OfflineSection({ machine, reason, onReconnect, onRedeploy }: { m
       <Button tone={quiet ? "secondary" : "primary"} icon="retry" busy={busy} onClick={() => void reconnect()} testId="reconnect">
         {t("machines.reconnect")}
       </Button>
+      {onHandoff && <Button tone="secondary" icon="forward" onClick={onHandoff} testId="handoff">
+        {t("machines-alerts.handoff")}
+      </Button>}
       {version && deployment.supported && (
         <Button tone="secondary" disabled={!deployment.canDeploy} title={deployment.reason || undefined} onClick={onRedeploy} testId="offline-redeploy">
           {t("lib-machine-deploy.redeploy")}

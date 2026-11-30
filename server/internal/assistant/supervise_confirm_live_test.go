@@ -91,7 +91,7 @@ func (st *logicalHistoryMemStore) AdoptConversationAliases(context.Context, stri
 func (st *logicalHistoryMemStore) BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error {
 	return nil
 }
-func (st *logicalHistoryMemStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, int) error {
+func (st *logicalHistoryMemStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
 	return nil
 }
 func (st *logicalHistoryMemStore) ActivateConversationSegment(context.Context, string, string, string, int64) error {

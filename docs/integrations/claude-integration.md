@@ -845,6 +845,35 @@ installs and updates it.
   [anthropics/claude-code#111404](https://github.com/anthropics/claude-code/issues/111404) and
   [anthropics/claude-code#109411](https://github.com/anthropics/claude-code/issues/109411). This deliberately does not
   use `tool.check` to lift permission prompts.
+- **Optional administrator-managed installation** (verified with synthetic plugins and policies on Claude Code 2.1.318 and
+  2.1.332): an administrator who deliberately chooses to trust Persona as an organization plugin can deliver the existing
+  marketplace folder at a stable local path and merge, not replace, the relevant managed settings. The folder contains
+  `.claude-plugin/marketplace.json`; the minimal entries for a new installation are:
+
+  ```json
+  {
+    "extraKnownMarketplaces": {
+      "persona": { "source": { "source": "directory", "path": "<stable marketplace directory>" } }
+    },
+    "enabledPlugins": { "persona@persona": true },
+    "prependPlugins": ["cc-plugin-sec-default@builtin"],
+    "appendPlugins": ["persona@persona"]
+  }
+  ```
+
+  Keep every existing managed hook, rule, marketplace and ordering entry. In particular, `prependPlugins` must continue to
+  name the security guard. Persona belongs in `appendPlugins`, not `prependPlugins`, because the guard forwards `classic.*`
+  events to the append tier. Managed `enabledPlugins` alone force-enables the plugin but does not move it out of the user
+  tier. Reopen the session after changing its installation or policy so it cannot keep an old hook chain or a latched
+  `classic_passed_over` observation. See Claude Code's [organization mod documentation](https://code.claude.com/docs/en/plugins/mods/admin).
+
+  This is an administrator's delegation of permission decisions to Persona as an organization plugin, not a user-scope
+  workaround or a way to hide a notice. Do not use it where policy intends computer-only approval. Poll registration,
+  owner input, owner interrupts and session settings keep their existing paths; permission and plan cards still require
+  the node's process/session binding, owner authorization and `/poll` authorization, and keep their existing local-hook
+  passthrough and card-withdrawal behavior.
+  Persona never writes or relaxes managed settings. Without this explicit delegation, or if classic hooks still do not
+  arrive, the `classic_passed_over` withdrawal and computer-approval fallback above remain unchanged.
 - **Not covered**: a desktop session the node opens to send to (`sendThroughDesktopApp`) has usually not polled yet, so
   its first message goes through the inbox. A claude with no inbox does not use the plugin either: there would be no
   fallback. Public sharing omits the plugin's lines, as any line without the human origin (`transcript.shareHuman`).

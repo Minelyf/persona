@@ -196,10 +196,10 @@ class ProviderEditStateTest {
         model.prepare(null, scopeShown = true, machines = machines)
         model.load()
         model.edit(model.state.value.draft.copy(name = "jv_new", baseUrl = "https://gateway.example.com", apiKey = "k", model = "gw-pro"))
-        // All my computers, on demand, own service not chosen: nothing of the scope goes.
+        // All my computers still lists the work-trust computer so older hubs include it.
         var request = model.state.value.request!!
         assertNull(request.share)
-        assertNull(request.scopeMachines)
+        assertEquals(listOf("office"), request.scopeMachines)
         assertNull(request.delivery)
         assertNull(request.ownService)
         assertNull(request.machineKeys)
@@ -212,14 +212,12 @@ class ProviderEditStateTest {
         // A direct API defaults to "use": choosing "skip" there is sent.
         model.edit(model.state.value.draft.copy(kind = "api"))
         assertEquals(OwnService.Skip, model.state.value.request!!.ownService)
-        // A work computer added to all my computers goes as scope_machines.
+        // All my computers still lists work-trust machines so an older hub includes them during the rolling upgrade.
         model.edit(model.state.value.draft.copy(kind = "launcher"))
-        model.editScope(ScopeForm(work = listOf("office")))
+        model.editScope(ScopeForm())
         request = model.state.value.request!!
         assertNull(request.share)
         assertEquals(listOf("office"), request.scopeMachines)
-        assertNotNull(model.save())
-        assertEquals(listOf("office"), hub.added.single().scopeMachines)
     }
 
     @Test fun anOlderHubHasNoScopeAndSendsNone() {
@@ -235,9 +233,7 @@ class ProviderEditStateTest {
         assertEquals(listOf("mac", "box", "office"), choosable(machines, emptyList()))
         // A chosen one stays visible to uncheck, pending or gone.
         assertEquals(listOf("mac", "box", "pending", "office", "gone"), choosable(machines, listOf("pending", "gone")))
-        assertEquals(listOf("office"), addableWork(machines, emptyList()))
-        assertEquals(listOf("mac", "box"), keyMachines(ScopeForm(), machines))
-        assertEquals(listOf("mac", "box", "office"), keyMachines(ScopeForm(work = listOf("office")), machines))
+        assertEquals(listOf("mac", "box", "office"), keyMachines(ScopeForm(), machines))
         assertTrue(keyMachines(ScopeForm(Share.None), machines).isEmpty())
         assertTrue(ownServiceDetected("launcher", "codex"))
         assertFalse(ownServiceDetected("launcher", "agy"))
@@ -251,8 +247,16 @@ class ProviderEditStateTest {
         val chosen = scopeSummary(stored.copy(scopeMachines = listOf("mac", "box"), delivery = Delivery.Push, ownService = OwnService.Use), name, ", ")
         assertEquals(listOf(R.string.settings_pscope_summary_list, R.string.settings_pscope_summary_push, R.string.settings_pscope_summary_use), chosen.map { it.id })
         assertTrue(summary(stored.copy(scopeMachines = listOf("mac", "box"))).startsWith("Work Mac, Build box"))
-        assertEquals(R.string.settings_pscope_summary_legacy, scopeSummary(stored.copy(share = Share.All, legacyScope = true), name, ", ").first().id)
-        assertEquals(R.plurals.settings_pscope_summary_all_work, scopeSummary(stored.copy(share = Share.All, scopeMachines = listOf("office")), name, ", ").first().id)
+        assertEquals(R.string.settings_pscope_summary_all, scopeSummary(stored.copy(share = Share.All, legacyScope = true), name, ", ").first().id)
+        val oldAll = stored.copy(share = Share.All, scopeMachines = listOf("office"), legacyScope = true)
+        val all = scopeFrom(oldAll)!!
+        assertEquals(emptyList<String>(), all.machines)
+        assertEquals(emptyList<String>(), all.scopeMachines)
+        assertEquals(ScopeFields(delivery = Delivery.Push),
+            scopeFields(all.copy(delivery = Delivery.Push), oldAll, machines))
+        val staleWork = oldAll.copy(scopeMachines = listOf("gone-work"))
+        assertEquals(ScopeFields(scopeMachines = listOf("office", "gone-work"), delivery = Delivery.Push),
+            scopeFields(scopeFrom(staleWork)!!.copy(delivery = Delivery.Push), staleWork, machines))
     }
 
     @Test fun theListGroupsByHarnessInAFixedOrder() {

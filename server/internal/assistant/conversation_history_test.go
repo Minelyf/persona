@@ -547,6 +547,70 @@ func TestDurableHistoryBacksOffUnsupportedSourcesUntilNewActivity(t *testing.T) 
 	}
 }
 
+type contendedLogicalHistoryStore struct {
+	*logicalHistoryMemStore
+	revisionErr  error
+	observations int
+}
+
+func (st *contendedLogicalHistoryStore) ObserveConversationRevision(context.Context, string, string, int64) error {
+	st.observations++
+	return st.revisionErr
+}
+
+func TestDurableHistoryObservationLockContentionDoesNotBackOff(t *testing.T) {
+	active := placeholderSegment("main-segment", 0, "server", "main-chat", "", "active")
+	active.SourceHistory = "h1"
+	st := &contendedLogicalHistoryStore{
+		logicalHistoryMemStore: newLogicalHistoryMemStore(db.LogicalConversation{
+			MachineID: "server", SessionID: "main-chat", Epoch: 1, History: "h1",
+			Segments: []conversationlog.Segment{active},
+		}),
+		revisionErr: db.ErrConversationSwitchBusy,
+	}
+	logs := 0
+	f := newFakeHub().withMachine()
+	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: func(format string, _ ...any) {
+		if format == "assistant: synchronize durable conversation: %v" {
+			logs++
+		}
+	}}))
+	setSettings(t, s, func(cfg *Settings) { cfg.Main = "main-chat" })
+	f.known["main-chat"] = true
+	rt := &historyRuntime{history: "h1", items: []proto.Item{{ID: "a1", Seq: 1, Role: "assistant", Kind: proto.KindText, Text: "answer"}}}
+	f.answerNode(DeviceSessionItems, rt.page)
+	f.answerNode(DeviceAssistantHandoff, func(_ string, _ json.RawMessage) (any, error) {
+		return map[string]any{"summary": "summary"}, nil
+	})
+	f.setSessions("server", proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100})
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	s.history.mu.Lock()
+	s.history.now = func() time.Time { return now }
+	s.history.mu.Unlock()
+
+	s.historySweep(t.Context(), st)
+	if st.observations != 1 {
+		t.Fatalf("fixture did not reach revision observation: %d calls", st.observations)
+	}
+	if logs != 0 {
+		t.Fatalf("transient observation lock contention logged %d synchronization errors", logs)
+	}
+	key := searchKey{"server", "main-chat"}
+	s.history.mu.Lock()
+	_, backedOff := s.history.retry[key]
+	s.history.mu.Unlock()
+	if backedOff {
+		t.Fatal("transient observation lock contention installed a retry backoff")
+	}
+
+	// Once contention clears, the ordinary next sweep retries the observation.
+	st.revisionErr = nil
+	s.historySweep(t.Context(), st)
+	if st.observations != 2 {
+		t.Fatalf("contention suppressed the next normal observation: %d calls", st.observations)
+	}
+}
+
 func TestDurableHistoryMissingGenerationKeepsLegacyRuntimeFallback(t *testing.T) {
 	s, _, database, rt := historyFixture(t)
 	rt.mu.Lock()

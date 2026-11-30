@@ -185,7 +185,7 @@ struct MailDetailView: View {
         }
         .pageToolbar {
             ToolbarItemGroup(placement: .bottomBar) {
-                Button { askClaude = true } label: { Label("Ask Claude [Mail Views c931e0]", systemImage: Theme.Icon.ai) }
+                Button { askClaude = true } label: { Label("Ask Persona [Mail Views c931e0]", systemImage: Theme.Icon.ai) }
                 Spacer()
                 Button {
                     reply = ComposeDraft.reply(to: summary, message: message)
@@ -268,7 +268,7 @@ nonisolated enum MailText {
     }
 }
 
-/// New chat sheet with the first message filled in (used by mail's "Ask Claude").
+/// New chat sheet with the first message filled in (used by mail's "Ask Persona").
 struct NewChatPrefilled: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss

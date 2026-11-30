@@ -18,7 +18,7 @@ import { BrandMark } from "../../../ui/BrandMark";
 import { ChannelMark } from "../../../ui/ChannelMark";
 import { Icon } from "../../../ui/icons";
 import { countsText } from "../../subscriptions/SubscriptionsEntry";
-import { settingsHref } from "../href";
+import { settingsHref } from "../../../lib/settings-href";
 import { Group, Row, SettingsHint } from "../SettingsParts";
 import type { IntegrationSectionId } from "./model";
 import { CrossAssistantBanner, IntegrationHero, ReadOnlyBanner, SectionHeading } from "./primitives";
@@ -209,7 +209,29 @@ export function IntegrationDetailShell({
   const closeHandler = onClose ?? contextClose;
   const crossAssistant = manager !== shown;
   const ownerName = managerOf(roster, manager)?.name ?? manager;
-  const showTopBar = Boolean(onBack || onRefresh || closeHandler);
+  const headerActions = (onRefresh || closeHandler) ? (
+    <>
+      {onRefresh && (
+        <IconButton
+          icon="retry"
+          label={t("settings-integrations.refresh")}
+          onClick={onRefresh}
+          disabled={refreshDisabled}
+        />
+      )}
+      {closeHandler && (
+        <span data-integration-detail-close className="inline-flex">
+          <IconButton
+            icon="x"
+            label={t("settings-integrations.close_detail")}
+            onClick={closeHandler}
+          />
+        </span>
+      )}
+    </>
+  ) : undefined;
+  // Fold refresh and split-pane close into the Hero header; only render the top bar for single-column Back or headerless panes.
+  const showTopBar = Boolean(onBack || (hideHeaderCard && headerActions));
   const hasManagement = Boolean(slots.informationAccess || slots.lifecycle || slots.danger);
   const managementTitle = sectionTitles?.management !== undefined
     ? sectionTitles.management
@@ -285,23 +307,11 @@ export function IntegrationDetailShell({
               {backLabel ?? t("settings-integrations.back")}
             </Button>
           )}
-          <span className="flex-1" />
-          {onRefresh && (
-            <IconButton
-              icon="retry"
-              label={t("settings-integrations.refresh")}
-              onClick={onRefresh}
-              disabled={refreshDisabled}
-            />
-          )}
-          {closeHandler && (
-            <span data-integration-detail-close className="inline-flex">
-              <IconButton
-                icon="x"
-                label={t("settings-integrations.close_detail")}
-                onClick={closeHandler}
-              />
-            </span>
+          {hideHeaderCard && headerActions && (
+            <>
+              <span className="flex-1" />
+              {headerActions}
+            </>
           )}
         </div>
       )}
@@ -322,6 +332,7 @@ export function IntegrationDetailShell({
           status={status}
           loading={headerLoading}
           control={heroControl}
+          actions={headerActions}
           body={headerBody}
           actionStrip={heroActionStrip}
           actionTone={heroActionTone}

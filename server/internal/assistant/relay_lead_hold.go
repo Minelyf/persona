@@ -55,7 +55,7 @@ func (s *Service) holdForHandover(to string, msg relayMsg) (done func(err error)
 		b.st.Handed = map[string]time.Time{}
 	}
 	b.st.Handed[to] = now
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 	b.mu.Unlock()
 	if !had {
 		s.logf("lead %s: a hand-over of the owner's words is sent; its writable plans wait for Start until the owner writes there", short(to))
@@ -68,7 +68,7 @@ func (s *Service) holdForHandover(to string, msg relayMsg) (done func(err error)
 		defer b.mu.Unlock()
 		if at, ok := b.st.Handed[to]; ok && at.Equal(now) { // not set again, nor ended by the owner, meanwhile
 			delete(b.st.Handed, to)
-			s.saveRelayLocked()
+			s.saveRelayBestEffortLocked()
 			s.logf("lead %s: the hand-over did not go in; its plans start as before", short(to))
 		}
 	}
@@ -94,7 +94,7 @@ func (s *Service) noteHandedOver(to string, msg relayMsg) {
 	}
 	if _, ok := b.st.Handed[to]; !ok {
 		b.st.Handed[to] = time.Now().UTC()
-		s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 	}
 }
 

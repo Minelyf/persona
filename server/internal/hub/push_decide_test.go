@@ -73,8 +73,8 @@ func decidePushAttempts(h *Hub) *atomic.Int64 {
 	return attempts
 }
 
-// On APNs: category TODO_DECIDE, time-sensitive, the assistant's words, and `todo` at the top level (the app's OK reads
-// it from userInfo); the device that takes "needs you" pushes gets it.
+// On APNs: category TODO_DECIDE, active (a decision does not break through Focus, #18008), the assistant's words,
+// and `todo` at the top level (the app's OK reads it from userInfo); the device that takes "needs you" pushes gets it.
 func TestDecisionPushHasItsCategoryAndTodo(t *testing.T) {
 	h, _, f := decideHub(t, true)
 	attempts := decidePushAttempts(h)
@@ -98,7 +98,7 @@ func TestDecisionPushHasItsCategoryAndTodo(t *testing.T) {
 	if err := json.Unmarshal(calls[0].Body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.APS.Category != "TODO_DECIDE" || got.APS.Level != "time-sensitive" || got.APS.Thread != "conv1" || got.SessionID != "conv1" {
+	if got.APS.Category != "TODO_DECIDE" || got.APS.Level != "active" || got.APS.Thread != "conv1" || got.SessionID != "conv1" {
 		t.Fatalf("aps %+v session %q", got.APS, got.SessionID)
 	}
 	if got.APS.Alert["title"] != "结论：修登录崩溃" || got.APS.Alert["body"] != "🤔 要你拍板：先灰度还是直接全量\n推荐：先灰度 10%" {
@@ -287,7 +287,7 @@ func TestOlderManagersDecisionPushIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = `{"aps":{"alert":{"body":"🤔 要你拍板：先灰度还是直接全量\n推荐：先灰度 10%","subtitle":"Persona","title":"结论：修登录崩溃"},` +
-		`"category":"TODO_DECIDE","interruption-level":"time-sensitive","sound":"default","thread-id":"conv1"},` +
+		`"category":"TODO_DECIDE","interruption-level":"active","sound":"default","thread-id":"conv1"},` +
 		`"machine_id":"m","session_id":"conv1",` +
 		`"todo":{"asked_at":"2026-11-09T05:06:07.123456789Z","id":"todo_1","manager":"assistant","recommend":"先灰度 10%"},` +
 		`"todo_id":"todo_1"}`

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -177,6 +178,46 @@ func TestAgentStartReportsStartedWhenTaskClosesDuringLaunch(t *testing.T) {
 	todo := onlyTodo(s)
 	if todo.DoneAt == nil || len(todo.Agents) != 1 {
 		t.Fatalf("the started Agent is not linked to the closed card for cleanup: %+v", todo)
+	}
+}
+
+func TestAgentStartResultCannotChangeNewRun(t *testing.T) {
+	for _, result := range []string{"session", "failure"} {
+		t.Run(result, func(t *testing.T) {
+			ctx := t.Context()
+			database := todoTestDB(t)
+			s, f := newQuietServiceOn(t, database)
+			var id string
+			var current db.TodoRun
+			f.onStart = func(_ *fakeHub, args map[string]any) {
+				id = args["creation_id"].(string)
+				for _, done := range []bool{true, false} {
+					if _, err := database.UpdateTodo(ctx, id, nil, nil, &done, time.Now().UTC()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var err error
+				current, err = database.QueueTodoRun(ctx, id, false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if result == "failure" {
+				f.failStart = &rpc.Error{Code: "open_elsewhere", Message: "open elsewhere"}
+			}
+			_, err := s.runTool(ctx, "server", "conv1", "agent_start",
+				json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Check CI"}`))
+			if (err != nil) != (result == "failure") || id == "" {
+				t.Fatalf("start did not return the node result: %v", err)
+			}
+			state, err := database.ReadTodoState(ctx, id)
+			if err != nil || state.State.RunEpoch != current.RunEpoch || state.State.ExecutionState != "queued" || state.Legacy.StartError != "" {
+				t.Fatalf("the old node result changed the new attempt: %+v, %v", state, err)
+			}
+			if links, err := database.ListAllTodoAgents(ctx); err != nil || len(links) != 0 {
+				t.Fatalf("the old session was linked: %+v, %v", links, err)
+			}
+		})
 	}
 }
 
@@ -628,7 +669,7 @@ func TestDelayedCreationRecognitionWithoutUnknownDoesNotWrite(t *testing.T) {
 	session := proto.Session{SessionID: "s-known", MachineID: "box", Hierarchy: &proto.SessionHierarchy{CreationID: todo.ID}}
 	before := len(st.writes)
 	for range 2 {
-		handled, linked := s.linkDelayedDoneCreation("box", session, todo.ID, "")
+		handled, linked := s.linkDelayedDoneCreation("box", session, todo.ID, "", nil)
 		if !handled || linked {
 			t.Fatalf("handled=%v linked=%v, want an existing recognized link", handled, linked)
 		}
@@ -849,6 +890,61 @@ func TestAgentStartUnknownLinksDelayedCreationIDAfterTaskClosed(t *testing.T) {
 	requireStartUnknownState(t, s, todo.ID, false)
 }
 
+func TestAgentStartDelayedCreationKeepsOriginalRun(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retried=%t", retry), func(t *testing.T) {
+			ctx := t.Context()
+			database := taskRecoveryDatabase(t)
+			s, f := newQuietServiceOn(t, database)
+			f.failStart = rpc.ErrClosed
+			if got, err := s.runTool(ctx, "server", "conv1", "agent_start",
+				json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Check CI"}`)); err != nil || !strings.Contains(got, "may already be starting") {
+				t.Fatalf("unknown launch = %q, %v", got, err)
+			}
+			todo := onlyTodo(s)
+			first, err := database.ReadTodoRun(ctx, todo.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if retry {
+				if err := s.failTodo(ctx, todo.ID, "The first launch failed", &first); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, retried, err := s.reopenFailedTodo(ctx, todo.ID); err != nil || !retried {
+					t.Fatalf("retry = %v, %v", retried, err)
+				}
+			}
+			store := &slowAutoLink{DB: database, started: make(chan struct{}, 1), release: make(chan struct{}), finished: make(chan bool, 1)}
+			close(store.release)
+			again, _ := restartedOn(t, store)
+			if err := again.ensureTodosLoaded(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if saved, ok := again.creationLinkRun(todo.ID); !ok || saved == nil || *saved != first {
+				t.Fatalf("saved creation run = %+v, want %+v", saved, first)
+			}
+			again.autoLinkTodos("box", []proto.Session{{SessionID: "s-late", MachineID: "box", Agent: "claude",
+				Hierarchy: &proto.SessionHierarchy{CreationID: todo.ID}, Status: proto.StatusWorking}})
+			select {
+			case inserted := <-store.finished:
+				if inserted == retry {
+					t.Fatalf("automatic link inserted=%t for retried=%t", inserted, retry)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("automatic link never reached the store")
+			}
+			want := "running"
+			if retry {
+				want = "queued"
+			}
+			state, err := database.ReadTodoState(ctx, todo.ID)
+			if err != nil || state.State.ExecutionState != want {
+				t.Fatalf("execution after the late session = %+v, %v, want %s", state.State, err, want)
+			}
+		})
+	}
+}
+
 // Exact done creation identity retires the provisional result even when membership was already known or dismissed.
 // Neither path inserts or reactivates a link, and neither may leave start-unknown armed for a later replay (#5732).
 func TestDelayedCreationRecognitionRetractsUnknown(t *testing.T) {
@@ -881,7 +977,7 @@ func TestDelayedCreationRecognitionRetractsUnknown(t *testing.T) {
 			s.signal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start"})
 			requireStartUnknownState(t, s, todo.ID, true)
 
-			handled, linked := s.linkDelayedDoneCreation("box", proto.Session{SessionID: "s-late", MachineID: "box"}, todo.ID, "")
+			handled, linked := s.linkDelayedDoneCreation("box", proto.Session{SessionID: "s-late", MachineID: "box"}, todo.ID, "", nil)
 			if !handled || linked {
 				t.Fatalf("linkDelayedDoneCreation() = handled %v, linked %v; want true, false", handled, linked)
 			}

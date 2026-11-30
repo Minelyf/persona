@@ -175,5 +175,7 @@
   "entry_rebind_hint": "保存更改后的地址会清除该条目的密钥。",
   "entry_remove_title": "移除「{entry}」？",
   "entry_remove_body": "保存时将删除此条目及其已保存的密钥。",
-  "entry_remove_confirm": "移除条目"
+  "entry_remove_confirm": "移除条目",
+  "setup_guide_button": "配置指引",
+  "setup_guide_open_link": "打开链接"
 }

@@ -240,6 +240,10 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 	if !s.segmentsEnabled(ctx) {
 		return nil, logicalRefusal(ctx, "disabled")
 	}
+	p, err := s.specSwitchRequest(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	if machine == "" || id == "" || p.MachineID == "" || p.Launcher == "" || p.OperationID == "" || len(p.OperationID) > 128 || p.ExpectedEpoch < 1 {
 		return nil, logicalRefusal(ctx, "unavailable")
 	}
@@ -277,11 +281,11 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 	row, known := s.session(ctx, machine, id)
 	offlineSource := p.AllowOfflineSource && s.machinePhysicallyOffline(ctx, machine)
 	if !known {
-		if !offlineSource || !s.isFailoverEligibleOffline(ctx, machine, id) || s.isWorkMachine(p.MachineID) {
+		if !offlineSource || !s.isFailoverEligibleOffline(ctx, machine, id) {
 			return nil, logicalRefusal(ctx, "unavailable")
 		}
 	} else {
-		if !row.Assistant || row.PaneID != "" || s.isWorkMachine(p.MachineID) {
+		if !row.Assistant || row.PaneID != "" {
 			return nil, logicalRefusal(ctx, "unavailable")
 		}
 		if !offlineSource && s.conversationSwitchBusy(machine, id, row) {
@@ -733,6 +737,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			}
 		}
 		params := map[string]any{"operation_id": logicalNodeOperation(c, op.OperationID), "launcher": p.Launcher, "model": p.Model, "effort": p.Effort, "permission_mode": p.PermissionMode, "is_main": c.SessionID == s.settings(ctx).Main}
+		s.withSwitchExec(ctx, params, p)
 		if method == "assistant.segment.prepare" {
 			row, _ := s.session(ctx, c.MachineID, c.SessionID)
 			params["title"] = row.Title
@@ -838,7 +843,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		prepared.Model = p.Model
 		prepared.Effort = p.Effort
 		prepared.PermissionMode = p.PermissionMode
-		if err = st.PrepareConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, prepared, tailSeq); err != nil {
+		if err = st.PrepareConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, prepared, db.SegmentRoute{Runtime: p.Runtime, Channel: p.Channel}, tailSeq); err != nil {
 			return err
 		}
 		c, err = st.LogicalConversation(ctx, c.MachineID, c.SessionID)
@@ -922,7 +927,7 @@ func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalCon
 	if launcher == "" {
 		launcher = proto.AssistantEngineKind(active.Engine)
 	}
-	if active.MachineID == "" || launcher == "" || s.isWorkMachine(active.MachineID) {
+	if active.MachineID == "" || launcher == "" {
 		return nil, logicalRefusal(ctx, "unavailable")
 	}
 	target, err := s.logicalTarget(ctx, active.MachineID, launcher)
@@ -1040,10 +1045,12 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		// Execution choices were resolved against the source when this input was
 		// queued. Only its content/provenance travels; the activated target owns
 		// launcher/model/permission and process-specific configuration.
-		for _, key := range []string{"launcher", "model", "effort", "permission_mode", "config_dir", "model_fingerprint", "runtime", "external"} {
+		for _, key := range []string{"launcher", "model", "effort", "permission_mode", "config_dir", "model_fingerprint", "proc_fingerprint", "runtime", "external", "exec"} {
 			delete(queued.Params, key)
 		}
 		queued.Params["launcher"], queued.Params["model"], queued.Params["effort"], queued.Params["permission_mode"] = a.Launcher, a.Model, a.Effort, a.PermissionMode
+		route := c.Route(a.ID)
+		s.withSwitchExec(ctx, queued.Params, logicalSwitchRequest{Runtime: route.Runtime, Channel: route.Channel, Model: a.Model, Effort: a.Effort})
 		// The active segment's mode is inherited state, not the queued caller's explicit choice. A Claude segment uses
 		// the current default; non-Claude and external segments keep their legacy generic mode without a resume default.
 		delete(queued.Params, assistantwire.PermissionModeExplicitParam)

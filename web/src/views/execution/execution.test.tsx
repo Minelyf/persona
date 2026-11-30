@@ -1,22 +1,35 @@
 // @vitest-environment jsdom
-// The four dimensions in the UI: a Persona chat's panel opens on the model and the effort only, the engine and channel
-// folded into "Advanced / route" and narrowing one another; the three levels of a combination's check (allowed says
-// nothing, a notice says the hub's words and marks an experimental bridge, blocked disables confirming and offers the
-// hub's alternatives); and the last working setup brought back from the panel.
+// The four dimensions in the UI: a Persona chat's anchored popover opens in model-first view (no centered modal),
+// switches in-place to Engine & Channel routes with 4D combination validation, checks the three levels of VerdictNote /
+// ExecutionCheck, and restores the last working setup.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
-import { anyBlocked, recommendedPicks, type CombinationVerdict, type ExecutionCatalog, type SpecPick } from "../../lib/execution";
+import { anyBlocked, clearExecutionCatalogCache, modelLabel, type CombinationVerdict, type ExecutionCatalog } from "../../lib/execution";
+import type { AssistantChat, AssistantSetup } from "../../lib/assistant-models";
+import type { AssistantLaunchers, ModelList } from "../../lib/session-models";
 import { effortTitle } from "../../lib/session-actions";
-import type { Session } from "../../lib/types";
+import type { ModelPick, Session } from "../../lib/types";
 import { ExecutionCheck } from "./ExecutionCheck";
-import { SimpleModelSheet } from "./SimpleModelSheet";
 import { VerdictNote } from "./VerdictNote";
+
+vi.hoisted(() => {
+  const g = globalThis as Record<string, unknown>;
+  g.matchMedia = (q: string) => ({
+    matches: q === "(any-pointer: fine)" || q === "(min-width: 768px)",
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  Element.prototype.scrollIntoView ??= () => {};
+});
+
+const { AssistantModelPanel } = await import("../chat/AssistantModelPanel");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const allowed = (spec: CombinationVerdict["spec"], launcher: string): CombinationVerdict => ({ spec, level: "allowed", tier: "native", recommended: true, launcher });
+const allowed = (spec: CombinationVerdict["spec"]): CombinationVerdict => ({ spec, level: "allowed", tier: "native", recommended: true });
 
 const catalog: ExecutionCatalog = {
   runtimes: [
@@ -34,11 +47,11 @@ const catalog: ExecutionCatalog = {
     { launcher: "gw-claude", spec: { runtime: "claude", channel: "gw" } },
     { launcher: "gw-codex", spec: { runtime: "codex", channel: "gw" } },
   ],
-  combinations: [
-    allowed({ runtime: "claude", channel: "native:claude", model: "opus", effort: "high" }, "claude"),
-    allowed({ runtime: "claude", channel: "native:claude", model: "opus", effort: "low" }, "claude"),
-    allowed({ runtime: "codex", channel: "gw", model: "m1", effort: "high" }, "gw-codex"),
-    { spec: { runtime: "claude", channel: "gw", model: "m1", effort: "high" }, level: "notice", tier: "bridged_experimental", recommended: false, launcher: "gw-claude" },
+  verdicts: [
+    allowed({ runtime: "claude", channel: "native:claude", model: "opus", effort: "high" }),
+    allowed({ runtime: "claude", channel: "native:claude", model: "opus", effort: "low" }),
+    allowed({ runtime: "codex", channel: "gw", model: "m1", effort: "high" }),
+    { spec: { runtime: "claude", channel: "gw", model: "m1", effort: "high" }, level: "notice", tier: "bridged_experimental", recommended: false },
   ],
 };
 
@@ -52,7 +65,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 let host: HTMLDivElement;
 let root: Root;
 
+let anchorBtn: HTMLButtonElement;
+
 beforeEach(async () => {
+  localStorage.clear();
+  clearExecutionCatalogCache();
   await initI18n("en");
   calls = [];
   validate = (body) => ({ spec: body.spec as CombinationVerdict["spec"], level: "allowed", recommended: true });
@@ -69,13 +86,16 @@ beforeEach(async () => {
     return json({ ok: true });
   }));
   host = document.createElement("div");
-  document.body.append(host);
+  anchorBtn = document.createElement("button");
+  anchorBtn.getBoundingClientRect = () => ({ left: 520, right: 640, top: 760, bottom: 790, width: 120, height: 30, x: 520, y: 760, toJSON: () => ({}) });
+  document.body.append(anchorBtn, host);
   root = createRoot(host);
 });
 
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  anchorBtn.remove();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
@@ -90,7 +110,6 @@ const settle = async () => {
 };
 const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const testId = <T extends Element = HTMLElement>(id: string) => $<T>(`[data-testid="${id}"]`);
-const options = (id: string) => [...(testId<HTMLSelectElement>(id)?.options ?? [])].map((o) => o.textContent);
 async function choose(id: string, value: string) {
   await act(async () => {
     const el = testId<HTMLSelectElement>(id)!;
@@ -103,113 +122,160 @@ const click = async (el: HTMLElement | null) => {
   await act(async () => el!.click());
   await flush();
 };
-const session = { machine_id: "mac", session_id: "c1", assistant: true } as Session;
+const session = { machine_id: "mac", session_id: "c1", agent: "claude", launcher: "claude", assistant: true } as Session;
 
 describe("a Persona chat's model panel", () => {
-  async function sheet(props: { kept?: Session; onApply?: (pick: SpecPick) => Promise<boolean>; onRestored?: (pick: SpecPick) => void; onNotice?: () => void; onMore?: () => void } = {}) {
-    const onApply = props.onApply ?? vi.fn(async () => true);
+  const launchersInfo: AssistantLaunchers = {
+    launchers: [
+      { name: "claude", agent: "claude", display_name: "Claude Code" },
+      { name: "gw-codex", agent: "codex", display_name: "Codex" },
+    ],
+    unavailable: [
+      { name: "agy", display_name: "Antigravity CLI", kind: "launcher", agent: "agy", code: "not_main_chat", reason: "Antigravity companion is disconnected." },
+    ],
+  };
+
+  const lists: Record<string, ModelList> = {
+    claude: {
+      list: {
+        agent: "claude",
+        models: [
+          { id: "opus", name: "Opus", efforts: ["low", "high"], default_effort: "high" },
+        ],
+      },
+      loading: false,
+      error: "",
+    },
+    "gw-codex": {
+      list: {
+        agent: "codex",
+        models: [
+          { id: "m1", name: "Model One", efforts: ["high"], default_effort: "high" },
+          { id: "gpt-6.2-sol", name: "gpt-6.2-sol", efforts: ["low", "medium", "high", "ultra"], default_effort: "low" },
+        ],
+      },
+      loading: false,
+      error: "",
+    },
+  };
+
+  async function openPanel(props: { kept?: Session; setup?: AssistantSetup; onKeepPick?: (s: Session, p: ModelPick) => Promise<boolean>; onNotice?: () => void } = {}) {
+    const onKeepPick = props.onKeepPick ?? vi.fn(async () => true);
     const onClose = vi.fn();
+    const s = props.kept ?? session;
+    const chat: AssistantChat = { session: s, isMain: true, followsDefault: true, kept: true };
+    const setup: AssistantSetup = props.setup ?? { provider: "claude", model: "opus", effort: "high", source: "default" };
     await act(async () => root.render(
-      <SimpleModelSheet
-        catalog={catalog}
-        picks={recommendedPicks(catalog)}
-        machine="mac"
-        current={{ launcher: "claude", model: "opus", effort: "high" }}
-        kept={props.kept}
-        onApply={onApply}
-        onRestored={props.onRestored}
-        onNotice={props.onNotice ?? vi.fn()}
-        onMore={props.onMore ?? vi.fn()}
+      <AssistantModelPanel
+        chat={chat}
+        mid="mac"
+        anchor={anchorBtn}
         onClose={onClose}
+        launchersInfo={launchersInfo}
+        getModelList={(p) => lists[p] ?? { list: undefined, loading: false, error: "" }}
+        setup={setup}
+        canSwitch={true}
+        typed={true}
+        startServiceTier={false}
+        supervisionRequired={false}
+        quotas={{}}
+        getLatestSession={() => s}
+        onKeepPick={onKeepPick}
+        onDropPick={vi.fn()}
+        onNotice={props.onNotice ?? vi.fn()}
+        execution={catalog}
       />,
     ));
     await flush();
-    return { onApply, onClose };
+    return { onKeepPick, onClose };
   }
 
-  it("shows only the model and the effort, the recommended ones once each, and applies the matched route", async () => {
-    const { onApply, onClose } = await sheet();
-    expect(options("sheet-model")).toEqual(["Opus", "Model One"]);
-    expect(options("sheet-effort")).toEqual([effortTitle("high"), effortTitle("low")]);
-    // the engine and the channel are folded away; an experimental bridge is not among the choices
-    expect(testId("route-runtime")).toBeNull();
-    expect(testId("route-channel")).toBeNull();
+  it("opens directly in an anchored model-first popover (never a modal) with human model labels and one-click switching", async () => {
+    expect(modelLabel(catalog, "gpt-6.2-sol")).toBe("GPT-6.2 Sol");
+    await openPanel();
+    const panel = $<HTMLElement>("[data-model-panel]")!;
+    expect(panel).not.toBeNull();
+    expect(panel.getAttribute("data-panel-view")).toBe("models");
+    // Unavailable agy is excluded from View 1 models and no extra Use confirmation button is shown.
+    expect(panel.textContent).not.toContain("Antigravity CLI");
+    expect(panel.textContent).toContain("Opus");
+    expect(panel.textContent).toContain("Model One");
+    // Same-engine thinking effort switches immediately in one click via level column.
+    const lowBtn = $<HTMLElement>('[data-panel-level="low"]')!;
+    expect(lowBtn).not.toBeNull();
+    await click(lowBtn);
+    // Experimental bridge combinations stay out of View 1 recommendations.
     expect(document.body.textContent).not.toContain(t("execution.bridged_experimental"));
-    // nothing changed yet: nothing to apply
-    expect(testId<HTMLButtonElement>("model-sheet-apply")!.disabled).toBe(true);
-    await choose("sheet-model", "m1");
-    expect(options("sheet-effort")).toEqual([effortTitle("high")]);
-    await click(testId("model-sheet-apply"));
-    expect(onApply).toHaveBeenCalledWith({ launcher: "gw-codex", model: "m1", effort: "high", runtime: "codex", channel: "gw" });
-    expect(onClose).toHaveBeenCalled();
-    // the recommended combination's verdict is the catalog's: nothing to ask the hub
-    expect(calls.filter((c) => c.url.includes("/execution/validate"))).toEqual([]);
   });
 
-  it("opens all models and providers on request", async () => {
-    const onMore = vi.fn();
-    await sheet({ onMore });
-    await click(testId("model-sheet-more"));
-    expect(onMore).toHaveBeenCalled();
-  });
-
-  it("folds out the engine and channel, which narrow one another, and checks the route", async () => {
-    await sheet();
-    await click(testId("sheet-advanced"));
-    expect(testId("sheet-model")).toBeNull();
-    expect(options("route-runtime")).toEqual([t("execution.automatic"), "Claude Code", "Codex"]);
-    expect(options("route-channel")).toEqual([t("execution.automatic"), t("execution.channel_native", { runtime: "Claude Code" }), "Team gateway", "solo"]);
-    await choose("route-runtime", "codex");
-    // the native sign-in does not run Codex, so it is cleared and left out
-    expect(testId<HTMLSelectElement>("route-channel")!.value).toBe("");
-    expect(options("route-channel")).toEqual([t("execution.automatic"), "Team gateway"]);
-    // the gateway does not offer Opus: the model goes back to automatic, the channel's models offered
-    await choose("route-channel", "gw");
-    expect(testId<HTMLSelectElement>("route-model")!.value).toBe("");
-    expect(options("route-model")).toEqual([t("execution.automatic"), "Model One"]);
-    expect(options("route-effort")).toEqual([t("execution.automatic"), effortTitle("low"), effortTitle("high"), effortTitle("xhigh")]);
-    await settle();
-    expect(calls.filter((c) => c.url.includes("/execution/validate")).at(-1)?.body).toEqual({ spec: { runtime: "codex", channel: "gw", effort: "high" }, machine: "mac" });
-  });
-
-  it("disables Use on a blocked route and takes an alternative in one tap", async () => {
+  it("toggles in-place to Engine & channel routes view, shows unavailable reasons, and takes alternatives", async () => {
     validate = (body) => {
       const spec = body.spec as CombinationVerdict["spec"];
-      return spec.channel === "solo"
-        ? { spec, level: "blocked", recommended: false, reasons: [{ code: "no_common_protocol", dimension: "channel", text: "Codex can't speak this channel's protocol." }], alternatives: [{ runtime: "claude", channel: "solo", model: "m9" }] }
-        : { spec, level: "allowed", recommended: true, launcher: "gw-claude" };
+      return spec.runtime === "agy"
+        ? { spec, level: "blocked", recommended: false, reasons: [{ code: "not_assistant_capable", dimension: "runtime", text: "Antigravity cannot run assistant chats." }], alternatives: [{ runtime: "claude", channel: "native:claude", model: "opus", effort: "high" }] }
+        : { spec, level: "allowed", recommended: true };
     };
-    await sheet();
-    await click(testId("sheet-advanced"));
-    await choose("route-channel", "solo");
+    const agyCatalog: ExecutionCatalog = {
+      ...catalog,
+      runtimes: [...catalog.runtimes, { runtime: "agy" }],
+      aliases: [...catalog.aliases, { launcher: "agy", spec: { runtime: "agy", channel: "native:agy" } }],
+    };
+    const s = session;
+    const onKeepPick = vi.fn(async () => true);
+    await act(async () => root.render(
+      <AssistantModelPanel
+        chat={{ session: s, isMain: true, followsDefault: true, kept: true }}
+        mid="mac"
+        anchor={anchorBtn}
+        onClose={vi.fn()}
+        launchersInfo={launchersInfo}
+        getModelList={(p) => lists[p] ?? { list: undefined, loading: false, error: "" }}
+        setup={{ provider: "claude", model: "opus", effort: "high", source: "default" }}
+        canSwitch={true}
+        typed={true}
+        startServiceTier={false}
+        supervisionRequired={false}
+        quotas={{}}
+        getLatestSession={() => s}
+        onKeepPick={onKeepPick}
+        onDropPick={vi.fn()}
+        onNotice={vi.fn()}
+        execution={agyCatalog}
+      />,
+    ));
+    await flush();
+
+    // Switch in-place from models view to 3-column routes view.
+    await click($<HTMLElement>("[data-panel-view-toggle]"));
+    expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
+    const agySide = $<HTMLElement>('[data-panel-side="agy"]')!;
+    expect(agySide).not.toBeNull();
+    await click(agySide);
     await settle();
-    const alert = $('[data-verdict="blocked"]');
-    expect(alert?.getAttribute("role")).toBe("alert");
-    expect(alert?.textContent).toContain("Codex can't speak this channel's protocol.");
-    expect(testId<HTMLButtonElement>("model-sheet-apply")!.disabled).toBe(true);
+
+    // Shows clear reason once inside VerdictNote plus inline blocked verdict alternative.
+    expect($<HTMLElement>("[data-panel-side-note]")).toBeNull();
+    expect($<HTMLElement>('[data-verdict="blocked"]')?.textContent).toContain("Antigravity cannot run assistant chats.");
     await click(testId("verdict-alternative-0"));
-    expect(testId<HTMLSelectElement>("route-runtime")!.value).toBe("claude");
-    expect(testId<HTMLSelectElement>("route-model")!.value).toBe("m9");
+    expect(onKeepPick).toHaveBeenCalledWith(s, { launcher: "claude", model: "opus", effort: "high" });
   });
 
-  it("brings back the last working setup of a kept chat", async () => {
-    lastGood = { spec: { runtime: "claude", channel: "native:claude", model: "opus", effort: "low" }, launcher: "claude", machine: "mac", at: "2026-11-27T00:00:00Z" };
+  it("brings back the last working setup of a kept chat in one click", async () => {
+    lastGood = { spec: { runtime: "claude", channel: "native:claude", model: "opus", effort: "low" }, machine: "mac", at: "2026-11-27T00:00:00Z" };
     restore = () => json({ ok: true, model_pick: { launcher: "claude", model: "opus", effort: "low" }, last_good: lastGood });
-    const onRestored = vi.fn();
     const onNotice = vi.fn();
-    const { onClose } = await sheet({ kept: session, onRestored, onNotice });
-    expect(testId("sheet-last-good")?.textContent).toContain(t("execution.last_good", { setup: `Opus · ${effortTitle("low")}` }));
-    await click(testId("sheet-restore"));
+    const { onClose } = await openPanel({ kept: session, onNotice });
+    expect(testId("panel-last-good")?.textContent).toContain(t("execution.last_good", { setup: `Opus · ${effortTitle("low")}` }));
+    await click(testId("panel-restore"));
     expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/assistant/conversations/c1/model/restore"))).toHaveLength(1);
-    expect(onRestored).toHaveBeenCalledWith({ launcher: "claude", model: "opus", effort: "low" });
     expect(onNotice).toHaveBeenCalledWith(t("execution.restored"), "ok");
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("offers no restore for a new conversation", async () => {
-    await sheet();
-    expect(calls.filter((c) => c.url.endsWith("/model/last-good"))).toEqual([]);
-    expect(testId("sheet-last-good")).toBeNull();
+  it("hides last-good banner when no restore point differs from current setup", async () => {
+    lastGood = { spec: { runtime: "claude", channel: "native:claude", model: "opus", effort: "high" }, machine: "mac", at: "2026-11-27T00:00:00Z" };
+    await openPanel({ kept: session });
+    expect(testId("panel-last-good")).toBeNull();
   });
 });
 
@@ -251,7 +317,7 @@ describe("a combination's three levels", () => {
   });
 
   it("picks another route through the engine and channel fields", async () => {
-    validate = (body) => ({ spec: body.spec as CombinationVerdict["spec"], level: "allowed", recommended: true, launcher: "gw-claude" });
+    validate = (body) => ({ spec: body.spec as CombinationVerdict["spec"], level: "allowed", recommended: true });
     const onPick = vi.fn();
     await act(async () => root.render(<ExecutionCheck machine="mac" launcher="claude" model="m1" effort="high" catalog={catalog} onPick={onPick} />));
     await settle();
@@ -262,6 +328,18 @@ describe("a combination's three levels", () => {
     await settle();
     await click(testId("execution-route-use"));
     expect(onPick).toHaveBeenCalledWith({ launcher: "gw-claude", runtime: "claude", channel: "gw", model: "m1", effort: "high" });
+  });
+
+  it("never falls back to the form's launcher for a route no alias runs", async () => {
+    validate = (body) => ({ spec: body.spec as CombinationVerdict["spec"], level: "allowed", recommended: true });
+    const onPick = vi.fn();
+    await act(async () => root.render(<ExecutionCheck machine="mac" launcher="claude" model="m9" catalog={catalog} onPick={onPick} />));
+    await settle();
+    await click(testId("execution-route-toggle"));
+    await choose("route-channel", "solo");
+    await settle();
+    await click(testId("execution-route-use"));
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("checks nothing for a launcher the hub doesn't know as an alias", async () => {

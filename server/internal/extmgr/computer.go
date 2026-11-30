@@ -258,12 +258,14 @@ func (h *Manager) setExtensionMachine(ctx context.Context, extension, machine st
 
 // setExtensionList puts machine in, or takes it out of, the plugin's machine list key.
 func (h *Manager) setExtensionList(ctx context.Context, extension, key, machine string, on bool) error {
-	p := h.extensions.reg.Get(extension)
+	reg := h.extensions.reg
+	p := reg.Snapshot(extension)
 	if p == nil {
 		return i18n.ErrEnglish("hub-computer.err_no_extension", i18n.Args{"extension": extension})
 	}
 	cfg := map[string]any{}
-	_ = json.Unmarshal(h.extensions.reg.Config(p), &cfg)
+	saved, revision := reg.ConfigSnapshot(p)
+	_ = json.Unmarshal(p.Schema.Effective(saved), &cfg)
 	var list []string
 	if raw, err := json.Marshal(cfg[key]); err == nil {
 		_ = json.Unmarshal(raw, &list)
@@ -274,7 +276,8 @@ func (h *Manager) setExtensionList(ctx context.Context, extension, key, machine 
 	}
 	cfg[key] = list
 	raw, _ := json.Marshal(cfg)
-	return h.extensions.reg.SetConfig(ctx, extension, raw, "app")
+	_, err := reg.SaveConfig(ctx, extension, raw, "app", true, revision)
+	return err
 }
 
 // postComputerJob: POST /api/v1/machines/{mid}/computer/{install|grant|cancel}, the machine page's "Install Cua

@@ -599,3 +599,32 @@ func TestEngineRuntimeRecordFollowsItsDirectory(t *testing.T) {
 		t.Fatalf("the record as the hub keeps it: %s", raw)
 	}
 }
+
+// A runtime's CLI can end the check normally with its own error line where the answer would be (agy with its quota
+// used up, #18444): the runtime answers ok with that line, and "an answer came back" passed the check while every
+// request on the launcher failed. The line is the check's failure; a real answer still passes.
+func TestRuntimeLauncherCheckFailsOnACLIErrorLine(t *testing.T) {
+	const line = "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 118h."
+	n, _ := runtimeNode(t)
+	hello := paseoEngineHello()
+	hello["caps"].(map[string]any)["check"] = true
+	host := dialRuntime(t, n, hello)
+	enablePaseo(n)
+	host.mu.Lock()
+	host.answer = func(string, json.RawMessage) (any, error) {
+		return proto.LauncherCheck{OK: true, Model: "native-model", Answer: line}, nil
+	}
+	host.mu.Unlock()
+	result := n.launcherCheck(context.Background(), "paseo-claude")
+	if result.OK || result.Error != line || result.Answer != "" || result.Model != "native-model" {
+		t.Fatalf("a quota line passed the check: %+v", result)
+	}
+	host.mu.Lock()
+	host.answer = func(string, json.RawMessage) (any, error) {
+		return proto.LauncherCheck{OK: true, Model: "native-model", Answer: "OK"}, nil
+	}
+	host.mu.Unlock()
+	if result := n.launcherCheck(context.Background(), "paseo-claude"); !result.OK || result.Answer != "OK" {
+		t.Fatalf("an answer failed the check: %+v", result)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -156,12 +157,7 @@ func stageFromReply(text string, sawPR bool) string {
 	if stage == "deploy" && said(verifyWords, text) {
 		stage = "verify" // checked on what was deployed
 	}
-	if d, ok := deliveryMark(text); ok {
-		stage = "develop"
-		if st := deliveryStage(d.State); st != "" {
-			stage = st
-		}
-	}
+
 	return stage
 }
 
@@ -189,7 +185,8 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		t.PRURL, t.PRs = cur.PRURL, cur.PRs
 		t.Phase, t.WaitState = cur.Phase, cur.WaitState
 	}
-	structured := t.hasTaskRuntime()
+	brief, _ := s.committedBriefOfTodo(t.ID)
+	structured := t.hasStructuredDelivery(brief)
 	urls := taskRepositoryReportLinks(text)
 	references := referenceReportLinks(text, urls)
 	block := deliveryCloseout(text)
@@ -246,11 +243,8 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		}
 	}
 	var stage string
-	var d TodoDelivery
-	var marked bool
 	if !structured {
 		stage = stageFromReply(text, sawPR)
-		d, marked = deliveryMark(text)
 	}
 	var accepted []acceptedReportLink
 	if len(ownedCandidates) != 0 {
@@ -267,7 +261,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 					current.PRURL != t.PRURL && !sameReplyPR(current.PRURL, link.canonical) {
 					return
 				}
-				if s.applyTaskReplyStage(ctx, current, machine, session, text, stage, link, len(accepted) > 0, d, marked, legacy) {
+				if s.applyTaskReplyStage(ctx, current, machine, session, text, stage, link, len(accepted) > 0, legacy) {
 					go s.askAcceptance(current, machine, session, text)
 				}
 			})
@@ -276,7 +270,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		}
 	}
 	link := taskReplyAcceptedPR(pr, accepted)
-	return s.applyTaskReplyStage(ctx, t, machine, session, text, stage, link, len(accepted) > 0, d, marked, legacy && link.canonical != "")
+	return s.applyTaskReplyStage(ctx, t, machine, session, text, stage, link, len(accepted) > 0, legacy && link.canonical != "")
 }
 
 // Apply the stored spelling, including when the provider supplied it after the report was read.
@@ -293,9 +287,9 @@ func taskReplyAcceptedPR(pr string, accepted []acceptedReportLink) acceptedRepor
 }
 
 func (s *Service) applyTaskReplyStage(ctx context.Context, t Todo, machine, session, text, stage string, link acceptedReportLink,
-	hasOwnedPR bool, d TodoDelivery, marked, legacy bool) bool {
+	hasOwnedPR, legacy bool) bool {
 	pr := link.canonical
-	if t.hasTaskRuntime() {
+	if stage == "" || t.hasTaskRuntime() {
 		if pr != "" && stage == "" {
 			s.writeTaskStage(ctx, t.ID, "", pr, "", false, "", false, false)
 		}
@@ -304,14 +298,14 @@ func (s *Service) applyTaskReplyStage(ctx context.Context, t Todo, machine, sess
 	if pr == "" && !hasOwnedPR && (stage == "review" || stage == "merge") {
 		stage = "develop"
 	}
-	if changeSeen(text, d, marked) {
+	if changeSeen(text) {
 		s.restage(ctx, t.ID, func(st *todoStage) {
 			if !st.hasTaskRuntime() {
 				st.Change = true
 			}
 		})
 	}
-	if replyNamesOtherPR(text, cmp.Or(pr, t.PRURL), link.raw) && (!marked || d.State != deliveryNone) {
+	if replyNamesOtherPR(text, cmp.Or(pr, t.PRURL), link.raw) {
 		if pr != "" || hasOwnedPR {
 			if !s.writeTaskStage(ctx, t.ID, "review", pr, "", false, "", legacy, true) {
 				return false
@@ -322,20 +316,20 @@ func (s *Service) applyTaskReplyStage(ctx context.Context, t Todo, machine, sess
 		}
 		return false // the reported merge or deploy is not attributable to this task
 	}
-	if pr != "" && stage == "develop" && !marked {
+	if pr != "" && stage == "develop" {
 		stage = "review" // as stageOf has it for a linked PR (#7921)
 		if said(mergedWords, text) {
 			stage = "merge"
 		}
 	}
-	if !marked && stageIndex(stage) < stageIndex("merge") && pr == "" && t.PRURL != "" && said(mergedWords, text) {
+	if stageIndex(stage) < stageIndex("merge") && pr == "" && t.PRURL != "" && said(mergedWords, text) {
 		stage = "merge" // later replies need not repeat the link already kept on the task
 	}
-	if stage == "develop" && pr == "" && !marked {
-		return false // most progress messages carry no new stage evidence
+	if pr == "" && (stage == "develop" || t.PRURL == "" && stageIndex(stage) >= stageIndex("deploy")) {
+		return false // a delivery claim needs a bound PR for the deployment check
 	}
 	stage, deployed := s.gateDeployStage(ctx, t, stage, pr, machine, session, text)
-	if !marked && !deployed {
+	if !deployed {
 		if cur, ok := s.todoNow(t.ID); ok {
 			t = cur
 		}
@@ -346,10 +340,6 @@ func (s *Service) applyTaskReplyStage(ctx context.Context, t Todo, machine, sess
 				stage = "develop"
 			}
 		}
-	}
-	if marked && (stage == deliveryStage(d.State) || d.State == deliveryNone) {
-		d.At = time.Now().UTC()
-		s.writeTaskDelivery(ctx, t.ID, d, true) // a held deploy check takes precedence over the agent's mark
 	}
 	if !s.writeTaskStage(ctx, t.ID, stage, pr, "", false, "", legacy, true) {
 		return false
@@ -389,6 +379,8 @@ type reportBook struct {
 type todoStage struct {
 	Stage string `json:"stage"`
 	Kind  string `json:"stage_kind,omitempty"`
+	// CreationRun is the attempt that sent the task's creation ID to the node.
+	CreationRun *db.TodoRun `json:"creation_run,omitempty"`
 	// Readonly: its latest start handed it out read-only; Change: a reply showed a change made without its PR's link (a
 	// closeout's commit or branch, a delivery held at a PR or a merge). What taskStageKind keeps reading (restage).
 	Readonly bool          `json:"readonly,omitempty"`
@@ -421,12 +413,12 @@ func (st todoStage) otherPRFacts() []TodoPRStatus {
 	return out
 }
 
-const reportStagesKey = "assistant.todo_stages"
+const reportStagesKey = db.TodoStagesKey
 
 // empty: st keeps nothing (its row can go).
 func (st todoStage) empty() bool {
 	return st.Stage == "" && st.Kind == "" && !st.Readonly && !st.Change && st.PR == "" && len(st.PRs) == 0 && st.Delivery == nil &&
-		st.Deploy == nil && !st.Verified && st.Check == nil && st.PRStatus == nil && len(st.EarlierPRStatus) == 0 && !st.hasTaskRuntime()
+		st.Deploy == nil && !st.Verified && st.Check == nil && st.PRStatus == nil && len(st.EarlierPRStatus) == 0 && st.CreationRun == nil && !st.hasTaskRuntime()
 }
 
 // stagePRsKept bounds a task's earlier PRs (todoStage.PRs).

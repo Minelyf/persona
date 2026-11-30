@@ -156,6 +156,7 @@
   "sandbox_status_item": "{where}: {status} ({at})",
   "sandbox_status_item_why": "{where}: {status} ({at}): {why}",
   "sandbox_with_recent": "{detail} | Recent: {items}",
+  "session_routes_found": "Sessions with multiple routes: {count} (first: {first})",
   "socket_missing": "Missing",
   "socket_stale_hint": "An old node may have left this file behind; restart the node on this computer",
   "summary": "Checks: {total} total; OK: {ok}; warnings: {warn}; problems: {fail}",

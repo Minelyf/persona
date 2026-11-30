@@ -89,7 +89,7 @@ func setupZeroTurnPlaceholderRig(t *testing.T, earlierFrozen int, missingMode st
 	targetSeg.Model = "target-model"
 	targetSeg.Effort = "medium"
 	targetSeg.PermissionMode = "default"
-	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "initial-switch", targetSeg, earlierFrozen); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "initial-switch", targetSeg, db.SegmentRoute{}, earlierFrozen); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "server", "side-chat", "initial-switch", 1); err != nil {

@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -549,8 +551,6 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 	if s.ensureTodosLoaded(ctx) != nil {
 		return
 	}
-	// A persisted head departure may have committed before its promotion wake was queued.
-	defer s.publishMergeTrainTurns(ctx)
 	s.followLinkedDeliveryPRs(ctx, now) // delivery PRs only in repository links (#14049)
 	s.todos.mu.RLock()
 	var tasks []Todo
@@ -667,13 +667,25 @@ func (s *Service) stagePRDelivers(ctx context.Context, todoID, prURL string) boo
 	return err == nil && !excluded[normalizePRKey(prURL)]
 }
 
-func (s *Service) applyExternalParkOnlyPRStatus(ctx context.Context, t, current Todo, held *TaskReview, status TodoPRStatus) error {
-	conflictRouted, reviewRouted := false, false
-	if externalParkAcceptsStatus(current, held, status) && !needsUserWakeEligible(current) && s.prEventsRouteToAgentOn(ctx) {
-		conflictRouted, reviewRouted = s.routePREvents(ctx, current, todoStage{}, held, status)
+func prConflictSignal(todoID, url, head string) superviseSignal {
+	return superviseSignal{Todo: todoID, Kind: sigPRConflict, PRURL: url, Key: url + "@" + head,
+		Detail: fmt.Sprintf("PR %s at head %s is open and has merge conflicts.", url, head)}
+}
+
+func (s *Service) applyExternalParkOnlyPRStatus(ctx context.Context, current Todo, held *TaskReview, status TodoPRStatus) error {
+	if !externalParkAcceptsStatus(current, held, status) {
+		return nil
 	}
-	_, err := s.applyExternalParkPRStatus(ctx, t, status, conflictRouted, reviewRouted)
-	return err
+	claim := s.newPRStatusClaim(current, status, held)
+	claim.ExternalOnly = true
+	st := s.store()
+	if st == nil {
+		return s.applyPRStatusClaim(ctx, claim)
+	}
+	if err := st.PutSetting(ctx, claim.key(), claim); err != nil {
+		return err
+	}
+	return s.completePRStatusClaim(ctx, claim.key())
 }
 
 func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus) error {
@@ -688,32 +700,30 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 			s.logf("task %s: reconcile blockers for PR %s: %v", t.ID, status.URL, err)
 		}
 	}
-	reconcileEarlyTerminal := func() {
-		if terminalState {
-			s.onPRStatusMergeTrain(ctx, t, status, false)
-			reconcileTerminalBlockers()
-		}
-	}
 	current, ok := s.todoNow(t.ID)
 	if !ok || current.DoneAt != nil {
-		reconcileEarlyTerminal()
+		if terminalState {
+			reconcileTerminalBlockers()
+		}
 		return nil
 	}
 	bound, roleErr := s.todoRepositoryBindings(ctx, current.ID)
 	excluded := nonDeliveryPRKeys(bound)
 	if excluded[normalizePRKey(status.URL)] || roleErr != nil && isExternalParkPR {
 		if isExternalParkPR {
-			return s.applyExternalParkOnlyPRStatus(ctx, t, current, held, status)
+			return s.applyExternalParkOnlyPRStatus(ctx, current, held, status)
 		}
 		return nil
 	}
 	if current.PRURL != status.URL && !slices.Contains(current.PRs, status.URL) {
 		if isExternalParkPR {
-			if err := s.applyExternalParkOnlyPRStatus(ctx, t, current, held, status); err != nil {
+			if err := s.applyExternalParkOnlyPRStatus(ctx, current, held, status); err != nil {
 				return err
 			}
 		}
-		reconcileEarlyTerminal()
+		if terminalState {
+			reconcileTerminalBlockers()
+		}
 		return nil
 	}
 	t = current
@@ -724,14 +734,7 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		brief, _ := s.committedBriefOfTodo(t.ID)
 		completionMode = brief.CompletionModeNow
 	}
-	// Returning from a known open PR (or a legacy PR-stage hold) wakes the same supervisor once no other PR of the task
-	// is still open (#7935). A merged PR alone is never acceptance, and unrelated later parks stay put.
-	old := prFacts(t, status.URL)
-	wasOpen := old != nil && old.State == "open"
-	// A PR-stage hold first read terminal; "merge" too, which the task's own current PR merging records before an
-	// earlier PR of it is read.
-	legacyHold := old == nil && (t.Delivery != nil && t.Delivery.State == deliveryPR || t.Stage == "review" || t.Stage == "merge" && len(t.PRs) > 0)
-	terminal := status.State == "merged" || status.State == "closed"
+	claim := s.newPRStatusClaim(t, status, held)
 	v2 := s.settings(ctx).todosV2On()
 	// The stage's PRs are checked under the stage lock first (below): an observation of a PR an Agent reply replaced
 	// while the request was in flight changes nothing, neither the facts nor the supervision.
@@ -755,11 +758,21 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		b.stageWriting.Unlock()
 		return nil // an older response must not replace newer facts or resolve a wait
 	}
-	var prevPR *TodoPRStatus
+	if previous != nil && previous.CheckedAt.Equal(status.CheckedAt) && status.sameRuntimeFacts(*previous) {
+		b.mu.Unlock()
+		b.stageWriting.Unlock()
+		if s.store() == nil {
+			return nil
+		}
+		return s.completePRStatusClaim(ctx, claim.key()) // preserve the observation's original transition evidence
+	}
 	if previous != nil {
 		cp := *previous
-		prevPR = &cp
+		claim.Previous = &cp
 	}
+	// A legacy PR-stage hold may first be observed when its source is already terminal.
+	claim.LegacyHold = previous == nil && (t.Delivery != nil && t.Delivery.State == deliveryPR ||
+		t.Stage == "review" || t.Stage == "merge" && len(t.PRs) > 0)
 	switch {
 	case cur.PR == status.URL:
 		cur.PRStatus = &status
@@ -774,11 +787,13 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		b.mu.Unlock()
 		b.stageWriting.Unlock()
 		if isExternalParkPR {
-			if err := s.applyExternalParkOnlyPRStatus(ctx, t, current, held, status); err != nil {
+			if err := s.applyExternalParkOnlyPRStatus(ctx, current, held, status); err != nil {
 				return err
 			}
 		}
-		reconcileEarlyTerminal()
+		if terminalState {
+			reconcileTerminalBlockers()
+		}
 		return nil // a new Agent reply replaced the PR while the request was in flight
 	}
 	if roleErr == nil && (v2 || len(cur.MergeTrain) > 0) {
@@ -794,7 +809,7 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		previous.CheckedAt.Before(cur.RuntimeAt) && !status.CheckedAt.Before(cur.RuntimeAt)) {
 		cur.refreshRuntimeFromProviders(status.CheckedAt, checksReason, completionMode, v2 && !delivered)
 	}
-	if err := s.keepTodoStageLocked(ctx, t.ID, cur); err != nil {
+	if err := s.keepTodoStageWithClaimLocked(ctx, t.ID, cur, &claim); err != nil {
 		b.mu.Unlock()
 		b.stageWriting.Unlock()
 		return err
@@ -815,25 +830,99 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		}
 	}
 	b.stageWriting.Unlock()
-	s.discardStalePRFeedback(ctx, t.ID, prevPR, status)
+	if s.store() == nil {
+		return s.applyPRStatusClaim(ctx, claim)
+	}
+	return s.completePRStatusClaim(ctx, claim.key())
+}
+
+func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) error {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return err
+	}
+	t, ok := s.todoNow(claim.TodoID)
+	status, held := claim.Status, claim.Held
+	terminal := status.State == "merged" || status.State == "closed"
+	reconcileTerminalBlockers := func() error {
+		_, err := s.reconcileTodoBlockersForPR(ctx, status)
+		return err
+	}
+	if !ok || !taskOpen(t) {
+		if terminal {
+			return reconcileTerminalBlockers()
+		}
+		return nil
+	}
+	isExternalParkPR := externalParkPRURL(held) != "" && externalParkPRURL(held) == triageNormalizePRURL(status.URL)
+	bound, err := s.todoRepositoryBindings(ctx, t.ID)
+	if err != nil && !claim.ExternalOnly {
+		return err
+	}
+	excluded := nonDeliveryPRKeys(bound)
+	if !claim.ExternalOnly {
+		f := prFacts(t, status.URL)
+		if f == nil || !f.sameRuntimeFacts(status) || !s.stageFollows(t.ID, status.URL) || excluded[normalizePRKey(status.URL)] {
+			if terminal {
+				return reconcileTerminalBlockers()
+			}
+			return nil
+		}
+	}
+	s.discardStalePRFeedback(ctx, t.ID, claim.Previous, status)
 	defer s.todosChanged(ctx)
-	parkWoke := false
-	preStage := t.Stage
-	needsUserMergeHandled := false
+
+	var routes prStatusRoutes
+	var wakeErr error
+	wake := func(g superviseSignal) {
+		var fallback, covers []todoruntime.Key
+		switch g.Kind {
+		case sigPRConflict:
+			fallback = append(fallback, routes.conflictFallback)
+		case sigReview:
+			fallback = append(fallback, routes.reviewFallback)
+			if isExternalParkPR {
+				fallback = append(fallback, routes.conflictFallback)
+			}
+		}
+		if status.State == "merged" && (g.Kind == sigReview || g.Kind == sigNeedsUserExternalInfo) {
+			covers = append(covers, wakeDeliveryKey(superviseSignal{Todo: t.ID, Kind: sigPRMerged,
+				Key: prMergeSignalKeyFor(status.URL, concernGeneration(t))}))
+		}
+		wakeErr = errors.Join(wakeErr, s.enqueuePRStatusWake(ctx, g, fallback, covers...))
+	}
+	if claim.ExternalOnly {
+		if (externalParkAcceptsStatus(t, held, status) || t.Supervision.externalPRWakeFrom(held, status)) &&
+			!needsUserWakeEligible(t) && s.prEventsRouteToAgentOn(ctx) {
+			routes, err = s.routePREvents(ctx, t, todoStage{}, held, status)
+			if err != nil {
+				return err
+			}
+		}
+		_, err := s.applyExternalParkPRStatus(ctx, t, held, status, routes.conflict, routes.review, wake)
+		return errors.Join(err, wakeErr)
+	}
+
+	v2 := s.settings(ctx).todosV2On()
+	wasOpen := claim.Previous != nil && claim.Previous.State == "open"
+	parkWoke, needsUserMergeHandled := false, false
 	if needsUserWakeEligible(t) {
-		needsUserMergeHandled = s.maybeWakeNeedsUserForPR(ctx, t, prevPR, status)
+		if claim.NeedsRound == s.needsUserRoundKey(t) {
+			needsUserMergeHandled = s.maybeWakeNeedsUserForPR(ctx, t, claim.Previous, status, wake)
+		}
 	} else {
 		if status.State == "open" && status.Draft && status.Own && status.HeadOID != "" && t.Supervision != nil {
-			s.signal(superviseSignal{Todo: t.ID, Kind: sigDraftPR, PRURL: status.URL, Key: status.URL + "@" + status.HeadOID})
+			wake(superviseSignal{Todo: t.ID, Kind: sigDraftPR, PRURL: status.URL, Key: status.URL + "@" + status.HeadOID})
 		}
-		conflictRouted, reviewRouted := false, false
 		if t.Supervision != nil && s.prEventsRouteToAgentOn(ctx) {
-			conflictRouted, reviewRouted = s.routePREvents(ctx, t, cur, held, status)
+			routes, err = s.routePREvents(ctx, t, todoStage{PR: t.PRURL, PRs: t.PRs}, held, status)
+			if err != nil {
+				return err
+			}
 		}
 		externalParkWoke := false
 		if isExternalParkPR {
 			var err error
-			externalParkWoke, err = s.applyExternalParkPRStatus(ctx, t, status, conflictRouted, reviewRouted)
+			externalParkWoke, err = s.applyExternalParkPRStatus(ctx, t, held, status, routes.conflict, routes.review, wake)
 			if err != nil {
 				return err
 			}
@@ -844,14 +933,13 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 				}
 			}
 		}
-		if !conflictRouted && !externalParkWoke &&
+		if !routes.conflict && !externalParkWoke &&
 			status.State == "open" && status.Conflicts && status.HeadOID != "" &&
 			t.Supervision != nil && !t.Supervision.externalPRConflictWoke(status.URL, status.HeadOID) {
-			s.signal(superviseSignal{Todo: t.ID, Kind: sigPRConflict, PRURL: status.URL, Key: status.URL + "@" + status.HeadOID,
-				Detail: fmt.Sprintf("PR %s at head %s is open and has merge conflicts.", status.URL, status.HeadOID)})
+			wake(prConflictSignal(t.ID, status.URL, status.HeadOID))
 		}
-		reviewChange := !reviewRouted && parkReviewChangeRequested(held, status)
-		if !externalParkWoke && held != nil && (terminal && (wasOpen || legacyHold || held.Evidence != nil) || reviewChange) {
+		reviewChange := !routes.review && parkReviewChangeRequested(held, status)
+		if !externalParkWoke && held != nil && (terminal && (wasOpen || claim.LegacyHold || held.Evidence != nil) || reviewChange) {
 			// Typed waits reconcile terminal facts even after a failed ledger write or a restart. Legacy parks retain
 			// their transition/stage gate. A new changes-request review is actionable before other PRs resolve.
 			v, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
@@ -864,7 +952,7 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 					return false
 				}
 				f := prFacts(now, status.URL)
-				if f == nil || f.State != status.State || !f.CheckedAt.Equal(status.CheckedAt) {
+				if f == nil || f.State != status.State || f.CheckedAt.Before(status.CheckedAt) {
 					return false
 				}
 				if terminal {
@@ -881,6 +969,14 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 			if err != nil {
 				return err
 			}
+			if !changed {
+				// A restart can find the captured park already transitioned by this claim.
+				if current, ok := s.todoNow(t.ID); ok && current.Supervision != nil && current.Supervision.State == reviewPending {
+					if last := triageLatestReview(current.Supervision); last != nil && last.Verdict == reviewParked && last.At.Equal(held.At) {
+						v, changed = *current.Supervision, true
+					}
+				}
+			}
 			if changed {
 				parkWoke = true
 				detail := "PR " + status.State + ": " + status.URL
@@ -892,47 +988,38 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 				if reviewChange {
 					detail = "PR changes requested: " + status.URL
 				}
-				s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: detail})
+				wake(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: detail})
 			}
 		}
 	}
 	if v2 {
-		if terminal && delivered && cur.PR != "" && stageIndex(cur.Stage) < stageIndex("merge") {
-			s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, cur.PR)
+		if terminal && len(prerequisiteMergedPRs(t, bound, true)) > 0 && t.PRURL != "" && stageIndex(t.Stage) < stageIndex("merge") {
+			s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, t.PRURL)
 		}
 	} else if status.URL == t.PRURL && status.State == "merged" && stageIndex(t.Stage) < stageIndex("merge") {
 		s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, status.URL)
 	}
-	s.onPRStatusMergeTrain(ctx, t, status, terminal && (prevPR == nil || prevPR.State == "open"))
-	if terminalState {
-		reconcileTerminalBlockers()
-	}
-	if v2 {
-		// Structured stage prerequisites can become ready when delivery facts change.
-		if _, err := s.ReconcileTodoBlockers(ctx, t.ID); err != nil {
-			s.logf("task %s: reconcile PR stage prerequisites: %v", t.ID, err)
-		}
+	if terminal {
+		wakeErr = errors.Join(wakeErr, reconcileTerminalBlockers())
 	}
 	if strings.EqualFold(status.State, "merged") {
-		if parkWoke || needsUserMergeHandled {
-			s.recordPRMergeWakes(ctx, []superviseSignal{{Todo: t.ID, PRURL: status.URL, GenerationKey: concernGeneration(t)}})
-		} else {
-			s.maybeEmitUnparkedPRMerged(ctx, t.ID, status.URL, held, parkWoke, wasOpen, preStage)
+		if !parkWoke && !needsUserMergeHandled {
+			wakeErr = errors.Join(wakeErr, s.maybeEmitUnparkedPRMerged(ctx, t.ID, status.URL, held, parkWoke, wasOpen, claim.PreStage))
 		}
 	} else if status.State == "closed" && !parkWoke && !needsUserMergeHandled {
 		// The last open delivery PR closed unmerged after another merged: the delivery is as complete as it gets, which
 		// its supervisor hears through the merged one (#14049). This closing is that completion, whether or not the closed
 		// PR was ever read open (its earlier reads may have failed); a closing already recorded is not news again.
 		if u := s.mergedDeliveryPR(ctx, t.ID); u != "" {
-			newlyClosed := old == nil || !strings.EqualFold(old.State, "closed")
-			s.maybeEmitUnparkedPRMerged(ctx, t.ID, u, held, parkWoke, newlyClosed, preStage)
+			newlyClosed := claim.Previous == nil || !strings.EqualFold(claim.Previous.State, "closed")
+			wakeErr = errors.Join(wakeErr, s.maybeEmitUnparkedPRMerged(ctx, t.ID, u, held, parkWoke, newlyClosed, claim.PreStage))
 		}
 	}
 	if status.State == "merged" || v2 && status.State == "closed" {
 		s.drainWorkspaceQueuesForPrereq(ctx, t.ID)
 		s.evaluateTodoAfterDependents(ctx, t.ID)
 	}
-	return nil
+	return wakeErr
 }
 
 // parkReviewChangeRequested dates an active current-head review, not the poll, against this typed wait. Ambiguous

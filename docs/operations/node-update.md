@@ -216,3 +216,47 @@ The publisher config uses the existing Hub `remote_root`, `credentials_command`,
 The Hub must support `POST /api/v1/machines/{mid}/node-update/{action}`. This full-credentials-only relay accepts only `info`, `sessions`, `begin`, `chunk`, `commit`, `abort`, and `confirm`. Each call checks the explicit owner and fresh node UID, executable and platform. It forwards through the existing `devices.call` contract, so the carrying manager needs no new package-selection code. The old node must already advertise `node_update` and enable transactional updates; lacking that capability is an explicit unsupported bootstrap boundary. After replacement, the publisher requires the requested version and `manager_update_inventory_v1` before confirming. A new invocation finding the version already installed fails closed rather than manufacturing native hash transfer proof; retain the original transaction receipt. Node confirmation does not prove a manager is idle or permission defaults have taken effect; obtain fresh manager inventory separately.
 
 An older Hub without this relay fails closed. Upgrade that Hub through its original release service first; upgrading an independent manager first would create a circular prerequisite. The fixed node artifact remains unchanged. Normal Redeploy keeps its existing package ordering, and automatic fleet updates remain disabled throughout this explicit single-target operation.
+
+### Internal runner foundation
+
+Audience: maintainers implementing headless process hosting. This foundation does not change Assistant or Agents
+interfaces. The reserved node configuration key `node.runner_host` is a boolean, defaults to `false`, and is represented
+by `runnerproto.Config.RunnerHost`. The opt-in `Start` helper refuses launch when it is false. No production conversation
+spawn path calls it yet; neither `node_runner_v1` nor `node_hot_update_v1` is advertised by this phase.
+
+The pure `internal/noderunner/runnerproto` contract is listed in the architecture guard inventory; the host declares
+the application layer and keeps launch options private.
+
+The hidden `personad runner --data-dir <directory> --log-dir <directory> --conv <id> -- <program> [arguments]` command
+owns the child's stdin, stdout and stderr. `internal/noderunner` provides the host and client for `runner_v1` over the
+local AF_UNIX endpoint `<DataDir>/run/runners/<id>.sock`. IDs contain only ASCII letters, digits, underscores and hyphens
+(up to 64 characters). The directory is private (0700); sockets, metadata and output files use 0600. Windows explicitly protects the runtime directory DACL and diagnostic files, granting full access only to the
+current account and SYSTEM; descendants inherit that private ACL.
+Metadata `<id>.json` contains only `conv`, `pid`, `start_time`, `runner_protocol`, `binary_version` and `socket`, never
+conversation business state. An existing socket or metadata is not removed to make a duplicate runner start.
+
+Each connection sends a newline-delimited JSON handshake with `conv`, `pid`, `start_time`, `protocol` and `last_seq`.
+The host checks its own exact `osproc.ProcIdentity` (the same identity primitive used by the update watchdog) and replies
+`ready` or `error`. A new valid controller replaces the previous connection. Output events have `type: output`, a shared
+monotonically increasing `seq`, `stream` (`stdout` or `stderr`) and `data` (JSON base64 bytes, excluding the line delimiter).
+The client supplies its last applied sequence when reconnecting. The host replays strictly greater sequences and joins
+live output under the journal lock. Application-level durable acknowledgement and adoption are later phases.
+
+The memory ring retains at most 256 records and 1 MiB of line data. The private `<id>.events` spill directory holds
+JSONL segments of approximately 1 MiB, totaling at most 64 MiB. Oldest complete segments are removed automatically.
+A cursor older than retention, or ahead of the host, returns an explicit replay-gap error; bounded retention cannot
+promise lossless replay for an indefinitely absent controller. CLI lines above 1 MiB fail closed by stopping the child.
+Disk errors also stop the child instead of continuing with unrecorded output. Spill files are removed when the host exits.
+
+Control requests are `input` (base64 `data`), `signal` (`term` or `kill`), `heartbeat`, `idle` (boolean `idle`) and `exit_idle`.
+The controller sends heartbeats within 90 seconds; the host answers `heartbeat`. `exit_idle` rejects busy children.
+An orphan timeout hook (24 hours by default) stops only an explicitly idle child. The initial state is busy. Shutdown
+closes stdin, requests group termination, then forces termination after five seconds. A connected client receives final
+output followed by `exit`; process exit status is also the runner command's status. Version retirement policy, proxies,
+headless migration and node adoption are deliberately outside this foundation.
+
+Detached startup uses a separate Linux user scope when a working user systemd manager is available, otherwise a new
+session; macOS uses a new session. Windows requests job breakaway and detached/no-console creation, and the Link
+supervisor job permits explicit breakaway while keeping kill-on-close for its ordinary children. Platform survival under
+service-manager restarts still requires native integration testing. Runner diagnostics use `runner-<id>.log` and one
+rotated backup, each bounded to 4 MiB; child stderr is an output stream and never joins node stderr.

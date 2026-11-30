@@ -40,7 +40,7 @@ export interface MeetingHandoff {
 
 /** The Agents a meeting can be handed to: Hand to AI's (not Persona's own, on computers online now, not offline), less
  *  those the hub refuses outright as attending's rules do: a subagent, one that takes no messages, one closed or
- *  interrupted, and one in Allow All, which nothing would ever ask first. A work computer is the hub's to say. */
+ *  interrupted, and one in Allow All, which nothing would ever ask first. */
 export function meetingAgents(sessions: readonly Session[], machines: Machine[]): Session[] {
   return handOffAgents(sessions, machines).filter((s) =>
     !s.is_subagent && s.permission_mode !== BYPASS_MODE && s.status !== "interrupted" && (!s.source_kind || s.capabilities?.send === true));

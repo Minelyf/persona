@@ -65,5 +65,6 @@
   "verifying": "確認中…",
   "next": "次へ",
   "summary": "{count}件接続済み",
-  "summary_with_errors": "{on}件接続済み · {bad}件エラー"
+  "summary_with_errors": "{on}件接続済み · {bad}件エラー",
+  "settings_moved": "このチャンネルの設定が別の場所で変更されたため、保存されませんでした。更新して最新の設定を読み込んでください。"
 }

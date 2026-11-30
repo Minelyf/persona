@@ -163,7 +163,7 @@ func (s *Service) ciChecks(ctx context.Context, e db.SessionWork, c proto.Sessio
 	// Connector access follows the same trust boundary as session tools. A
 	// guest must not acquire the owner's credentials through a background watch.
 	_, guest, err := s.guestOf(ctx, e.MachineID, e.SessionID)
-	if err != nil || guest || s.isWorkMachine(e.MachineID) {
+	if err != nil || guest {
 		return ciResult{}, time.Time{}, false
 	}
 	checks, hasChecks := s.ext.(interface {
@@ -299,7 +299,7 @@ func (s *Service) pollCI(ctx context.Context, e db.SessionWork, c proto.Session,
 		return "", true
 	}
 	_, guest, err := s.guestOf(ctx, e.MachineID, e.SessionID)
-	if err != nil || guest || s.isWorkMachine(e.MachineID) {
+	if err != nil || guest {
 		available = false
 	}
 	if !available {
@@ -474,7 +474,10 @@ func (s *Service) replaceCI(before, after db.SessionWork) bool {
 // with the same client message id through the hub’s once-only guard.
 func (s *Service) prepareCI(ctx context.Context, e db.SessionWork, text string) bool {
 	key := [2]string{e.MachineID, e.SessionID}
-	unlock := s.lockWorkWrite(key)
+	unlock, err := s.lockWorkWrite(ctx, key)
+	if err != nil {
+		return false
+	}
 	defer unlock()
 	s.work.mu.Lock()
 	current := s.work.entries[key]
@@ -520,7 +523,7 @@ func (s *Service) deliverCI(ctx context.Context, e db.SessionWork, now time.Time
 		return
 	}
 	_, guest, err := s.guestOf(ctx, e.MachineID, e.SessionID)
-	if err != nil || guest || s.isWorkMachine(e.MachineID) {
+	if err != nil || guest {
 		return
 	}
 	if closed, _, err := s.ciClosedTodo(ctx, e.MachineID, e.SessionID, e.Work.CI.TodoProof, proto.WorkState{}, time.Time{}); err != nil || closed {

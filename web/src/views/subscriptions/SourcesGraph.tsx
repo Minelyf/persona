@@ -133,7 +133,7 @@ export function SourcesGraphView({ assistant, onOpen, onAsk, client, v2 = false 
               </div>
             </div>
           )}
-          <p className="mt-3 px-1 text-label text-ink-3">{pick ? t("subscriptions.graph_hint_picked") : t("subscriptions.graph_hint")}</p>
+          <p className="mt-3 px-1 text-label text-ink-3">{pick ? t("subscriptions.graph_hint_picked") : t(v2 ? "subscriptions.graph_hint_v2" : "subscriptions.graph_hint")}</p>
         </>
       )}
     </div>
@@ -162,7 +162,9 @@ function GraphFilterBar({ graph, filter, onChange, v2 = false, inline = false }:
   const chips: { f: GraphFilter; label: string; dot?: boolean }[] = v2
     ? [
         { f: "all", label: t("subscriptions.graph_filter_all", { count: graph.sources.length }) },
-        { f: "idle", label: t("subscriptions.graph_filter_issues", { count: idleCount }), dot: idleCount > 0 },
+        ...(idleCount > 0 || filter === "idle"
+          ? [{ f: "idle" as const, label: t("subscriptions.graph_filter_issues", { count: idleCount }), dot: idleCount > 0 }]
+          : []),
         { f: "inbox", label: t("subscriptions.graph_filter_inbox", { count: filtered(graph, "inbox").length }) },
         { f: "kb", label: t("subscriptions.graph_filter_kb", { count: filtered(graph, "kb").length }) },
       ]

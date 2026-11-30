@@ -165,7 +165,8 @@
     <string name="agents_repo_actions">リポジトリの操作</string>
     <string name="agents_copy_workspace_path">ワークスペースのパスをコピー</string>
     <string name="agents_idle_repositories">アイドル中のリポジトリ</string>
-    <string name="agents_card_question">Claudeから質問があります</string>
+    <string name="agents_card_question">Personaから質問があります</string>
+    <string name="agents_card_question_claude">Claudeから質問があります</string>
     <string name="agents_card_question_by">%1$sから質問があります</string>
     <string name="agents_card_permission">承認を待っています</string>
     <string name="agents_card_permission_by">%1$sが承認を待っています</string>

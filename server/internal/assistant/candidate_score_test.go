@@ -59,7 +59,7 @@ func TestScoreCandidates(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := scoreCandidates(tc.in, tc.prior)
+			got := scoreCandidates(tc.in, tc.prior, candidatePolicyPace)
 			if got.Index != tc.index || got.Reason != tc.reason {
 				t.Fatalf("chose %d (%s), want %d (%s): %+v", got.Index, got.Reason, tc.index, tc.reason, got.Scores)
 			}

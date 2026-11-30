@@ -275,8 +275,7 @@ func (h recordingHost) CanonicalMachine(machine string) string {
 	}
 	return machine
 }
-func (h recordingHost) SameMachine(a, b string) bool      { return h.s.sameMachine(a, b) }
-func (h recordingHost) IsWorkMachine(machine string) bool { return h.s.isWorkMachine(machine) }
+func (h recordingHost) SameMachine(a, b string) bool { return h.s.sameMachine(a, b) }
 func (h recordingHost) AttendeeMachine(ctx context.Context, machine string) (ours, online bool) {
 	return h.s.attendeeMachine(ctx, machine)
 }

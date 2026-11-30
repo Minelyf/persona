@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearExecutionCatalogCache, type ExecutionCatalog } from "../../lib/execution";
 import type { AssistantChat, AssistantSetup } from "../../lib/assistant-models";
 import type { ConversationSwitchRequest, ConversationSwitchState } from "../../lib/conversation-switch";
 import type { LauncherQuotaAnswer } from "../../lib/quota";
@@ -41,7 +42,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../ui/model-panel/ModelPanel", () => ({
   ModelPanel: (props: ModelPanelProps) => {
     mocks.panelProps = props;
-    return <div data-testid="mock-model-panel">{props.header}</div>;
+    return <div data-testid="mock-model-panel">{props.header}{props.banner}{props.routeNote}</div>;
   },
 }));
 vi.mock("../../ui/atoms", async (importOriginal) => ({
@@ -232,6 +233,7 @@ const expectNoDefaultSingletons = () => {
 };
 
 beforeEach(() => {
+  clearExecutionCatalogCache();
   vi.clearAllMocks();
   mocks.panelProps = null;
   mocks.useStore.mockImplementation((selector: (s: { features: string[] }) => unknown) =>
@@ -562,7 +564,9 @@ describe("AssistantModelPanel default fallback compatibility", () => {
 
     await mount({ chat: makeChat({ session }) });
     await flush();
-    expect(mocks.api).toHaveBeenCalledWith("/execution/catalog", { query: { machine: "example-machine" } });
+    expect(mocks.api).toHaveBeenCalledWith("/execution/catalog", { query: { machine: "example-machine", purpose: "assistant" } });
+
+    expect(mocks.panelProps?.initialView).toBe("models");
 
     expect(mocks.useStore).toHaveBeenCalled();
     expect(mocks.useChosenManager).toHaveBeenCalled();
@@ -641,5 +645,59 @@ describe("AssistantModelPanel default fallback compatibility", () => {
     expect(mocks.toast).toHaveBeenCalledWith(t("chat-modelpanel.switch_requested"), undefined);
     expect(mocks.refreshAssistant).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a single ModelPanel mounted while switching engines cleanly with held state and renders last-good recovery", async () => {
+    const session = makeSession({
+      agent: "codex",
+      launcher: "codex",
+      model: "gpt-fast",
+      effort: "high",
+      turn_error_code: "turn_failed",
+    });
+    const infoWithUnavailable: AssistantLaunchers = {
+      ...launchersInfo,
+      unavailable: [{ name: "agy", display_name: "Antigravity CLI", kind: "launcher", agent: "agy", code: "not_main_chat", reason: "Antigravity companion disconnected" }],
+    };
+    mocks.assistantLaunchers.mockReturnValue({ info: infoWithUnavailable });
+    mocks.getSession.mockReturnValue(session);
+    mocks.assistantSetup.mockReturnValue({ provider: "codex", model: "gpt-fast", effort: "high", source: "default" });
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path.endsWith("/model/last-good")) {
+        return { last_good: { machine: "example-machine", at: "2026-11-29T00:00:00Z", spec: { runtime: "claude", channel: "native:claude", model: "opus", effort: "high" } } };
+      }
+      return { ok: true };
+    });
+    const execCatalog: ExecutionCatalog = {
+      runtimes: [{ runtime: "claude" }, { runtime: "codex" }],
+      channels: [{ name: "native:claude", kind: "native", runtimes: ["claude"], models: [{ canonical: "opus", name: "Opus 5.5", efforts: ["low", "high"] }] }],
+      machines: [{ machine: "example-machine", online: true, known: true, runtimes: ["claude", "codex"], channels: ["native:claude", "native:codex"] }],
+      aliases: [
+        { launcher: "claude", spec: { runtime: "claude", channel: "native:claude" } },
+        { launcher: "codex", spec: { runtime: "codex", channel: "native:codex" } },
+      ],
+      verdicts: [
+        { spec: { runtime: "claude", channel: "native:claude", model: "opus", effort: "high" }, level: "allowed", tier: "native", recommended: true },
+      ],
+    };
+
+    await mount({ chat: makeChat({ session }), execution: execCatalog });
+    await flush();
+
+    // Unavailable launcher is rejected client-side immediately before optimistic keepPick or upsertSession.
+    await expect(mocks.panelProps!.onPick({ provider: "agy", model: "gemini-4-neon" })).resolves.toBe(false);
+    expect(mocks.toast).toHaveBeenCalledWith("Antigravity companion disconnected", "error");
+    expect(mocks.upsertSession).not.toHaveBeenCalled();
+
+    // Even before/after execution catalog arrives, only one ModelPanel renders (no modal swap) and banner shows last-good.
+    expect(host.querySelector('[data-testid="panel-last-good"]')?.textContent).toContain("Opus 5.5");
+    expect(mocks.panelProps!.held).toBe(false);
+
+    // Cross-engine switch keeps ModelPanel mounted with held={true}.
+    await act(async () => {
+      await expect(mocks.panelProps!.onPick({ provider: "claude", model: "opus", effort: "high" })).resolves.toBe(false);
+    });
+    expect(mocks.panelProps!.held).toBe(true);
+    expect(document.body.querySelector("[role=dialog]")?.textContent).toContain(t("chat-modelpanel.switch_title"));
   });
 });

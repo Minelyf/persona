@@ -111,10 +111,10 @@ func TestTodoAutoSeenRejectsStaleCompletionRound(t *testing.T) {
 	stale := make(chan error, 1)
 	nextRound := reopenedAt.Add(time.Minute)
 	err = d.Transaction(ctx, func(tx pgx.Tx) error {
-		if _, err := EditTodoTx(ctx, tx, id, TodoEdit{Done: &open}, nextRound); err != nil {
+		if _, err := EditTodoTx(ctx, tx, id, TodoEdit{Done: &open}, nextRound, testTodoState); err != nil {
 			return err
 		}
-		if _, err := EditTodoTx(ctx, tx, id, TodoEdit{Done: &done}, firstDone); err != nil {
+		if _, err := EditTodoTx(ctx, tx, id, TodoEdit{Done: &done}, firstDone, testTodoState); err != nil {
 			return err
 		}
 		go func() {
@@ -129,7 +129,7 @@ func TestTodoAutoSeenRejectsStaleCompletionRound(t *testing.T) {
 		for {
 			var waiting bool
 			err := d.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-				AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE todos SET seen_at = %')`).Scan(&waiting)
+				AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE 'SELECT id, title, notes,% FROM todos WHERE id = $1 FOR UPDATE')`).Scan(&waiting)
 			if err != nil || waiting {
 				return err
 			}

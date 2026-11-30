@@ -137,6 +137,9 @@ interface AssistantState extends AgentAutoNamingState, CacheKeepaliveState {
   /** How many bytes of a memory extension's always-in-context entries every chat carries (docs/assistant/health.md
    *  "Budgets"): 4096 (4 KB, the default), 8192 (8 KB) or 16384 (16 KB); unset from a hub before it. */
   memory_extension_standing_bytes?: number;
+  /** Consolidate durable preferences and explicit corrections from the idle main chat into dreaming.md (#18472):
+   *  off by default (or follows manager.json); unset from a hub before it. */
+  memory_dreaming?: boolean;
 }
 
 /** `archive_closed_days`' upper bound, the hub's (assistant/profile_write.go). */
@@ -503,6 +506,23 @@ function AssistantSettingsForManager({ manager, owner, bare }: { manager: string
     }
   };
 
+  const [dreamingBusy, setDreamingBusy] = useState(false);
+  const setMemoryDreaming = async (on: boolean) => {
+    const before = info?.memory_dreaming;
+    setDreamingBusy(true);
+    setInfo((i) => (i ? { ...i, memory_dreaming: on } : i));
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { memory_dreaming: on } });
+      if (r.manager !== manager || r.memory_dreaming !== on) throw new Error(t("settings-assistantsettings.memory_dreaming_unconfirmed"));
+      setInfo((i) => (i ? { ...i, memory_dreaming: r.memory_dreaming } : i));
+    } catch (e) {
+      setInfo((i) => (i && typeof before === "boolean" ? { ...i, memory_dreaming: before } : i));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setDreamingBusy(false);
+    }
+  };
+
   const [agentsBusy, setAgentsBusy] = useState(false);
   // One field of the Agents group (#3617, #3618, #4293, #5082, #12492): shown as chosen at once, taken back with the reason when the hub refuses.
   const setAgents = async (patch: { agent_tasks: boolean } | { close_ended_terminals: boolean } | { inbox_signals: boolean } | { inbox_todo_forward: boolean } | { main_supervises_own_tasks: boolean } | { archive_closed_days: number } | { idle_close_hours: number }) => {
@@ -564,7 +584,7 @@ function AssistantSettingsForManager({ manager, owner, bare }: { manager: string
   const on = tasks?.filter((task) => task.enabled).length ?? 0;
   const next = tasks ? upcoming(tasks, 1)[0] : undefined;
   const deduplicateInboxForward = info?.integrations_v2 === true && hasInboxSources;
-  const inboxForwardSourcesHref = integrationHref({ scope: integrationScope(manager), view: { kind: "data-flow" }, filter: "all" });
+  const inboxForwardSourcesHref = `${integrationHref({ scope: integrationScope(manager), view: { kind: "data-flow", tab: "rules" }, filter: "all" })}#inbox-todo-forward`;
 
   const hasMeetingsOrRecordings =
     typeof info?.dictation_transcription_mode === "string" || typeof info?.meeting_attendance_default === "string" ||
@@ -920,6 +940,19 @@ function AssistantSettingsForManager({ manager, owner, bare }: { manager: string
           entries.map((e) => <MemoryRow key={e.file.name} e={e} onOpen={() => setOpen(e)} />)
         )}
       </Group>
+
+      {typeof info?.memory_dreaming === "boolean" && (
+        <Group anchor="memory-dreaming" footer={t("settings-assistantsettings.memory_dreaming_footer")}>
+          <Row label={t("settings-assistantsettings.memory_dreaming")} hint={t("settings-assistantsettings.memory_dreaming_hint")} wrapHint>
+            <Switch
+              on={info.memory_dreaming}
+              onChange={(on) => void setMemoryDreaming(on)}
+              disabled={dreamingBusy || info.manager !== manager}
+              label={t("settings-assistantsettings.memory_dreaming")}
+            />
+          </Row>
+        </Group>
+      )}
 
       {/* The memory extension's always-included memory (docs/assistant/health.md "Budgets"): only from a hub that has the choice. */}
       {typeof info?.memory_extension_standing_bytes === "number" && (

@@ -23,6 +23,7 @@ import { classifyConnection } from "../lib/node-health";
 import { href, navigate, onLinkClick, useRoute, type Route } from "../lib/router";
 import { hostedManagerAttention, hostedManagersForMachine, offlineManagerOf, useRoster, type Manager } from "../lib/managers";
 import { useMachineMetrics } from "../lib/machine-metrics";
+import { offlineHandoffAgents } from "../lib/machine-handoff";
 import { onHubEvent, useStore } from "../lib/store";
 import { useFullAgentSessions } from "../lib/sessions";
 import { documentPage, visiblePoll } from "../lib/visible-poll";
@@ -39,7 +40,7 @@ import { MachineAlertSheet } from "./machines/MachineAlertSheet";
 import { MachineCapabilities } from "./machines/MachineCapabilities";
 import { Segmented } from "./assistant/parts";
 export { Spark } from "./machines/MachineMetricsSummary";
-import { useScopedMachines } from "../lib/current-assistant";
+import { useScopedMachines, useScopedTodos } from "../lib/current-assistant";
 import { t } from "../i18n";
 import { addTokens, formatTokens, hitRate, percentText, totalTokens, type UsageTokens } from "../lib/tokens";
 
@@ -605,7 +606,12 @@ function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, la
 }) {
   const m = sheet ? machines.find((x) => x.id === sheet.mid) : undefined;
   const mm = m ? metrics?.find((x) => x.machine_id === m.id) : undefined;
-  const agents = useMemo(() => (m ? sessions.filter((s) => s.machine_id === m.id && !s.assistant && activityOf(s) !== "offline") : []), [m, sessions]);
+  const todos = useScopedTodos();
+  const agents = useMemo(() => {
+    if (!m) return [];
+    const rows = sessions.filter((s) => s.machine_id === m.id && !s.assistant);
+    return m.online ? rows.filter((s) => activityOf(s) !== "offline") : offlineHandoffAgents(m, rows, todos);
+  }, [m, sessions, todos]);
   const alerts = m ? machineAlerts({ machine: m, metrics: mm, launchers: launcherIssues(m.id), managerOffline: !!offlineManagerOf(roster, m) }) : [];
   return (
     <MachineAlertSheet

@@ -89,7 +89,7 @@ func (s *Service) initialSpaceMD(ctx context.Context, e trackEntry) string {
 func (s *Service) prepareTrackSoon(slug string) {
 	ctx := s.runCtx()
 	machine := s.settings(ctx).MachineID
-	if machine == "" || s.isWorkMachine(machine) || !s.trackSpaceNode(machine) {
+	if machine == "" || !s.trackSpaceNode(machine) {
 		return
 	}
 	if _, ok := s.spaceTrack(ctx, slug); !ok {

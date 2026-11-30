@@ -210,7 +210,7 @@ type workBook struct {
 	// answering marks cards whose answer is being delivered to the agent: a repeated callback in the send window
 	// (a redelivered webhook, a second tap, phone and watch together) is the same answer, not a second one.
 	answering map[string]bool
-	writes    map[[2]string]*sync.Mutex
+	writes    map[[2]string]chanMutex
 	// gone is when the session of a card (by its id) was first found missing from its machine's list, the machine up
 	// and listing (cardSessionGone): kept in memory only, a restart starts the wait over.
 	gone     map[string]time.Time
@@ -224,7 +224,7 @@ type workBook struct {
 	publishing                    atomic.Bool // a snapshot is on its way (publishSoon)
 	// testEvents collects the events when there is no store (tests).
 	testEvents []db.WorkEvent
-	// eventWrites are the event inserts still on their way to the store (the tests wait on them).
+	// eventWrites are the work events and model counts still on their way to the store (the tests wait on them).
 	eventWrites sync.WaitGroup
 }
 
@@ -245,7 +245,7 @@ func (b *workBook) init() {
 		b.viewed = map[[2]string]bool{}
 		b.approved = map[[2]string]approval{}
 		b.answering = map[string]bool{}
-		b.writes = map[[2]string]*sync.Mutex{}
+		b.writes = map[[2]string]chanMutex{}
 		b.gone = map[string]time.Time{}
 	}
 }
@@ -567,31 +567,37 @@ func (s *Service) loadWork(ctx context.Context) bool {
 }
 
 func (s *Service) saveWork(e db.SessionWork) {
-	unlock := s.lockWorkWrite([2]string{e.MachineID, e.SessionID})
-	defer unlock()
-	// A caller may have captured e before a newer answer was committed. Write
-	// the current state after acquiring the session's write lock, never that
-	// stale snapshot over a durable cancellation.
-	if current, ok := s.workEntry([2]string{e.MachineID, e.SessionID}); ok {
-		e = current
+	ctx, cancel := context.WithTimeout(s.runCtx(), db.BackgroundWriteTimeout)
+	defer cancel()
+	key := [2]string{e.MachineID, e.SessionID}
+	unlock, err := s.lockWorkWrite(ctx, key)
+	if err != nil {
+		s.logf("work: save %s/%s: %v", e.MachineID, e.SessionID, err)
+		return
 	}
+	defer unlock()
 	st := s.workDB()
 	if st == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := st.PutSessionWork(ctx, e); err != nil {
+	if err := db.RetryBackgroundWrite(ctx, func(attempt context.Context) error {
+		// A caller or a previous attempt may have captured e before a newer answer was committed.
+		if current, ok := s.workEntry(key); ok {
+			e = current
+		}
+		return st.PutSessionWork(attempt, e)
+	}); err != nil {
 		s.logf("work: save %s/%s: %v", e.MachineID, e.SessionID, err)
 	}
-	if err := s.importTaskRepositoryArtifacts(ctx, e); err != nil {
+	linksCtx, cancelLinks := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelLinks()
+	if err := s.importTaskRepositoryArtifacts(linksCtx, e); err != nil {
 		s.logf("work: repository links %s/%s not saved: %v", e.MachineID, e.SessionID, err)
 	}
 }
 
-// startWorkEventWrite serializes new event writes with fixture teardown. A stopped service starts no new write; every
-// write already counted finishes normally, including its original error logging.
-func (s *Service) startWorkEventWrite(write func()) {
+// startEventWrite serializes new event writes with fixture teardown. A stopped service starts no new write.
+func (s *Service) startEventWrite(write func()) {
 	s.work.mu.Lock()
 	if s.runCtx().Err() != nil {
 		s.work.mu.Unlock()
@@ -612,19 +618,19 @@ func (s *Service) workEvent(machine, session, kind string, detail map[string]any
 		s.rememberWorkEvent(e)
 		return
 	}
-	s.startWorkEventWrite(func() { s.writeWorkEvent(st, e) })
+	s.startEventWrite(func() { s.writeWorkEvent(context.Background(), st, e) })
 }
 
 // workEventNow writes on the caller's stack: a synchronous hub report is already bounded by its caller, while an
-// asynchronous operation must first be accepted by startWorkEventWrite and keep its final write in that counted unit.
-func (s *Service) workEventNow(machine, session, kind string, detail map[string]any) {
+// asynchronous operation must first be accepted by startEventWrite and keep its final write in that counted unit.
+func (s *Service) workEventNow(ctx context.Context, machine, session, kind string, detail map[string]any) {
 	e := db.WorkEvent{At: time.Now().UTC(), MachineID: machine, SessionID: session, Kind: kind, Detail: detail}
 	st := s.workDB()
 	if st == nil {
 		s.rememberWorkEvent(e)
 		return
 	}
-	s.writeWorkEvent(st, e)
+	s.writeWorkEvent(ctx, st, e)
 }
 
 func (s *Service) rememberWorkEvent(e db.WorkEvent) {
@@ -633,8 +639,8 @@ func (s *Service) rememberWorkEvent(e db.WorkEvent) {
 	s.work.mu.Unlock()
 }
 
-func (s *Service) writeWorkEvent(st workStore, e db.WorkEvent) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (s *Service) writeWorkEvent(ctx context.Context, st workStore, e db.WorkEvent) {
+	ctx, cancel := context.WithTimeout(ctx, db.BackgroundWriteTimeout)
 	defer cancel()
 	if err := st.AddWorkEvent(ctx, e); err != nil {
 		s.logf("work: event: %v", err)

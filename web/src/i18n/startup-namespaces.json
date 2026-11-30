@@ -108,6 +108,7 @@
   "chat-comments.commit",
   "chat-comments.count",
   "chat-comments.edit",
+  "chat-comments.image_target",
   "chat-comments.jump",
   "chat-comments.list_label",
   "chat-comments.note_label",

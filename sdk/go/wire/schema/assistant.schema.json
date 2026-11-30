@@ -29,6 +29,11 @@
       "from": "program",
       "params": "AssistantEventParams",
       "result": "AssistantEventResult"
+    },
+    "assistant.gate_rules": {
+      "from": "hub",
+      "params": "AssistantGateRulesParams",
+      "result": "AssistantGateRulesResult"
     }
   },
   "$defs": {
@@ -750,6 +755,81 @@
       },
       "required": [
         "delivery"
+      ]
+    },
+    "AssistantGateRulesParams": {
+      "description": "assistant.gate_rules asks the extension for dynamic rules of one assistant command-gate contribution. The call is optional: older extensions answer unknown_method and use only their static gate file.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contribution": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "contribution"
+      ]
+    },
+    "AssistantGateRule": {
+      "description": "One dynamic command-gate rule, with exactly the static gate file's method/path/body/action shape and first-match semantics.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An HTTP method or * for every method."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A slash-separated path pattern: * matches one segment and ** matches the remainder."
+        },
+        "body": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AssistantGateRuleBodyValue"
+          },
+          "description": "Optional top-level JSON request-body fields that must match."
+        },
+        "action": {
+          "$ref": "#/$defs/AssistantGateRuleAction"
+        }
+      },
+      "required": [
+        "method",
+        "path",
+        "action"
+      ]
+    },
+    "AssistantGateRuleBodyValue": {
+      "description": "One arbitrary JSON value in a dynamic gate rule's top-level request-body matcher.",
+      "x-opaque": "A gate body matcher may compare any JSON scalar, array, or object."
+    },
+    "AssistantGateRuleAction": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "confirm",
+        "deny"
+      ]
+    },
+    "AssistantGateRulesResult": {
+      "description": "Dynamic rules to prepend to the static gate file's rules, after manager and per-chat user rules. An empty array is valid. Any malformed or invalid response is rejected as a whole in favor of the static rules.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/AssistantGateRule"
+          }
+        }
+      },
+      "required": [
+        "rules"
       ]
     }
   },

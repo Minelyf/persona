@@ -61,14 +61,15 @@ func TestDeliveryGateContractPrecedence(t *testing.T) {
 		name, completion, global, title, refusal string
 		merged, live                             bool
 	}{
+		{name: "draft scope is explicit despite merge wording", completion: "draft", global: deliveryGateMerged, title: "Merge this PR and close its issue"},
 		{name: "draft skips live", completion: "draft", global: deliveryGateLive},
 		{name: "ready skips live", completion: "ready", global: deliveryGateLive},
 		{name: "landed requires merge even with global off", completion: "landed", global: deliveryGateOff, title: "Do not stop at PR", refusal: "not merged"},
 		{name: "verified requires a live build", completion: "verified", global: deliveryGateOff, merged: true, refusal: "not live"},
 		{name: "verified accepts a live build", completion: "verified", global: deliveryGateOff, merged: true, live: true},
 		{name: "inherit uses the global gate without guessing", completion: "inherit", global: deliveryGateMerged, title: "Stop at the draft PR", refusal: "not merged"},
-		{name: "legacy PR-only scope still works", global: deliveryGateMerged, title: "Stop at the draft PR"},
-		{name: "legacy scope after a negated clause", global: deliveryGateMerged, title: "Do not deploy, stop at the draft PR"},
+		{name: "title never waives the linked PR gate", global: deliveryGateMerged, title: "Stop at the draft PR", refusal: "not merged"},
+		{name: "goal never waives the linked PR gate", global: deliveryGateMerged, title: "Do not deploy, stop at the draft PR", refusal: "not merged"},
 		{name: "legacy negation does not opt out", global: deliveryGateMerged, title: "Do not stop at PR", refusal: "not merged"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,7 +93,7 @@ func TestDeliveryGateContractPrecedence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "")
+			_, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "")
 			if tc.refusal == "" && err != nil {
 				t.Fatalf("delivery was refused: %v", err)
 			}
@@ -100,6 +101,35 @@ func TestDeliveryGateContractPrecedence(t *testing.T) {
 				t.Fatalf("delivery error = %v, want %q", err, tc.refusal)
 			}
 		})
+	}
+}
+
+func TestStructuredAcceptanceReadsTheRecordedPRWithoutTranscriptRecovery(t *testing.T) {
+	s, f, todo := newSupervisedService(t)
+	ctx := t.Context()
+	s.deploy.forge = &fakeForge{merged: true}
+	const pr = "https://github.com/example/app/pull/42"
+	s.setTaskStage(ctx, todo.ID, "review", pr)
+	if _, err := runJSON(t, s, "conv1", "task_scope", map[string]any{
+		"todo_id": todo.ID, "change": "Use the merge milestone", "why": "Record the delivery contract", "completion_mode": "landed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.setItems(proto.Item{Role: "assistant", Kind: proto.KindText, Text: `<closeout status="done">
+artifact: pr https://github.com/example/app/pull/44
+artifact: pr https://github.com/example/app/pull/45
+</closeout>`})
+	f.mu.Lock()
+	before := f.itemReads
+	f.mu.Unlock()
+	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", ""); err != nil {
+		t.Fatalf("the recorded merged PR did not satisfy the contract: %v", err)
+	}
+	f.mu.Lock()
+	after := f.itemReads
+	f.mu.Unlock()
+	if after != before || todoNow(s, todo.ID).PRURL != pr {
+		t.Fatalf("delivery verification read %d transcript pages or changed the recorded PR", after-before)
 	}
 }
 
@@ -127,7 +157,7 @@ func TestDeliveryGateRetriesWhenCompletionModeChangesDuringVerification(t *testi
 	}
 	setMode("landed")
 	s.deploy.forge = scopeChangeForge{forge, func() { setMode("verified") }}
-	if _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", ""); err == nil || !strings.Contains(err.Error(), "changed its completion mode") {
+	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", ""); err == nil || !strings.Contains(err.Error(), "changed its completion mode") {
 		t.Fatalf("review used stale delivery checks: %v", err)
 	}
 }
@@ -669,11 +699,11 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 		}
 	})
 
-	t.Run("read-only task and explicit PR-only scope are not blocked under merged, but PR-only does not override live", func(t *testing.T) {
+	t.Run("delivery link roles and explicit modes control acceptance", func(t *testing.T) {
 		st := newMemRepoStore()
 		s, _ := newQuietServiceOn(t, st)
 		ctx := context.Background()
-		// 1. Read-only task with linked open issue -> allowed under default merged.
+		// A read-only task can cite an open issue as a reference.
 		rawRO, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
 			"title": "Investigate issue #42", "prompt": "Investigate issue #42",
 			"machine": "box", "cwd": "/code/app", "readonly": true, "user_requested": true, "why": "repo",
@@ -685,6 +715,9 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 		waitFor(t, "ro agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
 		roTodo := onlyTodo(s)
 		linkTodo(t, st, roTodo.ID, "https://github.com/o/r/issues/42")
+		st.mu.Lock()
+		st.sets[roTodo.ID].Repositories[0].Links[0].Role = repository.LinkRoleReference
+		st.mu.Unlock()
 		s.deploy.forge = &fakeForge{merged: false, issueStates: map[string]string{"o/r#42": "open"}}
 		s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
 		s.deploy.listPaths = []string{}
@@ -694,7 +727,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 			t.Fatalf("read-only task was blocked under default merged: %v", err)
 		}
 
-		// 2. Explicit PR-only writable task -> allowed under merged, still blocked under live.
+		// The same PR-only scope needs an explicitly chosen completion mode.
 		s2, _ := newQuietServiceOn(t, newMemRepoStore())
 		rawPROnly, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
 			"title": "Open draft PR", "prompt": "Prepare a draft PR",
@@ -717,8 +750,15 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 		if _, err := acceptReview(s2, prOnlyTodo.ID, map[string]any{"checks": checks}); err == nil || !strings.Contains(err.Error(), "not merged") {
 			t.Fatalf("PR-only task bypassed live gate: %v", err)
 		}
-		// Under merged, explicit PR-only scope is allowed.
 		setDeliveryGate(t, s2, deliveryGateMerged)
+		if _, err := acceptReview(s2, prOnlyTodo.ID, map[string]any{"checks": checks}); err == nil || !strings.Contains(err.Error(), "not merged") {
+			t.Fatalf("PR-only prose changed the inherited gate: %v", err)
+		}
+		if _, err := runJSON(t, s2, "conv1", "task_scope", map[string]any{
+			"todo_id": prOnlyTodo.ID, "change": "Deliver a draft PR", "why": "The scope is a draft", "completion_mode": "draft",
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := acceptReview(s2, prOnlyTodo.ID, map[string]any{"checks": checks}); err != nil {
 			t.Fatalf("explicit PR-only task was blocked under merged gate: %v", err)
 		}

@@ -380,4 +380,35 @@ describe("Lark daily sync section", () => {
     expect(api.setSyncIMPoll).toHaveBeenCalledWith(false, client);
     expect(host.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("settings-larksync.im_poll_label")}"]`)!.getAttribute("aria-checked")).toBe("false");
   });
+
+  it("in v2Layout places Add account in the card header, keeps extraRows uninterrupted at bottom, and uses direct RowConfirm without a 1-item overflow menu", async () => {
+    api.syncView.mockResolvedValue(view({ im_poll: true }));
+    await act(async () => root.render(
+      <LarkSyncSection
+        appID="cli_x"
+        client={client}
+        v2Layout
+        extraRows={<div data-extra-kb-scope>Knowledge sync scope</div>}
+      />,
+    ));
+
+    const addBtn = button(t("settings-larksync.add"))!;
+    const imPoll = host.querySelector<HTMLElement>(`button[role="switch"][aria-label="${t("settings-larksync.im_poll_label")}"]`)!;
+    const extraRow = host.querySelector<HTMLElement>("[data-extra-kb-scope]")!;
+    // Add account sits in the <Group> header above the sync rows; extraRows stays at the bottom without Add sitting between them.
+    expect(addBtn.compareDocumentPosition(imPoll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(imPoll.compareDocumentPosition(extraRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Binding row uses direct quiet red Remove -> inline RowConfirm (no 1-item aria-haspopup="menu" button).
+    const row = rowOf("primary~a1");
+    expect(row.querySelector('[aria-haspopup="menu"]')).toBeNull();
+    const removeBtn = [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("settings-larksync.remove"))!;
+    expect(removeBtn).toBeDefined();
+    await act(async () => removeBtn.click());
+    expect(row.textContent).toContain(t("common.cancel"));
+    api.removeSyncBinding.mockResolvedValue(view({ bindings: [view().bindings[1]] }));
+    const confirmBtn = [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("settings-larksync.remove"))!;
+    await act(async () => confirmBtn.click());
+    expect(api.removeSyncBinding).toHaveBeenCalledWith("primary~a1", client);
+  });
 });

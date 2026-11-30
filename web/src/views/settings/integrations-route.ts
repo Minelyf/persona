@@ -1,16 +1,18 @@
 // Settings integration views and their URL compatibility across the Labs switch.
 import { isLegacyIntegrationTab, parseSettingsPath, splitSettingsOwner, type LegacyIntegrationTab } from "../../lib/deep-links";
 import { decodeURIComponentSafe } from "../../lib/uri";
-import { SUB } from "./href";
+import { SUB } from "../../lib/settings-href";
 
 export { isLegacyIntegrationTab, parseSettingsPath } from "../../lib/deep-links";
 
 export type IntegrationFilter = "all" | "channels" | "data" | "tools";
+export type DataFlowTab = "overview" | "rules" | "sources";
 export type IntegrationScope = { kind: "current" } | { kind: "owned"; manager: string };
 
 export type IntegrationView =
   (
-    | { kind: "list" | "catalog" | "markets" | "sent" | "data-flow" | "unavailable" }
+    | { kind: "list" | "catalog" | "markets" | "sent" | "unavailable" }
+    | { kind: "data-flow"; tab?: DataFlowTab }
     | { kind: "builtin" | "extension" | "channel" | "connector"; id: string }
     | { kind: "page"; id: string; ui: string }
     | { kind: "source"; state: string }
@@ -45,8 +47,13 @@ export function normalizeIntegrationFilter(value: string | null | undefined): In
   return value === "channels" || value === "data" || value === "tools" ? value : "all";
 }
 
-function sourceView(state?: string | null): IntegrationView {
-  return state ? { kind: "source", state } : { kind: "data-flow" };
+export function normalizeDataFlowTab(value: string | null | undefined): DataFlowTab | undefined {
+  return value === "overview" || value === "rules" || value === "sources" ? value : undefined;
+}
+
+function sourceView(state?: string | null, tab?: DataFlowTab): IntegrationView {
+  if (state) return { kind: "source", state };
+  return tab ? { kind: "data-flow", tab } : { kind: "data-flow" };
 }
 
 function objectView(kind: "builtin" | "extension" | "channel" | "connector", sub: string): ViewAddress {
@@ -66,12 +73,14 @@ function extensionView(sub: string): ViewAddress {
 }
 
 function unifiedView(sub: string): ViewAddress {
-  if (sub === "-sent") return { view: { kind: "sent" } };
-  const source = /^-sources(?:@([^/]+))?(?:\/(.*))?$/s.exec(sub);
+  const sent = /^-sent(?:@([^/]+))?$/.exec(sub);
+  if (sent) return { view: { kind: "sent" }, owner: sent[1] };
+  const source = /^-sources(?::(overview|rules|sources))?(?:@([^/]+))?(?:\/(.*))?$/s.exec(sub);
   if (source) {
-    const raw = source[2];
+    const raw = source[3];
     const state = raw && !/^\s*[\[{]/.test(raw) ? decodeURIComponentSafe(raw) : raw;
-    return { view: sourceView(state), owner: source[1] };
+    const flowTab = normalizeDataFlowTab(source[1]);
+    return { view: sourceView(state, flowTab), owner: source[2] };
   }
 
   const object = /^(builtin|extension|ext|channel|connector):(.*)$/.exec(sub);
@@ -96,7 +105,8 @@ function legacyView(tab: LegacyIntegrationTab, sub: string): ViewAddress {
       return source ? { view: sourceView(source[2]), owner: source[1] } : { view: sourceView(sub) };
     }
     case "connectors": {
-      if (sub === "-sent") return { view: { kind: "sent" } };
+      const sent = /^-sent(?:@([^/]+))?$/.exec(sub);
+      if (sent) return { view: { kind: "sent" }, owner: sent[1] };
       const { id } = splitSettingsOwner(sub);
       return objectView(id === "mail" || id === "lark" || id === "feishu-bot" ? "builtin" : "connector", sub);
     }
@@ -134,7 +144,11 @@ export function decodeIntegrationsRoute(
     ? legacyIntegrationTarget({ scope: integrationScope(), view: hint.view, filter: "all" })
     : null;
   const useHint = hinted?.tab === tab && unifiedSub(legacyView(hinted.tab, hinted.sub ?? "").view) === unifiedSub(parsed.view);
-  const view = useHint ? hint!.view : parsed.view;
+  const rawView = useHint ? hint!.view : parsed.view;
+  const queryFlow = normalizeDataFlowTab(query.get("flow"));
+  const view: IntegrationView = rawView.kind === "data-flow" && !rawView.tab && queryFlow
+    ? { ...rawView, tab: queryFlow }
+    : rawView;
   const filter = query.has("filter") ? normalizeIntegrationFilter(query.get("filter")) : defaultFilter(tab, view);
   const owners = new Set([...query.getAll("manager"), pathOwner, parsed.owner, useHint ? hint!.owner : undefined].filter(Boolean));
   if (owners.size > 1) return { scope: integrationScope(), view: { kind: "unavailable" }, filter };
@@ -167,7 +181,7 @@ function unifiedSub(view: IntegrationView, owner?: string): string | null {
   switch (view.kind) {
     case "list":
     case "unavailable": return null;
-    case "sent": return "-sent";
+    case "sent": return withOwner("-sent", owner);
     case "catalog": return "-market";
     case "markets": return "-markets";
     case "item": return `-market/${view.market}/${withOwner(view.id, owner)}`;
@@ -214,6 +228,7 @@ export function integrationQuery(route: IntegrationsRoute, unified: boolean): UR
     if (hint) query.set("integration", hint);
   }
   if (filter !== defaultFilter(tab, view)) query.set("filter", filter);
+  if (view.kind === "data-flow" && view.tab) query.set("flow", view.tab);
   if (view.prefill !== undefined) query.set("set", view.prefill);
   return query;
 }

@@ -48,7 +48,7 @@
     <string name="phonetools_confirm_channel">スマートフォンの操作の確認</string>
     <string name="phonetools_confirm_notification">スマートフォンの操作を確認してください</string>
     <string name="phonetools_call_start">%1$s に発信</string>
-    <string name="phonetools_messages_channel">Claudeからの通知</string>
+    <string name="phonetools_messages_channel">Personaからの通知</string>
     <string name="phonetools_calendar_new">新しい予定「%1$s」</string>
     <string name="phonetools_calendar_all_day">%1$s（終日）</string>
     <string name="phonetools_calendar_location">場所：%1$s</string>
@@ -84,8 +84,8 @@
     <string name="phonetools_contact_emails_add">メールを追加：%1$s</string>
     <string name="phonetools_health_rationale_title">ヘルスケアデータ</string>
     <string name="phonetools_health_rationale_how">Personaによるヘルスケアデータの使い方</string>
-    <string name="phonetools_health_rationale_read">コンピューターでClaudeに健康に関する質問をしたときだけ、ClaudeがPersona経由で1日ごとの集計を1回読み取ります：歩数、距離、アクティブエネルギー、心拍数、安静時心拍数、睡眠時間、体重。</string>
-    <string name="phonetools_health_rationale_store">Personaは読み取るだけで書き込まず、スマートフォンにコピーも保存しません。読み取った集計はあなた自身のハブを経由してClaudeに渡され、そのチャットのコンテキストになります。</string>
+    <string name="phonetools_health_rationale_read">コンピューターで健康に関する質問をしたときだけ、Personaが1日ごとの集計を1回読み取ります：歩数、距離、アクティブエネルギー、心拍数、安静時心拍数、睡眠時間、体重。</string>
+    <string name="phonetools_health_rationale_store">Personaは読み取るだけで書き込まず、スマートフォンにコピーも保存しません。読み取った集計はあなた自身のハブを経由し、そのチャットのコンテキストになります。</string>
     <string name="phonetools_health_rationale_off">いつでもオフにできます</string>
-    <string name="phonetools_health_rationale_off_detail">Persona › 設定 › コネクタ › このスマートフォンで「ヘルスケア」をオフにすると、Claudeからこのツールが見えなくなります。Health ConnectでPersonaの権限を取り消すこともできます。</string>
+    <string name="phonetools_health_rationale_off_detail">Persona › 設定 › コネクタ › このスマートフォンで「ヘルスケア」をオフにすると、Personaからこのツールが見えなくなります。Health ConnectでPersonaの権限を取り消すこともできます。</string>
 </resources>

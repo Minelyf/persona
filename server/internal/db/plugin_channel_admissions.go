@@ -1,0 +1,143 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+)
+
+// ChannelAdmissionRef is the part of a pending receipt needed to rebuild its topic queue.
+type ChannelAdmissionRef struct {
+	Seq            int64
+	Channel, Topic string
+}
+
+// ChannelAdmission is the persisted receipt. The assistant owns the format of the payload and checkpoint.
+type ChannelAdmission struct {
+	ChannelAdmissionRef
+	MessageID           string
+	Generation          uint64
+	IdleTTL             time.Duration
+	Payload, Checkpoint []byte
+	Revision            int64
+	State               assistantwire.ChannelAdmissionState
+	Notice              string
+}
+
+type ChannelAdmissionNotice struct {
+	Seq              int64
+	Channel, ReplyTo string
+	Text             string
+}
+
+func (d *DB) HasChannelAdmission(ctx context.Context, channel, messageID string) (bool, error) {
+	var exists bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM plugin_channel_admissions
+		WHERE channel_id = $1 AND message_id = $2)`, channel, messageID).Scan(&exists)
+	return exists, err
+}
+
+// InsertChannelAdmission accepts an input once. Its route and the legacy seen-ID
+// projection commit with it. A duplicate cannot replace an earlier payload.
+func (d *DB) InsertChannelAdmission(ctx context.Context, r ChannelAdmission, settings map[string]any) (int64, error) {
+	keys, raws, err := encodeSettings(settings)
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO plugin_channel_admissions
+			(channel_id, message_id, topic_id, generation, idle_ttl, payload)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (channel_id, message_id) DO NOTHING RETURNING seq`,
+			r.Channel, r.MessageID, r.Topic, r.Generation, int64(r.IdleTTL), r.Payload).Scan(&seq)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return putSettings(ctx, tx, d.settingsTable(), keys, raws)
+	})
+	return seq, err
+}
+
+func (d *DB) PendingChannelAdmissions(ctx context.Context) ([]ChannelAdmissionRef, error) {
+	rows, err := d.pool.Query(ctx, `SELECT seq, channel_id, topic_id FROM plugin_channel_admissions
+		WHERE state = 'accepted' ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ChannelAdmissionRef])
+}
+
+func (d *DB) ChannelAdmission(ctx context.Context, seq int64) (ChannelAdmission, error) {
+	var r ChannelAdmission
+	var ttl int64
+	r.Seq = seq
+	err := d.pool.QueryRow(ctx, `SELECT channel_id, topic_id, message_id, generation, idle_ttl, payload,
+		checkpoint, revision, state, notice FROM plugin_channel_admissions WHERE seq = $1`, seq).
+		Scan(&r.Channel, &r.Topic, &r.MessageID, &r.Generation, &ttl, &r.Payload, &r.Checkpoint, &r.Revision, &r.State, &r.Notice)
+	r.IdleTTL = time.Duration(ttl)
+	return r, err
+}
+
+// UpdateChannelAdmission advances an accepted receipt and any resulting channel
+// state together. A stale worker cannot replace a result or a newer checkpoint.
+func (d *DB) UpdateChannelAdmission(ctx context.Context, r ChannelAdmission, settings map[string]any) (bool, error) {
+	keys, raws, err := encodeSettings(settings)
+	if err != nil {
+		return false, err
+	}
+	var changed bool
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE plugin_channel_admissions
+			SET generation = $3, checkpoint = $4, state = $5, notice = $6, revision = revision + 1,
+			    payload = CASE WHEN $5 = 'accepted' THEN payload END
+			WHERE seq = $1 AND revision = $2 AND state = 'accepted'`,
+			r.Seq, r.Revision, r.Generation, r.Checkpoint, r.State, r.Notice)
+		if err != nil || tag.RowsAffected() != 1 {
+			return err
+		}
+		changed = true
+		return putSettings(ctx, tx, d.settingsTable(), keys, raws)
+	})
+	return changed && err == nil, err
+}
+
+// CancelChannelAdmissions fences inputs and notices for the old account before
+// the channel's unbind reports success.
+func (d *DB) CancelChannelAdmissions(ctx context.Context, channel string, settings map[string]any) error {
+	keys, raws, err := encodeSettings(settings)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE plugin_channel_admissions
+			SET state = CASE WHEN state = 'accepted' THEN 'failed' ELSE state END, payload = NULL,
+			    checkpoint = NULL, notice = '', revision = revision + 1
+			WHERE channel_id = $1 AND (state = 'accepted' OR notice <> '')`, channel)
+		if err != nil {
+			return err
+		}
+		return putSettings(ctx, tx, d.settingsTable(), keys, raws)
+	})
+}
+
+func (d *DB) ChannelAdmissionNotices(ctx context.Context) ([]ChannelAdmissionNotice, error) {
+	rows, err := d.pool.Query(ctx, `SELECT seq, channel_id, message_id, notice FROM plugin_channel_admissions
+		WHERE notice <> '' ORDER BY seq LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ChannelAdmissionNotice])
+}
+
+func (d *DB) ClearChannelAdmissionNotice(ctx context.Context, seq int64) error {
+	_, err := d.pool.Exec(ctx, `UPDATE plugin_channel_admissions SET notice = ''
+		WHERE seq = $1 AND notice <> ''`, seq)
+	return err
+}

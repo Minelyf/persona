@@ -35,6 +35,7 @@ enum ConnectorText {
     static func state(_ c: HubConnector) -> String {
         switch c.status {
         case "ok": String(localized: "Connected [V N C Page 5be032]")
+        case "starting": String(localized: "Starting [Session Modes 087739]")
         case "not_configured": String(localized: "Not set up")
         case "not_signed_in": String(localized: "Not signed in")
         case "no_permission": String(localized: "No permission")
@@ -53,6 +54,10 @@ enum ConnectorText {
         case "error", "no_permission": Theme.danger
         default: .secondary
         }
+    }
+
+    static func isCalmNotice(_ c: HubConnector?) -> Bool {
+        c?.status == "starting" || c?.status == "rate_limited"
     }
 
     static func summary(_ c: HubConnector) -> String {
@@ -724,6 +729,7 @@ struct HubConnectorView: View {
     @Environment(AppModel.self) private var model
     @State private var connector: HubConnector?
     @State private var loading = true
+    @State private var loadGeneration = 0
     @State private var failure: String?
     /// The manager's name on another manager's copy, for the page to say whose it is.
     @State private var managerName: String?
@@ -765,10 +771,15 @@ struct HubConnectorView: View {
                         }
                     }
                 }
-                if let e = connector?.error ?? failure, !e.isEmpty {
-                    // Waiting out a rate limit is not something broken: said in gray beside the yellow dot.
+                if let e = connector?.error, !e.isEmpty {
+                    // Waiting out startup preparation or a rate limit is not something broken: said in gray.
                     Text(e).font(Theme.Font.label)
-                        .foregroundStyle(connector?.status == "rate_limited" ? Color.secondary : Theme.danger)
+                        .foregroundStyle(ConnectorText.isCalmNotice(connector) ? Color.secondary : Theme.danger)
+                        .textSelection(.enabled)
+                }
+                if let failure, !failure.isEmpty {
+                    Text(failure).font(Theme.Font.label)
+                        .foregroundStyle(Theme.danger)
                         .textSelection(.enabled)
                 }
             } footer: {
@@ -785,7 +796,7 @@ struct HubConnectorView: View {
             } else if let connector, connector.signsInHere || connector.undescribed {
                 ConnectorSignInSections(connector: connector, manager: manager, reload: { await load() })
             }
-            if connector?.status != "ok", let guide = connector?.guide, !guide.isEmpty {
+            if connector?.status != "ok", connector?.status != "starting", let guide = connector?.guide, !guide.isEmpty {
                 Section {
                     ForEach(Array(guide.enumerated()), id: \.offset) { i, step in
                         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
@@ -802,7 +813,10 @@ struct HubConnectorView: View {
                 }
             }
             if id == "github", let connector, let options = GitHubInboxOptions(connector.options) {
-                GitHubInboxSettings(options: options, manager: manager) { connector in self.connector = connector }
+                GitHubInboxSettings(options: options, manager: manager) { connector in
+                    loadGeneration += 1
+                    self.connector = connector
+                }
             }
         }
         .themedPage()
@@ -812,10 +826,13 @@ struct HubConnectorView: View {
         .task(id: model.config) { await load() }
         // Its own manager's subscriptions (the current assistant's in Settings), as everything else on the page.
         .subscriptionCounts($subscriptions, manager: manager) { [id] in $0.connector == id }
-        // Switched on, its program takes a moment to start and say it signs in: asked again until it has (15 s at most).
-        .task(id: starting) {
-            for _ in 0..<15 where starting {
-                try? await Task.sleep(for: .seconds(1))
+        // Switched on, its program takes a moment to start (1 s while undescribed, 3 s while reporting starting).
+        .tabActiveTask(id: startPoll) {
+            guard let mode = startPoll else { return }
+            let every: Duration = mode == .undescribed ? .seconds(1) : .seconds(3)
+            let maxTicks = mode == .undescribed ? 15 : 60
+            for _ in 0..<maxTicks where startPoll == mode {
+                try? await Task.sleep(for: every)
                 if Task.isCancelled { return }
                 await load(quietly: true)
             }
@@ -823,7 +840,14 @@ struct HubConnectorView: View {
         .refreshable { await load() }
     }
 
-    private var starting: Bool { connector?.enabled != false && connector?.undescribed == true }
+    nonisolated private enum StartPoll: Equatable, Hashable, Sendable { case undescribed, starting }
+
+    private var startPoll: StartPoll? {
+        guard connector?.enabled != false else { return nil }
+        if connector?.undescribed == true { return .undescribed }
+        if connector?.status == "starting" { return .starting }
+        return nil
+    }
 
     private var title: String { connector?.name ?? (id == "github" ? "GitHub" : id) }
 
@@ -848,16 +872,21 @@ struct HubConnectorView: View {
     private func load(quietly: Bool = false) async {
         // Not paired yet: still Checking…. Another manager's: its own list, where the id is its copy.
         guard let api = model.api?.manager(manager) else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
         if !quietly { loading = true }
-        defer { loading = false }
+        defer { if generation == loadGeneration { loading = false } }
         let whose = managerName == nil ? manager : nil
         async let name = ManagerRoster.name(of: whose, api)
         do {
-            connector = try await api.connectors().first { $0.id == id }
-            failure = connector == nil ? String(localized: "The hub doesn't have this connector") : nil
+            let found = try await api.connectors().first { $0.id == id }
+            guard generation == loadGeneration else { return }
+            connector = found
+            failure = found == nil ? String(localized: "The hub doesn't have this connector") : nil
         } catch {
+            guard generation == loadGeneration else { return }
             failure = error.shown.map { String(localized: "Couldn't get the connector's status: \($0)") }
         }
-        if let name = await name { managerName = name }
+        if let name = await name, generation == loadGeneration { managerName = name }
     }
 }

@@ -29,7 +29,7 @@ beforeEach(async () => {
     setItem: (k: string, value: string) => stored.set(k, value),
     removeItem: (k: string) => stored.delete(k),
   });
-  vi.stubGlobal("location", { origin: "https://hub.example.com" });
+  vi.stubGlobal("location", { origin: "https://hub.example.com", pathname: "/" });
   await load();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -149,12 +149,12 @@ describe("an extension page's last view", () => {
     expect(kept()).toHaveLength(0);
 
     cache.keepView(key(), view("of hub one"));
-    vi.stubGlobal("location", { origin: "https://other.example.com" });
+    vi.stubGlobal("location", { origin: "https://other.example.com", pathname: "/" });
     vi.resetModules();
     await load();
     expect(cache.readKeptView(page, [8], "m-1")).toBeNull();
     expect(cache.keepView(key(), view("of hub two"))).toBe(true);
-    vi.stubGlobal("location", { origin: "https://hub.example.com" });
+    vi.stubGlobal("location", { origin: "https://hub.example.com", pathname: "/" });
     vi.resetModules();
     await load();
     expect(cache.readKeptView(page, [8], "m-1")?.view.sections[0].items[0]).toMatchObject({ text: "of hub one" });

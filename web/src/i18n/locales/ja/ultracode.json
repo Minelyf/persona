@@ -18,6 +18,10 @@
   "quota_week": "週 {percent}",
   "quota_warn": "使用量が上限に近づいています。ultracode をオンにするとさらに早く消費します",
   "send_waits": "このターンの後に ultracode の切り替えが済んでから送信します",
+  "plan_label_default": "ultracode 既定値",
+  "plan_default": "起動時の既定値に従います。クリックして ultracode をリクエスト",
+  "plan_label_on": "ultracode オン",
+  "plan_label_off": "ultracode オフ",
   "plan_on": "ultracode オンで開始：すべてのタスクをマルチエージェントの workflow で進め、使用量を大きく消費します。クリックでオフにして開始",
   "plan_off": "ultracode オフで開始。クリックでオンにして開始：すべてのタスクをマルチエージェントの workflow で進め、使用量を大きく消費します",
   "plan_blocked": "ultracode オフで開始：{reason}"

@@ -115,7 +115,7 @@ func TestIMessageExtensionPicksTheMac(t *testing.T) {
 	h := imessageHub(t, newExtensionStore(), "")
 	mux := h.routes()
 	put := func(cfg string) (int, map[string]any) {
-		return call(t, mux, "PUT", "/api/v1/extensions/imessage/-/config", h.cfg.Token, `{"config":`+cfg+`}`)
+		return putTestExtensionConfig(t, mux, "/api/v1/extensions/imessage/-/config", h.cfg.Token, `{"config":`+cfg+`}`)
 	}
 	if code, _ := call(t, mux, "PUT", "/api/v1/extensions/imessage/-/enabled", h.cfg.Token, `{"enabled":true}`); code != 200 {
 		t.Fatalf("on: %d", code)

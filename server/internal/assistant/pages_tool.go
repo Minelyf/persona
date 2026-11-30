@@ -90,9 +90,6 @@ func (s *Service) pageCallerOf(ctx context.Context, machine, session string, lis
 	if machine == "" || session == "" {
 		return pageCaller{}, refusePage("only an assistant conversation makes dashboards.")
 	}
-	if s.isWorkMachine(machine) {
-		return pageCaller{}, refusePage("a conversation on a work computer does not make dashboards.")
-	}
 	if _, guest, err := s.guestOf(ctx, machine, session); err != nil || guest {
 		return pageCaller{}, refusePage("a meeting guest does not make dashboards.")
 	}

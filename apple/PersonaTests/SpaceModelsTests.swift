@@ -41,6 +41,7 @@ struct SpaceModelsTests {
         let store = SpaceStore(api: { hub.client.showing("m-1") })
         await store.load(hub: "g")
         #expect(store.supported == true)
+        #expect(store.showsSidebar, "Native spaces do not require an extension navigation contribution")
         #expect(store.sidebar.map(\.slug) == ["qa-finance", "qa-plain"])
         #expect(store.taken == ["health", "qa-finance", "qa-plain"])
         #expect(hub.requests.allSatisfy { $0.headers[APIClient.managerHeader] == nil }, "the default manager's, whichever is shown")
@@ -50,7 +51,7 @@ struct SpaceModelsTests {
         let hub = FakeHub() // no route: 404
         let store = SpaceStore(api: { hub.client })
         await store.load(hub: "g")
-        #expect(store.supported == false && store.sidebar.isEmpty)
+        #expect(store.supported == false && store.sidebar.isEmpty && !store.showsSidebar)
     }
 
     @Test func aFailedReadKeepsWhatWasKnownAndAnotherHubForgetsIt() async {
@@ -70,7 +71,22 @@ struct SpaceModelsTests {
         store.note(AssistantTrack(slug: "qa-new", kind: "space", title: "New one", config: TrackKindConfig(sidebar: TrackSidebar(group: "spaces"))))
         #expect(store.sidebar.map(\.slug) == ["qa-new"] && store.supported == true)
         store.note(AssistantTrack(slug: "qa-new", kind: "space", title: "New one", config: TrackKindConfig(sidebar: TrackSidebar(group: "spaces")), archived: true))
-        #expect(store.sidebar.isEmpty && store.track("qa-new")?.archived == true)
+        #expect(store.sidebar.isEmpty && !store.showsSidebar && store.track("qa-new")?.archived == true)
+    }
+
+    @Test func eachSpacesDisclosurePersistsIndependently() throws {
+        let suite = "space-disclosure-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = StoredValue(wrappedValue: false, SpaceSidebarDisclosure.key("a", hub: "hub-a"), store: defaults)
+        let b = StoredValue(wrappedValue: false, SpaceSidebarDisclosure.key("b", hub: "hub-a"), store: defaults)
+        #expect(!a.wrappedValue && !b.wrappedValue)
+        a.wrappedValue = true
+        let restored = StoredValue(wrappedValue: false, SpaceSidebarDisclosure.key("a", hub: "hub-a"), store: defaults)
+        #expect(restored.wrappedValue && !b.wrappedValue)
+        a.wrappedValue = false
+        #expect(!restored.wrappedValue)
+        #expect(SpaceSidebarDisclosure.key("a", hub: "hub-a") != SpaceSidebarDisclosure.key("a", hub: "hub-b"))
     }
 
     // MARK: A space's home

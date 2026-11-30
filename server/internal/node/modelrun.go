@@ -486,10 +486,12 @@ func agyModelRunAgentMarkdown(system string) string {
 		body + "\n"
 }
 
-// agyModelRunSettings builds the strict, zero-permission settings payload passed via `agy --settings`.
-// Only modelProvider and customModelsConfig (when present in the user's settings.json for Gemini API key routing) are
-// preserved; permissions, hooks, statusLine, title, and trustedWorkspaces are never inherited.
-func (n *Node) agyModelRunSettings() ([]byte, error) {
+// agyModelRunSettings builds the strict, zero-permission settings payload passed via `agy --settings` (cold) or written
+// as the warm worker's own isolated settings.json. provider is the model provider the run's launcher implies
+// (agyLauncherProvider): "gemini" sets modelProvider, "" leaves agy on its own Google sign-in. The provider is never
+// read from the user's settings.json, so one launcher's channel cannot leak into another's run; only customModelsConfig
+// is kept from it. Permissions, hooks, statusLine, title, and trustedWorkspaces are never inherited.
+func (n *Node) agyModelRunSettings(provider string) ([]byte, error) {
 	cfg := map[string]any{
 		// agentMode "": forces default non-auto mode so auto/accept-edits cannot auto-approve any action.
 		"agentMode": "",
@@ -520,10 +522,10 @@ func (n *Node) agyModelRunSettings() ([]byte, error) {
 			},
 		},
 	}
+	if provider != "" {
+		cfg["modelProvider"] = provider
+	}
 	if existing, err := readSettingsFile(n.agyConfigPath()); err == nil {
-		if mp, ok := existing["modelProvider"].(string); ok && mp != "" {
-			cfg["modelProvider"] = mp
-		}
 		if cm, ok := existing["customModelsConfig"]; ok && cm != nil {
 			cfg["customModelsConfig"] = cm
 		}
@@ -634,7 +636,9 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 	if _, err := writeTempFile(agentDir, "agent.md", agyModelRunAgentMarkdown(p.System)); err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
-	settingsJSON, err := n.agyModelRunSettings()
+	// A managed launcher with a Gemini key runs `personad launch`, whose own provider --settings this file replaces.
+	_, _, provider, _ := n.agyManagedChannel(ctx, p.Launcher)
+	settingsJSON, err := n.agyModelRunSettings(provider)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}

@@ -18,6 +18,7 @@
   "err_tier_launcher": "階層 {tier} にランチャーが必要です。",
   "err_effort": "{where} の思考強度 {effort} は無効です。選択肢：{levels}。",
   "err_tier_speed": "プリセット {tier} の速度 {speed} は無効です。選択肢：standard、fast、ultrafast。",
+  "err_tier_candidate_policy": "プリセット {tier} の候補ポリシー {policy} は無効です。選択肢：pace、ordered。",
   "err_cannot_run": "{purpose} を実行できません：{error}",
   "err_profiles": "モデルプロファイルは最大 {max} 個です。",
   "err_role": "モデルプロファイルの変更にはフルアクセスが必要です。",
@@ -38,5 +39,6 @@
   "err_permission_mode": "{where} の権限モード {mode} は無効です。選択肢：{modes}。",
   "err_tier_candidates": "階層 {tier} の候補が {max} 個を超えています。",
   "err_tier_alias": "階層 {tier}：{alias} は別名にできません。階層名の形式で、ほかの階層の名前や別名と重ならないものにしてください。",
+  "candidate_policy_ordered": "候補順：予備枠を残している間は宣言順",
   "err_forbidden_field": "モデルプロファイルに認証情報やエンドポイントの項目 {field} は含められません。"
 }

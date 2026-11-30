@@ -112,7 +112,7 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 	// The empty fifth word keeps a CLI conversation's scope, and so each skill's id, what an older node gave: a skill
 	// picked from its catalog still resolves here.
 	identity := []string{in.Owner, in.Machine, in.Cwd, in.Launcher, "", in.ConfigDir,
-		n.executionFingerprint(in.Launcher, modelExecution{})}
+		n.catalogFingerprint(in.Launcher)}
 	if in.Scope != "" {
 		identity = append(identity, in.Scope)
 	}

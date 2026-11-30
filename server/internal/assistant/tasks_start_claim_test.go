@@ -147,8 +147,8 @@ func TestTodoIDPlanAfterAnotherReopenedTheFailedStart(t *testing.T) {
 	s := newServiceOn(t, f, database)
 	todo, _ := failOnWork(t, s, f, errDiskFull)
 	plan := waitingTodoIDPlan(t, s, todo.ID)
-	if _, ok, err := database.RetryTodo(context.Background(), todo.ID, time.Now()); err != nil || !ok {
-		t.Fatalf("the other assistant's reopen: %v %v", ok, err)
+	if _, run, err := database.RetryTodo(context.Background(), todo.ID, time.Now()); err != nil || run == nil {
+		t.Fatalf("the other assistant's reopen: run = %+v, error = %v", run, err)
 	}
 	p := startPlanBounded(t, s, plan)
 	if task := p.Tasks[0]; !strings.Contains(task.Error, "starting again") {

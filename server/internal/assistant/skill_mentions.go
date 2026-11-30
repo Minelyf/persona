@@ -24,7 +24,7 @@ func (s *Service) skillOwner() string {
 // remains unchanged for old clients; catalog mode must be explicitly acknowledged by the node.
 func (s *Service) skillCatalogFor(ctx context.Context, machine, sid string, params map[string]any) (assistantskills.Catalog, error) {
 	d, known := s.device(ctx, machine)
-	if !known || s.isWorkMachine(machine) {
+	if !known {
 		return assistantskills.Catalog{}, errors.New("assistant execution environment is unavailable")
 	}
 	cwd := s.assistantCwd(d)

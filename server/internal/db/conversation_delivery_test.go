@@ -34,7 +34,7 @@ func historicalDeliveryFixture(t *testing.T) (*DB, string, ConversationInput) {
 			t.Fatal("fixture has no active source")
 		}
 		target.ID, target.MachineID, target.SessionID, target.Engine = fmt.Sprintf("s%d", epoch+1), fmt.Sprintf("machine%d", epoch+1), fmt.Sprintf("native%d", epoch+1), "agy"
-		if err := d.PrepareConversationSegment(ctx, "root", "chat", op, target, 0); err != nil {
+		if err := d.PrepareConversationSegment(ctx, "root", "chat", op, target, SegmentRoute{}, 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.ActivateConversationSegment(ctx, "root", "chat", op, epoch); err != nil {

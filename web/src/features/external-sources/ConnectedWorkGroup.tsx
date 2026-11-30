@@ -1,9 +1,10 @@
 // Shared connected-work summary card for ExternalSourceSettings (legacy & detail pages) and IntegrationsFlow (v2).
-// Consumes the Phase 2B (#18047) external binding summary contract: active rows, incremental expand/collapse,
-// independent `done_only=true` finished work section (without flickering active rows), and distinct completed/cancelled badges.
-import { useCallback, useId, useMemo, useState } from "react";
+// Consumes the Phase 2B (#18047) & #18452 external binding summary contract: server-paginated active and finished
+// rows (with seamless client-only fallback on older hubs), incremental expand/collapse, error retry without losing
+// loaded items, and distinct completed/cancelled badges.
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { errorText } from "../../lib/api";
+import { errorText, isAbort } from "../../lib/api";
 import { defaultManager } from "../../lib/manager-choice";
 import { href, onLinkClick, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
@@ -11,6 +12,7 @@ import { Button, cx, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Group, Pill, Row, RowFailed } from "../../views/settings/SettingsParts";
 import {
+  dedupeExternalBindings,
   externalBindingSummary,
   externalBindingSummaryKey,
   externalFinishedBindingSummary,
@@ -19,12 +21,23 @@ import {
   readExternalDirections,
   type BindingMatch,
   type ExternalBindingSummary,
+  type ExternalSummaryPage,
 } from "./api";
 import { externalRefLabel } from "./ReferenceFields";
 import { useExternalRead } from "./useExternalRead";
 
 const INITIAL_VISIBLE = 5;
 const EXPAND_STEP = 10;
+
+interface PagedExtra {
+  scope: string;
+  base: unknown;
+  bindings: BindingMatch[];
+  page?: ExternalSummaryPage;
+  nextOffset: number;
+  loading: boolean;
+  error?: unknown;
+}
 
 export interface ExternalBindingSummaryRead {
   data?: ExternalBindingSummary;
@@ -43,7 +56,7 @@ export function useExternalBindingSummary(
   const read = useCallback(
     (signal: AbortSignal) => {
       void reloadKey;
-      return externalBindingSummary(manager, provider, channel, signal);
+      return externalBindingSummary(manager, provider, channel, signal, "active", { limit: INITIAL_VISIBLE, offset: 0 });
     },
     [manager, provider, channel, reloadKey],
   );
@@ -83,16 +96,68 @@ export function ConnectedWorkGroup({
   const includeDone = viewState.scope === scopeKey ? viewState.includeDone : false;
   const visibleCount = viewState.scope === scopeKey ? viewState.visibleCount : INITIAL_VISIBLE;
 
-  const { bindings, omittedDoneCount, totalCount, hasServerCounts, doneOnlySupported } = useMemo(
+  const [activeExtraState, setActiveExtraState] = useState<PagedExtra | null>(null);
+  const [finishedExtraState, setFinishedExtraState] = useState<PagedExtra | null>(null);
+  const activeFetchRef = useRef<AbortController | null>(null);
+  const finishedFetchRef = useRef<AbortController | null>(null);
+
+  const normalizedSummary = useMemo(
     () => normalizeExternalBindingSummary(summary.data),
     [summary.data],
   );
+  const { omittedDoneCount, totalCount, hasServerCounts, doneOnlySupported } = normalizedSummary;
+  const activeExtra = activeExtraState && activeExtraState.scope === scopeKey && activeExtraState.base === summary.data
+    ? activeExtraState
+    : null;
+  const bindings = useMemo(
+    () => (activeExtra?.bindings.length ? dedupeExternalBindings([...normalizedSummary.bindings, ...activeExtra.bindings]) : normalizedSummary.bindings),
+    [normalizedSummary.bindings, activeExtra],
+  );
+  const activePage = activeExtra?.page ?? normalizedSummary.page;
+  const activePaged = normalizedSummary.page !== undefined;
+  const activeNextOffset = activeExtra ? activeExtra.nextOffset : normalizedSummary.nextOffset;
+  const activeHasMore = Boolean(activePage?.has_more);
+  const activeServerTotal = activePage ? activePage.total : totalCount;
+
+  useEffect(() => {
+    return () => {
+      activeFetchRef.current?.abort();
+      activeFetchRef.current = null;
+    };
+  }, [scopeKey, summary.data]);
+
   const readFinished = useCallback(
-    (signal: AbortSignal) => externalFinishedBindingSummary(manager, provider, channel, signal, doneOnlySupported),
+    (signal: AbortSignal) => externalFinishedBindingSummary(
+      manager,
+      provider,
+      channel,
+      signal,
+      doneOnlySupported,
+      { limit: INITIAL_VISIBLE, offset: 0 },
+    ),
     [manager, provider, channel, doneOnlySupported],
   );
   const finished = useExternalRead(includeDone && summary.data ? readFinished : null);
-  const finishedBindings = useMemo(() => finished.data?.bindings ?? [], [finished.data]);
+  const finishedExtra = finishedExtraState && finishedExtraState.scope === scopeKey && finishedExtraState.base === finished.data
+    ? finishedExtraState
+    : null;
+  const finishedBindings = useMemo(() => {
+    const base = finished.data?.bindings ?? [];
+    return finishedExtra?.bindings.length ? dedupeExternalBindings([...base, ...finishedExtra.bindings]) : base;
+  }, [finished.data, finishedExtra]);
+  const finishedPage = finishedExtra?.page ?? finished.data?.page;
+  const finishedPaged = finished.data?.page !== undefined;
+  const finishedNextOffset = finishedExtra ? finishedExtra.nextOffset : (finished.data?.nextOffset ?? 0);
+  const finishedHasMore = Boolean(finishedPage?.has_more);
+  const finishedServerTotal = finishedPage ? finishedPage.total : (finished.data?.totalCount ?? 0);
+
+  useEffect(() => {
+    return () => {
+      finishedFetchRef.current?.abort();
+      finishedFetchRef.current = null;
+    };
+  }, [scopeKey, finished.data, includeDone]);
+
   const hasDirectionTarget = useMemo(
     () => bindings.some((b) => b.target_kind === "direction") || finishedBindings.some((b) => b.target_kind === "direction"),
     [bindings, finishedBindings],
@@ -116,29 +181,176 @@ export function ConnectedWorkGroup({
   const activeBindings = finishedKeys.size
     ? bindings.filter((binding) => !finishedKeys.has(externalBindingSummaryKey(binding)))
     : bindings;
+  const overlapCount = bindings.length - activeBindings.length;
+  const totalActiveExpected = activePaged
+    ? Math.max(activeBindings.length, activeServerTotal - overlapCount)
+    : activeBindings.length;
+  const totalFinishedExpected = includeDone
+    ? (finishedPaged ? Math.max(finishedBindings.length, finishedServerTotal) : finishedBindings.length)
+    : 0;
 
   // Give finished work its own preview and spend any expansion beyond the active rows on more finished rows.
   const visibleActive = activeBindings.slice(0, visibleCount);
-  const finishedLimit = INITIAL_VISIBLE + Math.max(0, visibleCount - Math.max(INITIAL_VISIBLE, activeBindings.length));
+  const finishedLimit = INITIAL_VISIBLE + Math.max(0, visibleCount - Math.max(INITIAL_VISIBLE, totalActiveExpected));
   const visibleFinished = includeDone ? finishedBindings.slice(0, finishedLimit) : [];
   const visibleCombined = [...visibleActive, ...visibleFinished];
 
-  const remainingCount = activeBindings.length + (includeDone ? finishedBindings.length : 0) - visibleCombined.length;
-  const nextExpandCount = Math.min(remainingCount, EXPAND_STEP);
+  const remainingActive = Math.max(0, totalActiveExpected - visibleActive.length);
+  const remainingFinished = includeDone ? Math.max(0, totalFinishedExpected - visibleFinished.length) : 0;
+  const remainingCount = remainingActive + remainingFinished;
+  const hasMoreServer = activeHasMore || (includeDone && finishedHasMore);
+  const canShowMore = remainingCount > 0 || (activePaged && activeHasMore) || (includeDone && finishedPaged && finishedHasMore);
+  const nextExpandCount = remainingCount > 0 ? Math.min(remainingCount, EXPAND_STEP) : EXPAND_STEP;
   const canShowFewer = visibleCount > INITIAL_VISIBLE && visibleCombined.length >
     Math.min(activeBindings.length, INITIAL_VISIBLE) + Math.min(includeDone ? finishedBindings.length : 0, INITIAL_VISIBLE);
+  const loadingMore = Boolean(activeExtra?.loading || finishedExtra?.loading);
+  const loadMoreError = activeExtra?.error ?? finishedExtra?.error;
   const showFinishedToggle = Boolean(summary.data) && (includeDone || omittedDoneCount > 0);
-  const showControlsBar = visibleCombined.length > 0 && (remainingCount > 0 || canShowFewer || showFinishedToggle);
-  const visibleTotal = totalCount + (includeDone ? (finished.data?.totalCount ?? 0) : 0) - (bindings.length - activeBindings.length);
+  const showControlsBar = visibleCombined.length > 0 && (canShowMore || canShowFewer || showFinishedToggle || loadMoreError !== undefined);
+  const activeHeaderTotal = activePaged
+    ? totalActiveExpected
+    : Math.max(activeBindings.length, totalCount - overlapCount);
+  const visibleTotal = activeHeaderTotal + (includeDone && finished.data ? totalFinishedExpected : 0);
   const headerCount = summary.data && visibleTotal > 0
     ? t(!(includeDone && finished.data) && hasServerCounts ? "external-sources.flows_count_active" : "external-sources.flows_count_total", { count: visibleTotal })
     : undefined;
 
-  const handleShowMore = () => setViewState({
-    scope: scopeKey,
-    includeDone,
-    visibleCount: visibleCount + EXPAND_STEP,
-  });
+  const fetchNextActivePage = (targetVisible: number) => {
+    const baseSnapshot = summary.data;
+    const prevBindings = activeExtra?.bindings ?? [];
+    const prevPage = activePage;
+    const offset = activeNextOffset;
+    activeFetchRef.current?.abort();
+    const controller = new AbortController();
+    activeFetchRef.current = controller;
+    setActiveExtraState({
+      scope: scopeKey,
+      base: baseSnapshot,
+      bindings: prevBindings,
+      page: prevPage,
+      nextOffset: offset,
+      loading: true,
+    });
+    void externalBindingSummary(manager, provider, channel, controller.signal, "active", { limit: EXPAND_STEP, offset }).then(
+      (raw) => {
+        if (controller.signal.aborted) return;
+        const pageData = normalizeExternalBindingSummary(raw);
+        const mergedExtra = dedupeExternalBindings([...prevBindings, ...pageData.bindings]);
+        const nextPage = pageData.page
+          ? { ...pageData.page, has_more: pageData.rawCount > 0 ? pageData.page.has_more : false }
+          : prevPage
+            ? { ...prevPage, has_more: false }
+            : undefined;
+        const nextOffset = pageData.page ? pageData.page.offset + pageData.rawCount : offset + pageData.rawCount;
+        setActiveExtraState({
+          scope: scopeKey,
+          base: baseSnapshot,
+          bindings: mergedExtra,
+          page: nextPage,
+          nextOffset,
+          loading: false,
+        });
+        setViewState((prev) => ({
+          scope: scopeKey,
+          includeDone: prev.scope === scopeKey ? prev.includeDone : false,
+          visibleCount: Math.max(prev.scope === scopeKey ? prev.visibleCount : INITIAL_VISIBLE, targetVisible),
+        }));
+      },
+      (error) => {
+        if (controller.signal.aborted || isAbort(error)) return;
+        setActiveExtraState({
+          scope: scopeKey,
+          base: baseSnapshot,
+          bindings: prevBindings,
+          page: prevPage,
+          nextOffset: offset,
+          loading: false,
+          error,
+        });
+      },
+    );
+  };
+
+  const fetchNextFinishedPage = (targetVisible: number) => {
+    const baseSnapshot = finished.data;
+    const prevBindings = finishedExtra?.bindings ?? [];
+    const prevPage = finishedPage;
+    const offset = finishedNextOffset;
+    finishedFetchRef.current?.abort();
+    const controller = new AbortController();
+    finishedFetchRef.current = controller;
+    setFinishedExtraState({
+      scope: scopeKey,
+      base: baseSnapshot,
+      bindings: prevBindings,
+      page: prevPage,
+      nextOffset: offset,
+      loading: true,
+    });
+    void externalFinishedBindingSummary(manager, provider, channel, controller.signal, doneOnlySupported, { limit: EXPAND_STEP, offset }).then(
+      (pageData) => {
+        if (controller.signal.aborted) return;
+        const mergedExtra = dedupeExternalBindings([...prevBindings, ...pageData.bindings]);
+        const nextPage = pageData.page
+          ? { ...pageData.page, has_more: pageData.rawCount > 0 ? pageData.page.has_more : false }
+          : prevPage
+            ? { ...prevPage, has_more: false }
+            : undefined;
+        const nextOffset = pageData.page ? pageData.page.offset + pageData.rawCount : offset + pageData.rawCount;
+        setFinishedExtraState({
+          scope: scopeKey,
+          base: baseSnapshot,
+          bindings: mergedExtra,
+          page: nextPage,
+          nextOffset,
+          loading: false,
+        });
+        setViewState((prev) => ({
+          scope: scopeKey,
+          includeDone: prev.scope === scopeKey ? prev.includeDone : true,
+          visibleCount: Math.max(prev.scope === scopeKey ? prev.visibleCount : INITIAL_VISIBLE, targetVisible),
+        }));
+      },
+      (error) => {
+        if (controller.signal.aborted || isAbort(error)) return;
+        setFinishedExtraState({
+          scope: scopeKey,
+          base: baseSnapshot,
+          bindings: prevBindings,
+          page: prevPage,
+          nextOffset: offset,
+          loading: false,
+          error,
+        });
+      },
+    );
+  };
+
+  const handleShowMore = () => {
+    if (loadingMore) return;
+    if (remainingActive > 0 || (activePaged && activeHasMore && visibleActive.length >= activeBindings.length)) {
+      const targetVisible = visibleCount + EXPAND_STEP;
+      if (activePaged && activeHasMore && activeBindings.length < targetVisible) {
+        fetchNextActivePage(targetVisible);
+        return;
+      }
+      setViewState({ scope: scopeKey, includeDone, visibleCount: targetVisible });
+      return;
+    }
+    if (includeDone && (remainingFinished > 0 || (finishedPaged && finishedHasMore))) {
+      const nextVisible = Math.max(visibleCount, totalActiveExpected) + EXPAND_STEP;
+      const targetFinished = finishedLimit + EXPAND_STEP;
+      if (finishedPaged && finishedHasMore && finishedBindings.length < targetFinished) {
+        fetchNextFinishedPage(nextVisible);
+        return;
+      }
+      setViewState({ scope: scopeKey, includeDone, visibleCount: nextVisible });
+      return;
+    }
+    if (hasMoreServer) {
+      setViewState({ scope: scopeKey, includeDone, visibleCount: visibleCount + EXPAND_STEP });
+    }
+  };
   const handleShowFewer = () => setViewState({
     scope: scopeKey,
     includeDone,
@@ -194,7 +406,7 @@ export function ConnectedWorkGroup({
       <div className="flex items-center justify-between gap-2 bg-inset px-4 py-1.5 text-submeta font-medium text-ink-3">
         <span>{t("external-sources.finished_section")}</span>
         {finished.data && (
-          <span className="tabular-nums">{t("external-sources.flows_count_total", { count: finishedBindings.length })}</span>
+          <span className="tabular-nums">{t("external-sources.flows_count_total", { count: totalFinishedExpected })}</span>
         )}
       </div>
       {finished.loading && <div className="px-4 py-3"><Loading /></div>}
@@ -245,17 +457,30 @@ export function ConnectedWorkGroup({
         )
       )}
 
+      {loadMoreError !== undefined && (
+        <RowFailed text={errorText(loadMoreError)} retry={t("todos.retry")} onRetry={handleShowMore} />
+      )}
+
       {showControlsBar && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1" data-connected-work-controls>
-          {(remainingCount > 0 || canShowFewer) && (
+          {(canShowMore || canShowFewer) && (
             <div className="flex flex-wrap items-center gap-1">
-              {remainingCount > 0 && (
-                <Button tone="quiet" className="min-h-11 whitespace-nowrap" expanded={false} aria-controls={listId} onClick={handleShowMore}>
+              {canShowMore && (
+                <Button
+                  tone="quiet"
+                  className="min-h-11 whitespace-nowrap"
+                  busy={loadingMore}
+                  disabled={loadingMore}
+                  expanded={false}
+                  aria-controls={listId}
+                  data-connected-work-load-more
+                  onClick={handleShowMore}
+                >
                   {t("external-sources.show_more", { count: nextExpandCount })}
                 </Button>
               )}
               {canShowFewer && (
-                <Button tone="quiet" className="min-h-11 whitespace-nowrap" expanded aria-controls={listId} onClick={handleShowFewer}>
+                <Button tone="quiet" className="min-h-11 whitespace-nowrap" disabled={loadingMore} expanded aria-controls={listId} onClick={handleShowFewer}>
                   {t("external-sources.show_fewer")}
                 </Button>
               )}

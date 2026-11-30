@@ -81,7 +81,7 @@ func TestParkedTaskIsWokenWhenItsDeliveryPRsFinish(t *testing.T) {
 	if got := todoNow(s, task.ID).Supervision.State; got != reviewParked {
 		t.Fatalf("the unrelated park was ended: %q", got)
 	}
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	notices := f.notices()
 	if len(notices) != 1 {
 		t.Fatalf("%d notices, want 1: %q", len(notices), notices)

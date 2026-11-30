@@ -452,6 +452,16 @@ func (s *Service) modelFingerprint(ctx context.Context, id string) (string, erro
 
 // modelBindingFingerprint changes when what the binding runs on does (the provider's settings, the key sealed anew).
 func (s *Service) modelBindingFingerprint(ctx context.Context, b ModelBinding) string {
+	return s.bindingFingerprint(ctx, b, false)
+}
+
+// processBindingFingerprint is modelBindingFingerprint for a running process (finishModel): a launcher is hashed by its
+// procRev, so a change of its models alone restarts nothing.
+func (s *Service) processBindingFingerprint(ctx context.Context, b ModelBinding) string {
+	return s.bindingFingerprint(ctx, b, true)
+}
+
+func (s *Service) bindingFingerprint(ctx context.Context, b ModelBinding, process bool) string {
 	b.ConfigDir = ""      // where new conversations start, not what this binding runs on (#4633)
 	b.PermissionMode = "" // applies to new starts/conversations, does not restart running ones
 	raw, _ := json.Marshal(b)
@@ -463,6 +473,9 @@ func (s *Service) modelBindingFingerprint(ctx context.Context, b ModelBinding) s
 		for _, l := range s.storedLaunchers(ctx) {
 			if l.Name == name {
 				v, _ := json.Marshal(l)
+				if process {
+					v = []byte(l.procRev(l.KeySealed))
+				}
 				raw = append(raw, v...)
 				break
 			}

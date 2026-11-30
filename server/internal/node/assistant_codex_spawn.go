@@ -201,7 +201,8 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	started = true
 	p := &assistantProc{id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}),
-		born: time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution),
+		stderrDone: make(chan struct{}),
+		born:       time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution), procKey: n.processKey(launcher, execution),
 		instructions: instructions, personaMCPOnly: personaMCPOnly, categories: categories, origin: execution.Origin}
 	c := &codexConn{n: n, p: p, key: key, memDir: memDir, pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{}, files: map[string][]string{},
 		nameGates: nameGates}
@@ -209,16 +210,28 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	n.mu.Lock()
 	n.akeys[key] = p
 	n.mu.Unlock()
-	go logLines(stderr, func(l string) {
-		if strings.Contains(l, "ERROR") && !strings.Contains(l, "unrecognized configuration") {
-			n.logger.Printf("assistant %s %s: %s", agent, key, l)
-		}
-	})
+	go func() {
+		defer close(p.stderrDone)
+		var tail []string
+		logLines(stderr, func(l string) {
+			if strings.Contains(l, "ERROR") && !strings.Contains(l, "unrecognized configuration") {
+				n.logger.Printf("assistant %s %s: %s", agent, key, l)
+			}
+			if clean := strings.TrimSpace(ansiRe.ReplaceAllString(l, "")); clean != "" {
+				if tail = append(tail, clean); len(tail) > assistantStderrTail {
+					tail = tail[1:]
+				}
+				p.mu.Lock()
+				p.stderrTail = append([]string(nil), tail...)
+				p.mu.Unlock()
+			}
+		})
+	}()
 	p.owner.Store(n)
 	liveAssistants.Store(p, struct{}{})
 	go c.read(stdout)
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
 		if p.stopped.Load() {
 			osproc.SweepGroup(cmd.Process.Pid, assistantGroupSweep)
 		}
@@ -254,6 +267,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 			n.finishAssistantRecoveryOnExit(p, recovery)
 			return
 		}
+		n.recordAssistantExitError(p.id, p, waitErr)
 		n.emitDelta(p.id, "")
 		n.notifySessions()
 	}()

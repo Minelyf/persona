@@ -540,14 +540,10 @@ func TestAgentAutonameReceiptCallerAndExtensionIsolation(t *testing.T) {
 		guestHint           bool
 	}{
 		{"ordinary agent claims assistant", "mac", "target-agent", true, false},
-		{"work machine", "mac", "target-agent", true, false},
 		{"other assistant conversation", "personal", "other-assistant", true, false},
 		{"unknown guest", "personal", "assistant-conversation", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "work machine" {
-				ft.d.machines["mac"].trust = "work"
-			}
 			if tc.name == "other assistant conversation" {
 				allow := true
 				card := receiptRecord("personal", "assistant-conversation", "ix_original", "resolved",

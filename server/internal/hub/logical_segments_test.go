@@ -104,7 +104,7 @@ func TestLogicalSegmentWebSocketSubscriptionLiveAndReconnect(t *testing.T) {
 	if err := database.BeginConversationSwitch(ctx, "root", "chat", db.ConversationSwitch{OperationID: "forced-same-engine", ExpectedEpoch: 1, SourceSegment: "first", Request: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.PrepareConversationSegment(ctx, "root", "chat", "forced-same-engine", conversationlog.Segment{ID: "second", MachineID: "target", SessionID: "physical-target", Engine: "claude", SourceHistory: "target-history"}, 1); err != nil {
+	if err := database.PrepareConversationSegment(ctx, "root", "chat", "forced-same-engine", conversationlog.Segment{ID: "second", MachineID: "target", SessionID: "physical-target", Engine: "claude", SourceHistory: "target-history"}, db.SegmentRoute{}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.ActivateConversationSegment(ctx, "root", "chat", "forced-same-engine", 1); err != nil {

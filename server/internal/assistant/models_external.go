@@ -309,7 +309,7 @@ func externalModel(e *proto.ExternalLauncher, model string) (string, error) {
 func (s *Service) externalMainScope(ctx context.Context, machine, sid string) bool {
 	cfg, known := s.savedSettings(ctx)
 	cfg = s.effective(ctx, cfg)
-	if !known || sid == "" || cfg.Main != sid || cfg.mainRouteMachine() != machine || s.isWorkMachine(machine) {
+	if !known || sid == "" || cfg.Main != sid || cfg.mainRouteMachine() != machine {
 		return false
 	}
 	return s.externalSessionScope(ctx, machine, sid)
@@ -345,7 +345,7 @@ type externalMainStart struct {
 // The persisted handoff, not a client's main flag or session ID, proves the cleared choice.
 func (s *Service) externalMainStartScope(ctx context.Context, machine, sid string, pick modelPick) bool {
 	start, ok := ctx.Value(externalMainStartKey{}).(externalMainStart)
-	if !ok || start.session != sid || start.pick != pick || pick.MachineID != machine || sid == "" || s.isWorkMachine(machine) {
+	if !ok || start.session != sid || start.pick != pick || pick.MachineID != machine || sid == "" {
 		return false
 	}
 	cfg, known := s.savedSettings(ctx)
@@ -502,6 +502,12 @@ func (s *Service) launchersChanged(machine string) {
 		if strings.HasPrefix(key, machine+"\x00") {
 			delete(c.cacheAt, key)
 			delete(c.have, key)
+		}
+	}
+	for key := range c.rowsAt {
+		if strings.HasPrefix(key, machine+"\x00") {
+			delete(c.rowsAt, key)
+			delete(c.rows, key)
 		}
 	}
 	c.cacheMu.Unlock()

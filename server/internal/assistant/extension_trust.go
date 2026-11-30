@@ -25,6 +25,7 @@ type extensionTrustStore interface {
 	ExtensionTrustOf(ctx context.Context, extension string) (string, error)
 	ExtensionTrusts(ctx context.Context) (map[string]db.ExtensionTrust, error)
 	ReplaceExtensionTrust(ctx context.Context, extension, trust string, cats []string, by string, expected *string) (db.ExtensionTrust, error)
+	SetExtensionGrant(ctx context.Context, extension, category string, granted bool, by string) (db.ExtensionTrust, error)
 	ForgetExtensionTrust(ctx context.Context, extension string) error
 }
 
@@ -201,6 +202,7 @@ func (s *Service) extensionReaderRequest(r *http.Request) *http.Request {
 func (s *Service) infoAccessRoutes() {
 	s.handle("GET /api/v1/assistant/extension-trust", s.extensionTrustList)
 	s.handle("PUT /api/v1/assistant/extension-trust/{id}", s.extensionTrustSet)
+	s.handle("PATCH /api/v1/assistant/extension-trust/{id}", s.extensionTrustSet)
 	s.handle("GET /api/v1/assistant/conversations/{id}/categories", s.conversationCategoriesGet)
 	s.handle("PUT /api/v1/assistant/conversations/{id}/categories", s.conversationCategoriesSet)
 }
@@ -234,7 +236,7 @@ func (s *Service) extensionTrustList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, extensionTrustView(t))
 	}
 	slices.SortFunc(out, func(a, b assistantwire.ExtensionTrust) int { return cmp.Compare(a.Extension, b.Extension) })
-	apierr.WriteJSON(w, map[string]any{"items": out, "default_revision": db.DefaultExtensionTrustRevision})
+	apierr.WriteJSON(w, map[string]any{"items": out, "default_revision": db.DefaultExtensionTrustRevision, "supports_grant_patch": true})
 }
 
 func extensionTrustView(t db.ExtensionTrust) assistantwire.ExtensionTrust {
@@ -258,26 +260,43 @@ func (s *Service) extensionTrustSet(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("invalid extension id"))
 		return
 	}
-	var in assistantwire.ExtensionTrustChange
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
-		apierr.Write(w, http.StatusBadRequest, err)
-		return
-	}
-	if in.Trust != assistantwire.ExtensionTrustOwner && in.Trust != assistantwire.ExtensionTrustThirdParty {
-		apierr.Write(w, http.StatusBadRequest, errors.New("trust must be owner or third_party"))
-		return
-	}
-	cats, known := normalCategories(in.Categories)
-	if !known {
-		apierr.Write(w, http.StatusBadRequest, errors.New("unknown category"))
-		return
-	}
 	st, ok := s.store().(extensionTrustStore)
 	if !ok {
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New("extension trust store unavailable"))
 		return
 	}
-	current, err := st.ReplaceExtensionTrust(r.Context(), id, in.Trust, cats, infoTaggedByUser, in.ExpectedRevision)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	var current db.ExtensionTrust
+	var err error
+	if r.Method == http.MethodPatch {
+		var in assistantwire.ExtensionGrantChange
+		if err := decoder.Decode(&in); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		cats, known := normalCategories([]string{in.Category})
+		if !known || !in.Action.Valid() {
+			apierr.Write(w, http.StatusBadRequest, errors.New("a known category and a grant or revoke action are required"))
+			return
+		}
+		current, err = st.SetExtensionGrant(r.Context(), id, cats[0], in.Action == assistantwire.GrantExtensionCategory, infoTaggedByUser)
+	} else {
+		var in assistantwire.ExtensionTrustChange
+		if err := decoder.Decode(&in); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		if in.Trust != assistantwire.ExtensionTrustOwner && in.Trust != assistantwire.ExtensionTrustThirdParty {
+			apierr.Write(w, http.StatusBadRequest, errors.New("trust must be owner or third_party"))
+			return
+		}
+		cats, known := normalCategories(in.Categories)
+		if !known {
+			apierr.Write(w, http.StatusBadRequest, errors.New("unknown category"))
+			return
+		}
+		current, err = st.ReplaceExtensionTrust(r.Context(), id, in.Trust, cats, infoTaggedByUser, in.ExpectedRevision)
+	}
 	if errors.Is(err, db.ErrExtensionTrustMoved) {
 		body := apierr.CodeBody(w, http.StatusConflict, "extension_trust_moved", errors.New(http.StatusText(http.StatusConflict)))
 		body["current"] = extensionTrustView(current)

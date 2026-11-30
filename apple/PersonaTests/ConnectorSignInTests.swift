@@ -172,6 +172,12 @@ struct ConnectorSignInTests {
             try JSON.decoder.decode(HubConnector.self, from: Data(#"{"id":"telegram","name":"Telegram","status":"\#(status)"}"#.utf8))
         }
         #expect(ConnectorText.tone(try c("disabled")) == .secondary)
+        #expect(ConnectorText.tone(try c("starting")) == .secondary)
+        #expect(ConnectorText.state(try c("starting")) == "正在启动")
+        #expect(ConnectorText.isCalmNotice(try c("starting")))
+        #expect(ConnectorText.isCalmNotice(try c("rate_limited")))
+        #expect(!ConnectorText.isCalmNotice(try c("error")))
+        #expect(!ConnectorText.isCalmNotice(nil))
         #expect(ConnectorText.tone(try c("not_signed_in")) == .secondary)
         #expect(ConnectorText.tone(nil) == .secondary) // still loading
         #expect(ConnectorText.tone(try c("ok")) == Theme.positive)

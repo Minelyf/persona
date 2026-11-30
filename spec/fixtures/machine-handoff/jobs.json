@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "name": "partially_completed_move",
+      "input": {
+        "request": {
+          "request_id": "0123456789abcdef0123456789abcdef",
+          "source_machine_id": "travel",
+          "target_machine_id": "office",
+          "session_ids": ["notes", "queue"]
+        }
+      },
+      "expected": {
+        "job": {
+          "source_machine_id": "travel",
+          "target_machine_id": "office",
+          "source_name": "Travel Laptop",
+          "target_name": "Office Mini",
+          "state": "finished",
+          "total": 2,
+          "moved": 1,
+          "failed": 1,
+          "unconfirmed": 0,
+          "items": [
+            { "session_id": "notes", "todo_id": "prepare-notes", "title": "Prepare notes", "state": "moved", "target_session_id": "new-notes" },
+            { "session_id": "queue", "todo_id": "review-queue", "title": "Review the queue", "state": "failed", "reason": "workspace_unavailable" }
+          ]
+        }
+      }
+    }
+  ]
+}

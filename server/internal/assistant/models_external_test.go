@@ -337,8 +337,8 @@ func TestExternalScopeUsesActualDeviceSessionClassification(t *testing.T) {
 	d.mu.Lock()
 	d.machines["server"].trust = "work"
 	d.mu.Unlock()
-	if s.externalMainScope(t.Context(), "server", "main") {
-		t.Fatal("a work computer acquired personal main-chat scope")
+	if !s.externalMainScope(t.Context(), "server", "main") {
+		t.Fatal("a legacy work computer lost main-chat scope")
 	}
 }
 

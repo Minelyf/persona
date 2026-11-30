@@ -61,7 +61,7 @@ Use phase when the task changes state. For a wait, supply wait_state with its sp
     },
     "findings": {
       "type":"array",
-      "description":"For a multi-issue investigation done/blocked report, declare actionable findings; [] declares there are none. Keep IDs stable across reports.",
+      "description":"Only for a task started with multi_issue_report: true. On a done/blocked report, declare actionable findings or [] when the current report adds none. Ordinary tasks refuse non-empty findings. Keep IDs stable across reports.",
       "maxItems":30,
       "items":{
         "type":"object",

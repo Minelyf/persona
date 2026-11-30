@@ -84,8 +84,6 @@ internal/assistant/todo/mergetrain app-exported-record 4
 internal/assistant/todo/mergetrain app-named-primitive 3
 internal/assistant/todo/projection app-exported-record 12
 internal/assistant/todo/projection app-named-primitive 1
-internal/assistant/todo/stagegate app-exported-record 4
-internal/assistant/todo/stagegate app-named-primitive 3
 internal/assistant/todo/timeline core-any 2
 internal/assistant/todo/timeline core-collection 3
 internal/assistant/todo/timeline core-constructor 2

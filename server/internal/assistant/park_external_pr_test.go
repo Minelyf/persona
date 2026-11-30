@@ -384,7 +384,7 @@ func TestExternalPRParkReceiptAndReviewRecoverTogether(t *testing.T) {
 	// routing (#5732), without changing the external source's identity or duplicating the receipt.
 	third.signal(signals[0])
 	setSuperviseTimings(third, shortSuperviseTimings)
-	sendPendingPRConflicts(third)
+	sendPendingPRConflicts(t, third)
 	receipt := "The bound PR is merged: " + externalPRSource
 	previousHub.mu.Lock()
 	deliveredBeforeRestart := strings.Contains(sentText(previousHub.sends), receipt)

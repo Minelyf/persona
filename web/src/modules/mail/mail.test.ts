@@ -10,6 +10,7 @@ vi.mock("../../lib/api", () => ({
     return path === "/mail/accounts" ? { accounts: [{ id: "acc1", email: "me@example.com" }] } : { ok: true };
   }),
   enc: encodeURIComponent,
+  onCredentialChange: vi.fn(),
 }));
 
 import { badAddresses, markMailSeen, newDraft, parseAddresses, replyDraft, sendBody, sendMail } from "./mail";

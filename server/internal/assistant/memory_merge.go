@@ -72,7 +72,7 @@ func (s *Service) memoryMergeTell(ctx context.Context) {
 		return
 	}
 	cfg := s.settings(ctx)
-	if cfg.MachineID == "" || s.isWorkMachine(cfg.MachineID) {
+	if cfg.MachineID == "" {
 		return
 	}
 	d, ok := s.device(ctx, cfg.MachineID)

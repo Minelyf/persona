@@ -151,7 +151,7 @@ func DrawGraph(ctx context.Context, svc Service, env Env) (Graph, error) {
 			how = GraphRead{ID: "v." + e, Extension: e, Title: p.t("graph.via")}
 		}
 		src := GraphSource{ID: r.Key, Kind: "builtin", Name: b.Name, Icon: r.Icon, Color: r.IconColor, Line: r.Subtitle, Badge: r.Badge,
-			Reading: p.builtinTrouble(b) == "", To: to, State: state{P: pageBuiltin, C: b.ID}.String(),
+			Reading: p.builtinTrouble(b) == "" && b.Status != "starting", To: to, State: state{P: pageBuiltin, C: b.ID}.String(),
 			Read: read(how)}
 		for _, d := range p.duplicates(b.ID, subs) {
 			src.Duplicates = append(src.Duplicates, "s."+d.ID)

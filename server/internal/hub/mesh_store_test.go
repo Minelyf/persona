@@ -527,14 +527,14 @@ func (s *meshStore) CreateTodo(context.Context, db.TodoRow) error               
 func (s *meshStore) UpdateTodo(context.Context, string, *string, *string, *bool, time.Time) (*db.TodoRow, error) {
 	return nil, nil
 }
-func (s *meshStore) FailTodo(context.Context, string, string, time.Time) (*db.TodoRow, error) {
+func (s *meshStore) FailTodo(context.Context, string, string, time.Time, ...*db.TodoRun) (*db.TodoRow, error) {
 	return nil, db.ErrTodoNotFound
 }
-func (s *meshStore) AutoDoneTodo(context.Context, string, string, time.Time, time.Time, func() error) (*db.TodoRow, bool, error) {
+func (s *meshStore) AutoDoneTodo(context.Context, string, string, time.Time, time.Time, func() error, ...*db.TodoRun) (*db.TodoRow, bool, error) {
 	return nil, false, db.ErrTodoNotFound
 }
-func (s *meshStore) RetryTodo(context.Context, string, time.Time) (*db.TodoRow, bool, error) {
-	return nil, false, db.ErrTodoNotFound
+func (s *meshStore) RetryTodo(context.Context, string, time.Time, ...time.Time) (*db.TodoRow, *db.TodoRun, error) {
+	return nil, nil, db.ErrTodoNotFound
 }
 func (s *meshStore) DeleteTodo(context.Context, string) error             { return nil }
 func (s *meshStore) CreateTaskPlan(context.Context, db.TaskPlanRow) error { return nil }
@@ -571,10 +571,10 @@ func (s *meshStore) RenameTodoSpace(context.Context, string, string, string, db.
 func (s *meshStore) LinkTodoAgent(context.Context, string, string, string, string, string, string, string, time.Time) ([]string, error) {
 	return nil, nil
 }
-func (s *meshStore) LinkTodoAgentWithSource(context.Context, string, string, string, string, string, string, string, string, string, time.Time) ([]string, error) {
+func (s *meshStore) LinkTodoAgentWithSource(context.Context, string, string, string, string, string, string, string, string, string, time.Time, ...*db.TodoRun) ([]string, error) {
 	return nil, nil
 }
-func (s *meshStore) LinkTodoAgentOfDoneTask(context.Context, string, string, string, string, string, string, string, string, string, time.Time) ([]string, error) {
+func (s *meshStore) LinkTodoAgentOfDoneTask(context.Context, string, string, string, string, string, string, string, string, string, time.Time, ...*db.TodoRun) ([]string, error) {
 	return nil, nil
 }
 func (s *meshStore) AutoLinkTodoAgent(context.Context, string, string, string, string, string, string, string, string, string, time.Time) (bool, []string, error) {

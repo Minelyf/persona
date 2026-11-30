@@ -30,7 +30,7 @@ describe("groupAccess", () => {
   it("reads the policy from the dedicated route", async () => {
     apiMock.mockResolvedValue({ revision: 1 });
     await expect(groupAccess()).resolves.toEqual({ revision: 1 });
-    expect(apiMock).toHaveBeenCalledWith("/bots/feishu/group-access");
+    expect(apiMock).toHaveBeenCalledWith("/bots/feishu/group-access", { dedupe: true });
   });
 
   it("answers null on 404, the hub before group access", async () => {

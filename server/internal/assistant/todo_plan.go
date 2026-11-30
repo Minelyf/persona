@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -42,7 +42,8 @@ func (t *Todo) setPlan(row db.TodoRow) {
 	t.RequireAcceptedAfter = row.RequireAcceptedAfter
 	t.Responsible = cloneResponsible(row.Responsible)
 	t.Audience = row.Audience
-	t.DirectionID = row.DirectionID
+	t.DirectionID, t.directionStored = row.DirectionID, row.DirectionStored
+	t.SplitFrom, t.MergedInto = row.SplitFrom, row.MergedInto
 	t.ItemType = row.ItemType
 }
 
@@ -64,7 +65,8 @@ func (t *Todo) keepPlan(row *db.TodoRow) {
 	row.RequireAcceptedAfter = t.RequireAcceptedAfter
 	row.Responsible = cloneResponsible(t.Responsible)
 	row.Audience = t.Audience
-	row.DirectionID = t.DirectionID
+	row.DirectionID, row.DirectionStored = t.DirectionID, t.directionStored
+	row.SplitFrom, row.MergedInto = t.SplitFrom, t.MergedInto
 	row.ItemType = t.ItemType
 }
 
@@ -353,7 +355,6 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 		e.PartOf, e.After = l.PartOf, l.After
 	}
 	now := time.Now().UTC()
-	blockers.mirrorAfter = blockers.mirrorAfter || e.After != nil && s.settings(ctx).todosV2On()
 	var closeGuard func(Todo) error
 	if e.Done != nil && *e.Done {
 		closeGuard = func(live Todo) error {
@@ -379,7 +380,7 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 	var row *db.TodoRow
 	if st := s.todoDB(); st != nil {
 		var err error
-		if blockers.mirrorAfter || len(blockers.prs) > 0 {
+		if links || len(blockers) > 0 || reopening {
 			row, err = s.editTodoAndBlockers(ctx, id, e, blockers, now)
 		} else {
 			row, err = st.EditTodo(ctx, id, e, now)
@@ -398,8 +399,8 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 		}
 		r := todoRowOf(base)
 		e.Apply(&r, now)
-		base.Notes, base.After = r.Notes, r.After
-		if err := blockers.write(ctx, s.todoBlockerDB(), base, now); err != nil {
+		edges, _ := s.store().(topology.Edges)
+		if err := blockers.write(ctx, edges, id, e.After, now); err != nil {
 			unlock()
 			return Todo{}, err
 		}
@@ -434,7 +435,7 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 			s.evaluateParentCloseoutForChild(ctx, id)
 		}
 	}
-	if reopening && row.DoneAt == nil && (cur.DoneAt != nil || e.RestartWork ||
+	if reopening && row.DoneAt == nil && (cur.DoneAt != nil || e.RestartWorkAt != nil ||
 		row.ReopenedAt != nil && (cur.ReopenedAt == nil || !row.ReopenedAt.Equal(*cur.ReopenedAt))) {
 		s.resetTodoReadyWake(ctx, id)
 		s.resetParentCloseoutWake(ctx, id)
@@ -443,20 +444,32 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 }
 
 func (s *Service) editTodoAndBlockers(ctx context.Context, id string, edit db.TodoEdit, blockers todoBlockerBindings, at time.Time) (*db.TodoRow, error) {
-	st, ok := s.store().(todoTransactionStore)
+	st, ok := s.store().(topology.Store)
 	if !ok {
 		return nil, errors.New("to-do store does not support topology transactions")
 	}
-	cur, _ := s.todoNow(id)
+	var ids []string
+	if edit.PartOf != nil {
+		ids = append(ids, *edit.PartOf)
+	}
+	if edit.After != nil {
+		ids = append(ids, (*edit.After)...)
+	}
 	var row *db.TodoRow
-	err := st.Transaction(ctx, func(tx pgx.Tx) error {
+	err := topology.TransactGraph(ctx, st, at, func(w topology.Write) error {
 		var err error
-		row, err = db.EditTodoTx(ctx, tx, id, edit, at)
+		if edit.Done != nil && !*edit.Done {
+			row, err = w.EditReopening(ctx, id, edit, ids)
+		} else {
+			if _, err := w.Lock(ctx, append(ids, id)); err != nil {
+				return err
+			}
+			row, err = w.Edit(ctx, id, edit)
+		}
 		if err != nil {
 			return err
 		}
-		cur.Notes, cur.After = row.Notes, row.After
-		return blockers.write(ctx, db.TodoBlockersTx(tx), cur, at)
+		return blockers.write(ctx, w, id, edit.After, at)
 	})
 	return row, err
 }

@@ -143,18 +143,19 @@ func TestRuntimeAskStripsSpoofedOutwardWrite(t *testing.T) {
 	var res proto.Resolution
 	if err := rt.peer.Call(ctx, "interaction.create", map[string]any{
 		"interaction": map[string]any{
-			"kind":          proto.IxPermission,
-			"session_id":    "s-spoof",
-			"tool_name":     "Bash",
-			"summary":       "run command",
-			"outward_write": true,
+			"kind":           proto.IxPermission,
+			"session_id":     "s-spoof",
+			"tool_name":      "Bash",
+			"summary":        "run command",
+			"outward_write":  true,
+			"decision_class": proto.DecisionIrreversible,
 		},
 	}, &res); err != nil {
 		t.Fatal(err)
 	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	if len(hub.asked) != 1 || hub.asked[0].OutwardWrite {
-		t.Fatalf("hub asked = %+v, want 1 card with OutwardWrite stripped", hub.asked)
+	if len(hub.asked) != 1 || hub.asked[0].OutwardWrite || hub.asked[0].DecisionClass != "" {
+		t.Fatalf("hub asked = %+v, want 1 card with OutwardWrite and DecisionClass stripped", hub.asked)
 	}
 }

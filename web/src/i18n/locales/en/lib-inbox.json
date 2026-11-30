@@ -24,7 +24,6 @@
   "ix_persona_asks": "Persona has a question",
   "ix_named_asks": "{name} has a question",
   "ix_named_permission": "{name} is waiting for your approval",
-  "ix_claude_asks": "Claude has a question",
   "ix_plan": "Plan awaiting approval",
   "ix_permission": "Waiting for your approval",
   "ix_screen": "Terminal needs you",

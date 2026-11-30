@@ -36,6 +36,9 @@ describe("the Integrations address", () => {
     "/settings/sources@work/x?manager=home",
     "/settings/extensions@work/tools?manager=home",
     "/settings?tab=extensions&manager=home&extension=-channels/chat@work",
+    "/settings?tab=integrations&manager=home&integration=-sources:rules@work",
+    "/settings?tab=integrations&manager=home&integration=-sources@work&flow=rules",
+    "/settings?tab=integrations&manager=home&integration=-sent@work",
   ])("rejects conflicting assistant claims in %s", (url) => {
     expect(read(url)).toEqual({ scope: current, view: { kind: "unavailable" }, filter: "all" });
   });
@@ -58,10 +61,36 @@ describe("the Integrations address", () => {
     expect(read(url)).toEqual({ scope: work, view: { kind: "source", state }, filter: "all" });
   });
 
-  it("distinguishes full-width Data Flow from a source detail", () => {
+  it("distinguishes full-width Data Flow from a source detail and decodes Data Flow sub-pages", () => {
     expect(read("/settings?tab=sources&manager=work")?.view).toEqual({ kind: "data-flow" });
     expect(read("/settings/sources/")?.view).toEqual({ kind: "data-flow" });
+    expect(read("/settings?tab=integrations&integration=-sources&flow=rules")).toEqual({
+      scope: current,
+      view: { kind: "data-flow", tab: "rules" },
+      filter: "all",
+    });
+    expect(read("/settings?tab=integrations&integration=-sources:rules@work")).toEqual({
+      scope: work,
+      view: { kind: "data-flow", tab: "rules" },
+      filter: "all",
+    });
+    expect(read("/settings/integrations@work/-sources:rules")).toEqual({
+      scope: work,
+      view: { kind: "data-flow", tab: "rules" },
+      filter: "all",
+    });
+    expect(read("/settings?tab=sources&manager=work&flow=sources")).toEqual({
+      scope: work,
+      view: { kind: "data-flow", tab: "sources" },
+      filter: "all",
+    });
+    expect(read("/settings?tab=integrations&integration=-sent@work")).toEqual({
+      scope: work,
+      view: { kind: "sent" },
+      filter: "all",
+    });
     expect(isIntegrationDetailRoute({ kind: "data-flow" })).toBe(false);
+    expect(isIntegrationDetailRoute({ kind: "data-flow", tab: "rules" })).toBe(false);
     expect(isIntegrationDetailRoute({ kind: "source", state })).toBe(true);
   });
 
@@ -70,7 +99,8 @@ describe("the Integrations address", () => {
     { kind: "builtin", id: "mail" }, { kind: "builtin", id: "lark" }, { kind: "builtin", id: "feishu-bot" },
     { kind: "builtin", id: "github" }, { kind: "builtin", id: "apps" }, { kind: "channel", id: "feishu" },
     { kind: "connector", id: "larkcli" }, { kind: "catalog" }, { kind: "markets" }, { kind: "item", market: "public", id: "tools" },
-    { kind: "data-flow" }, { kind: "source", state }, { kind: "sent" },
+    { kind: "data-flow" }, { kind: "data-flow", tab: "overview" }, { kind: "data-flow", tab: "rules" }, { kind: "data-flow", tab: "sources" },
+    { kind: "source", state }, { kind: "sent" },
   ];
   it.each(views)("round-trips $kind through both Labs modes with its filter and prefill", (view) => {
     const route = { scope: { kind: "owned", manager: "work" } as const, view: { ...view, prefill }, filter: "tools" as const };

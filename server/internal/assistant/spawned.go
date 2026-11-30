@@ -92,7 +92,7 @@ func (s *Service) spawnReported(from, to string) {
 	}
 	c.Reported = true
 	b.st.Spawned[from] = c
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 }
 
 // assistantTurnSettled: a turn of machine's session sid ended and stayed still. For an assistant conversation, a
@@ -144,7 +144,7 @@ func (s *Service) spawnedTurnSettled(ctx context.Context, sess proto.Session, fa
 	}
 	c.Noticed = true // one notice, whatever comes of it
 	b.st.Spawned[sid] = c
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 	b.mu.Unlock()
 	hop, answer := 0, false
 	name, err := s.relayFrom(ctx, sid)

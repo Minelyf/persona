@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -72,9 +73,11 @@ func TestModelUsageCountedAndListedByPurpose(t *testing.T) {
 	if _, err := s.purposeModel("inbox.judge").Complete(stopped, "", "x", 16); err == nil {
 		t.Fatal("a stopped call answered")
 	}
-	if len(st.calls) != 2 || st.calls[0] != (db.ModelCall{Purpose: "inbox.triage", Route: "api", Provider: "legacy.triage",
-		Model: "relay-model", InputTokens: 14, OutputTokens: 7, CacheReadInputTokens: 95, CacheCreationInputTokens: 83}) ||
-		st.calls[1].Purpose != "inbox.judge" {
+	s.waitWorkEvents()
+	wantTriage := db.ModelCall{Purpose: "inbox.triage", Route: "api", Provider: "legacy.triage",
+		Model: "relay-model", InputTokens: 14, OutputTokens: 7, CacheReadInputTokens: 95, CacheCreationInputTokens: 83}
+	if len(st.calls) != 2 || !slices.Contains(st.calls, wantTriage) ||
+		!slices.ContainsFunc(st.calls, func(c db.ModelCall) bool { return c.Purpose == "inbox.judge" }) {
 		t.Fatalf("counted: %+v", st.calls)
 	}
 

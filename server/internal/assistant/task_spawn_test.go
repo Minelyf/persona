@@ -572,14 +572,18 @@ func TestTaskSpawnAmbiguousContinuationAssignmentStaysReadOnly(t *testing.T) {
 	}
 }
 
-func TestTaskSpawnDoesNotWidenWorkTrustTools(t *testing.T) {
+func TestTaskSpawnAllowsLegacyWorkTrust(t *testing.T) {
 	s, f, _ := spawnFixture(t, "codex", "plan")
+	f.hello.Assistant.WorkMachines = []string{"box"}
 	delegationMachineTrust(t, s, "box", "work")
+	s.devs.(*fleetDevs).setSessions("box", f.sessions["box"])
 	ctx := context.Background()
 	n := len(f.starts)
-	if res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false); !res.IsError ||
-		len(f.starts) != n || toolListed(s.sessionMCPTools(ctx, "box", "s1", false, false), "task_spawn") {
-		t.Fatalf("work-trust dispatch was not refused: %+v", res)
+	if !toolListed(s.sessionMCPTools(ctx, "box", "s1", false, false), "task_spawn") {
+		t.Fatal("legacy work-trust computer did not list task_spawn")
+	}
+	if res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false); res.IsError || len(f.starts) != n+1 {
+		t.Fatalf("legacy work-trust dispatch failed: %+v starts=%d", res, len(f.starts))
 	}
 }
 

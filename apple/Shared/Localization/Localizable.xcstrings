@@ -14001,7 +14001,7 @@
       },
       "extractionState": "manual"
     },
-    "%lld queued · Claude will handle them in order": {
+    "%lld queued · Persona will handle them in order": {
       "localizations": {
         "en": {
           "variations": {
@@ -14009,13 +14009,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld queued · Claude will handle it when free"
+                  "value": "%1$lld queued · Persona will handle it when free"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld queued · Claude will handle them in order"
+                  "value": "%1$lld queued · Persona will handle them in order"
                 }
               }
             }
@@ -14024,13 +14024,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "キュー%1$lld件・Claudeが手すき次第順に処理します"
+            "value": "キュー%1$lld件・Personaが手すき次第順に処理します"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "排队中 %1$lld 条 · Claude 忙完会依次处理"
+            "value": "排队中 %1$lld 条 · Persona 忙完会依次处理"
           }
         }
       },
@@ -32365,47 +32365,47 @@
       },
       "extractionState": "manual"
     },
-    "Ask Claude [Ask Claude Intent 946979]": {
+    "Ask an Agent [Ask Agent Intent 946979]": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask Claude"
+            "value": "Ask an Agent"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claudeに聞く"
+            "value": "エージェントに聞く"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "问 Claude"
+            "value": "问 Agent"
           }
         }
       },
       "extractionState": "manual"
     },
-    "Ask Claude [Mail Views c931e0]": {
+    "Ask Persona [Mail Views c931e0]": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask Claude"
+            "value": "Ask Persona"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claudeに任せる"
+            "value": "Personaに任せる"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "让 Claude 处理"
+            "value": "让 Persona 处理"
           }
         }
       },
@@ -47039,48 +47039,48 @@
       },
       "extractionState": "manual"
     },
-    "Claude can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. Turning one on requests system permission; if you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.": {
+    "Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. Turning one on requests system permission; if you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. Turning one on requests system permission; if you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data."
+            "value": "Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. Turning one on requests system permission; if you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オンにしたデータは、Claudeがphone_*ツールで読み取れます。予定やリマインダーの作成などの書き込みは、先にiPhoneで確認します。オンにするとシステムの許可を求め、以前に拒否した場合は設定に移動します。ハブがiPhoneにアクセスできるのは、Personaがフォアグラウンドにある（またはバックグラウンドに移った直後の）ときだけです。iOSではメッセージ、メモ、他社製Appのデータは利用できません。"
+            "value": "オンにしたデータは、Personaがphone_*ツールで読み取れます。予定やリマインダーの作成などの書き込みは、先にiPhoneで確認します。オンにするとシステムの許可を求め、以前に拒否した場合は設定に移動します。ハブがiPhoneにアクセスできるのは、Personaがフォアグラウンドにある（またはバックグラウンドに移った直後の）ときだけです。iOSではメッセージ、メモ、他社製Appのデータは利用できません。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开的数据，Claude 可以通过 phone_* 工具读取；新建日程、提醒等写操作会先在手机上问你。打开时会请求系统权限，以前拒绝过的会跳到系统设置。Persona 在前台（或刚切到后台）时，hub 才能调到手机。iOS 不开放短信、备忘录、第三方 App 的数据。"
+            "value": "打开的数据，Persona 可以通过 phone_* 工具读取；新建日程、提醒等写操作会先在手机上问你。打开时会请求系统权限，以前拒绝过的会跳到系统设置。Persona 在前台（或刚切到后台）时，hub 才能调到手机。iOS 不开放短信、备忘录、第三方 App 的数据。"
           }
         }
       },
       "extractionState": "manual"
     },
-    "Claude can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Claude uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.": {
+    "Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Persona uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Claude uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data."
+            "value": "Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Persona uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オンにしたデータは、Claudeがphone_*ツールで読み取れます。予定やリマインダーの作成などの書き込みは、先にiPhoneで確認します。Claudeが初めて使うとき、またはここでオンにしたときに、システムの許可を求めます（Apple ヘルスケアはここでのみ）。以前に拒否した場合は設定に移動します。ハブがiPhoneにアクセスできるのは、Personaがフォアグラウンドにある（またはバックグラウンドに移った直後の）ときだけです。iOSではメッセージ、メモ、他社製Appのデータは利用できません。"
+            "value": "オンにしたデータは、Personaがphone_*ツールで読み取れます。予定やリマインダーの作成などの書き込みは、先にiPhoneで確認します。Personaが初めて使うとき、またはここでオンにしたときに、システムの許可を求めます（Apple ヘルスケアはここでのみ）。以前に拒否した場合は設定に移動します。ハブがiPhoneにアクセスできるのは、Personaがフォアグラウンドにある（またはバックグラウンドに移った直後の）ときだけです。iOSではメッセージ、メモ、他社製Appのデータは利用できません。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开的数据，Claude 可以通过 phone_* 工具读取；新建日程、提醒等写操作会先在手机上问你。Claude 第一次用到某项数据时，或你在这里打开它时，系统会请求权限；Apple 健康只在这里请求。以前拒绝过的会跳到系统设置。Persona 在前台（或刚切到后台）时，hub 才能调到手机。iOS 不开放短信、备忘录、第三方 App 的数据。"
+            "value": "打开的数据，Persona 可以通过 phone_* 工具读取；新建日程、提醒等写操作会先在手机上问你。Persona 第一次用到某项数据时，或你在这里打开它时，系统会请求权限；Apple 健康只在这里请求。以前拒绝过的会跳到系统设置。Persona 在前台（或刚切到后台）时，hub 才能调到手机。iOS 不开放短信、备忘录、第三方 App 的数据。"
           }
         }
       }
@@ -99326,19 +99326,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For knowledge sync, also approve these user scopes: offline_access, search:message, drive:drive:readonly, drive:drive.metadata:readonly, docx:document:readonly, docs:document.content:read, sheets:spreadsheet:readonly, bitable:app:readonly, wiki:wiki:readonly, wiki:node:retrieve, wiki:space:retrieve, minutes:minutes:readonly, minutes:minutes.transcript:export, im:chat:read, im:chat:readonly, im:message:readonly, im:message.group_msg:get_as_user, im:message.p2p_msg:get_as_user, drive:file:download, contact:user.base:readonly, contact:contact.base:readonly. Publish the permissions, get admin approval if required, then authorize again to add missing permissions. Sender-name repair retries automatically after authorization."
+            "value": "For knowledge sync, also approve these user scopes: offline_access, search:message, drive:drive:readonly, drive:drive.metadata:readonly, docx:document:readonly, docs:document.content:read, sheets:spreadsheet:readonly, bitable:app:readonly, wiki:wiki:readonly, wiki:node:retrieve, wiki:space:retrieve, minutes:minutes:readonly, minutes:minutes.transcript:export, search:docs:read, minutes:minutes.search:read, im:chat:read, im:chat:readonly, im:message:readonly, im:message.group_msg:get_as_user, im:message.p2p_msg:get_as_user, drive:file:download, contact:user.base:readonly, contact:contact.base:readonly. Publish the permissions, get admin approval if required, then authorize again to add missing permissions. Sender-name repair retries automatically after authorization."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "如需知识同步，还要开通以下用户权限：offline_access, search:message, drive:drive:readonly, drive:drive.metadata:readonly, docx:document:readonly, docs:document.content:read, sheets:spreadsheet:readonly, bitable:app:readonly, wiki:wiki:readonly, wiki:node:retrieve, wiki:space:retrieve, minutes:minutes:readonly, minutes:minutes.transcript:export, im:chat:read, im:chat:readonly, im:message:readonly, im:message.group_msg:get_as_user, im:message.p2p_msg:get_as_user, drive:file:download, contact:user.base:readonly, contact:contact.base:readonly。发布权限并完成所需的管理员审批后，需要重新授权以补齐权限；人名补救会在授权后自动重跑。"
+            "value": "如需知识同步，还要开通以下用户权限：offline_access, search:message, drive:drive:readonly, drive:drive.metadata:readonly, docx:document:readonly, docs:document.content:read, sheets:spreadsheet:readonly, bitable:app:readonly, wiki:wiki:readonly, wiki:node:retrieve, wiki:space:retrieve, minutes:minutes:readonly, minutes:minutes.transcript:export, search:docs:read, minutes:minutes.search:read, im:chat:read, im:chat:readonly, im:message:readonly, im:message.group_msg:get_as_user, im:message.p2p_msg:get_as_user, drive:file:download, contact:user.base:readonly, contact:contact.base:readonly。发布权限并完成所需的管理员审批后，需要重新授权以补齐权限；人名补救会在授权后自动重跑。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ナレッジ同期には、次のユーザー権限も許可します：offline_access, search:message, drive:drive:readonly, drive:drive.metadata:readonly, docx:document:readonly, docs:document.content:read, sheets:spreadsheet:readonly, bitable:app:readonly, wiki:wiki:readonly, wiki:node:retrieve, wiki:space:retrieve, minutes:minutes:readonly, minutes:minutes.transcript:export, im:chat:read, im:chat:readonly, im:message:readonly, im:message.group_msg:get_as_user, im:message.p2p_msg:get_as_user, drive:file:download, contact:user.base:readonly, contact:contact.base:readonly。権限を公開し、必要な管理者承認を得た後、不足する権限を追加するため再認可してください。送信者名の補完は認可後に自動で再試行されます。"
+            "value": "ナレッジ同期には、次のユーザー権限も許可します：offline_access, search:message, drive:drive:readonly, drive:drive.metadata:readonly, docx:document:readonly, docs:document.content:read, sheets:spreadsheet:readonly, bitable:app:readonly, wiki:wiki:readonly, wiki:node:retrieve, wiki:space:retrieve, minutes:minutes:readonly, minutes:minutes.transcript:export, search:docs:read, minutes:minutes.search:read, im:chat:read, im:chat:readonly, im:message:readonly, im:message.group_msg:get_as_user, im:message.p2p_msg:get_as_user, drive:file:download, contact:user.base:readonly, contact:contact.base:readonly。権限を公開し、必要な管理者承認を得た後、不足する権限を追加するため再認可してください。送信者名の補完は認可後に自動で再試行されます。"
           }
         }
       }
@@ -102232,24 +102232,24 @@
       },
       "extractionState": "manual"
     },
-    "Let Claude send you local notifications": {
+    "Let Persona send you local notifications": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let Claude send you local notifications"
+            "value": "Let Persona send you local notifications"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claudeからローカル通知を送信"
+            "value": "Personaからローカル通知を送信"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "让 Claude 给你发本地通知"
+            "value": "让 Persona 给你发本地通知"
           }
         }
       },
@@ -116907,7 +116907,7 @@
       },
       "extractionState": "manual"
     },
-    "New Session [Ask Claude Intent c57c30]": {
+    "New Session [Ask Agent Intent c57c30]": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -161599,24 +161599,24 @@
       },
       "extractionState": "manual"
     },
-    "Rewind timed out: Claude on the computer didn't respond as expected": {
+    "Rewind timed out: Persona on the computer didn't respond as expected": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rewind timed out: Claude on the computer didn't respond as expected"
+            "value": "Rewind timed out: Persona on the computer didn't respond as expected"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "巻き戻しがタイムアウトしました：コンピューター上のClaudeが想定どおりに応答しませんでした"
+            "value": "巻き戻しがタイムアウトしました：コンピューター上のPersonaが想定どおりに応答しませんでした"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "回退超时：电脑上的 Claude 没有按预期响应"
+            "value": "回退超时：电脑上的 Persona 没有按预期响应"
           }
         }
       },
@@ -188710,29 +188710,6 @@
       },
       "extractionState": "manual"
     },
-    "Tell Claude what to change…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tell Claude what to change…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claudeに変更点を伝える…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "告诉 Claude 要怎么改…"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Tell Health": {
       "localizations": {
         "en": {
@@ -207434,24 +207411,24 @@
       },
       "extractionState": "manual"
     },
-    "This is demo mode: your message didn't actually reach a computer, and the agents here are sample data. Once you connect your own hub, Claude carries on on that computer.": {
+    "This is demo mode: your message didn't actually reach a computer, and the agents here are sample data. Once you connect your own hub, Persona carries on on that computer.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This is demo mode: your message didn't actually reach a computer, and the agents here are sample data. Once you connect your own hub, Claude carries on on that computer."
+            "value": "This is demo mode: your message didn't actually reach a computer, and the agents here are sample data. Once you connect your own hub, Persona carries on on that computer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "これはデモモードです。メッセージは実際にはコンピューターに送信されておらず、ここのエージェントもデモ用のデータです。自分のハブに接続すると、Claudeがそのコンピューターで作業を続けます。"
+            "value": "これはデモモードです。メッセージは実際にはコンピューターに送信されておらず、ここのエージェントもデモ用のデータです。自分のハブに接続すると、Personaがそのコンピューターで作業を続けます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这是体验模式：消息没有真的发到电脑上，这里的 Agent 也只是演示数据。连接你自己的 hub 之后，Claude 会在那台电脑上接着做。"
+            "value": "这是体验模式：消息没有真的发到电脑上，这里的 Agent 也只是演示数据。连接你自己的 hub 之后，Persona 会在那台电脑上接着做。"
           }
         }
       },
@@ -227924,24 +227901,24 @@
       },
       "extractionState": "manual"
     },
-    "What do you want to say to Claude?": {
+    "What do you want to say to the Agent?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What do you want to say to Claude?"
+            "value": "What do you want to say to the Agent?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claudeに何を伝えますか？"
+            "value": "エージェントに何を伝えますか？"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "要跟 Claude 说什么？"
+            "value": "要跟 Agent 说什么？"
           }
         }
       },
@@ -248087,6 +248064,120 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型出错"
+          }
+        }
+      }
+    },
+    "Turn on notifications so Persona can tell you when something needs you, even while the app is closed.": {
+      "comment": "Persona's own one-sentence ask before the system's notification prompt (HIG-069)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on notifications so Persona can tell you when something needs you, even while the app is closed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知をオンにすると、Persona を開いていなくても、あなたの対応が必要なときにお知らせします。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开通知后，即使没打开 Persona，有事需要你时也能及时提醒你。"
+          }
+        }
+      }
+    },
+    "Turn On Notifications": {
+      "comment": "Button under Persona's notification ask; shows the system's permission prompt",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On Notifications"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知をオンにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开通知"
+          }
+        }
+      }
+    },
+    "Consolidate Preferences Into Memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consolidate Preferences Into Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好みをメモリに自動整理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动整理偏好记忆"
+          }
+        }
+      }
+    },
+    "Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトではオフです。「情報処理」モデルを使い、1日最大1回、メインチャットであなたが最近送ったメッセージのみを参照して整理します（ヘルスケア、他のチャット、ツール出力は参照しません）。作成されたメモリはいつでもここで編集・削除できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。每天最多使用「信息处理」模型运行一次，仅读取你在主对话中最近发送的文字（不会读取健康、其他对话或工具输出）。你可以随时在此编辑或删除生成的记忆。"
+          }
+        }
+      }
+    },
+    "The hub did not confirm the memory consolidation setting. Reload before trying again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hub did not confirm the memory consolidation setting. Reload before trying again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブがメモリ自動整理の設定を確認できませんでした。再読み込みしてからやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub 未确认偏好记忆整理设置，请刷新后重试。"
           }
         }
       }

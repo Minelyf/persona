@@ -80,6 +80,39 @@ import PersonaWire
         #expect(page.ready && page.tree?.version == 1)
     }
 
+    @Test func displayedTabsUseSelectionGenerationsAndRestoreAnIneffectiveReceipt() async throws {
+        let previous = LiveConnection.makeLocal; defer { LiveConnection.makeLocal = previous }
+        let socket = Socket(); LiveConnection.makeLocal = { socket }
+        let connection = LiveConnection(); connection.usesExtensionUIStream = true; connection.connect(.demo)
+        let model = ExtensionViewModel(plugin: "example", ui: "page", context: .here().forPage(),
+            deps: .init(api: { nil }, connection: { connection }))
+        defer { model.stream?.close(); connection.disconnect() }
+        model.setVisible(true)
+        let request = try #require(socket.request?["request_id"]?.string)
+        socket.emit(#"{"type":"extension_ui_stream","kind":"snapshot","manager":"owner","request_id":"\#(request)","snapshot":{"protocol":1,"session":"session","epoch":"epoch","version":1,"root_key":"page","view":{"tabs":{"name":"space","value":"a","items":[{"value":"a","title":"A"},{"value":"b","title":"B"}],"action":{"id":"switch"}},"sections":[]}}}"#)
+        let stream = try #require(model.stream)
+        let revision = try #require(stream.displayedRevision)
+        let first = model.preparedTab("b", displayed: revision)
+        let second = model.preparedTab("a", displayed: revision)
+        let latest = model.preparedTab("b", displayed: revision)
+        #expect(await first().cancelled)
+        #expect(await second().cancelled)
+        #expect(model.values["space"] == "b")
+        let task = Task { await latest() }
+        for _ in 0..<10 where socket.request?["request"]?.string != "event" { await Task.yield() }
+        let event = try #require(socket.request?["interaction"]?["event_id"]?.string)
+        let eventRequest = try #require(socket.request?["request_id"]?.string)
+        #expect(socket.request?["interaction"]?["value"]?["space"] == .string("b"))
+        socket.receipt(event, request: eventRequest)
+        socket.delta()
+        let outcome = await task.value
+        #expect(outcome.error == nil && !outcome.cancelled)
+        #expect(model.values["space"] == "a", "An accepted receipt without a tab change restores the authoritative tab")
+        #expect(socket.sent.filter { $0["request"]?["request"]?.string == "event" }.count == 1)
+        _ = model.preparedTab("b", displayed: stream.displayedRevision)
+        #expect(model.values["space"] == "b", "The same tab can be selected again")
+    }
+
     @Test func reviewSummarySurvivesUpdatesAndFreezesWithItsOwnActionValues() async throws {
         let previous = LiveConnection.makeLocal; defer { LiveConnection.makeLocal = previous }
         let socket = Socket(); LiveConnection.makeLocal = { socket }

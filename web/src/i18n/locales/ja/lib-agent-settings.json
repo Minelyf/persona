@@ -53,7 +53,7 @@
   "mail_client_id_empty": "Entra アプリの「アプリケーション (クライアント) ID」を入力してください",
   "mail_client_id_invalid": "クライアント ID の形式ではありません（xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）",
   "setting_awaySummaryEnabled": "戻ったときに経過を説明",
-  "setting_awaySummaryEnabled_detail": "5 分以上離れて戻ると、Claude がまずその間にしたことをまとめます",
+  "setting_awaySummaryEnabled_detail": "5 分以上離れて戻ると、Persona がまずその間にしたことをまとめます",
   "setting_alwaysThinkingEnabled": "毎回よく考える",
   "setting_alwaysThinkingEnabled_detail": "毎回答える前によく考えます。精度は上がりますが、遅くなり利用枠も多く使います",
   "setting_effortLevel": "思考の深さ",

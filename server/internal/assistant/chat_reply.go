@@ -187,7 +187,7 @@ func (s *Service) dropQueuedChatReplies(ctx context.Context, feed string, before
 		}
 	}
 	if changed {
-		s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 	}
 	b.mu.Unlock()
 	if changed {
@@ -907,7 +907,7 @@ func (s *Service) mergeChatReply(to string, c *chatReply, batch []string, loc *t
 		msg := chatReplyMsg(&m, loc, lang, now)
 		msg.Due = q[i].Due // the gap it waits for stays
 		q[i] = msg.replacing(q[i], now)
-		s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 		return true
 	}
 	return false

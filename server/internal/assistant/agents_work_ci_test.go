@@ -235,29 +235,40 @@ func TestCIEmptyChecksReturnToScheduledWake(t *testing.T) {
 	}
 }
 
-func TestCIWatchRespectsMachineAndGuestPrivacy(t *testing.T) {
-	for _, kind := range []string{"work", "guest"} {
-		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
-			s, f := workService(t)
-			c := stopped("ci", "CI for https://github.com/example/repo/pull/12")
-			if kind == "work" {
-				f.hello.Assistant.WorkMachines = []string{"box"}
-			} else if err := s.guestSet(ctx, "box", "ci", []string{"another_tool"}); err != nil {
-				t.Fatal(err)
-			}
-			connectorCalls, nodeCalls := 0, 0
-			s.ext = fakeCIExtensions{call: func(context.Context, string, int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
-				connectorCalls++
-				return githubwire.PRCheckSnapshot{Count: 1}, time.Time{}, true, nil
-			}}
-			f.answerNode("git.pr", func(_ string, _ json.RawMessage) (any, error) { nodeCalls++; return nil, nil })
-			e := db.SessionWork{MachineID: "box", SessionID: "ci", Work: proto.WorkState{CI: &proto.WorkCI{Repo: "example/repo", Number: 12}}}
-			if _, _, available := s.ciChecks(ctx, e, c); available || connectorCalls != 0 || nodeCalls != 0 {
-				t.Fatalf("available %v connector %d node %d", available, connectorCalls, nodeCalls)
-			}
-		})
-	}
+func TestCIWatchRespectsGuestPrivacyAndAllowsLegacyWork(t *testing.T) {
+	t.Run("guest", func(t *testing.T) {
+		ctx := context.Background()
+		s, f := workService(t)
+		c := stopped("ci", "CI for https://github.com/example/repo/pull/12")
+		if err := s.guestSet(ctx, "box", "ci", []string{"another_tool"}); err != nil {
+			t.Fatal(err)
+		}
+		connectorCalls, nodeCalls := 0, 0
+		s.ext = fakeCIExtensions{call: func(context.Context, string, int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
+			connectorCalls++
+			return githubwire.PRCheckSnapshot{Count: 1}, time.Time{}, true, nil
+		}}
+		f.answerNode("git.pr", func(_ string, _ json.RawMessage) (any, error) { nodeCalls++; return nil, nil })
+		e := db.SessionWork{MachineID: "box", SessionID: "ci", Work: proto.WorkState{CI: &proto.WorkCI{Repo: "example/repo", Number: 12}}}
+		if _, _, available := s.ciChecks(ctx, e, c); available || connectorCalls != 0 || nodeCalls != 0 {
+			t.Fatalf("available %v connector %d node %d", available, connectorCalls, nodeCalls)
+		}
+	})
+	t.Run("legacy_work", func(t *testing.T) {
+		ctx := context.Background()
+		s, f := workService(t)
+		c := stopped("ci", "CI for https://github.com/example/repo/pull/12")
+		f.hello.Assistant.WorkMachines = []string{"box"}
+		connectorCalls := 0
+		s.ext = fakeCIExtensions{call: func(context.Context, string, int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
+			connectorCalls++
+			return githubwire.PRCheckSnapshot{Count: 1}, time.Time{}, true, nil
+		}}
+		e := db.SessionWork{MachineID: "box", SessionID: "ci", Work: proto.WorkState{CI: &proto.WorkCI{Repo: "example/repo", Number: 12}}}
+		if _, _, available := s.ciChecks(ctx, e, c); !available || connectorCalls != 1 {
+			t.Fatalf("legacy work machine: available=%v connector=%d", available, connectorCalls)
+		}
+	})
 }
 
 func TestCICheckNamesAreBoundedUntrustedData(t *testing.T) {
@@ -477,58 +488,44 @@ func TestCIWatchGuardCannotOverwriteNewTurn(t *testing.T) {
 }
 
 func TestCIWatchTrustChangesDuringRead(t *testing.T) {
-	for _, kind := range []string{"work", "guest"} {
-		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
-			s, f := workService(t)
-			c := stopped("ci", "PR #12 CI")
-			f.sessions["box"] = []proto.Session{c}
-			at := turnEnd.Add(3 * time.Minute)
-			e := db.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: turnEnd, WakeAt: &at, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "CI", WakeAt: &at, CI: &proto.WorkCI{Number: 12, Repo: "example/repo", Observed: "hash", ObservedAt: turnEnd}}}
-			s.putWork(ctx, e)
-			s.ext = fakeCIExtensions{call: func(context.Context, string, int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
-				if kind == "work" {
-					f.mu.Lock()
-					f.hello.Assistant.WorkMachines = []string{"box"}
-					f.mu.Unlock()
-				} else if err := s.guestSet(ctx, "box", "ci", []string{"other"}); err != nil {
-					t.Fatal(err)
-				}
-				return githubwire.PRCheckSnapshot{Count: 1, Fingerprint: "hash", Failures: []string{"sensitive"}}, time.Time{}, true, nil
-			}}
-			sends := 0
-			f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) { sends++; return map[string]any{}, nil })
-			s.workWake(ctx, s.newWorkView(ctx), [2]string{"box", "ci"}, at)
-			got := entryOf(t, s, "ci")
-			if sends != 0 || got.Work.CI != nil {
-				t.Fatalf("trust change sent %d, state %+v", sends, got)
-			}
-		})
+	ctx := context.Background()
+	s, f := workService(t)
+	c := stopped("ci", "PR #12 CI")
+	f.sessions["box"] = []proto.Session{c}
+	at := turnEnd.Add(3 * time.Minute)
+	e := db.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: turnEnd, WakeAt: &at, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "CI", WakeAt: &at, CI: &proto.WorkCI{Number: 12, Repo: "example/repo", Observed: "hash", ObservedAt: turnEnd}}}
+	s.putWork(ctx, e)
+	s.ext = fakeCIExtensions{call: func(context.Context, string, int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
+		if err := s.guestSet(ctx, "box", "ci", []string{"other"}); err != nil {
+			t.Fatal(err)
+		}
+		return githubwire.PRCheckSnapshot{Count: 1, Fingerprint: "hash", Failures: []string{"sensitive"}}, time.Time{}, true, nil
+	}}
+	sends := 0
+	f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) { sends++; return map[string]any{}, nil })
+	s.workWake(ctx, s.newWorkView(ctx), [2]string{"box", "ci"}, at)
+	got := entryOf(t, s, "ci")
+	if sends != 0 || got.Work.CI != nil {
+		t.Fatalf("trust change sent %d, state %+v", sends, got)
 	}
 }
 
 func TestCIOutboxRechecksTrustBeforeSend(t *testing.T) {
-	for _, kind := range []string{"work", "guest"} {
-		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
-			s, f := workService(t)
-			c := stopped("ci", "PR #12 CI")
-			f.sessions["box"] = []proto.Session{c}
-			at := turnEnd.Add(time.Minute)
-			e := db.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: turnEnd, WakeAt: &at, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "CI", WakeAt: &at, CI: &proto.WorkCI{Number: 12, Message: "sensitive"}}}
-			s.putWork(ctx, e)
-			if kind == "work" {
-				f.hello.Assistant.WorkMachines = []string{"box"}
-			} else if err := s.guestSet(ctx, "box", "ci", []string{"other"}); err != nil {
-				t.Fatal(err)
-			}
-			sends := 0
-			f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) { sends++; return map[string]any{}, nil })
-			s.deliverCI(ctx, e, at)
-			if sends != 0 {
-				t.Fatal("sent connector data after trust changed")
-			}
-		})
+	ctx := context.Background()
+	s, f := workService(t)
+	c := stopped("ci", "PR #12 CI")
+	f.sessions["box"] = []proto.Session{c}
+	at := turnEnd.Add(time.Minute)
+	e := db.SessionWork{MachineID: "box", SessionID: "ci", TurnAt: turnEnd, WakeAt: &at, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "CI", WakeAt: &at, CI: &proto.WorkCI{Number: 12, Message: "sensitive"}}}
+	s.putWork(ctx, e)
+	if err := s.guestSet(ctx, "box", "ci", []string{"other"}); err != nil {
+		t.Fatal(err)
+	}
+	sends := 0
+	f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) { sends++; return map[string]any{}, nil })
+	s.deliverCI(ctx, e, at)
+	if sends != 0 {
+		t.Fatal("sent connector data after trust changed")
 	}
 }
 

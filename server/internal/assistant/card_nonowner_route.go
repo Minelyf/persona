@@ -92,6 +92,13 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 			return true
 		}
 	}
+	// A private ("Just me") internal ask_user cannot be sent to a supervisor and must never fall through
+	// to an owner push as an untagged category-0 ask_user.
+	if ix.Private && ix.ToolName == "ask_user" && questionOwnerSource(ix) == "" && !ix.DecisionClass.Valid() {
+		s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_unavailable", map[string]any{"id": ix.ID, "source": cardAskUser, "reason": "private_turn"})
+		_ = s.resolveRemembered(ix.ID, proto.Resolution{Dismiss: true, Reason: "internal_private_unavailable"}, false)
+		return true
+	}
 	if !s.internalCard(ix) {
 		return false
 	}

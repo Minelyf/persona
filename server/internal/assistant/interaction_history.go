@@ -114,6 +114,21 @@ func reanswerable(rec db.InteractionRecord) bool {
 		len(rec.Interaction.Questions) > 0
 }
 
+// extensionHidesInteraction reports whether an extension token is barred from seeing or acting on rec:
+// anything extensionHiddenCards hides (private, health directory, listed health session, or empty-cwd
+// unlisted session), plus a conversation noted in a hidden space even when its computer no longer lists it (#12216).
+func (s *Service) extensionHidesInteraction(ctx context.Context, rec db.InteractionRecord) bool {
+	if s.extensionHiddenCards(ctx, true, []db.InteractionRecord{rec})[0] {
+		return true
+	}
+	if sid := rec.Interaction.SessionID; sid != "" {
+		if space, ok := s.notedSpaces(ctx, []string{sid})[sid]; ok && s.extensionHides(ctx, space) {
+			return true
+		}
+	}
+	return false
+}
+
 // extensionHiddenCards says which of recs an extension's token is not shown (none for anyone else): a private card, a
 // card of a space hidden from extensions by its directory or its conversation's space, and a card without a directory
 // whose conversation cannot be found (its machine's list unreadable, or the conversation not in it).

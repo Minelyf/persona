@@ -126,6 +126,17 @@ class PlanCardConversationTest {
         rule.mainClock.advanceTimeBy(500)
     }
 
+    /** ModalBottomSheet mounts on a later frame; wait for the editor, then restore the frozen screenshot clock. */
+    private fun openPlanEditor(tag: String, ready: SemanticsMatcher) {
+        rule.onNodeWithTag(tag).performClick()
+        rule.mainClock.autoAdvance = true
+        try {
+            rule.waitUntil(5_000) { rule.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            rule.mainClock.autoAdvance = false
+        }
+    }
+
     /** performScrollTo needs real choreographer frames; a frozen clock can otherwise fill the Robolectric heap. */
     private fun scrollIntoView(node: SemanticsNodeInteraction) {
         rule.mainClock.autoAdvance = true
@@ -274,7 +285,7 @@ class PlanCardConversationTest {
         show(AppStyle.Glass, plans = listOf(named), items = listOf(FeedItem("named-feed", "main", at(5), "plan", "named")))
         namesTheModels()
         // what the task starts with stays as it is: the field holds the raw id, which is what Start sends
-        rule.onNodeWithTag("plan-edit-named").performClick(); settle()
+        openPlanEditor("plan-edit-named", hasText("claude-opus-4-8[1m]") and hasSetTextAction())
         rule.onNode(hasText("claude-opus-4-8[1m]") and hasSetTextAction()).assertExists()
     }
 
@@ -304,15 +315,7 @@ class PlanCardConversationTest {
 
     @Test fun editOpensTheEditSheetBeforeAnythingStarts() {
         show(AppStyle.Glass)
-        rule.onNodeWithTag("plan-edit-plan").performClick()
-        rule.mainClock.autoAdvance = true
-        try {
-            rule.waitUntil(5_000) {
-                rule.onAllNodes(hasText("Edit plan")).fetchSemanticsNodes().isNotEmpty()
-            }
-        } finally {
-            rule.mainClock.autoAdvance = false
-        }
+        openPlanEditor("plan-edit-plan", hasText("Edit plan"))
         rule.onNode(hasText("Edit plan")).assertExists()
         assertNull(api.started)
     }

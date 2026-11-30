@@ -191,8 +191,86 @@ func (s *Service) oneRowPerModel(ctx context.Context, name string, res proto.Lau
 		concrete = !proto.AnthropicAPI(s.effectiveBaseURL(l))
 	}
 	res.Models = foldModels(res.Models, concrete, declared)
+	if res.Agent != "agy" { // Antigravity picks its effort variants itself (node agyEffortModel)
+		res.Models = foldEffortVariants(res.Models, declared)
+	}
 	routeNames(res.Models, s.requestCtxLang(ctx))
 	return res
+}
+
+// foldEffortVariants is models with the ids that are a declared model at a thinking level (effortVariants over the
+// provider's declared ids: the channel takes the effort as the id's suffix, as the hub judges it) folded into that
+// model's one row, at the first one's place: the efforts they stand for added to its efforts, each id in its Aliases
+// and its EffortModels. A model only its variants name gets a row of its own (the variant's windows, its name without
+// the level). The picker then offers the model once and its efforts beside it, and a pick sends the base id and the
+// effort, which the hub turns into the suffixed id (withExecTurn, withBindingTurn).
+func foldEffortVariants(models []proto.AgentModel, declared []proto.ProviderModel) []proto.AgentModel {
+	if len(declared) == 0 || len(models) < 2 {
+		return models
+	}
+	ids := make([]string, len(declared))
+	for i, m := range declared {
+		ids[i] = m.ID
+	}
+	variants := effortVariants(ids)
+	foldable := func(m proto.AgentModel) bool { return !m.Default && !m.Custom }
+	// each base's row: its own when listed, else one made from its first variant
+	rows := map[string]*proto.AgentModel{}
+	for _, m := range models {
+		if _, v := variants[m.ID]; !v && foldable(m) && rows[m.ID] == nil {
+			row := m
+			rows[m.ID] = &row
+		}
+	}
+	grouped := false
+	for _, m := range models {
+		v, ok := variants[m.ID]
+		if !ok || !foldable(m) {
+			continue
+		}
+		row := rows[v.base]
+		if row == nil {
+			row = &proto.AgentModel{ID: v.base, Name: cmp.Or(withoutEffortName(m.Name, v.effort), v.base), Description: m.Description}
+			rows[v.base] = row
+		}
+		if _, dup := row.EffortModels[v.effort]; dup {
+			continue
+		}
+		if row.EffortModels == nil {
+			row.EffortModels = map[string]string{}
+		}
+		row.EffortModels[v.effort] = m.ID
+		row.Aliases = append(row.Aliases, m.ID)
+		row.Efforts = proto.ProjectEfforts(append(slices.Clone(row.Efforts), v.effort), proto.EffortWords)
+		if made := !slices.Contains(ids, v.base); made && row.Name == v.base {
+			row.Name = cmp.Or(withoutEffortName(m.Name, v.effort), v.base) // a later variant may carry the name
+		}
+		grouped = true
+	}
+	if !grouped {
+		return models
+	}
+	for base, row := range rows {
+		if row.EffortModels != nil && row.DefaultEffort == "" && !slices.Contains(ids, base) {
+			row.DefaultEffort = variantDefaultEffort(row.Efforts) // over all its efforts, once they are all known
+		}
+	}
+	out := make([]proto.AgentModel, 0, len(models))
+	placed := map[string]bool{}
+	for _, m := range models {
+		base := m.ID
+		if v, ok := variants[m.ID]; ok && foldable(m) {
+			base = v.base
+		} else if !foldable(m) || rows[m.ID] == nil || rows[m.ID].EffortModels == nil {
+			out = append(out, m)
+			continue
+		}
+		if !placed[base] {
+			placed[base] = true
+			out = append(out, *rows[base])
+		}
+	}
+	return out
 }
 
 // effectiveBaseURL is the gateway l's launches reach: its env's ANTHROPIC_BASE_URL over its own Base URL (the node's

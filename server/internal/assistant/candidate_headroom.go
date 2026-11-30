@@ -76,26 +76,42 @@ func usageWindowMinutes(w proto.UsageWindow) int {
 // one window). A window with nothing used and no reset time has not started its clock (Antigravity's per-model pools
 // report no reset until their first use, #17011): it is judged as one that has just reset, its start share.
 func windowHeadroom(w proto.UsageWindow, now time.Time) (pp float64, recovers time.Time, ok bool) {
+	return windowHeadroomFor(w, now, candidatePolicyPace)
+}
+
+// windowHeadroomFor is windowHeadroom under policy. Ordered ignores elapsed pace and keeps the whole allowance above
+// the window's reserve available until it is used; exhaustion recovers only at the window reset.
+func windowHeadroomFor(w proto.UsageWindow, now time.Time, policy string) (pp float64, recovers time.Time, ok bool) {
 	minutes := usageWindowMinutes(w)
 	if minutes <= 0 {
 		return 0, time.Time{}, false
 	}
+	p := paceFor(minutes)
+	allowed := (1 - p.reserve) * 100
+	ordered := policy == candidatePolicyOrdered
 	if w.ResetsAt == nil {
 		if w.UsedPercent != 0 {
 			return 0, time.Time{}, false
 		}
-		p := paceFor(minutes)
-		return p.start * (1 - p.reserve) * 100, now, true
+		if ordered {
+			return allowed, now, true
+		}
+		return p.start * allowed, now, true
 	}
 	length := time.Duration(minutes) * time.Minute
 	left := w.ResetsAt.Sub(now)
 	if left <= 0 || left > length {
 		return 0, time.Time{}, false
 	}
-	p := paceFor(minutes)
+	if ordered {
+		pp = allowed - w.UsedPercent
+		if pp > 0 {
+			return pp, now, true
+		}
+		return pp, *w.ResetsAt, true
+	}
 	elapsed := float64(length-left) / float64(length)
 	share := max(elapsed, p.start)
-	allowed := (1 - p.reserve) * 100
 	pp = share*allowed - w.UsedPercent
 	if pp > 0 {
 		return pp, now, true
@@ -178,6 +194,11 @@ func accountStale(a proto.UsageAccount, now time.Time) bool {
 // headroomOf is provider's pace-based headroom for model over the merged accounts at now. Pure. Accounts are
 // deduplicated by their row id (the merge already folds one account seen by several sources into one row).
 func headroomOf(accounts []proto.UsageAccount, provider, model string, now time.Time) candidateHeadroom {
+	return headroomOfFor(accounts, provider, model, now, candidatePolicyPace)
+}
+
+// headroomOfFor is headroomOf under policy.
+func headroomOfFor(accounts []proto.UsageAccount, provider, model string, now time.Time, policy string) candidateHeadroom {
 	provider = canonicalHeadroomProvider(provider)
 	var out candidateHeadroom
 	if provider == "" {
@@ -201,7 +222,7 @@ func headroomOf(accounts []proto.UsageAccount, provider, model string, now time.
 			stale++
 			continue
 		}
-		pp, at, ok := accountHeadroom(a, model, now)
+		pp, at, ok := accountHeadroomFor(a, model, now, policy)
 		if !ok {
 			continue
 		}
@@ -227,6 +248,11 @@ func headroomOf(accounts []proto.UsageAccount, provider, model string, now time.
 // accountHeadroom is one account's headroom: the smallest of its windows that apply to model, with the time the
 // binding windows have all turned positive; false when none applies or can be judged.
 func accountHeadroom(a proto.UsageAccount, model string, now time.Time) (float64, time.Time, bool) {
+	return accountHeadroomFor(a, model, now, candidatePolicyPace)
+}
+
+// accountHeadroomFor is accountHeadroom under policy.
+func accountHeadroomFor(a proto.UsageAccount, model string, now time.Time, policy string) (float64, time.Time, bool) {
 	var (
 		least    float64
 		recovers time.Time
@@ -236,7 +262,7 @@ func accountHeadroom(a proto.UsageAccount, model string, now time.Time) (float64
 		if !windowForModel(w, model) {
 			continue
 		}
-		pp, at, ok := windowHeadroom(w, now)
+		pp, at, ok := windowHeadroomFor(w, now, policy)
 		if !ok {
 			continue
 		}
@@ -271,6 +297,11 @@ func (s *Service) usageAccounts(ctx context.Context) []proto.UsageAccount {
 // already decides detours answers instead: the pool's inventory for a quota_pool launcher, the provider's capacity
 // otherwise (capacityHeadroom).
 func (s *Service) candidateHeadroomAt(ctx context.Context, accounts []proto.UsageAccount, machine, launcher, model string, now time.Time) candidateHeadroom {
+	return s.candidateHeadroomAtFor(ctx, accounts, machine, launcher, model, now, candidatePolicyPace)
+}
+
+// candidateHeadroomAtFor is candidateHeadroomAt under policy.
+func (s *Service) candidateHeadroomAtFor(ctx context.Context, accounts []proto.UsageAccount, machine, launcher, model string, now time.Time, policy string) candidateHeadroom {
 	pool, pooled := s.gatewayPool(ctx, launcher)
 	provider := canonicalHeadroomProvider(pool.Provider)
 	if !pooled {
@@ -283,7 +314,7 @@ func (s *Service) candidateHeadroomAt(ctx context.Context, accounts []proto.Usag
 		accounts = poolAccounts(accounts, pool.Source)
 		model = s.channelPoolModel(ctx, launcher, model)
 	}
-	h := headroomOf(accounts, provider, model, now)
+	h := headroomOfFor(accounts, provider, model, now, policy)
 	if h.Known || h.Stale || s.devs == nil {
 		return h
 	}

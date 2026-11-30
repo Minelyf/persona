@@ -156,6 +156,7 @@
   "sandbox_status_item": "{where}：{status}（{at}）",
   "sandbox_status_item_why": "{where}：{status}（{at}）：{why}",
   "sandbox_with_recent": "{detail}｜最近：{items}",
+  "session_routes_found": "複数ルートのセッション: {count} 件（先頭: {first}）",
   "socket_missing": "存在しません",
   "socket_stale_hint": "終了した古いノードが残したファイルの可能性があります。このコンピューターでノードを再起動してください",
   "summary": "合計{total}件：正常{ok}件、注意{warn}件、問題{fail}件",

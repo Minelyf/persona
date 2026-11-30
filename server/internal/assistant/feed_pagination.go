@@ -42,9 +42,10 @@ type feedPageStore interface {
 	FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]db.FeedRow, error)
 }
 
-func inFeedWindow(it FeedItem, c feedCursor) bool {
+func inFeedWindow(it FeedItem, c feedCursor, plan *TaskPlan) bool {
 	within := func(at *time.Time) bool { return at != nil && at.After(c.Since) && !at.After(c.Until) }
-	return !it.At.After(c.Until) && (it.At.After(c.Since) || it.Kind == feedMessage &&
+	return !it.At.After(c.Until) && (it.At.After(c.Since) ||
+		it.Kind == feedPlan && plan != nil && within(&plan.UpdatedAt) || it.Kind == feedMessage &&
 		(within(cardSentAt(it)) || within(cardChangedAt(it))))
 }
 
@@ -76,7 +77,7 @@ func (s *Service) pagedFeed(ctx context.Context, conversation string, since time
 		s.tasks.mu.Lock()
 		for _, it := range s.tasks.feed[conversation] {
 			after := it.At.After(c.AfterAt) || it.At.Equal(c.AfterAt) && it.ID > c.AfterID
-			if after && inFeedWindow(it, c) {
+			if after && inFeedWindow(it, c, s.tasks.plans[it.Ref]) {
 				items = append(items, it)
 			}
 		}
@@ -92,7 +93,7 @@ func (s *Service) pagedFeed(ctx context.Context, conversation string, since time
 		next = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	for i, item := range items {
-		items[i] = s.presentPlanFeed(ctx, readTaskNotice(item))
+		items[i] = s.presentPlanFeed(ctx, readTaskNotice(item), nil)
 	}
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)

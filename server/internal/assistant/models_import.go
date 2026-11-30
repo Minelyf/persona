@@ -783,7 +783,8 @@ func (s *Service) assistantPickerDefaultFor(ctx context.Context, picker []Config
 	if !launcher || name == "" {
 		return nil // the main chat can start only a launcher, even if an older record holds a direct API ID
 	}
-	if b.Model == "" {
+	followsLauncher := b.Model == ""
+	if followsLauncher {
 		if m, ok := s.managedNamed(ctx, name); ok {
 			b.Model = m.Model
 		} else if i := slices.IndexFunc(picker, func(l ConfiguredLauncher) bool {
@@ -798,7 +799,13 @@ func (s *Service) assistantPickerDefaultFor(ctx context.Context, picker []Config
 			}
 		}
 	}
-	return launcherPickerBinding(b)
+	out := launcherPickerBinding(b)
+	if followsLauncher && b.Model != "" {
+		// the model is the launcher's own default, not one the purpose names: what a session started on it answers as
+		// (its transcript's model) is what this default runs, which clients show over this name
+		out["model_source"] = "launcher"
+	}
+	return out
 }
 
 func launcherPickerBinding(b ModelBinding) map[string]any {

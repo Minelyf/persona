@@ -679,15 +679,24 @@ func TestReadTurnOverTheBus(t *testing.T) {
 // down. Now nothing is written until a read succeeds, and a message is handed back to the hub to try again.
 func TestChannelsReadFailureNeverOverwrites(t *testing.T) {
 	ctx := context.Background()
-	store := &flakyScheduleStore{data: map[string][]byte{}}
+	store := &memStore{}
 	_ = store.PutSetting(ctx, channelsKey, map[string]*channelPrefs{"telegram": {Features: map[string]bool{"asks": false}}})
 	_ = store.PutSetting(ctx, channelsStateKey, channelsState{Runs: []*channel.Run{{ID: "wechat_x_m0", Channel: "wechat_x"}},
 		Seen: map[string][]string{"wechat_x": {"m0"}}})
 	pairing := "ou_example@100" // the hub's pairing below: its owner and when it paired
 	_ = store.PutSetting(ctx, botStateKey, botState{Current: botTarget{Kind: targetMain}, Pairing: &pairing,
 		Threads: map[string]*botThread{"om_old": {Target: botTarget{Kind: targetMain}}}})
-	before := store.stored()
-	store.failReads(true)
+	stored := func() map[string]string {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		result := make(map[string]string, len(store.vals))
+		for key, raw := range store.vals {
+			result[key] = string(raw)
+		}
+		return result
+	}
+	before, writes := stored(), store.putCount()
+	store.setFailSetting(errors.New("database unavailable"))
 	// The runs' machine is known: otherwise their watchers drop them (the machine left the configuration) while the
 	// test is still looking.
 	f := newFakeHub().withMachine()
@@ -723,17 +732,17 @@ func TestChannelsReadFailureNeverOverwrites(t *testing.T) {
 		h.noteChannelConversation("wechat_x", "server", "s1")
 		h.startChannelRun(&channel.Run{ID: "wechat_x_m2", Channel: "wechat_x", MachineID: "server", SessionID: "s1"})
 	}()
-	if n := store.writes(); n != 0 {
+	if n := store.putCount() - writes; n != 0 {
 		t.Fatalf("%d writes while the state could not be read", n)
 	}
-	for k, v := range store.stored() {
+	for k, v := range stored() {
 		if before[k] != v {
 			t.Fatalf("%s changed while unreadable:\n before %s\n after  %s", k, before[k], v)
 		}
 	}
 
 	// Readable again: what was stored is what is read, and a message is taken once.
-	store.failReads(false)
+	store.setFailSetting(nil)
 	if err := h.ChannelReceive(ctx, ChannelReceive{Channel: "wechat_x", Message: []byte(`{"id":"m0","text":"示例"}`)}); err != nil {
 		t.Fatalf("a message seen before: %v", err)
 	}
@@ -755,12 +764,12 @@ func TestChannelsReadFailureNeverOverwrites(t *testing.T) {
 	var saved channelsState
 	_, _ = store.Setting(ctx, channelsStateKey, &saved)
 	if len(saved.Runs) != 2 || !slices.Contains(saved.Seen["wechat_x"], "m0") {
-		t.Fatalf("the stored state: %s", store.stored()[channelsStateKey])
+		t.Fatalf("the stored state: %s", stored()[channelsStateKey])
 	}
 	var prefs map[string]*channelPrefs
 	_, _ = store.Setting(ctx, channelsKey, &prefs)
 	if prefs["telegram"] == nil {
-		t.Fatalf("the channels' settings: %s", store.stored()[channelsKey])
+		t.Fatalf("the channels' settings: %s", stored()[channelsKey])
 	}
 	if !lark {
 		return // the chat's state is the lark module's
@@ -774,7 +783,7 @@ func TestChannelsReadFailureNeverOverwrites(t *testing.T) {
 	var bot botState
 	_, _ = store.Setting(ctx, botStateKey, &bot)
 	if !slices.Contains(bot.Seen, "om_new") || bot.Pairing == nil || *bot.Pairing != pairing || bot.Threads["om_old"] == nil {
-		t.Fatalf("the chat's state: %s", store.stored()[botStateKey])
+		t.Fatalf("the chat's state: %s", stored()[botStateKey])
 	}
 }
 

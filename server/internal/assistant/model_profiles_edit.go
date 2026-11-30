@@ -144,6 +144,9 @@ func checkModelTiers(tiers map[string]ModelTier) error {
 			return i18n.Err("assistant-model_profiles.err_tier_candidates", i18n.Args{"tier": name, "max": maxTierCandidates})
 		}
 		t.normalize()
+		if _, ok := canonicalCandidatePolicy(t.CandidatePolicy); !ok {
+			return i18n.Err("assistant-model_profiles.err_tier_candidate_policy", i18n.Args{"tier": name, "policy": t.CandidatePolicy})
+		}
 		if checkStartHostName(t.startHost()) != nil {
 			return i18n.Err("assistant-model_profiles.err_value", i18n.Args{"where": name, "field": "host"})
 		}

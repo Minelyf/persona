@@ -47,6 +47,7 @@ vi.mock("../lib/router", async (orig) => ({ ...(await orig<typeof import("../lib
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (children: React.ReactNode) => children }));
 
 const { HandoverDialog } = await import("./Todos");
+await HandoverDialog.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

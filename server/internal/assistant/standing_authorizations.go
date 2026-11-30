@@ -15,7 +15,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const standingAuthorizationsKey = "assistant.standing_authorizations"
@@ -220,7 +222,7 @@ func (s *Service) setStandingAuthorizations(ctx context.Context, value json.RawM
 	}
 	oldJSON, _ := json.MarshalIndent(before, "", "  ")
 	newJSON, _ := json.MarshalIndent(after, "", "  ")
-	return &ownChange{applyChecksProposal: true, cardText: func(l i18n.Lang) string {
+	return &ownChange{applyChecksProposal: true, decisionClass: standingChangeDecisionClass(before.Authorizations, after.Authorizations), cardText: func(l i18n.Lang) string {
 		text := ""
 		for _, grant := range after.Authorizations {
 			if grant.Messages != nil && !slices.ContainsFunc(before.Authorizations, func(old StandingAuthorization) bool { return old.ID == grant.ID }) {
@@ -239,6 +241,31 @@ func (s *Service) setStandingAuthorizations(ctx context.Context, value json.RawM
 		}
 		return s.getStandingAuthorizations(ctx)
 	}}, nil
+}
+
+// standingChangeDecisionClass classifies a standing_authorizations change by the highest-risk
+// newly added or modified grant, falling back to goals/direction for revocations or routine grants.
+func standingChangeDecisionClass(before, after []StandingAuthorization) proto.DecisionClass {
+	class := proto.DecisionDirection
+	for _, grant := range after {
+		if slices.ContainsFunc(before, func(old StandingAuthorization) bool { return reflect.DeepEqual(old, grant) }) {
+			continue
+		}
+		if grant.Messages != nil {
+			class = proto.HigherDecisionClass(class, proto.DecisionOutward)
+		}
+		if !grant.Reversible {
+			class = proto.HigherDecisionClass(class, proto.DecisionIrreversible)
+		}
+		for _, act := range grant.Actions {
+			if c := proto.ConnectorVerbDecisionClass(connector.WriteVerb(act)); c.Valid() {
+				class = proto.HigherDecisionClass(class, c)
+			} else if c := proto.ConnectorVerbDecisionClass(act); c.Valid() {
+				class = proto.HigherDecisionClass(class, c)
+			}
+		}
+	}
+	return class
 }
 
 func (s *Service) standingAuthorizationRoutes() {

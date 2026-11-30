@@ -46,12 +46,18 @@ type codexModelEfforts struct {
 // session an app-server lists (joined when the phone first writes to it) or a herdr pane already joined. Not a pane on
 // the terminal route (its messages are typed), not a subagent (its parent drives it).
 func (n *Node) codexEffortThread(id string) (*codexRemote, remoteThread, bool) {
-	c, t, err := n.codexOwner(id)
+	return n.codexEffortThreadCtx(context.Background(), id)
+}
+
+func (n *Node) codexEffortThreadCtx(ctx context.Context, id string) (*codexRemote, remoteThread, bool) {
+	c, t, err := n.codexOwnerCtx(ctx, id)
 	if err != nil || t.parent != "" {
 		return nil, remoteThread{}, false
 	}
-	if a, live := n.agent(id); live && a.Agent == "codex" && !t.joined {
-		return nil, remoteThread{}, false
+	if route, ok := sessionRouteFrom(ctx); !ok || route.Kind != proto.SessionRouteAppServer {
+		if a, live := n.agent(id); live && a.Agent == "codex" && !t.joined {
+			return nil, remoteThread{}, false
+		}
 	}
 	return c, t, true
 }

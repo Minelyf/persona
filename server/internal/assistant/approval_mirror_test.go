@@ -816,6 +816,7 @@ func TestDetachedReplayRestoresRecordedMirrorIntent(t *testing.T) {
 }
 
 func TestJustMeCodexApprovalHasNoMainOrDirectChatCopy(t *testing.T) {
+	needsRecordingModule(t) // a path of the recording module's
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
 	ft.s.justMeSent("mac", "side")

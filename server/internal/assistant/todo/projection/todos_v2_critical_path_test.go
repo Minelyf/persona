@@ -95,15 +95,14 @@ func TestTodosV2CriticalPathChainFanOutAndRollback(t *testing.T) {
 	}
 }
 
-func TestTodosV2CriticalPathPartOfAndDiamondDeduplication(t *testing.T) {
+func TestTodosV2CriticalPathExcludesPartOfAndDeduplicatesDiamond(t *testing.T) {
 	// Diamond: A -> B, A -> C, B -> D, C -> D => A blocks 3 distinct open tasks (not 4).
 	diamondA := needsYouDecisionFact("todo_diamond_a", hours(-2), true)
 	diamondB := openTodoFact("todo_diamond_b", hours(-2), true, "todo_diamond_a")
 	diamondC := openTodoFact("todo_diamond_c", hours(-2), true, "todo_diamond_a")
 	diamondD := openTodoFact("todo_diamond_d", hours(-2), true, "todo_diamond_b", "todo_diamond_c")
 
-	// PartOf + After: step B part_of P, C after P, B after X => X blocks {B, P, C} = 3;
-	// P blocks {C} = 1; isolated blocks 0.
+	// B is part of P. The dependencies are X to B and P to C.
 	partX := needsYouDecisionFact("todo_part_x", hours(-1), true)
 	partP := openTodoFact("todo_part_p", hours(-4), true)
 	partB := openTodoFact("todo_part_b", hours(-4), true, "todo_part_x")
@@ -124,8 +123,8 @@ func TestTodosV2CriticalPathPartOfAndDiamondDeduplication(t *testing.T) {
 	if counts["todo_diamond_a"] != 3 {
 		t.Fatalf("diamond count=%d, want 3", counts["todo_diamond_a"])
 	}
-	if counts["todo_part_x"] != 3 || counts["todo_part_b"] != 2 || counts["todo_part_p"] != 1 {
-		t.Fatalf("part_of counts mismatch: x=%d b=%d p=%d, want 3/2/1",
+	if counts["todo_part_x"] != 1 || counts["todo_part_b"] != 0 || counts["todo_part_p"] != 1 {
+		t.Fatalf("part_of counts mismatch: x=%d b=%d p=%d, want 1/0/1",
 			counts["todo_part_x"], counts["todo_part_b"], counts["todo_part_p"])
 	}
 	if counts["todo_parent_q"] != 1 {
@@ -134,8 +133,8 @@ func TestTodosV2CriticalPathPartOfAndDiamondDeduplication(t *testing.T) {
 
 	views := Views(list, testNow)
 	byID := viewByID(list, views)
-	// diamondA (3, asked -2h) < partX (3, asked -1h) < parentQ (1, asked -6h).
-	if !(byID["todo_diamond_a"].Rank < byID["todo_part_x"].Rank && byID["todo_part_x"].Rank < byID["todo_parent_q"].Rank) {
+	// Diamond ranks first. Q and X each have one dependent, so the older Q ranks before X.
+	if !(byID["todo_diamond_a"].Rank < byID["todo_parent_q"].Rank && byID["todo_parent_q"].Rank < byID["todo_part_x"].Rank) {
 		t.Fatalf("unexpected ranks: diamondA=%d partX=%d parentQ=%d",
 			byID["todo_diamond_a"].Rank, byID["todo_part_x"].Rank, byID["todo_parent_q"].Rank)
 	}

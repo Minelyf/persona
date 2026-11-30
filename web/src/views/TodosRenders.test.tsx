@@ -118,7 +118,7 @@ describe("todo rows on a sessions push", () => {
     expect(row().querySelector('[data-testid="criteria-summary"], details, summary, time')).toBeNull();
     expect(row().textContent).not.toContain("go test: PASS");
     expect(row().textContent).not.toContain("Agent · m1/s2");
-    expect(host.querySelector('[aria-current="true"]')?.textContent).toContain("整理发布清单");
+    expect(host.querySelector('[data-testid="todo-row-open"][aria-current="true"]')?.getAttribute("aria-label")).toContain("整理发布清单");
     // The existing task navigation opens the existing review checklist; the row adds no criterion UI.
     await act(async () => { row().click(); });
     const detail = host.querySelector('[data-testid="review-checklist"]')!;

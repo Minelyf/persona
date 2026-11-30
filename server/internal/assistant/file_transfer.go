@@ -19,9 +19,8 @@ import (
 // conversation copies a file or a folder between its own computer and another of the user's, in one call, instead of
 // ssh / scp (the computers often cannot reach each other) or a chat upload. One end is always the caller's computer.
 // The devices move the bytes node to node (devices/agent_transfer.go); this side decides who may and to where: only
-// the user's confirmed personal computers, both online, never a work computer (whose own calls never reach here:
-// mcpCallWithOrigin). Guests, meeting turns, Inbox-model turns and scheduled routines do not get the tool (their
-// allowlists do not name it). manager.json agents.file_transfer.enabled false turns it off.
+// the user's confirmed computers, both online. Guests, meeting turns, Inbox-model turns and scheduled routines do not
+// get the tool (their allowlists do not name it). manager.json agents.file_transfer.enabled false turns it off.
 
 const fileTransferTool = "file_transfer"
 
@@ -102,8 +101,6 @@ func (s *Service) fileTransfer(ctx context.Context, machine, session string, arg
 	switch {
 	case otherID == here || s.sameMachine(otherID, here):
 		return "", errors.New("that is the computer you run on: copy files there with your own tools (cp, mv); nothing was copied")
-	case s.isWorkMachine(otherID):
-		return "", fmt.Errorf("%s is a work computer: files are not moved to or from it; nothing was copied", name)
 	case s.machineTrust(ctx, otherID) != nil:
 		return "", fmt.Errorf("%s is not confirmed in Persona yet: files are not moved to or from it until the user confirms it; nothing was copied", name)
 	}
@@ -161,13 +158,13 @@ type fileTransferComputer struct {
 	ID, Name, Home, State string
 }
 
-// fileTransferComputers are the computers file_transfer can reach from here: the user's confirmed personal ones other
-// than here, online or not.
+// fileTransferComputers are the computers file_transfer can reach from here: the user's confirmed computers other than
+// here, online or not.
 func (s *Service) fileTransferComputers(ctx context.Context, here string) []fileTransferComputer {
 	var out []fileTransferComputer
 	for _, d := range s.devs.List() {
 		id := s.canonical(d.ID)
-		if id == here || s.sameMachine(id, here) || d.Trust == "work" || s.isWorkMachine(id) || s.machineTrust(ctx, id) != nil {
+		if id == here || s.sameMachine(id, here) || s.machineTrust(ctx, id) != nil {
 			continue
 		}
 		state := "offline"
@@ -184,7 +181,7 @@ func (s *Service) fileTransferComputers(ctx context.Context, here string) []file
 func (s *Service) fileTransferList(ctx context.Context, here string) string {
 	list := s.fileTransferComputers(ctx, here)
 	if len(list) == 0 {
-		return "There is no other computer of the user's to copy files to or from (work computers and computers not yet confirmed are left out)."
+		return "There is no other computer of the user's to copy files to or from (computers not yet confirmed are left out)."
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are on %s. The other computers (id, name, state, home):", s.machineName(here))

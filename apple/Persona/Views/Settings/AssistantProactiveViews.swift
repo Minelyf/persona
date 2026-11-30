@@ -1166,9 +1166,18 @@ struct AssistantMemoryEntry: Identifiable, Hashable {
 }
 
 struct AssistantMemoryView: View {
+    @Environment(AppModel.self) private var model
     @State private var page: AssistantMemoryModel
+    @State private var dreaming = MemoryDreamingModel()
     /// The health space's memory (Health › Health Memory, docs/assistant/health.md) instead of the assistant's.
     private var health: Bool { page.space == Session.healthSpace }
+    private var showDreaming: Bool { !health && dreaming.value != nil }
+
+    /// The current hub and assistant together: either one can move a still-open memory view to another settings scope.
+    private struct DreamingScope: Equatable {
+        var hub: String?
+        var assistant: Int
+    }
 
     init(space: String? = nil) { _page = State(initialValue: AssistantMemoryModel(space: space)) }
     @State private var pendingDelete: AssistantMemoryEntry?
@@ -1176,6 +1185,20 @@ struct AssistantMemoryView: View {
 
     var body: some View {
         List {
+            if showDreaming {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { dreaming.value ?? false },
+                        set: { on in Task { await dreaming.set(on) } }
+                    )) {
+                        Label("Consolidate Preferences Into Memory", systemImage: Theme.Icon.memory)
+                    }
+                    .disabled(dreaming.saving)
+                    .accessibilityIdentifier("assistant-memory-dreaming")
+                } footer: {
+                    Text("Off by default. Runs at most once a day using your Information processing model, looking only at recent messages you wrote in the main chat (never Health, other chats, or tool output). You can edit or delete the resulting note here anytime.")
+                }
+            }
             if !page.entries.isEmpty {
                 Section {
                     ForEach(page.entries) { entry in
@@ -1193,18 +1216,39 @@ struct AssistantMemoryView: View {
                     Text(health ? String(localized: "What's noted in health chats is read only by health chats; Persona's other chats can't see it. Fix anything wrong right here, or tell it in a health chat.")
                                 : String(localized: "Review what Persona remembers here or correct it in a chat."))
                 }
+            } else if showDreaming {
+                if !page.loaded {
+                    Section {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                    }
+                } else if let error = page.error {
+                    Section {
+                        ContentUnavailableView("Couldn't Load Memory", systemImage: Theme.Icon.error, description: Text(error))
+                    }
+                } else {
+                    Section {
+                        ContentUnavailableView("No Memories Yet", systemImage: Theme.Icon.memory,
+                                               description: Text("Persona keeps your preferences and the corrections you've made here."))
+                    }
+                }
             }
         }
         .themedPage()
         .overlay {
-            if !page.loaded {
-                ProgressView()
-            } else if let error = page.error, page.entries.isEmpty {
-                ContentUnavailableView("Couldn't Load Memory", systemImage: Theme.Icon.error, description: Text(error))
-            } else if page.entries.isEmpty {
-                ContentUnavailableView("No Memories Yet", systemImage: Theme.Icon.memory,
-                                       description: Text(health ? String(localized: "Goals, allergies, medications and more noted in health chats appear here.")
-                                                                : String(localized: "Persona keeps your preferences and the corrections you've made here.")))
+            if !showDreaming {
+                if !page.loaded {
+                    ProgressView()
+                } else if let error = page.error, page.entries.isEmpty {
+                    ContentUnavailableView("Couldn't Load Memory", systemImage: Theme.Icon.error, description: Text(error))
+                } else if page.entries.isEmpty {
+                    ContentUnavailableView("No Memories Yet", systemImage: Theme.Icon.memory,
+                                           description: Text(health ? String(localized: "Goals, allergies, medications and more noted in health chats appear here.")
+                                                                    : String(localized: "Persona keeps your preferences and the corrections you've made here.")))
+                }
             }
         }
         .pageTitle(health ? String(localized: "Health Memory") : String(localized: "Memory [Assistant Profile View 7a6335]"))
@@ -1217,6 +1261,17 @@ struct AssistantMemoryView: View {
         .navigationDestination(item: $debugOpen) { AssistantMemoryDetail(initial: $0, page: page) }
         .task { await load() }
         .refreshable { await load() }
+        .onChange(of: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
+            Task {
+                if health {
+                    await page.restart()
+                } else {
+                    async let memory: Void = page.restart()
+                    async let dreamingState: Void = dreaming.restart()
+                    _ = await (memory, dreamingState)
+                }
+            }
+        }
     }
 
     private func row(_ entry: AssistantMemoryEntry) -> some View {
@@ -1234,7 +1289,13 @@ struct AssistantMemoryView: View {
     }
 
     private func load() async {
-        await page.load()
+        if health {
+            await page.load()
+        } else {
+            async let memory: Void = page.load()
+            async let dreamingState: Void = dreaming.load()
+            _ = await (memory, dreamingState)
+        }
         #if DEBUG
         if ["memoryFile", "memoryEdit"].contains(UserDefaults.standard.string(forKey: "openAssistantPage")), debugOpen == nil {
             debugOpen = page.entries.first

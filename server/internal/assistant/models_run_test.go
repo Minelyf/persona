@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ type runDevs struct {
 	viaDevs
 	saw   []proto.ModelRunParams
 	usage ai.Usage
+	text  string // the run's answer, "": "answer to <prompt>"
 }
 
 func (d *runDevs) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
@@ -38,7 +40,7 @@ func (d *runDevs) CallNode(ctx context.Context, id, method string, params json.R
 	if d.err != nil {
 		return nil, d.err
 	}
-	return json.Marshal(proto.ModelRunAnswer{Text: "answer to " + p.Prompt, Model: "m-run", Usage: d.usage})
+	return json.Marshal(proto.ModelRunAnswer{Text: cmp.Or(d.text, "answer to "+p.Prompt), Model: "m-run", Usage: d.usage})
 }
 
 type modelRunErrHub struct {
@@ -202,8 +204,9 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 		}
 	}
 
-	// No main chat computer (the only one is a work computer): still offered, and the status names the setting.
-	f.hello.Assistant.WorkMachines = []string{"server"}
+	// No main chat computer configured: still offered, and the status names the setting.
+	f.hello.Assistant.MachineID = ""
+	f.hello.Assistant.Machines = nil
 	s.settingsChanged(context.Background())
 	if p := purposeOf(t, s, "kb"); !slices.Contains(p.ProviderIDs, "launcher.claude") || p.Status != i18n.T(lang, "assistant-models.err_run_no_machine") {
 		t.Fatalf("no machine: %v %q", p.ProviderIDs, p.Status)

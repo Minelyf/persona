@@ -299,10 +299,6 @@ func (s *Service) devicePassesPlacementHardConstraints(ctx context.Context, pt P
 	} else if placementOf(ctx) != pl {
 		checkCtx = context.WithValue(ctx, placementKey{}, pl)
 	}
-	if err := s.leaderOnWorkMachine(&pt, d); err != nil {
-		pl.hit(d.ID, "leader_work_machine", nil)
-		return false, false
-	}
 	if hitKey, hitArgs, err := s.machineMatchesPlacementConstraintsWith(checkCtx, pt, d, allowHubFallback); err != nil {
 		pl.hit(d.ID, hitKey, hitArgs)
 		return false, false
@@ -422,8 +418,6 @@ func placementHitText(lang i18n.Lang, h placementHit) string {
 		return i18n.T(lang, "assistant-tasks.placement_hit_capability_mismatch", i18n.Args{
 			"capability": placementArg(h.Args, "capability", "unknown"),
 		})
-	case "leader_work_machine":
-		return i18n.T(lang, "assistant-tasks.placement_hit_leader_work_machine")
 	case "assistant_workspace":
 		return i18n.T(lang, "assistant-tasks.placement_hit_assistant_workspace")
 	case "directory_missing":
@@ -942,9 +936,6 @@ func (s *Service) assignPendingPlacementWith(
 	if !m.Reachable {
 		return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "machine_offline",
 			err: machineOffline(firstNonEmpty(m.Name, m.ID))}
-	}
-	if err := s.leaderOnWorkMachine(&pt, m); err != nil {
-		return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "leader_work_machine", err: err}
 	}
 	if hitKey, _, err := s.machineMatchesPlacementConstraintsWith(ctx, pt, m, allowHubFallback); err != nil {
 		return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "constraint_violated", err: err,

@@ -149,6 +149,7 @@ struct AssistantDeps {
     private(set) var error: String?
     let space: String?
     @ObservationIgnored private let deps: AssistantDeps
+    @ObservationIgnored private var revision = 0
 
     init(space: String? = nil, deps: AssistantDeps = .live) {
         self.space = space
@@ -157,14 +158,30 @@ struct AssistantDeps {
 
     func load() async {
         guard let api = deps.api() else { return }
+        revision += 1
+        let ticket = revision
         do {
-            files = try await api.assistantMemory(space: space, cards: true)
-            entries = AssistantMemoryEntry.list(files)
+            let loadedFiles = try await api.assistantMemory(space: space, cards: true)
+            guard ticket == revision else { return }
+            files = loadedFiles
+            entries = AssistantMemoryEntry.list(loadedFiles)
             error = nil
+            loaded = true
         } catch {
+            guard ticket == revision else { return }
             self.error = error.shown ?? self.error
+            loaded = true
         }
-        loaded = true
+    }
+
+    /// Another hub or assistant is current while the view stays open: clear and reload from the new scope.
+    func restart() async {
+        revision += 1
+        files = []
+        entries = []
+        error = nil
+        loaded = false
+        await load()
     }
 
     func edit(_ entry: AssistantMemoryEntry, _ edit: APIClient.MemoryEdit) async -> Bool {

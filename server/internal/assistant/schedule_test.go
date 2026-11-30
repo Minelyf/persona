@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -692,6 +693,7 @@ func scheduleStore(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
+	database.UseTodoState(statestore.Machine{}) // tests write to-dos and ledgers through it directly
 	// The process shares one database (dbtest.Main), so also forget the settings an earlier test saved: a main
 	// conversation left there reroutes this test's schedule notices (scheduleFailureTarget) away from the owner push.
 	for _, k := range []string{tasksKey, routinesKey, followupsKey, runsKey, settingsKey} {

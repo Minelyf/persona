@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -224,6 +225,8 @@ type relayMsg struct {
 	// OnceID preserves a relay's delivery identity when its queued text is refreshed
 	// (supervision digest refresh or a consumed detached continuation).
 	OnceID string `json:"once_id,omitempty"`
+	// The admission identity stays with the delivery even if an untried relay moves to another conversation.
+	TodoDeliveryID string `json:"todo_delivery_id,omitempty"`
 	// Signals is the structured JSON content of a queued supervision message. It stays comparable with the relay and lets
 	// /stop remove one task and regather the others after restart; older messages without it use their embedded task ids.
 	Signals   string    `json:"signals,omitempty"`
@@ -361,6 +364,7 @@ type relayBook struct {
 	mu              sync.Mutex
 	loaded          bool
 	st              relayState
+	saveRetry       context.Context           // a failed best-effort save, cleared by a save or reload
 	sent            map[[2]string][]time.Time // (from, to) -> when; in memory: a restart only resets the rate
 	draining        map[string]bool
 	doubted         map[string]time.Time   // by relayMsgID: when a try that ended in doubt began, its line not found then (relay_once.go)
@@ -421,6 +425,7 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 	if b.loaded {
 		return true
 	}
+	b.saveRetry = nil // a pending save must not cross a reload after an uncertain commit
 	rs := relayState{}
 	if st := s.store(); st != nil {
 		if _, err := st.Setting(ctx, relayKey, &rs); err != nil {
@@ -498,7 +503,61 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 	return true
 }
 
+const (
+	relayWriteTimeout = 5 * time.Second
+	relayWriteBackoff = 2 * time.Second
+)
+
+// saveRelayLocked writes the relay queue now, under relayWriteTimeout. The write does not end with the manager's run
+// context: a change made while the manager stops still gets its time instead of failing at once (#18491). The retry of
+// a failed best-effort save (retryRelaySave) does stop with the run.
 func (s *Service) saveRelayLocked() error {
+	return s.writeRelayLocked(context.WithoutCancel(s.runCtx()))
+}
+
+func (s *Service) saveRelayBestEffortLocked() {
+	err := s.saveRelayLocked()
+	b := &s.relays
+	run := s.runCtx()
+	if !db.IsTransientWriteError(err) || run.Err() != nil || (b.saveRetry != nil && b.saveRetry.Err() == nil) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(run, db.BackgroundWriteTimeout)
+	b.saveRetry = ctx
+	go func() {
+		defer cancel()
+		s.retryRelaySave(ctx)
+	}()
+}
+
+// Save the live state under the usual lock so a retry cannot restore an older queue.
+// Never block on that lock or hold it between attempts.
+func (s *Service) retryRelaySave(ctx context.Context) {
+	b := &s.relays
+	timer := time.NewTimer(relayWriteBackoff)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if b.mu.TryLock() {
+			if !b.loaded || b.saveRetry != ctx || ctx.Err() != nil {
+				b.mu.Unlock()
+				return
+			}
+			err := s.writeRelayLocked(ctx)
+			b.mu.Unlock()
+			if !db.IsTransientWriteError(err) {
+				return
+			}
+		}
+		timer.Reset(relayWriteBackoff)
+	}
+}
+
+func (s *Service) writeRelayLocked(ctx context.Context) error {
 	// An uncertain answer commit may have added a durable relay while this cache was invalidated.
 	if !s.relays.loaded {
 		return errors.New("the relay queue is not loaded")
@@ -531,11 +590,13 @@ func (s *Service) saveRelayLocked() error {
 		}
 	}
 	s.relays.st.Fanout = s.sendFanout.snapshot(now)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, relayWriteTimeout)
 	defer cancel()
 	err := st.PutSetting(ctx, relayKey, s.relays.st)
 	if err != nil {
 		s.logf("save conversation relay: %v", err)
+	} else {
+		s.relays.saveRetry = nil
 	}
 	return err
 }
@@ -570,7 +631,7 @@ func (s *Service) userSpoke(id string) {
 	delete(b.st.Hops, id)
 	delete(b.st.Handed, id)       // the owner is in it again: what they ask for there starts as they ask (relay_lead_hold.go)
 	b.roundsFrom[id] = time.Now() // the owner is in it again: its round trips count from here (#10400)
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 }
 
 // relayRoute is who is on each end of a message, as the settings name them (#10099): the main conversation and the
@@ -747,7 +808,7 @@ func (s *Service) relayAdmitLocked(r relayRoute, from, to string, now time.Time,
 		hp.From = "" // answered: another message back is a new request
 		b.st.Hops[from] = hp
 		if saveAnswer {
-			s.saveRelayLocked()
+			s.saveRelayBestEffortLocked()
 		}
 	}
 	return a, nil
@@ -820,7 +881,7 @@ func (s *Service) scheduledWake(id string, now time.Time) {
 	}
 	b.woke[id] = now
 	delete(b.st.Hops, id)
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 }
 
 // relayText is the message as the receiver gets it (prompts/assistant/relay.md).
@@ -855,8 +916,9 @@ func (s *Service) queueRelay(to string, msg relayMsg) int {
 			}
 		}
 	}
-	err := s.saveRelayLocked()
-	if msg.Tool == superviseTool && err != nil {
+	if msg.Tool != superviseTool {
+		s.saveRelayBestEffortLocked()
+	} else if err := s.saveRelayLocked(); err != nil {
 		// A supervision queue is not admitted until its queue and outbox acknowledgment are durable together. Restore
 		// both memory forms so deliverDigest releases its reservation and leaves the turn untold for recovery (#5732).
 		if hadQueue {
@@ -913,6 +975,13 @@ func (s *Service) queueRelayDurable(to string, msg relayMsg) (int, error) {
 	}
 	n := len(b.st.Queue[to])
 	b.mu.Unlock()
+	if msg.TodoDeliveryID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), relayWriteTimeout)
+		if err := s.noteTodoRelay(ctx, msg, false); err != nil {
+			s.logf("to-do Outbox: could not record relay admission: %v", err)
+		}
+		cancel()
+	}
 	go s.releaseHeldAsks(to)
 	return n, nil
 }
@@ -1033,7 +1102,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	if block := s.agyRelayBlock(ctx, machine, to, msg); block != "" {
 		ctx = context.WithValue(ctx, agyRelayContextKey{}, agyRelayContext{machine: machine, session: to, onceID: onceID, block: block})
 	}
-	if len(cardWakes) > 0 || strings.TrimSpace(text) != "" && relayWords(text) == "" {
+	if msg.TodoDeliveryID != "" || len(cardWakes) > 0 || strings.TrimSpace(text) != "" && relayWords(text) == "" {
 		text = prompts.RelayMessageText(text, source, onceID)
 	}
 	hold := s.shouldHoldSupervisionPushes(ctx, to, msg)
@@ -1141,6 +1210,8 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		s.askRelayDelivered(to, msg)
 		if signals, ok := decodeDigestSignals(msg.Signals); ok {
 			s.prMergeWakeTold(ctx, signals)
+			s.todoReadyTold(ctx, signals)
+			s.parentCloseoutTold(ctx, signals)
 		}
 		if !s.shouldHoldSupervisionPushes(ctx, to, msg) {
 			s.noteReportTurn(to)
@@ -1179,7 +1250,7 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 			}
 		}
 		b.st.Hops[to] = hp
-		s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 	}
 	b.mu.Unlock()
 }
@@ -1547,7 +1618,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				replay = s.takeRelayHeadLocked(id, msg, !landed && !refused && !suppressed && !confirmExhausted)
 				taken = len(b.st.Queue[id]) < queuedBefore
 				if taken {
-					s.saveRelayLocked()
+					s.saveRelayBestEffortLocked()
 				} else if len(b.st.Queue[id]) > 0 {
 					// Another writer replaced the head while this send was outside the lock. The current head still needs
 					// its own delivery decision; this copy neither acknowledges it nor records a delivered receipt.
@@ -1556,7 +1627,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			} else {
 				if q := b.st.Queue[id]; len(q) > 0 && q[0] == original && q[0] != msg {
 					q[0] = msg
-					s.saveRelayLocked()
+					s.saveRelayBestEffortLocked()
 				}
 				b.stuck[id] = msg // the next drain takes another one first (pickLocked)
 			}
@@ -1956,7 +2027,11 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 			spawn.PinMachine = c.MachineID
 		}
 		b.st.Spawned[c.SessionID] = spawn
-		pinKept = s.saveRelayLocked() == nil
+		if a.Pin {
+			pinKept = s.saveRelayLocked() == nil
+		} else {
+			s.saveRelayBestEffortLocked()
+		}
 	}
 	b.mu.Unlock()
 	s.titleNew(c.MachineID, c.SessionID, time.Now())

@@ -63,10 +63,7 @@ func (d *DB) CommitTodoAnswer(ctx context.Context, id string, decisions []TodoDe
 			}
 			done := true
 			TodoEdit{Done: &done}.Apply(&cur, at)
-			_, err = tx.Exec(ctx, `UPDATE todos SET done_at = $2, updated_at = $3, start_error = $4,
-				done_by = $5, done_reason = $6 WHERE id = $1`,
-				id, cur.DoneAt, cur.UpdatedAt, cur.StartError, cur.DoneBy, cur.DoneReason)
-			if err != nil {
+			if err := writeTodoDoneEdit(ctx, tx, &cur, true, false, d.todoState); err != nil {
 				return err
 			}
 			row = &cur

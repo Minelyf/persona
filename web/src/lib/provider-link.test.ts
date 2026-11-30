@@ -151,22 +151,22 @@ describe("a page opened with an import link", () => {
   const O = "https://persona.example.invalid";
 
   it("takes the whole link and keeps the settings page's query, dropping the fragment", () => {
-    expect(takeImportLink(`${O}/settings?tab=models#import=eyJr&v=1`)).toEqual({ text: `${O}/settings?tab=models#import=eyJr&v=1`, rest: "/settings?tab=models" });
-    expect(takeImportLink(`${O}/settings?tab=models&manager=m1#v=1&import=eyJr`)?.rest).toBe("/settings?tab=models&manager=m1");
+    expect(takeImportLink(`${O}/settings?tab=models#import=eyJr&v=1`)).toEqual({ text: `${O}/settings?tab=models#import=eyJr&v=1`, rest: "/settings?tab=models&view=connections" });
+    expect(takeImportLink(`${O}/settings?tab=models&manager=m1#v=1&import=eyJr`)?.rest).toBe("/settings?tab=models&manager=m1&view=connections");
   });
 
   it("keeps whatever else the fragment holds for whoever takes it, the link's text whole", () => {
-    expect(takeImportLink(`${O}/settings?tab=models#token=jp_x&import=eyJr&v=1`)).toEqual({ text: `${O}/settings?tab=models#token=jp_x&import=eyJr&v=1`, rest: "/settings?tab=models#token=jp_x" });
-    expect(takeImportLink(`${O}/overview#import=eyJr&hubs=h1`)?.rest).toBe("/settings?tab=models#hubs=h1");
+    expect(takeImportLink(`${O}/settings?tab=models#token=jp_x&import=eyJr&v=1`)).toEqual({ text: `${O}/settings?tab=models#token=jp_x&import=eyJr&v=1`, rest: "/settings?tab=models&view=connections#token=jp_x" });
+    expect(takeImportLink(`${O}/overview#import=eyJr&hubs=h1`)?.rest).toBe("/settings?tab=models&view=connections#hubs=h1");
   });
 
   it("leaves the address bar as the page starts, a sign-in link's token still there to sign in with", () => {
     history.replaceState(null, "", "/s/abc?x=1#token=jp_x&import=eyJr&v=1");
     const href = location.href;
     takeImportLinkOnStart();
-    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=models#token=jp_x");
+    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=models&view=connections#token=jp_x");
     expect(importLinkHeld()).toBe(href);
-    expect(takeToken(location.href)).toEqual({ token: "jp_x", rest: "/settings?tab=models" });
+    expect(takeToken(location.href)).toEqual({ token: "jp_x", rest: "/settings?tab=models&view=connections" });
     // nothing to take: nothing changes
     dropImportLink();
     history.replaceState(null, "", "/settings?tab=models#settings-providers");
@@ -194,10 +194,12 @@ describe("a page opened with an import link", () => {
   });
 
   it("opens the Model providers tab from another page or another tab", () => {
-    expect(takeImportLink(`${O}/#import=eyJr`)?.rest).toBe("/settings?tab=models");
-    expect(takeImportLink(`${O}/s/abc?x=1#import=eyJr`)?.rest).toBe("/settings?tab=models");
-    expect(takeImportLink(`${O}/settings#import=eyJr`)?.rest).toBe("/settings?tab=models");
-    expect(takeImportLink(`${O}/settings?tab=general&manager=m1#import=eyJr`)?.rest).toBe("/settings?tab=models&manager=m1");
+    expect(takeImportLink(`${O}/#import=eyJr`)?.rest).toBe("/settings?tab=models&view=connections");
+    expect(takeImportLink(`${O}/s/abc?x=1#import=eyJr`)?.rest).toBe("/settings?tab=models&view=connections");
+    expect(takeImportLink(`${O}/settings#import=eyJr`)?.rest).toBe("/settings?tab=models&view=connections");
+    expect(takeImportLink(`${O}/settings?tab=general&manager=m1#import=eyJr`)?.rest).toBe("/settings?tab=models&manager=m1&view=connections");
+    // an open use is on another page of the tab: the link's page wins
+    expect(takeImportLink(`${O}/settings?tab=models&purpose=assistant#import=eyJr`)?.rest).toBe("/settings?tab=models&view=connections");
   });
 
   it("leaves a page without one alone", () => {

@@ -186,6 +186,7 @@
   "preset": "Preset {tier}",
   "needs_group_another": "Another conversation",
   "handoff_wake_created": "New",
+  "handoff_wake_started": "Started",
   "handoff_wake_active": "Already active",
   "handoff_wake_continuation": "Continuation",
   "handoff_wake_resumed": "Resumed",

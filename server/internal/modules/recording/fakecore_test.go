@@ -78,7 +78,6 @@ type Service struct {
 	readOnly           bool
 	speakerTurnsImport bool
 	inSpace            map[string]bool
-	work               map[string]bool // computers whose trust is work
 
 	trans        transcribers
 	meetingModel kb.Model
@@ -512,11 +511,6 @@ func (s *Service) guestPut(_ context.Context, id string, g *guestConv) error {
 }
 func (s *Service) CanonicalMachine(machine string) string { return machine }
 func (s *Service) SameMachine(a, b string) bool           { return a == b }
-func (s *Service) IsWorkMachine(machine string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.work[machine]
-}
 
 // AttendeeMachine: a computer the fake hub lists (devices.list, else one per machine with sessions).
 func (s *Service) AttendeeMachine(ctx context.Context, machine string) (bool, bool) {

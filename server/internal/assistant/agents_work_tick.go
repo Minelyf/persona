@@ -291,7 +291,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	}
 	if e.Work.CI != nil && e.Work.CI.Message != "" {
 		_, guest, err := s.guestOf(ctx, e.MachineID, e.SessionID)
-		if err != nil || guest || s.isWorkMachine(e.MachineID) {
+		if err != nil || guest {
 			current := e
 			at := e.Work.CI.FallbackAt
 			if at.Before(now) {

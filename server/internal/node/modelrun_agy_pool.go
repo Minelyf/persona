@@ -30,7 +30,8 @@ import (
 
 // On-demand warm `agy acp` process reuse for model.run (Antigravity).
 //
-// Each Node owns at most one warm `agy acp` worker with five strict zero-side-effect guardrails:
+// Each Node keeps a small pool of warm `agy acp` workers, one per process key (agyProcKey: the launcher and the
+// channel connection it was started for), with five strict zero-side-effect guardrails:
 //  1. Fail-closed capability probe: `initialize` must advertise
 //     `agentCapabilities._meta.antigravity.systemPrompt.append == true`; per-request system prompts travel
 //     exclusively in `session/new._meta.antigravity.systemPrompt.append` (never AGENTS.md or agent.md body).
@@ -45,14 +46,22 @@ import (
 //  4. Zero-tool enforcement and security fail-closed: `mcpServers: []`; any `session/request_permission`,
 //     `elicitation/create`, unexpected server request, or non-`manage_task` `tool_call` is refused and
 //     immediately destroys the worker.
-//  5. Key invalidation, single-process cap, destroy-on-anomaly, and rotation: concurrent requests while busy
-//     fall back immediately to `modelRunAgyCold` without blocking; any config/auth/env key change, error,
-//     timeout, cancellation, or crash destroys the worker; idle workers auto-evict after 120s and rotate
-//     after 50 requests; Node.Serve closes the pool on exit.
+//  5. Per-process isolation, caps, destroy-on-anomaly, and rotation: a request whose process key's worker is busy
+//     falls back immediately to `modelRunAgyCold` without blocking; workers of different process keys coexist (at
+//     most agyWarmDefaultMaxWorkers; a new key evicts the least recently used idle worker, and goes cold when every
+//     worker is busy); a change of the sign-in, settings, or data root behind a key, any error, timeout,
+//     cancellation, or crash destroys that key's worker; idle workers auto-evict after 120s and rotate after 50
+//     requests; Node.Serve closes the pool on exit.
+//
+// The model and effort are not part of the process key: each request sets them on its own session
+// (`session/set_model`, `session/set_config_option`), so one worker serves every model of its channel. A managed
+// launcher's channel (base URL, key, proxy, environment, and the provider they imply) reaches its worker only through
+// that process's environment and its own isolated settings.json; the machine's agy settings.json never names it.
 
 const (
 	agyWarmDefaultIdleTTL     = 120 * time.Second
 	agyWarmDefaultMaxRequests = 50
+	agyWarmDefaultMaxWorkers  = 3
 	agyWarmDefaultStopGrace   = 2 * time.Second
 	agyWarmCloseSessionWait   = 2 * time.Second
 	agyWarmControlWriteWait   = 200 * time.Millisecond
@@ -64,35 +73,62 @@ const (
 
 var agyWarmBuiltinSlashCommands = []string{"plan", "grill-me", "learn"}
 
+// agyProcKey is the process a warm worker is: the launcher it runs and, for a managed launcher, a SHA-256 fingerprint
+// of the channel connection it was started with (provider, base URL, key, headers, proxy, environment). It keys the
+// pool. Secrets enter it only through the hash, so its string form never carries a key. A native sign-in has the zero
+// channel; its sign-in stamps are in agyWarmKey.
+type agyProcKey struct {
+	launcherKey string
+	channel     [32]byte
+}
+
+// agyWarmKey is everything a warm worker was started with. A worker is reused only for an equal key; a request whose
+// process key matches but whose sign-in, settings, or data root changed replaces that worker.
 type agyWarmKey struct {
-	launcherKey   string
+	proc          agyProcKey
+	provider      string // "gemini" or "" (agy's own sign-in); also hashed into proc.channel
 	settingsHash  [32]byte
 	oauthStat     agyFileStamp
 	keychainStamp string // macOS login-keychain sign-in (modelrun_agy_account.go)
-	geminiEnvHash [32]byte
 	realDataRoot  string
+}
+
+// agyWarmLaunch is how a worker for a key is started: its isolated settings.json and, for a managed launcher, the
+// channel environment its process gets (nil for a native launcher).
+type agyWarmLaunch struct {
+	settingsJSON []byte
+	managedEnv   []string
+}
+
+// agyWarmSlot is one process key's place in the pool: its worker (nil while one is starting), whether a request holds
+// it, and its idle timer.
+type agyWarmSlot struct {
+	worker    *agyWarmWorker
+	busy      bool
+	idleTimer *time.Timer
+	idleGen   uint64
+	lastUsed  uint64
 }
 
 type agyModelRunPool struct {
 	mu            sync.Mutex
 	closed        bool
-	busy          bool
-	worker        *agyWarmWorker
-	active        *agyWarmWorker // non-nil while starting or serving a turn so close() can abort immediately
+	slots         map[agyProcKey]*agyWarmSlot
+	gen           uint64 // source of slot idle generations and LRU ticks
 	unsupported   map[string]bool
 	knownCommands map[string]map[string]struct{} // per launcherKey dynamic slash commands learned from available_commands_update
-	idleTimer     *time.Timer
-	idleGen       uint64
 
 	// Test-injectable lifecycle controls (defaults apply when zero/nil).
 	idleTTL     time.Duration
 	maxRequests int
+	maxWorkers  int
 	stopGrace   time.Duration
 	onIdleEvict func()
 }
 
 func newAgyModelRunPool() *agyModelRunPool {
 	return &agyModelRunPool{
+		slots:         map[agyProcKey]*agyWarmSlot{},
 		unsupported:   map[string]bool{},
 		knownCommands: map[string]map[string]struct{}{},
 	}
@@ -131,6 +167,13 @@ func (p *agyModelRunPool) maxReq() int {
 	return agyWarmDefaultMaxRequests
 }
 
+func (p *agyModelRunPool) maxProcs() int {
+	if p.maxWorkers > 0 {
+		return p.maxWorkers
+	}
+	return agyWarmDefaultMaxWorkers
+}
+
 func (p *agyModelRunPool) grace() time.Duration {
 	if p.stopGrace > 0 {
 		return p.stopGrace
@@ -138,24 +181,29 @@ func (p *agyModelRunPool) grace() time.Duration {
 	return agyWarmDefaultStopGrace
 }
 
+// close destroys every worker, idle or serving a turn (a serving request then fails or falls back cold).
 func (p *agyModelRunPool) close() {
 	p.mu.Lock()
 	p.closed = true
-	p.idleGen++
-	if p.idleTimer != nil {
-		p.idleTimer.Stop()
-		p.idleTimer = nil
+	var workers []*agyWarmWorker
+	for k, s := range p.slots {
+		s.stopIdleTimerLocked()
+		if s.worker != nil {
+			workers = append(workers, s.worker)
+		}
+		delete(p.slots, k)
 	}
-	w := p.worker
-	p.worker = nil
-	active := p.active
 	p.mu.Unlock()
 
-	if w != nil {
+	for _, w := range workers {
 		w.destroy()
 	}
-	if active != nil && active != w {
-		active.destroy()
+}
+
+func (s *agyWarmSlot) stopIdleTimerLocked() {
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
 	}
 }
 
@@ -189,33 +237,67 @@ func (p *agyModelRunPool) recordCommands(launcherKey string, cmds []string) {
 	}
 }
 
-// acquire reserves the single warm slot if the pool is open, supported, idle, and the prompt passes Stage 1
-// slash-command detection. If busy (e.g. a 2nd concurrent request), closed, unsupported, or slash-command matched,
-// acquired is false and the caller immediately falls back to modelRunAgyCold without blocking.
+// acquire reserves key's process slot if the pool is open, the launcher supported, the slot idle, and the prompt
+// passes Stage 1 slash-command detection. A slot for a new process key is made when the pool has room, after evicting
+// the least recently used idle worker when it is full. acquired is false when key's worker is busy (e.g. a 2nd
+// concurrent request), every worker is busy and the pool is full, the pool is closed, the launcher unsupported, or a
+// slash command matched; the caller then falls back to modelRunAgyCold without blocking. toDestroy is a worker the
+// caller destroys outside the lock: key's own worker when it can no longer serve key, or the evicted one.
 func (p *agyModelRunPool) acquire(key agyWarmKey, prompt string) (reused *agyWarmWorker, toDestroy *agyWarmWorker, acquired bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || p.busy || p.unsupported[key.launcherKey] {
+	if p.closed || p.unsupported[key.proc.launcherKey] {
 		return nil, nil, false
 	}
-	if promptMatchesSlashCommand(prompt, p.stage1CommandsLocked(key.launcherKey)) {
+	if promptMatchesSlashCommand(prompt, p.stage1CommandsLocked(key.proc.launcherKey)) {
 		return nil, nil, false
 	}
-	p.busy = true
-	p.idleGen++
-	if p.idleTimer != nil {
-		p.idleTimer.Stop()
-		p.idleTimer = nil
-	}
-	if p.worker != nil {
-		if p.worker.key == key && p.worker.isAlive() && p.worker.requests < p.maxReq() {
-			p.active = p.worker
-			return p.worker, nil, true
+	slot := p.slots[key.proc]
+	if slot == nil {
+		if len(p.slots) >= p.maxProcs() {
+			victimKey, victim := p.lruIdleLocked()
+			if victim == nil {
+				return nil, nil, false
+			}
+			victim.stopIdleTimerLocked()
+			delete(p.slots, victimKey)
+			toDestroy = victim.worker
 		}
-		toDestroy = p.worker
-		p.worker = nil
+		slot = &agyWarmSlot{}
+		p.slots[key.proc] = slot
+	} else if slot.busy {
+		return nil, nil, false
+	}
+	slot.busy = true
+	slot.stopIdleTimerLocked()
+	p.gen++
+	slot.idleGen = p.gen
+	slot.lastUsed = p.gen
+	if w := slot.worker; w != nil {
+		if w.key == key && w.isAlive() && w.requests < p.maxReq() {
+			return w, toDestroy, true
+		}
+		slot.worker = nil
+		toDestroy = w
 	}
 	return nil, toDestroy, true
+}
+
+// lruIdleLocked is the idle slot used least recently, or nil when every slot is busy.
+func (p *agyModelRunPool) lruIdleLocked() (agyProcKey, *agyWarmSlot) {
+	var (
+		bestKey agyProcKey
+		best    *agyWarmSlot
+	)
+	for k, s := range p.slots {
+		if s.busy {
+			continue
+		}
+		if best == nil || s.lastUsed < best.lastUsed {
+			bestKey, best = k, s
+		}
+	}
+	return bestKey, best
 }
 
 func (p *agyModelRunPool) stage1CommandsLocked(launcherKey string) map[string]struct{} {
@@ -226,56 +308,65 @@ func (p *agyModelRunPool) stage1CommandsLocked(launcherKey string) map[string]st
 	for c := range p.knownCommands[launcherKey] {
 		cmds[c] = struct{}{}
 	}
-	if p.worker != nil && p.worker.key.launcherKey == launcherKey {
-		for _, c := range p.worker.snapshotDynamicCommands() {
+	for k, s := range p.slots {
+		if k.launcherKey != launcherKey || s.worker == nil {
+			continue
+		}
+		for _, c := range s.worker.snapshotDynamicCommands() {
 			cmds[c] = struct{}{}
 		}
 	}
 	return cmds
 }
 
-func (p *agyModelRunPool) setActive(w *agyWarmWorker) bool {
+// setActive records w as the worker of key's held slot, so close() can abort it while it starts or serves a turn. It is
+// false when the pool closed meanwhile.
+func (p *agyModelRunPool) setActive(key agyProcKey, w *agyWarmWorker) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return false
 	}
-	p.active = w
+	if s := p.slots[key]; s != nil {
+		s.worker = w
+	}
 	return true
 }
 
-// release finishes an acquired warm slot. When keep is true, the worker is kept idle (or gracefully rotated if it
-// reached maxRequests) and the idle eviction timer is armed. When keep is false, w is detached and destroyed.
-func (p *agyModelRunPool) release(w *agyWarmWorker, keep bool, countRequest bool) {
+// release finishes key's acquired slot. When keep is true, w is kept idle (or gracefully rotated if it reached
+// maxRequests) and its idle eviction timer is armed. When keep is false, w is detached and destroyed and the slot
+// freed.
+func (p *agyModelRunPool) release(key agyProcKey, w *agyWarmWorker, keep bool, countRequest bool) {
 	var destroyW *agyWarmWorker
 
 	p.mu.Lock()
-	p.busy = false
-	if p.active == w {
-		p.active = nil
+	slot := p.slots[key]
+	if slot != nil {
+		slot.busy = false
 	}
-	if !keep || w == nil || p.closed || !w.isAlive() {
-		if p.worker == w {
-			p.worker = nil
-		}
+	switch {
+	case !keep || w == nil || p.closed || slot == nil || !w.isAlive():
 		destroyW = w
-	} else {
+		if slot != nil {
+			p.dropSlotLocked(key, slot)
+		}
+	default:
 		if countRequest {
 			w.requests++
 		}
 		if w.requests >= p.maxReq() {
-			if p.worker == w {
-				p.worker = nil
-			}
 			destroyW = w
-		} else {
-			p.worker = w
-			p.idleGen++
-			gen := p.idleGen
-			p.idleTimer = time.AfterFunc(p.ttl(), func() {
-				p.evictIfIdle(gen)
-			})
+			p.dropSlotLocked(key, slot)
+			break
 		}
+		slot.worker = w
+		p.gen++
+		gen := p.gen
+		slot.idleGen = gen
+		slot.lastUsed = gen
+		slot.idleTimer = time.AfterFunc(p.ttl(), func() {
+			p.evictIfIdle(key, gen)
+		})
 	}
 	p.mu.Unlock()
 
@@ -284,15 +375,24 @@ func (p *agyModelRunPool) release(w *agyWarmWorker, keep bool, countRequest bool
 	}
 }
 
-func (p *agyModelRunPool) evictIfIdle(gen uint64) {
+func (p *agyModelRunPool) dropSlotLocked(key agyProcKey, slot *agyWarmSlot) {
+	slot.stopIdleTimerLocked()
+	slot.worker = nil
+	if p.slots[key] == slot {
+		delete(p.slots, key)
+	}
+}
+
+func (p *agyModelRunPool) evictIfIdle(key agyProcKey, gen uint64) {
 	p.mu.Lock()
-	if p.closed || p.busy || p.worker == nil || p.idleGen != gen {
+	slot := p.slots[key]
+	if p.closed || slot == nil || slot.busy || slot.worker == nil || slot.idleGen != gen {
 		p.mu.Unlock()
 		return
 	}
-	w := p.worker
-	p.worker = nil
-	p.idleTimer = nil
+	w := slot.worker
+	slot.idleTimer = nil
+	p.dropSlotLocked(key, slot)
 	cb := p.onIdleEvict
 	p.mu.Unlock()
 
@@ -319,77 +419,96 @@ func agyModelRunWarmAgentMarkdown() string {
 		"---\n"
 }
 
-func (n *Node) agyWarmKeyFor(p proto.ModelRunParams, builtinAgyBacked bool) (key agyWarmKey, settingsJSON []byte, modelProvider string, ok bool, err error) {
-	// Managed agy launchers that inject default model, effort, API key, gateway URL, env, or extra args are routed
-	// through `personad launch <name>`, whose launchArgv prepends top-level flags before subcommands. Keep them on
-	// modelRunAgyCold so semantics remain 100% identical with zero side effects.
-	if l, managed := n.managedLauncher(p.Launcher); managed {
-		if l.Model != "" || l.Effort != "" || l.APIKey != "" || l.BaseURL != "" || l.Env != "" || len(l.Args) > 0 {
-			return agyWarmKey{}, nil, "", false, nil
-		}
+// agyChannelFingerprint is the SHA-256 of a managed launcher's channel: the provider, its environment for agy (base
+// URL, key, proxy, its own environment; sorted) and its headers. Values enter only the hash.
+func agyChannelFingerprint(provider string, env []string, headers string) [32]byte {
+	h := sha256.New()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
 	}
-
-	var launcherKey string
-	if builtinAgyBacked {
-		bin := n.builtinAgyExecutable()
-		if bin == "" {
-			return agyWarmKey{}, nil, "", false, nil
-		}
-		launcherKey = "builtin:" + bin
-	} else {
-		launcherKey = "shell:" + n.launcherForScript(p.Launcher)
+	write("provider=" + provider)
+	sorted := slices.Clone(env)
+	slices.Sort(sorted)
+	for _, kv := range sorted {
+		write(kv)
 	}
-
-	settingsJSON, err = n.agyModelRunSettings()
-	if err != nil {
-		return agyWarmKey{}, nil, "", false, err
-	}
-	var parsedSettings struct {
-		ModelProvider string `json:"modelProvider"`
-	}
-	_ = json.Unmarshal(settingsJSON, &parsedSettings)
-	modelProvider = strings.ToLower(strings.TrimSpace(parsedSettings.ModelProvider))
-
-	realDataRoot := n.agyDataRoot()
-	var geminiEnvHash [32]byte
-	if modelProvider == "gemini" {
-		h := sha256.New()
-		for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "PERSONA_AGY_MODEL_PROVIDER"} {
-			_, _ = h.Write([]byte(k))
-			_, _ = h.Write([]byte{'='})
-			_, _ = h.Write([]byte(os.Getenv(k)))
-			_, _ = h.Write([]byte{0})
-		}
-		h.Sum(geminiEnvHash[:0])
-	}
-
-	return agyWarmKey{
-		launcherKey:   launcherKey,
-		settingsHash:  sha256.Sum256(settingsJSON),
-		oauthStat:     statAgyFileStamp(filepath.Join(realDataRoot, "antigravity-oauth-token")),
-		keychainStamp: agyKeychainStampFn(),
-		geminiEnvHash: geminiEnvHash,
-		realDataRoot:  realDataRoot,
-	}, settingsJSON, modelProvider, true, nil
+	write("headers=" + headers)
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
 }
 
-// modelRunAgyWarm attempts to answer an Antigravity model.run request via the Node's single warm `agy acp`
-// worker. handled == false means the caller should transparently fall back to modelRunAgyCold.
+// agyWarmKeyFor is the key a request's worker has and how to start one, and the request with a managed launcher's
+// default model filled in. ok is false for a request that must run cold.
+func (n *Node) agyWarmKeyFor(ctx context.Context, p proto.ModelRunParams, builtinAgyBacked bool) (key agyWarmKey, launch agyWarmLaunch, req proto.ModelRunParams, ok bool, err error) {
+	req = p
+	var proc agyProcKey
+	provider := ""
+	if l, env, prov, managed := n.agyManagedChannel(ctx, p.Launcher); managed {
+		// A launcher's extra arguments go before agy's subcommand in `personad launch`; with them its process is not
+		// the plain `agy acp` a worker runs, so it stays cold.
+		if len(l.Args) > 0 {
+			return agyWarmKey{}, agyWarmLaunch{}, p, false, nil
+		}
+		provider = prov
+		proc = agyProcKey{launcherKey: "managed:" + l.Name, channel: agyChannelFingerprint(provider, env, l.Headers)}
+		launch.managedEnv = slices.Clone(env)
+		if launch.managedEnv == nil {
+			launch.managedEnv = []string{}
+		}
+		// The launcher's model is its default, as `personad launch` gives it when the request names none; the model is
+		// set per session, never part of the process.
+		if req.Model == "" {
+			req.Model = l.Model
+		}
+	} else if _, isManaged := n.managedLauncher(p.Launcher); isManaged {
+		return agyWarmKey{}, agyWarmLaunch{}, p, false, nil
+	} else if builtinAgyBacked {
+		bin := n.builtinAgyExecutable()
+		if bin == "" {
+			return agyWarmKey{}, agyWarmLaunch{}, p, false, nil
+		}
+		proc = agyProcKey{launcherKey: "builtin:" + bin}
+	} else {
+		proc = agyProcKey{launcherKey: "shell:" + n.launcherForScript(p.Launcher)}
+	}
+
+	launch.settingsJSON, err = n.agyModelRunSettings(provider)
+	if err != nil {
+		return agyWarmKey{}, agyWarmLaunch{}, p, false, err
+	}
+	realDataRoot := n.agyDataRoot()
+	key = agyWarmKey{
+		proc:         proc,
+		provider:     provider,
+		settingsHash: sha256.Sum256(launch.settingsJSON),
+		realDataRoot: realDataRoot,
+	}
+	if provider == "" {
+		// agy's own sign-in: a new token or keychain sign-in replaces the worker.
+		key.oauthStat = statAgyFileStamp(filepath.Join(realDataRoot, "antigravity-oauth-token"))
+		key.keychainStamp = agyKeychainStampFn()
+	}
+	return key, launch, req, true, nil
+}
+
+// modelRunAgyWarm attempts to answer an Antigravity model.run request via the warm `agy acp` worker of its process
+// key. handled == false means the caller should transparently fall back to modelRunAgyCold.
 func (n *Node) modelRunAgyWarm(ctx context.Context, p proto.ModelRunParams, builtinAgyBacked bool, timedOut error) (ans proto.ModelRunAnswer, handled bool, err error) {
+	key, launch, p, ok, keyErr := n.agyWarmKeyFor(ctx, p, builtinAgyBacked)
+	if keyErr != nil {
+		return proto.ModelRunAnswer{}, true, keyErr
+	}
+	if !ok {
+		return proto.ModelRunAnswer{}, false, nil
+	}
 	// Guardrail ④ parity: when both Model and Effort are given and conflict (e.g. `gemini-4-hydrogen-low` + `medium`),
 	// fall back to cold CLI so conflict errors match `--model ... conflicts with --effort=...` identically.
 	if p.Model != "" && p.Effort != "" {
 		if me := agyModelEffort(p.Model); me != "" && !strings.EqualFold(me, p.Effort) {
 			return proto.ModelRunAnswer{}, false, nil
 		}
-	}
-
-	key, settingsJSON, modelProvider, ok, keyErr := n.agyWarmKeyFor(p, builtinAgyBacked)
-	if keyErr != nil {
-		return proto.ModelRunAnswer{}, true, keyErr
-	}
-	if !ok {
-		return proto.ModelRunAnswer{}, false, nil
 	}
 
 	pool := n.agyPool()
@@ -404,20 +523,20 @@ func (n *Node) modelRunAgyWarm(ctx context.Context, p proto.ModelRunParams, buil
 	keepWorker := false
 	countRequest := false
 	defer func() {
-		pool.release(worker, keepWorker, countRequest)
+		pool.release(key.proc, worker, keepWorker, countRequest)
 	}()
 
 	if worker == nil {
 		var startOutcome agyWarmStartOutcome
-		worker, startOutcome, err = n.startAgyWarmWorker(ctx, p, builtinAgyBacked, key, settingsJSON, modelProvider, pool.grace())
+		worker, startOutcome, err = n.startAgyWarmWorker(ctx, p, builtinAgyBacked, key, launch, pool.grace())
 		switch startOutcome {
 		case agyWarmStartOK:
-			if !pool.setActive(worker) {
+			if !pool.setActive(key.proc, worker) {
 				// Pool closed concurrently during startup.
 				return proto.ModelRunAnswer{}, false, nil
 			}
 		case agyWarmStartUnsupported:
-			pool.markUnsupported(key.launcherKey)
+			pool.markUnsupported(key.proc.launcherKey)
 			return proto.ModelRunAnswer{}, false, nil
 		case agyWarmStartFallbackNoCache:
 			return proto.ModelRunAnswer{}, false, nil
@@ -426,10 +545,12 @@ func (n *Node) modelRunAgyWarm(ctx context.Context, p proto.ModelRunParams, buil
 		case agyWarmStartError:
 			return proto.ModelRunAnswer{}, true, err
 		}
+	} else if !pool.setActive(key.proc, worker) {
+		return proto.ModelRunAnswer{}, false, nil
 	}
 
 	ans, fallback, keep, counted, turnErr := worker.runTurn(ctx, p, timedOut, func(cmds []string) {
-		pool.recordCommands(key.launcherKey, cmds)
+		pool.recordCommands(key.proc.launcherKey, cmds)
 	})
 	keepWorker = keep
 	countRequest = counted
@@ -1096,8 +1217,7 @@ func (n *Node) startAgyWarmWorker(
 	p proto.ModelRunParams,
 	builtinAgyBacked bool,
 	key agyWarmKey,
-	settingsJSON []byte,
-	modelProvider string,
+	launch agyWarmLaunch,
 	stopGrace time.Duration,
 ) (*agyWarmWorker, agyWarmStartOutcome, error) {
 	workerDir, err := mkModelRunTempDir()
@@ -1125,11 +1245,11 @@ func (n *Node) startAgyWarmWorker(
 		return nil, agyWarmStartError, err
 	}
 	isoData := filepath.Join(isoHome, ".gemini", "antigravity-cli")
-	if err := os.WriteFile(filepath.Join(isoData, "settings.json"), settingsJSON, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(isoData, "settings.json"), launch.settingsJSON, 0o600); err != nil {
 		return nil, agyWarmStartError, err
 	}
 
-	cmd, err := n.buildAgyWarmCmd(p, builtinAgyBacked, wsDir, isoHome)
+	cmd, err := n.buildAgyWarmCmd(p, builtinAgyBacked, launch, wsDir, isoHome)
 	if err != nil {
 		return nil, agyWarmStartFallbackNoCache, nil
 	}
@@ -1249,8 +1369,9 @@ func (n *Node) startAgyWarmWorker(
 	}
 	w.markInitialized()
 
-	// Guardrail ③: authenticate with gemini-api-key when configured for Gemini provider and offered by initialize.
-	if modelProvider == "gemini" {
+	// Guardrail ③: authenticate with gemini-api-key when the launcher's channel is the Gemini provider and initialize
+	// offers it; agy reads the key from this process's environment.
+	if key.provider == agyGeminiProvider {
 		hasAPIKeyMethod := slices.ContainsFunc(initRes.AuthMethods, func(m struct {
 			ID string `json:"id"`
 		}) bool {
@@ -1278,12 +1399,26 @@ func (n *Node) startAgyWarmWorker(
 	return w, agyWarmStartOK, nil
 }
 
-func (n *Node) buildAgyWarmCmd(p proto.ModelRunParams, builtinAgyBacked bool, wsDir, isoHome string) (*exec.Cmd, error) {
+func (n *Node) buildAgyWarmCmd(p proto.ModelRunParams, builtinAgyBacked bool, launch agyWarmLaunch, wsDir, isoHome string) (*exec.Cmd, error) {
 	acpArgs := []string{
 		"acp",
 		"--agent", agyModelRunAgentName,
 		"--include-default-customizations=false",
 		"--disable-telemetry",
+	}
+	if launch.managedEnv != nil {
+		// A managed launcher: the agy `personad launch` would exec, with the launcher's channel environment in this
+		// process only (what the launcher sets replaces the node's, as `personad launch` does). Its provider is in the
+		// worker's own settings.json.
+		bin, err := agentExecutable(agyAgent)
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.Command(bin, acpArgs...)
+		cmd.Dir = wsDir
+		base := append(withoutEnv(os.Environ(), envNames(launch.managedEnv)), launch.managedEnv...)
+		cmd.Env = agyWarmProcessEnv(base, isoHome)
+		return cmd, nil
 	}
 	if builtinAgyBacked {
 		bin := n.builtinAgyExecutable()

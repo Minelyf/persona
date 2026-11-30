@@ -72,6 +72,7 @@ func systemPackage(t *testing.T) string {
 	_ = os.WriteFile(filepath.Join(dir, "bin", "sys"), []byte("#!/bin/sh\nPERSONA_TEST_PLUGIN=system exec "+self+" \"$@\"\n"), 0o755)
 	manifest := fmt.Sprintf(`{"manifest_version": 1, "id": "example-sys", "name": "Example System", "version": "1.0.0",
 		"engines": {"extension_protocol": 1}, "runtime": {"command": {%q: "bin/sys"}}, "activation_events": ["on_startup"],
+		"configuration": {"type": "object", "properties": {"label": {"type": "string"}}},
 		"contributes": {
 			"ui": [{"id": "usage", "title": "用量", "placement": "nav_page"},
 			       {"id": "today", "title": "今天的用量", "placement": "widget", "families": ["small", "accessory_inline"], "refresh_minutes": 20, "opens": "usage"}],

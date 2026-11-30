@@ -47,22 +47,14 @@ func digestSessionGets(t *testing.T, s *Service, f *fakeHub, sig superviseSignal
 
 // A digest with no signal that needs delivery-time revalidation goes straight to the direct send, which looks the
 // conversation up itself. The up-front lookup for #16637's partition only matters when a PR, draft, decision-reply
-// or unhandled-inbox signal rides along, so an ordinary digest makes one session.get fewer than a PR-conflict digest
-// that goes in the same way.
+// or unhandled-inbox signal rides along, so an ordinary digest makes one session.get fewer than a direct-sent
+// revalidation digest (here a decision reply) that goes in the same way.
 func TestOrdinaryDigestSkipsThePartitionSessionLookup(t *testing.T) {
-	s, f, prTask := newPRConflictTask(t, &memStore{})
+	s, f, todo := decisionAgentReplyService(t)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	ctx := context.Background()
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	if err := s.applyPRStatus(ctx, prTask, TodoPRStatus{
-		URL: prTask.PRURL, State: "open", HeadOID: "head-lookups", Conflicts: true, CheckedAt: time.Now(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	prSig, ok := pendingPRConflict(s, prTask.ID)
-	if !ok {
-		t.Fatal("missing pending PR conflict signal")
-	}
+	replySig := pendingDecisionReply(t, s, todo)
 	done, err := s.createTodo(ctx, "Completed task", "ship it", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -70,10 +62,10 @@ func TestOrdinaryDigestSkipsThePartitionSessionLookup(t *testing.T) {
 	s.superviseTodo(ctx, done.ID, "conv1", []string{"Merged"}, 0)
 	doneSig := superviseSignal{Todo: done.ID, Kind: sigReport, Report: upReportDone, Key: "done", Detail: "Task done", At: time.Now().UTC()}
 
-	withPartition := digestSessionGets(t, s, f, prSig)
+	withPartition := digestSessionGets(t, s, f, replySig)
 	ordinary := digestSessionGets(t, s, f, doneSig)
 	if ordinary != withPartition-1 {
-		t.Errorf("an ordinary digest asked the node for conv1 %d times, a PR-conflict digest %d: want exactly one fewer",
+		t.Errorf("an ordinary digest asked the node for conv1 %d times, a direct revalidation digest %d: want exactly one fewer",
 			ordinary, withPartition)
 	}
 }

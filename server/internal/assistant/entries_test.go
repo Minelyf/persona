@@ -233,9 +233,7 @@ func TestEntriesHTTPPersonalGrantRevocationAndCategories(t *testing.T) {
 	}
 	// The read below is of the user's own extension. Keep its real trust in the store the production filter reads;
 	// the transport grant alone cannot make a third-party extension's categories visible.
-	if err := database.SetExtensionTrust(ctx, "example-reader", assistantwire.ExtensionTrustOwner, nil, "user"); err != nil {
-		t.Fatal(err)
-	}
+	setTestExtensionTrust(t, ctx, database, "example-reader", assistantwire.ExtensionTrustOwner, nil)
 	code, out := get("example-reader")
 	if code != 200 || len(out.Entries) != 4 || !reflect.DeepEqual(out.Entries[0].Category, []string{"health", "finance"}) {
 		t.Fatalf("approved cross-space personal read: %d %+v", code, out)
@@ -347,9 +345,7 @@ func TestEntriesExtensionCategoryFilteringPaginationAndUnknowns(t *testing.T) {
 	}
 
 	// Granting all known categories still hides unknown category e4-hidden-unknown-cat, while opening non-personal finance e2.
-	if err := database.SetExtensionTrust(ctx, "example-reader", assistantwire.ExtensionTrustThirdParty, infoCategories, "user"); err != nil {
-		t.Fatal(err)
-	}
+	setTestExtensionTrust(t, ctx, database, "example-reader", assistantwire.ExtensionTrustThirdParty, infoCategories)
 	allKnown := list(100, "")
 	if slices.Contains(entryIDList(allKnown.Entries), "e4-hidden-unknown-cat") {
 		t.Fatalf("unknown category leaked to third party: %v", entryIDList(allKnown.Entries))
@@ -361,9 +357,7 @@ func TestEntriesExtensionCategoryFilteringPaginationAndUnknowns(t *testing.T) {
 	}
 
 	// Owner extension sees the unknown-category entry too.
-	if err := database.SetExtensionTrust(ctx, "example-reader", assistantwire.ExtensionTrustOwner, nil, "user"); err != nil {
-		t.Fatal(err)
-	}
+	setTestExtensionTrust(t, ctx, database, "example-reader", assistantwire.ExtensionTrustOwner, nil)
 	ownerAll := list(100, "")
 	if len(ownerAll.Entries) != 8+55+1 || !slices.Contains(entryIDList(ownerAll.Entries), "e4-hidden-unknown-cat") {
 		t.Fatalf("owner extension should see all 64 entries, got %d", len(ownerAll.Entries))

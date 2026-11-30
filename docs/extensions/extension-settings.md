@@ -133,6 +133,8 @@ Offline managers retain their last-known information. Show the offline explanati
 
 The Web catalog waits for the owning assistant's projection capability before choosing its read path. A confirmed
 older assistant uses legacy reads. A temporary outage uses the existing Settings alert and Retry for that assistant.
+The catalog reports availability for all projection sources. A detail reports availability for the sources used to
+resolve and render that integration. A legacy address that resolves to an owner returns the owner's detail.
 
 ### Configuration revision
 

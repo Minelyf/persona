@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -146,6 +147,8 @@ var goTypes = map[string]any{
 	"AssistantMemoryResult":        assistantwire.AssistantMemoryResult{},
 	"AssistantDataStatusParams":    assistantwire.AssistantDataStatusParams{},
 	"AssistantDataStatusResult":    assistantwire.AssistantDataStatusResult{},
+	"AssistantGateRulesParams":     wire.AssistantGateRulesParams{},
+	"AssistantGateRulesResult":     wire.AssistantGateRulesResult{},
 
 	"ModelCompleteParams": assistantwire.ModelCompleteParams{},
 	"ModelCompleteResult": assistantwire.ModelCompleteResult{},
@@ -284,7 +287,7 @@ var transcriptionCalls = []string{assistantwire.MethodTranscriptionStart, assist
 // (assistant_data.schema.json), and the events for those granted assistant.events (assistant.schema.json).
 var assistantCalls = []string{assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages,
 	assistantwire.MethodAssistantMemory, assistantwire.MethodAssistantDataStatus, assistantwire.MethodAssistantEntriesList, "event." + assistantwire.EventAssistantEntriesChanged,
-	assistantwire.MethodAssistantEvent}
+	assistantwire.MethodAssistantEvent, extwire.MethodAssistantGateRules}
 
 // The to-do events the hub tells the extensions granted todos.read (todos.schema.json).
 var todoCalls = []string{"event." + assistantwire.EventTodoChanged, "event." + assistantwire.EventTodoDecision}

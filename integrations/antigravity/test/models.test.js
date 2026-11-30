@@ -45,7 +45,8 @@ async function fixture(t, options = {}) {
   if (options.modelsTimeoutMs) execFileSync(bin, ['--warm'])
   const n = await startFakeNode(t)
   const runtime = createAgyRuntime({ home, agyDir, agyBin: bin, checkTimeoutMs: options.checkTimeoutMs, personadBin: '/missing', socketPath: n.path, log: () => {},
-    modelsTimeoutMs: options.modelsTimeoutMs, catalogEveryMs: options.catalogEveryMs, catalogTtlMs: options.catalogTtlMs, catalogMaxMs: options.catalogMaxMs })
+    modelsTimeoutMs: options.modelsTimeoutMs, catalogEveryMs: options.catalogEveryMs, catalogTtlMs: options.catalogTtlMs, catalogMaxMs: options.catalogMaxMs,
+    catalogIdleMs: options.catalogIdleMs })
   t.after(async () => { await runtime.stop(); rmSync(home, { recursive: true, force: true }) })
   runtime.start()
   await n.ready
@@ -78,6 +79,23 @@ async function modePermissionFixture(t, controls = {}, startParams = {}) {
   return { ...f, session, sessionId, row, answers, items }
 }
 
+async function pendingPermission(fixture) {
+  let answer
+  fixture.n.resolve = (interaction) => {
+    assert.equal(interaction.kind, 'permission')
+    return new Promise((resolve) => { answer = resolve })
+  }
+  const modes = fixture.n.peer.call('session.modes', { session_id: resumedSession, model: entries[2].modelId })
+  await until('the resume permission is pending', () => fixture.n.asked.length === 1 && fixture.calls().some((call) => call.method === 'fake/permission'))
+  return {
+    modes,
+    answered() {
+      assert.ok(answer, 'the permission resolver was installed')
+      answer({ allow: true })
+    },
+  }
+}
+
 const selected = (optionId) => ({ outcome: { outcome: 'selected', optionId } })
 
 test('catalog discovery and refresh use native CLI data and current settings', async (t) => {
@@ -88,9 +106,25 @@ test('catalog discovery and refresh use native CLI data and current settings', a
   settings({ model: 'new-native-model' })
   result = await n.peer.call('launchers.models', { refresh: true })
   assert.equal(result.models.at(-1).default, true)
-  await until('native configuration', () => n.last('runtime.launchers')?.launchers[0].model === 'New Native Model')
+  await until('native configuration', () => n.last('runtime.launchers')?.launchers[0].model === 'new-native-model')
   catalog({ error: 'Please sign in' })
   await assert.rejects(n.peer.call('launchers.models', { refresh: true }), /Please sign in/)
+})
+
+test('launcher publication uses model ID rather than display name from settings.json', async (t) => {
+  const { n, catalog, settings } = await fixture(t, { noStart: true })
+  const models = [
+    { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+    { modelId: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)' },
+  ]
+  settings({ model: 'Gemini 4 Neon (XHigh)', agentMode: 'default' })
+  catalog({ models })
+  const result = await n.peer.call('launchers.models', { refresh: true })
+  assert.equal(result.models.find((model) => model.default)?.id, 'gemini-4-neon-xhigh')
+  await until('launcher publishes model id', () => n.last('runtime.launchers')?.launchers[0].model === 'gemini-4-neon-xhigh')
+  for (const event of n.all('runtime.launchers')) {
+    assert.notEqual(event.launchers[0]?.model, 'Gemini 4 Neon (XHigh)')
+  }
 })
 
 test('session controls confirm native state and preserve acknowledged fields on failure', async (t) => {
@@ -526,7 +560,8 @@ test('a discovery that times out reports an expired sign-in', async (t) => {
 
 // #11106: discoveries that keep timing out back off, doubling the wait; one that answers brings the usual pace back.
 test('periodic discovery backs off while it keeps timing out', { timeout: 30_000 }, async (t) => {
-  const { catalog, modelsCalls } = await fixture(t, { noStart: true, modelsTimeoutMs: 100, catalogEveryMs: 250, catalogMaxMs: 10_000 })
+  const { catalog, modelsCalls } = await fixture(t, { noStart: true, modelsTimeoutMs: 250, catalogEveryMs: 250, catalogMaxMs: 10_000 })
+  await until('startup discovery finishes', () => modelsCalls().length === 1)
   catalog({ hang: true })
   await until('four periodic discoveries', () => modelsCalls().length >= 5, 20_000)
   const at = modelsCalls()
@@ -552,6 +587,33 @@ test('default runtime discovers models once at startup and refreshes on demand w
   assert.equal(modelsCalls().length, 2, 'expired TTL refreshes on demand')
 })
 
+test('timed catalog refresh waits for a pending permission before discovery', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, { noStart: true, catalogEveryMs: 1000, catalogIdleMs: 10 })
+  await until('startup discovery finishes', () => f.modelsCalls().length === 1 && f.n.last('runtime.launchers')?.launchers[0].models.length === entries.length)
+  f.catalog({ models: entries, askPermissionOnResume: true })
+  const permission = await pendingPermission(f)
+  const before = f.modelsCalls().length
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  assert.equal(f.modelsCalls().length, before, 'timed refresh must not start agy models while a permission is pending')
+  permission.answered()
+  await permission.modes
+  await until('one refresh after the permission is answered', () => f.modelsCalls().length === before + 1)
+})
+
+test('on-demand catalog refresh waits for a pending permission before discovery', async (t) => {
+  const f = await fixture(t, { noStart: true, catalogIdleMs: 10 })
+  await until('startup discovery finishes', () => f.modelsCalls().length === 1 && f.n.last('runtime.launchers')?.launchers[0].models.length === entries.length)
+  f.catalog({ models: entries, askPermissionOnResume: true })
+  const permission = await pendingPermission(f)
+  const before = f.modelsCalls().length
+  const result = await f.n.peer.call('launchers.models', { refresh: true })
+  assert.equal(result.models.length, entries.length)
+  assert.equal(f.modelsCalls().length, before, 'on-demand refresh must answer from cache while a permission is pending')
+  permission.answered()
+  await permission.modes
+  await until('one coalesced refresh after the permission is answered', () => f.modelsCalls().length === before + 1)
+})
+
 test('periodic discovery publishes a changed catalog while idle, before the cached list expires', async (t) => {
   const { n, catalog, settings } = await fixture(t, { noStart: true, catalogEveryMs: 300, catalogTtlMs: 60_000 })
   const published = () => n.last('runtime.launchers')?.launchers[0].models
@@ -563,16 +625,17 @@ test('periodic discovery publishes a changed catalog while idle, before the cach
   assert.deepEqual(models.map((model) => [model.id, model.default]), [['new-native-model', true]])
 })
 
-test('on-demand discovery backs off unforced lookups after a sign-in timeout while explicit refresh retries immediately', async (t) => {
+test('on-demand discovery serves cached models after a sign-in timeout while explicit refresh retries immediately', async (t) => {
   const { n, catalog, modelsCalls } = await fixture(t, { noStart: true, modelsTimeoutMs: 250, catalogTtlMs: 500, catalogMaxMs: 10_000 })
   await until('startup discovery finishes', () => modelsCalls().length === 1 && n.last('runtime.launchers')?.launchers[0].models.length === entries.length)
+  const saved = await n.peer.call('launchers.models', {})
   catalog({ hang: true })
   await new Promise((resolve) => setTimeout(resolve, 550))
-  await assert.rejects(n.peer.call('launchers.models', {}), /sign-in may have expired/)
+  assert.deepEqual(await n.peer.call('launchers.models', {}), saved)
   assert.equal(modelsCalls().length, 2)
 
   catalog({ models: entries })
-  await assert.rejects(n.peer.call('launchers.models', {}), /sign-in may have expired/)
+  assert.deepEqual(await n.peer.call('launchers.models', {}), saved)
   assert.equal(modelsCalls().length, 2, 'unforced lookup during backoff window does not spawn agy models')
 
   const refreshed = await n.peer.call('launchers.models', { refresh: true })

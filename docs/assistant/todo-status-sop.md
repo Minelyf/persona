@@ -86,8 +86,8 @@ The Parked section and review badge use the same localized name.
 Apple (`apple/Shared/TodoTriage.swift`) and Android (`TodoTriage.kt` in `android/core/domain`) still need this
 parked rule and naming alignment; #5929 records the parity gap. This web fix does not claim native-client delivery.
 
-**A failed start whose work got done another way is not the owner's**: the hub closes a to-do whose agent never started
-(`done_at` with its `start_error`), and rule 1 keeps it in Waiting for you so the owner can retry or remove it. When the
+**A failed start** stays open with execution state `start_failed`. Rule 1 keeps it in Waiting for you so the owner can
+retry or remove it. The v1 API gives the failure time through `done_at` alongside `start_error`. When the
 same piece of work finished in a related to-do (the same plan, PR, issue or title: its row), there is nothing left to
 retry: rule 1a files it with that work and it counts as closed, on the page, the sidebar's badge and the assistant's
 entries alike (`supersededFailedStarts` in each copy). A failed start that still waits on the owner reads as one on every

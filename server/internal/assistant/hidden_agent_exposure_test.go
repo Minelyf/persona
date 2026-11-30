@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -170,6 +171,7 @@ func TestHiddenDirectoryColdSupervision(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
+	database.UseTodoState(statestore.Machine{})
 	seedTodos(t, database, db.TodoRow{ID: "visibility-task", Title: "Check change"})
 	if err := database.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: "visibility-task", Supervisor: "main", UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -203,6 +205,10 @@ type visibilityTodoReadFailure struct{ *db.DB }
 func (*visibilityTodoReadFailure) ListTodos(context.Context) ([]db.TodoRow, error) {
 	return nil, errors.New("task inventory unavailable")
 }
+
+// setStore binds the to-do state machine on a store that has UseTodoState (#18538). This one stands for a database
+// that cannot be read and embeds no *db.DB to bind it on.
+func (*visibilityTodoReadFailure) UseTodoState(db.TodoStateMachine) {}
 
 func TestHiddenDirectoryKeepsUnknownSupervisionVisible(t *testing.T) {
 	ft := newFleetTest(t)

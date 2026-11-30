@@ -72,8 +72,8 @@ type AgentTransferResult struct {
 	Elapsed      time.Duration
 }
 
-// AgentTransferError is a transfer that did not happen, with a code (proto.Code*, or offline, unknown_machine, busy,
-// work) and what to tell the caller.
+// AgentTransferError is a transfer that did not happen, with a code (proto.Code*, or offline, unknown_machine, busy)
+// and what to tell the caller.
 type AgentTransferError struct {
 	Code    string
 	Message string
@@ -109,10 +109,7 @@ func (d *Devices) AgentTransfer(ctx context.Context, t AgentTransfer) (res Agent
 		d.auditAgentTransfer(t, from, to, res, err)
 	}()
 	for _, m := range []*Machine{from, to} {
-		switch {
-		case m.cfg.Trust == "work":
-			return res, transferRefused("work", "%s is a work computer: files are not moved to or from it", m.cfg.Name)
-		case !m.isOnline():
+		if !m.isOnline() {
 			return res, transferRefused("offline", "%s is offline (not connected to Persona now); nothing was sent", m.cfg.Name)
 		}
 	}

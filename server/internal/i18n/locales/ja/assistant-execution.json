@@ -26,8 +26,20 @@
   "err_alias_taken": "ランチャー名「{launcher}」は「{channel}」が使っています。別のエイリアスにしてください。",
   "err_replace": "「{launcher}」はチャネル「{channel}」に統合できません：独自のランチャーで、そのランタイムがチャネルのいずれかのプロトコルで通信できる（またはチャネルが提供する直接 API である）必要があり、ランタイムごとに 1 つまで、アドレスも同じである必要があります。",
   "err_no_last_good": "この会話にはまだうまく動いた記録がありません。",
+  "err_no_alias": "このコンピュータには {runtime} を「{channel}」で動かすランチャーがまだないため、この組み合わせでは実行できません。",
   "err_channel_key_is_reference": "チャネル「{channel}」：キー欄にはキーそのものを入力してください。シークレット参照は参照欄に入れると、保存時に一度だけ読み取られます。",
   "reason_runtime_unmanaged": "「{runtime}」は管理ランチャーで動かせないため、チャネル「{channel}」を使えません。",
+  "reason_not_assistant_capable": "{machine} の「{runtime}」は Persona アシスタント会話では使えません。",
+  "reason_not_assistant_capable_general": "「{runtime}」は Persona アシスタント会話では使えません。",
   "err_channel_runs_nothing": "チャネル「{channel}」が提供するプロトコル（{offers}）で通信できるランタイムがなく、直接 API のエンドポイントもありません。",
-  "err_rotate_manual": "チャネル「{channel}」のキーは手入力されたもので、シークレットプロバイダーから読み取ったものではないため、読み直す元がありません。新しいキーを入力して置き換えてください。"
+  "err_rotate_manual": "チャネル「{channel}」のキーは手入力されたもので、シークレットプロバイダーから読み取ったものではないため、読み直す元がありません。新しいキーを入力して置き換えてください。",
+  "err_pool_role": "実行プールの変更にはフルアクセスが必要です。",
+  "err_pool_revision": "実行プールが別の場所で変更されました。更新してからもう一度お試しください。",
+  "err_pool_not_found": "その実行プールはありません。",
+  "err_pool_no_rollback": "戻せる実行プールのバージョンがありません。",
+  "err_pool_field": "実行プール「{pool}」の {field} が正しくありません。確認してから保存してください。",
+  "err_pool_id": "実行プール ID「{id}」は使えません：小文字の英字・数字・アンダースコア・ハイフンを使い、英字か数字で始めてください。",
+  "err_pool_alias_taken": "エイリアス「{alias}」は実行プール「{pool}」で使われています。別のエイリアスにしてください。",
+  "err_pool_no_ready_machine": "実行プール「{pool}」に今すぐ実行できるコンピュータがありません。",
+  "err_pool_not_node": "実行プール「{pool}」は API プールのため、コンピュータ上の Agent セッションを開始できません。"
 }

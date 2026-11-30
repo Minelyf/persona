@@ -1081,7 +1081,10 @@ func TestUndeliveredDecisionBypassesSupervisionBatchAndCooldown(t *testing.T) {
 	s.supervise.stopped = true // inspect the scheduled signal without racing its timer
 	s.supervise.mu.Unlock()
 	now := time.Now()
-	reply := s.decisionNotDelivered(ctx, todo.ID, now, "Use the agreed option", errors.New("no Agent"))
+	reply, err := s.decisionNotDelivered(ctx, todo.ID, now, "Use the agreed option", errors.New("no Agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reply.taken || reply.undelivered == nil {
 		t.Fatalf("decision handoff = %+v", reply)
 	}

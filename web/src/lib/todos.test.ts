@@ -1223,7 +1223,8 @@ describe("open PR, parked, and concern status labels when no active agent runs",
     expect(todoStatusLabel(withPR({ checks: "pending" }), "not_started", now)).toBe("检查中");
     expect(todoStatusLabel(withPR({ checks: "failure" }), "not_started", now)).toBe("检查未通过");
     expect(todoStatusLabel(withPR({ review: "changes_requested" }), "not_started", now)).toBe("需要修改");
-    expect(todoStatusLabel(withPR({ conflicts: true, review: "changes_requested", checks: "failure" }), "not_started", now)).toBe("存在合并冲突");
+    expect(todoStatusLabel(withPR({ conflicts: true, review: "changes_requested", checks: "failure" }), "not_started", now)).toBe("检查未通过");
+    expect(todoStatusLabel(withPR({ conflicts: true, review: "changes_requested" }), "not_started", now)).toBe("存在合并冲突");
     // Also works for follow_up (stopped agent at rest) and other_prs.
     expect(todoStatusLabel(withPR({ review: "required" }), "follow_up", now)).toBe("评审中");
     const otherPR: Todo = {

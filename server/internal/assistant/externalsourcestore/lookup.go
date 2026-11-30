@@ -88,9 +88,25 @@ func legacyLarkTopic(ctx context.Context, tx pgx.Tx, ref assistantwire.ExternalR
 
 // ExternalSourceSummary describes saved data flows, including read-only repository projections.
 func (s *Store) ExternalSourceSummary(ctx context.Context, provider assistantwire.ExternalProvider, channel *assistantwire.ExternalChannelID, filter assistantwire.ExternalSummaryFilter) (assistantwire.ExternalSourceSummary, error) {
+	return s.externalSourceSummary(ctx, provider, channel, filter, nil)
+}
+
+// ExternalSourceSummaryPage reads an ordered window and its counts from the same database snapshot.
+func (s *Store) ExternalSourceSummaryPage(ctx context.Context, provider assistantwire.ExternalProvider, channel *assistantwire.ExternalChannelID, filter assistantwire.ExternalSummaryFilter, window assistantwire.ExternalSummaryWindow) (assistantwire.ExternalSourceSummary, error) {
+	return s.externalSourceSummary(ctx, provider, channel, filter, &window)
+}
+
+func (s *Store) externalSourceSummary(ctx context.Context, provider assistantwire.ExternalProvider, channel *assistantwire.ExternalChannelID, filter assistantwire.ExternalSummaryFilter, window *assistantwire.ExternalSummaryWindow) (assistantwire.ExternalSourceSummary, error) {
 	out := assistantwire.ExternalSourceSummary{Bindings: []assistantwire.ExternalBindingMatch{}, DoneOnlySupported: true}
+	query := externalSourceSummaryQuery
+	args := []any{provider, channel, filter == assistantwire.ExternalSummaryDoneOnly}
+	if window != nil {
+		out.Page = &assistantwire.ExternalSummaryPage{Limit: window.Limit, Offset: window.Offset}
+		query = externalSourceSummaryPageQuery
+		args = append(args, filter == assistantwire.ExternalSummaryOpen, window.Limit, window.Offset)
+	}
 	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, externalSourceSummaryQuery, provider, channel, filter == assistantwire.ExternalSummaryDoneOnly)
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -100,11 +116,19 @@ func (s *Store) ExternalSourceSummary(ctx context.Context, provider assistantwir
 			var explicitRef *assistantwire.ExternalRef
 			repo := repositorywire.Identity{Provider: "github"}
 			var link repositorywire.TaskLink
-			if err := rows.Scan(&explicitRef, &match.TargetKind, &match.TargetID, &match.BindingID, &match.TargetTitle, &match.TargetStatus, &match.TargetDone,
-				&repo.InstanceURL, &repo.Path, &link.Kind, &link.Number, &link.Role); err != nil {
+			hasBinding := true
+			fields := []any{&explicitRef, &match.TargetKind, &match.TargetID, &match.BindingID, &match.TargetTitle, &match.TargetStatus, &match.TargetDone,
+				&repo.InstanceURL, &repo.Path, &link.Kind, &link.Number, &link.Role}
+			if out.Page != nil {
+				fields = append(fields, &out.Page.Total, &out.OmittedDoneCount, &hasBinding)
+			}
+			if err := rows.Scan(fields...); err != nil {
 				return err
 			}
-			if match.TargetDone && filter == assistantwire.ExternalSummaryOpen {
+			if !hasBinding {
+				continue
+			}
+			if out.Page == nil && match.TargetDone && filter == assistantwire.ExternalSummaryOpen {
 				out.OmittedDoneCount++
 				continue
 			}
@@ -127,6 +151,9 @@ func (s *Store) ExternalSourceSummary(ctx context.Context, provider assistantwir
 		return rows.Err()
 	})
 	out.TotalCount = len(out.Bindings)
+	if out.Page != nil {
+		out.Page.HasMore = out.Page.Offset < out.Page.Total-out.TotalCount
+	}
 	return out, err
 }
 
@@ -134,7 +161,7 @@ func (s *Store) ExternalSourceSummary(ctx context.Context, provider assistantwir
 // can use the GIN index before expanding individual links. An empty stored role means delivery.
 // The to-do projection mirrors Todo.closedForGood. The stored cancellation marker and the legacy review state
 // are also the sources for cancelled_at in formatTodo.
-const externalSourceSummaryQuery = `
+const externalSourceSummaryRows = `
 	WITH todo_targets AS NOT MATERIALIZED (
 		SELECT td.id, td.title, td.updated_at,
 			CASE
@@ -180,12 +207,40 @@ const externalSourceSummaryQuery = `
 	), summary_rows AS (
 		SELECT *, target_status IN ('completed', 'cancelled') AS target_done FROM matches
 	)
-	SELECT external_ref, target_kind, target_id, binding_id, target_title, target_status, target_done, instance, path, kind, number, role
-	FROM summary_rows
-	WHERE NOT $3 OR target_done
+`
+
+const externalSourceSummaryOrder = `
 	ORDER BY (target_kind = 'direction') DESC, target_done, updated_at DESC, external_ref NULLS LAST, target_kind,
 		CASE WHEN external_ref IS NOT NULL THEN target_id END, target_id DESC, instance, path, kind, number
 `
+
+const externalSourceSummaryQuery = externalSourceSummaryRows + `
+	SELECT external_ref, target_kind, target_id, binding_id, target_title, target_status, target_done, instance, path, kind, number, role
+	FROM summary_rows
+	WHERE NOT $3 OR target_done
+` + externalSourceSummaryOrder
+
+// The counts still have a row when the window is empty. The final order keeps the page stable after the join.
+const externalSourceSummaryPageQuery = externalSourceSummaryRows + `,
+	page_scope AS MATERIALIZED (
+		SELECT *, (NOT $3::boolean OR target_done) AND (NOT $4::boolean OR NOT target_done) AS visible
+		FROM summary_rows
+	), counts AS (
+		SELECT count(*) FILTER (WHERE visible) AS total,
+			count(*) FILTER (WHERE $4::boolean AND target_done) AS omitted_done_count
+		FROM page_scope
+	), page AS (
+		SELECT * FROM page_scope
+		WHERE visible
+` + externalSourceSummaryOrder + `
+		LIMIT $5 OFFSET $6
+	)
+	SELECT external_ref, COALESCE(target_kind, ''), COALESCE(target_id, ''), COALESCE(binding_id, ''),
+		COALESCE(target_title, ''), COALESCE(target_status, ''), COALESCE(target_done, false),
+		COALESCE(instance, ''), COALESCE(path, ''), COALESCE(kind, ''), COALESCE(number, ''), COALESCE(role, ''),
+		total, omitted_done_count, target_kind IS NOT NULL
+	FROM counts LEFT JOIN page ON true
+` + externalSourceSummaryOrder
 
 func explicitMatches(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]assistantwire.ExternalBindingMatch, error) {
 	rows, err := tx.Query(ctx, query, args...)

@@ -168,9 +168,6 @@ func (s *Service) taskExecution(ctx context.Context, t Task, validate bool, bind
 	if !ok || !d.Online {
 		return ex, i18n.Err("assistant-schedule.execution_offline")
 	}
-	if s.isWorkMachine(machine) {
-		return ex, errWorkAssistant
-	}
 	p := ModelPurpose{ID: "task." + t.ID, Kind: "launcher", CategoryID: "assistant", Parent: "assistant", MachineID: machine}
 	if err := checkModelID(b.Model); err != nil {
 		return ex, err
@@ -324,9 +321,6 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 	d, ok := s.device(ctx, p.MachineID)
 	if !ok || !d.Online {
 		return nil, i18n.Err("assistant-schedule.execution_offline")
-	}
-	if s.isWorkMachine(p.MachineID) {
-		return nil, errWorkAssistant
 	}
 	known, err := s.checkTaskLauncher(ctx, p.MachineID, strings.TrimPrefix(effective.Provider, "launcher."))
 	if err != nil {

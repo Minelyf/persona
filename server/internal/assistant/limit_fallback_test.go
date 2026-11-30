@@ -434,7 +434,7 @@ func TestLimitFallbackSkipsALimitedBackupAndKeepsALaterChoice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = r.d.SetConversationPick(ctx, "server", "main-chat", c.Epoch, "backup", "picked-model", "")
+		err = r.d.SetConversationPick(ctx, "server", "main-chat", c.Epoch, db.ConversationPick{Launcher: "backup", Model: "picked-model"})
 		if errors.Is(err, db.ErrConversationSwitchBusy) {
 			return false // NOWAIT can overlap a sweep
 		}
@@ -536,7 +536,7 @@ func TestLimitFallbackRestoreReconnect(t *testing.T) {
 			r.f.mu.Unlock()
 			if after == "owner pick" {
 				waitFor(t, "the owner's pick to commit", func() bool {
-					err := r.d.SetConversationPick(ctx, "server", id, item.ExpectedEpoch, "backup", "owner-model", "")
+					err := r.d.SetConversationPick(ctx, "server", id, item.ExpectedEpoch, db.ConversationPick{Launcher: "backup", Model: "owner-model"})
 					if errors.Is(err, db.ErrConversationSwitchBusy) {
 						return false // NOWAIT can overlap the fallback's final logical sweep.
 					}

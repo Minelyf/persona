@@ -1,4 +1,5 @@
 {
   "no_response": "未返回正文",
+  "no_response_hint": "助手本次结束了，但没有发回文字回复。可以重试一次。",
   "recover_failed": "无法找回原消息"
 }

@@ -6,11 +6,11 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The agy CLI reads its account once when a process starts, keeps it in memory and writes that account's token back at
@@ -76,20 +76,9 @@ func parseAgyKeychainStamp(out []byte) string {
 	return "keychain:" + dates["cdat"] + ":" + dates["mdat"]
 }
 
-// agy streams an account error as its whole answer, one line, and ends the turn normally (the same shape the
-// Antigravity runtime reads in integrations/antigravity/lib/errors.js).
-var agyStreamedErrorLine = lazyre.New(`^⚠ ([A-Z][A-Z_]*) \(code (\d{3})\): ([^\n]+)$`)
-
-// agyAccountTrouble reports whether a turn's whole answer is agy's quota or sign-in error line: the worker that gave it
-// may hold an account the CLI has since left, so it is not kept for the next request.
+// agyAccountTrouble reports whether a turn's whole answer is agy's quota or sign-in error line (proto.CLIErrorKind):
+// the worker that gave it may hold an account the CLI has since left, so it is not kept for the next request.
 func agyAccountTrouble(text string) bool {
-	m := agyStreamedErrorLine.FindStringSubmatch(strings.TrimSpace(text))
-	if m == nil {
-		return false
-	}
-	switch {
-	case m[1] == "RESOURCE_EXHAUSTED", m[1] == "UNAUTHENTICATED", m[2] == "429", m[2] == "401":
-		return true
-	}
-	return strings.Contains(strings.ToLower(m[3]), "quota")
+	kind, _ := proto.CLIErrorKind(text)
+	return kind == proto.CLIErrorQuota || kind == proto.CLIErrorSignedOut
 }

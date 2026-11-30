@@ -66,7 +66,7 @@ func TestReadinessPendingComputerSelection(t *testing.T) {
 		{name: "stable order", pending: []string{"z", "a"}, own: []devices.Summary{{ID: "z"}, {ID: "a"}}, want: "a"},
 		{name: "other manager", pending: []string{"foreign"}, own: []devices.Summary{{ID: "own"}}},
 		{name: "deleted", pending: []string{"deleted"}},
-		{name: "work computer", pending: []string{"work"}, own: []devices.Summary{{ID: "work", Trust: "work"}}},
+		{name: "pending computer", pending: []string{"work"}, own: []devices.Summary{{ID: "work"}}, want: "work"},
 		{name: "not pending", own: []devices.Summary{{ID: "own"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -207,18 +207,19 @@ func TestDirectionReadTodosV2SharesBoardAttribution(t *testing.T) {
 	on := true
 	setSettings(t, e.s, func(cfg *Settings) { cfg.TodosV2 = &on })
 	at := time.Now().UTC()
+	// These rows predate persisted direction ownership, so their blank direction still uses the inference rules.
 	parent := e.task("Task from a historical direction", func(todo *Todo) {
-		todo.Origin = "conv_lead_a"
+		todo.Origin, todo.directionStored = "conv_lead_a", false
 	})
 	closedChild := e.task("Closed step keeps its inherited direction", func(todo *Todo) {
-		todo.PartOf, todo.DoneAt = parent, &at
+		todo.PartOf, todo.DoneAt, todo.directionStored = parent, &at, false
 	})
 	explicit := e.task("Explicit attribution wins in history", func(todo *Todo) {
 		todo.Supervision = &Supervision{Supervisor: "conv_lead_a"}
 		todo.DirectionID, todo.DoneAt = "conv_lead_b", &at
 	})
 	openChild := e.task("Open step of a historical direction", func(todo *Todo) {
-		todo.PartOf = parent
+		todo.PartOf, todo.directionStored = parent, false
 	})
 	if code, _ := doRoute(t, e.s, http.MethodPost, "/api/v1/assistant/directions/conv_lead_a/end", "", roleFull); code != http.StatusOK {
 		t.Fatalf("end direction: %d", code)

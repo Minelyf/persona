@@ -29,6 +29,8 @@ vi.mock("../lib/api", async (orig) => ({
 
 const { dropTodo, getState } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
+const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+await HandoverDialog.preload();
 const { Toasts } = await import("../ui/atoms");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

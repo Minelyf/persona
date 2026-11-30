@@ -145,11 +145,8 @@ func firstUnnegated(re *lazyre.Regexp, clause string) int {
 }
 
 // changeSeen: a reply shows the work made a change to ship without naming its PR's link: its closeout names a pr,
-// commit or branch artifact, or its delivery is held at a PR or a merge.
-func changeSeen(text string, d TodoDelivery, marked bool) bool {
-	if marked && (d.State == deliveryPR || d.State == deliveryMerged) {
-		return true
-	}
+// commit or branch artifact.
+func changeSeen(text string) bool {
 	if _, artifacts, ok := closeout.Parse(text); ok {
 		for _, a := range artifacts {
 			if a.Kind == "pr" || a.Kind == "commit" || a.Kind == "branch" {

@@ -7,6 +7,7 @@
     <string name="settings_src_connector_sign_out">退出登录</string>
     <string name="settings_src_connector_sign_in">登录 %1$s</string>
     <string name="settings_src_connector_enable_first">先打开下面的开关，再登录。</string>
+    <string name="settings_src_connector_starting">%1$s 启动完成后即可登录。</string>
     <string name="settings_src_connector_signin_footer">要填什么由 %1$s 决定；登录状态加密存在 hub 上，退出登录时删掉。</string>
     <string name="settings_src_connector_qr_label">登录 %1$s 的二维码</string>
     <string name="settings_src_connector_waiting_scan">等你扫码确认…</string>

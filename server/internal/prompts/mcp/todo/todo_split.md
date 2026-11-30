@@ -1,4 +1,4 @@
-Atomically split an open to-do into 1-20 child to-dos under todos_v2, inheriting direction_id and project, wiring intra-batch after_indices and existing after prerequisites, optionally copying repository links as references and moving active blockers from the source to-do. Explicit topology primitive only; requires todos_v2=true.{{template "shared/mcp_language" .}}
+Atomically split an open to-do into 1-20 child to-dos under todos_v2, inheriting direction_id and project, wiring intra-batch after_indices and existing after prerequisites, optionally copying repository links as references and moving active blockers from the source to-do. Each child records its split_from source. Explicit topology primitive only; requires todos_v2=true.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -68,10 +68,6 @@ Atomically split an open to-do into 1-20 child to-dos under todos_v2, inheriting
         },
         "additionalProperties": false
       }
-    },
-    "append_audit_note": {
-      "type": "boolean",
-      "description": "Append a provenance note listing created child ids to the source to-do (default true)."
     }
   },
   "additionalProperties": false

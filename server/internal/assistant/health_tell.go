@@ -165,7 +165,7 @@ func (s *Service) healthTellRound(ctx context.Context, st healthTellStore) bool 
 	defer func() {
 		if newFailure {
 			lang := s.lang(ctx)
-			s.push(ctx, Notification{Title: i18n.T(lang, "push.health_title"), Body: i18n.T(lang, "push.health_tell_unconfirmed"), Track: SpaceHealth})
+			s.push(withCard(ctx, cardHealthTellFailed), Notification{Title: i18n.T(lang, "push.health_title"), Body: i18n.T(lang, "push.health_tell_unconfirmed"), Track: SpaceHealth})
 		}
 	}()
 	rows, err := st.HealthTellsPending(ctx, 32)

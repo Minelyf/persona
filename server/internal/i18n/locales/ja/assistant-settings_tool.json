@@ -203,10 +203,9 @@
   "limit_fallbacks_saved": "予備ランチャーを保存しました：{value}。次に利用上限に達したときから適用されます。",
   "title_machine_fallbacks": "オフライン時の予備コンピューター",
   "change_machine_fallbacks": "主力コンピューターがオフラインになったときの予備コンピューター：{before} → {after}",
-  "bad_machine_fallbacks": "業務用以外のコンピューター ID を第一候補から順に最大 8 台までリストで指定してください。空のリストでオフになります。",
+  "bad_machine_fallbacks": "コンピューター ID を第一候補から順に最大 8 台までリストで指定してください。空のリストでオフになります。",
   "machine_fallbacks_unchanged": "予備コンピューターは変更されていません。",
   "machine_fallbacks_saved": "予備コンピューターを保存しました：{value}。オフライン時間がしきい値を超えると適用されます。",
-  "machine_fallback_work_machine": "業務用コンピューターはアシスタントの予備コンピューターに設定できません。",
   "machine_fallback_unknown_machine": "不明なコンピューター ID です：{machine}。",
   "title_machine_fallback_minutes": "予備コンピューターへ切り替えるまでのオフライン時間",
   "change_machine_fallback_minutes": "予備コンピューターへ切り替えるまでのオフライン時間：{before} → {after} 分",
@@ -214,5 +213,7 @@
   "machine_fallback_minutes_unchanged": "オフライン切り替えのしきい値は変更されていません。",
   "machine_fallback_minutes_saved": "オフライン切り替えのしきい値を {value} 分に保存しました。",
   "title_memory_extension_standing_bytes": "メモリ拡張の常駐メモリ容量",
-  "change_memory_extension_standing_bytes": "メモリ拡張の常駐メモリ容量：{before} KB → {after} KB。次のメッセージから適用されます。容量を大きくすると、メインチャットの各メッセージに最大でその分のテキストが加わります。"
+  "change_memory_extension_standing_bytes": "メモリ拡張の常駐メモリ容量：{before} KB → {after} KB。次のメッセージから適用されます。容量を大きくすると、メインチャットの各メッセージに最大でその分のテキストが加わります。",
+  "title_memory_dreaming": "好みをメモリに自動整理",
+  "change_memory_dreaming": "「好みをメモリに自動整理」：{before} → {after}"
 }

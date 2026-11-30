@@ -148,12 +148,17 @@ func TestPageToolCallers(t *testing.T) {
 	sc.tasks = append(sc.tasks, Task{ID: "digest", RunMachineID: "server", RunSessionID: "routine-1"})
 	sc.mu.Unlock()
 
-	for _, writer := range []string{"main-1", "conv-1", "lead-1"} {
-		if !pageListed(s, "server", writer) {
-			t.Fatalf("%s may write dashboards but is not given page", writer)
+	for _, writer := range []struct{ machine, session string }{
+		{"server", "main-1"},
+		{"server", "conv-1"},
+		{"server", "lead-1"},
+		{"box", "work-1"}, // legacy WorkMachines is treated as personal
+	} {
+		if !pageListed(s, writer.machine, writer.session) {
+			t.Fatalf("%s/%s may write dashboards but is not given page", writer.machine, writer.session)
 		}
-		if _, err := callPage(s, "server", writer, map[string]any{"action": "list"}); err != nil {
-			t.Fatalf("%s: %v", writer, err)
+		if _, err := callPage(s, writer.machine, writer.session, map[string]any{"action": "list"}); err != nil {
+			t.Fatalf("%s/%s: %v", writer.machine, writer.session, err)
 		}
 	}
 	refused := map[string]struct{ machine, session, says string }{
@@ -166,7 +171,6 @@ func TestPageToolCallers(t *testing.T) {
 		"a scheduled routine's run":         {"server", "routine-1", "routine's run"},
 		"a space's conversation":            {"server", "trip-1", "space's conversations"},
 		"the Health space":                  {"server", "health-1", "Health space"},
-		"a work computer's conversation":    {"box", "work-1", "work computer"},
 	}
 	for name, c := range refused {
 		if pageListed(s, c.machine, c.session) {

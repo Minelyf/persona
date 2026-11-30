@@ -259,6 +259,13 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string, row startRow
 // taskWorks is what follows a turn's start on open task t: the stretch of work begins now, and what was judged or
 // waited for before is moot. s.tasks.completionMu is held (taskWorking, or taskStartMissed for a start nobody heard).
 func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop bool) {
+	if st, ok := s.store().(interface {
+		StartTodoWork(context.Context, string) error
+	}); ok {
+		if err := st.StartTodoWork(ctx, t.ID); err != nil {
+			s.logf("task %s: record Agent work: %v", t.ID, err)
+		}
+	}
 	now := time.Now()
 	s.tasks.mu.Lock()
 	s.tasks.working[t.ID] = now

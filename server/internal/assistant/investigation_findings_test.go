@@ -66,6 +66,19 @@ func setFindingTestCriterion(t *testing.T, s *Service, id, criterion string) {
 	}
 }
 
+func optIntoFindingReports(t *testing.T, s *Service, id string) {
+	t.Helper()
+	if _, _, err := s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
+		if v.Investigation != nil {
+			return false
+		}
+		v.Investigation = &investigationFindings{}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func completeTestFinding(t *testing.T, s *Service, id string, version uint64, finding investigationFinding, evidence string) {
 	t.Helper()
 	setFindingTestCriterion(t, s, id, finding.Next)
@@ -173,6 +186,7 @@ func TestInvestigationFindingsParkAndAcceptRequireEveryDisposition(t *testing.T)
 func TestInvestigationFindingsOwnerPassRemainsAnswerable(t *testing.T) {
 	ctx := context.Background()
 	s, _, todo := acceptedForUserCheck(t)
+	optIntoFindingReports(t, s, todo.ID)
 	r := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
 	ask := askOf(s, todo.ID)
 	if ask == nil {
@@ -302,6 +316,7 @@ func TestInvestigationFindingsStaleDeadWorkerRecovery(t *testing.T) {
 
 	t.Run("orphaned_stale_findings_allow_review_and_brief_accept_422_then_200", func(t *testing.T) {
 		s, _, todo := acceptedForUserCheck(t)
+		optIntoFindingReports(t, s, todo.ID)
 		r := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
 		s.supervisedWorking(ctx, todoNow(s, todo.ID))
 		if got := todoNow(s, todo.ID).Supervision.Investigation; !got.Stale {
@@ -504,6 +519,7 @@ func TestInvestigationFindingsResumedOwnerPassStillChecksFindings(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, todo := acceptedForUserCheck(t)
+			optIntoFindingReports(t, s, todo.ID)
 			r := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
 			ask := askOf(s, todo.ID)
 			if ask == nil {

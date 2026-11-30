@@ -14,9 +14,7 @@ type settingsPrefixStore interface {
 	SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error)
 }
 
-// Store is where the assistant keeps its state: the hub's Postgres (internal/db), the same settings keys as before
-// (assistant.titles, assistant.archived, assistant.relay, assistant.tasks, assistant.runs, tasks.trust) and the same
-// tables (task_plans, assistant_feed), so nothing is migrated. Only the assistant reads and writes them.
+// Store is the assistant's durable state in Postgres (internal/db).
 type Store interface {
 	// Setting reads key into out; false when it was never written.
 	Setting(ctx context.Context, key string, out any) (bool, error)

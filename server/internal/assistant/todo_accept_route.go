@@ -31,6 +31,10 @@ func (s *Service) todoAcceptRoute() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change todos"))
 			return
 		}
+		ctx := r.Context()
+		if ownerFindingDropRequest(r) {
+			ctx = withOwnerFindingDrop(ctx)
+		}
 		var in struct {
 			AskedAt  string            `json:"asked_at"`
 			Option   string            `json:"option"`
@@ -49,7 +53,7 @@ func (s *Service) todoAcceptRoute() {
 				apierr.Write(w, http.StatusBadRequest, errDecisionOption)
 				return
 			}
-			result, err = s.chooseExpiredQuestion(r.Context(), r.PathValue("id"), in.AskedAt, in.Option, in.Answers)
+			result, err = s.chooseExpiredQuestion(ctx, r.PathValue("id"), in.AskedAt, in.Option, in.Answers)
 		case in.Answers != nil:
 			apierr.Write(w, http.StatusBadRequest, errDecisionOption)
 			return
@@ -61,11 +65,11 @@ func (s *Service) todoAcceptRoute() {
 				apierr.Write(w, http.StatusBadRequest, errors.New("response must be decide_yourself, not_what_i_asked or explain_first"))
 				return
 			}
-			result.taken, err = s.ownerCannotAnswer(r.Context(), r.PathValue("id"), in.AskedAt, in.Response)
+			result.taken, err = s.ownerCannotAnswer(ctx, r.PathValue("id"), in.AskedAt, in.Response)
 		case in.Option != "":
-			result, err = s.chooseOption(r.Context(), r.PathValue("id"), in.AskedAt, in.Option)
+			result, err = s.chooseOption(ctx, r.PathValue("id"), in.AskedAt, in.Option)
 		default:
-			result, err = s.acceptTryFromApp(r.Context(), r.PathValue("id"), in.AskedAt)
+			result, err = s.acceptTryFromApp(ctx, r.PathValue("id"), in.AskedAt)
 		}
 		if errors.Is(err, errCloseNotConfirmed) {
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_close_not_confirmed", err)
@@ -115,6 +119,9 @@ func (s *Service) todoAcceptRoute() {
 		reply := acceptRouteReply{OK: true}
 		if result.undelivered != nil {
 			reply.Delivered, reply.Reason = "none", decisionNotDeliveredReason(result.undelivered, s.requestCtxLang(r.Context()))
+		} else if result.supervisorHandled {
+			reply.Delivered = "none"
+			reply.Reason = i18n.T(s.requestCtxLang(r.Context()), "assistant-reports.finding_drop_for_supervisor")
 		}
 		apierr.WriteJSON(w, reply)
 	})

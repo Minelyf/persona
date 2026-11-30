@@ -60,7 +60,7 @@ func (s *Service) checkPlanDirectory(ctx context.Context, t PlanTask) error {
 		target, _ = s.machineByName(ctx, t.Machine)
 	} else {
 		for _, d := range s.devices(ctx) {
-			if !d.Reachable || s.leaderOnWorkMachine(&t, d) != nil {
+			if !d.Reachable {
 				continue
 			}
 			if _, _, err := s.machineMatchesPlacementConstraintsWith(ctx, t, d, true); err != nil {

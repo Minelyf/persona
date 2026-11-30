@@ -7,6 +7,7 @@
 package proc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,11 +84,12 @@ type Config struct {
 
 // Restarts of the program after it exits: doubling from the first to the last, back to the first once it ran a while.
 var (
-	restartFirst = 5 * time.Second
-	restartLast  = 5 * time.Minute
-	ranAWhile    = time.Minute
-	statusEvery  = 30 * time.Second // how often a running program's status is asked (Status answers from memory)
-	callTimeout  = 2 * time.Minute
+	restartFirst        = 5 * time.Second
+	restartLast         = 5 * time.Minute
+	ranAWhile           = time.Minute
+	statusEvery         = 30 * time.Second // how often a running program's status is asked (Status answers from memory)
+	startingStatusEvery = 3 * time.Second  // faster status polling while the program reports StateStarting
+	callTimeout         = 2 * time.Minute
 )
 
 // Conn is the connector of one program.
@@ -123,6 +125,10 @@ type Conn struct {
 	// gen advances on setDown so an in-flight refresh from before the connector went down
 	// cannot overwrite status or tools after setDown.
 	gen uint64
+
+	// Per-Conn overrides (tests set these on their own Conn instead of mutating package globals).
+	statusPollEvery         time.Duration
+	startingStatusPollEvery time.Duration
 }
 
 // New is the connector of the program cfg describes; nothing runs until Run.
@@ -130,10 +136,13 @@ func New(cfg Config) *Conn {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	return &Conn{cfg: cfg, events: make(chan struct{}, 1), pending: map[connector.Scope]bool{},
-		man:    serve.Manifest{ID: cfg.ID, Name: cfg.Name},
-		status: connector.Status{State: connector.StateError, Error: cfg.Name + " 进程还没启动"}}
+	c := &Conn{cfg: cfg, events: make(chan struct{}, 1), pending: map[connector.Scope]bool{},
+		man: serve.Manifest{ID: cfg.ID, Name: cfg.Name}}
+	c.status = connector.Status{State: connector.StateStarting}
+	return c
 }
+
+func (c *Conn) notStarted() string { return c.cfg.Name + " 进程还没启动" }
 
 func (c *Conn) ID() string { return c.cfg.ID }
 
@@ -185,12 +194,32 @@ func (c *Conn) Status(context.Context) connector.Status {
 	return c.status
 }
 
-func (c *Conn) setDown(why string) {
+func (c *Conn) setState(state, why string) {
 	c.mu.Lock()
+	if c.peer == nil && c.status.State == state && c.status.Error == why &&
+		c.status.Account == "" && c.status.Via == "" && len(c.status.Guide) == 0 &&
+		c.status.GuideURL == "" && len(c.status.MissingScopes) == 0 &&
+		c.status.LastSync.IsZero() && c.status.LastEvent.IsZero() {
+		c.mu.Unlock()
+		return
+	}
 	c.gen++
 	c.peer = nil
-	c.status = connector.Status{State: connector.StateError, Error: why}
+	c.status = connector.Status{State: state, Error: why}
 	c.mu.Unlock()
+}
+
+func (c *Conn) setDown(why string)     { c.setState(connector.StateError, why) }
+func (c *Conn) setStarting(why string) { c.setState(connector.StateStarting, why) }
+
+func (c *Conn) statusPollInterval() time.Duration {
+	c.mu.Lock()
+	starting := c.status.State == connector.StateStarting
+	c.mu.Unlock()
+	if starting {
+		return cmp.Or(c.startingStatusPollEvery, startingStatusEvery)
+	}
+	return cmp.Or(c.statusPollEvery, statusEvery)
 }
 
 // Run keeps the program running until ctx ends: checks it is the hub's build, starts it, restarts it after a
@@ -202,6 +231,7 @@ func (c *Conn) Run(ctx context.Context) {
 		c.runLinked(ctx)
 		return
 	}
+	c.setStarting("")
 	wait := restartFirst
 	for ctx.Err() == nil {
 		start := time.Now()
@@ -269,7 +299,7 @@ func (c *Conn) runLinked(ctx context.Context) {
 	p := c.cfg.Link.Proc
 	release := p.Hold()
 	defer release()
-	t := time.NewTicker(statusEvery)
+	t := time.NewTimer(c.statusPollInterval())
 	defer t.Stop()
 	up := false
 	for {
@@ -281,17 +311,18 @@ func (c *Conn) runLinked(ctx context.Context) {
 			c.sent = false
 			c.mu.Unlock()
 			c.refresh(ctx)
+			t.Reset(c.statusPollInterval())
 		case !ready:
 			up = false
 			state, why := p.Status()
 			switch state {
 			case host.StateError:
-			case host.StateStarting:
-				why = c.cfg.Name + " 正在启动"
+				c.setDown(why)
+			case host.StateStarting, host.StateStopped:
+				c.setStarting("")
 			default:
-				why = c.cfg.Name + " 进程还没启动"
+				c.setDown(cmp.Or(why, c.notStarted()))
 			}
-			c.setDown(why)
 		}
 		select {
 		case <-ctx.Done():
@@ -302,13 +333,14 @@ func (c *Conn) runLinked(ctx context.Context) {
 			if up {
 				c.refresh(ctx)
 			}
+			t.Reset(c.statusPollInterval())
 		}
 	}
 }
 
 // keepUp refreshes the status every so often until the program exits or ctx ends.
 func (c *Conn) keepUp(ctx context.Context, ch *child) {
-	t := time.NewTicker(statusEvery)
+	t := time.NewTimer(c.statusPollInterval())
 	defer t.Stop()
 	for {
 		select {
@@ -318,6 +350,7 @@ func (c *Conn) keepUp(ctx context.Context, ch *child) {
 			return
 		case <-t.C:
 			c.refresh(ctx)
+			t.Reset(c.statusPollInterval())
 		}
 	}
 }

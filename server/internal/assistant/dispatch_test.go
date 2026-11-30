@@ -233,8 +233,8 @@ func TestDispatchLimitsWorkingTasks(t *testing.T) {
 	}
 }
 
-// What is refused starts nothing: the caller's own computer, an unknown one, a work computer, one that is offline,
-// a caller the node did not name, and a work computer's agent.
+// What is refused starts nothing: the caller's own computer, an unknown one, one that is offline,
+// and a caller the node did not name.
 func TestDispatchRefusals(t *testing.T) {
 	cases := []struct {
 		name, machine, session, args, want string
@@ -244,10 +244,6 @@ func TestDispatchRefusals(t *testing.T) {
 		{name: "unknown computer", machine: "mac", session: "caller-0001", args: `{"machine":"nas","cwd":"/c","prompt":"p"}`, want: `unknown computer "nas"`},
 		{name: "missing prompt", machine: "mac", session: "caller-0001", args: `{"machine":"box","cwd":"/c"}`, want: "are required"},
 		{name: "no caller", machine: "mac", session: "", args: `{"machine":"box","cwd":"/c","prompt":"p"}`, want: "cannot tell which agent is calling"},
-		{name: "work computer as the target", machine: "mac", session: "caller-0001", args: `{"machine":"box","cwd":"/c","prompt":"p"}`, want: "work computer",
-			setup: func(f *fakeHub) { f.hello.Assistant.WorkMachines = []string{"box"} }},
-		{name: "work computer's agent", machine: "mac", session: "caller-0001", args: `{"machine":"box","cwd":"/c","prompt":"p"}`, want: "",
-			setup: func(f *fakeHub) { f.hello.Assistant.WorkMachines = []string{"mac"} }},
 		{name: "offline", machine: "mac", session: "caller-0001", args: `{"machine":"box","cwd":"/c","prompt":"p"}`, want: "box is offline",
 			setup: func(f *fakeHub) { f.offline = map[string]bool{"box": true} }},
 	}
@@ -263,6 +259,23 @@ func TestDispatchRefusals(t *testing.T) {
 			}
 			if len(f.agentSent) != 0 || f.agents != 0 {
 				t.Fatalf("an agent was started: %v", f.starts)
+			}
+		})
+	}
+}
+
+// Legacy work-trust metadata on either the target or caller computer no longer blocks dispatch.
+func TestDispatchAllowsLegacyWorkMachine(t *testing.T) {
+	for _, legacy := range []string{"box", "mac"} {
+		t.Run("legacy_work_"+legacy, func(t *testing.T) {
+			s, f, _ := newDispatchService(t, true)
+			f.hello.Assistant.WorkMachines = []string{legacy}
+			r := dispatchCall(s, "mac", "caller-0001", "dispatch_start", `{"machine":"box","cwd":"/code/app","prompt":"build it"}`)
+			if r.IsError {
+				t.Fatalf("legacy work=%s: %q", legacy, resultText(r))
+			}
+			if len(f.starts) != 1 {
+				t.Fatalf("expected 1 start, got %d", len(f.starts))
 			}
 		})
 	}

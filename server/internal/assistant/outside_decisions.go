@@ -431,7 +431,7 @@ func (s *Service) withdrawOutsideDecision(ctx context.Context, caller *outsideCa
 // answerOutside records one owner/default answer without any Agent or
 // supervisor delivery. Its caller holds the backing row's action lock.
 func (s *Service) answerOutside(ctx context.Context, id, asked string, answer outsideAnswer, byDefault bool) (acceptResult, error) {
-	a, err := s.askRound(id, asked)
+	a, err := s.askRound(ctx, id, asked)
 	if err != nil || a == nil || a.OutsideID == "" {
 		return acceptResult{}, err
 	}

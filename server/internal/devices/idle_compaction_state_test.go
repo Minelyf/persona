@@ -113,7 +113,7 @@ func (s *memNodeStateStore) NodeSessions(_ context.Context, machine string) (map
 }
 
 func TestAgyIdleUncompactableStateRoundTripsThroughMachineEvents(t *testing.T) {
-	store := &memNodeStateStore{}
+	store := &memNodeStateStore{Store: newMemStore()} // state.load reads the Persona session filter setting
 	cfg := MachineConfig{ID: "example-agy-machine"}
 	rowUpdatedAt := time.Date(2026, 11, 29, 1, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	uncompactable := map[string]any{"row_updated_at": rowUpdatedAt}

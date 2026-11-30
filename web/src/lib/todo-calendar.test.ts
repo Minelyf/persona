@@ -67,7 +67,16 @@ describe("to-dos on the calendar (#2029)", () => {
     const [from, to] = calendarRange("week", at(11, 12), MON);
     expect(calendarEntries(all, { showDone: true, from, to, now }).map((e) => e.todoId).sort()).toEqual(["a", "b", "d"]);
     expect(calendarEntries(all, { showDone: false, from, to, now }).map((e) => e.todoId).sort()).toEqual(["a", "b"]);
-    expect(undatedCount(all)).toBe(1);
+    expect(undatedCount(all, now)).toBe(1);
+
+    // Cancelled and shelved (someday) to-dos are excluded from the unscheduled count (#18345)
+    const withExcluded = [
+      ...all,
+      todo("g", { cancelled_at: iso(at(9, 9)) }),
+      todo("h", { someday_until: iso(at(20, 9)) }),
+      todo("i", { view: { phase: "waiting", section: "someday", reason: "someday", rank: 0 } as unknown as Todo["view"] }),
+    ];
+    expect(undatedCount(withExcluded, now)).toBe(1);
   });
 
   it("the days of a day, a week and a month", () => {

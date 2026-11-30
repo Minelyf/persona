@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { alertTitle, offlineReason, type AlertKind, type LauncherHealthRecord, type MachineAlert } from "../../lib/machine-alerts";
 import { machineDeployment } from "../../lib/machine-deploy";
+import { useStore } from "../../lib/store";
 import type { Machine, MachineMetrics, Session } from "../../lib/types";
 import { Button, Dialog } from "../../ui/atoms";
 import { AlertChip } from "./MachineAlertChips";
@@ -39,6 +40,9 @@ export interface AlertSheetProps {
 export function MachineAlertSheet(p: AlertSheetProps) {
   const { machine: m, kind } = p;
   const [handoff, setHandoff] = useState(false);
+  const canHandoff = useStore((s) => s.assistant?.machine_handoffs === true);
+  const handoffAgents = p.agents.filter((s) => s.todo);
+  const onHandoff = canHandoff && handoffAgents.length ? () => setHandoff(true) : undefined;
   // another computer or another alert: back to the alert itself
   useEffect(() => setHandoff(false), [m?.id, kind]);
   if (!m) return <Dialog open={false} onClose={p.onClose}>{null}</Dialog>;
@@ -62,13 +66,13 @@ export function MachineAlertSheet(p: AlertSheetProps) {
         )}
         {!handoff && tabs.length <= 1 && <p className="mb-1 text-meta font-medium text-ink">{alertTitle({ kind })}</p>}
         {handoff ? (
-          <HandoffStep source={m} agents={p.agents} machines={p.machines} metrics={p.allMetrics} launcherIssues={p.launcherIssues} onBack={() => setHandoff(false)} onDone={p.onClose} />
+          <HandoffStep key={m.id} source={m} agents={handoffAgents} machines={p.machines} metrics={p.allMetrics} launcherIssues={p.launcherIssues} onBack={() => setHandoff(false)} onDone={p.onClose} />
         ) : kind === "memory" || kind === "cpu" || kind === "load" ? (
-          <PressureSection kind={kind} machine={m} metrics={p.metrics} agents={p.agents} agentsKnown={p.agentsKnown} redeploy={redeploy} onHandoff={() => setHandoff(true)} />
+          <PressureSection kind={kind} machine={m} metrics={p.metrics} agents={p.agents} agentsKnown={p.agentsKnown} redeploy={redeploy} onHandoff={onHandoff} />
         ) : kind === "mismatch" || kind === "deploy_failed" ? (
           <DeploySection machine={m} agents={p.agents} />
         ) : kind === "offline" ? (
-          <OfflineSection machine={m} reason={offlineReason(m)} onReconnect={p.onReconnect} onRedeploy={() => p.onKind("mismatch")} />
+          <OfflineSection machine={m} reason={offlineReason(m)} onReconnect={p.onReconnect} onRedeploy={() => p.onKind("mismatch")} onHandoff={onHandoff} />
         ) : (
           <LauncherSection machine={m} records={p.records} onRecords={p.onRecords} onReload={p.onReloadRecords} />
         )}

@@ -20,6 +20,22 @@ export interface RowRepoGateContext {
   hasActiveDeliveryPR?: boolean;
   /** Whether the task has an active execution failure (`start_error`). */
   hasExecutionFailure?: boolean;
+  /** Secondary wait/decision cue text already shown on line 2, used to avoid single-repo duplicate cues. */
+  cueText?: string;
+}
+
+/** Whether a single-repo blocker gate badge would duplicate the line-2 wait cue text already rendered beside it. */
+export function repoGateDuplicatesCue(
+  gate: TodoRepoGate,
+  cueText: string | undefined,
+  hasLine1PR?: boolean,
+): boolean {
+  if (gate.target_count !== 1 || !isGenuineRepoGateBlocker(gate.state)) return false;
+  const normalizedCue = cueText?.trim();
+  if (!normalizedCue) return false;
+  const blockerLabel = formatRowRepoGate(gate, { hasLine1PR: hasLine1PR ?? true }).trim();
+  if (!blockerLabel) return false;
+  return normalizedCue === blockerLabel || normalizedCue.startsWith(`${blockerLabel} ·`);
 }
 
 function isNonActiveGateState(state: string): boolean {
@@ -98,6 +114,10 @@ export function shouldShowRowRepoGate(
   }
 
   if (gate.target_count === 1 && context?.hasLine1PR && !isGenuineRepoGateBlocker(gate.state)) {
+    return false;
+  }
+
+  if (repoGateDuplicatesCue(gate, context?.cueText, context?.hasLine1PR)) {
     return false;
   }
 
@@ -185,12 +205,12 @@ export function repoGatePRLabel(url: string): string {
 export function repoGatePRLook(gate: TodoRepoGate | undefined): { label: string; tone: TodoTone } | undefined {
   if (!gate || gate.target_count <= 0 || gate.reason === "draft_pr") return undefined;
   switch (gate.state) {
+    case "blocked_ci":
+      return { label: t("todos.status_pr_checks_failed"), tone: "red" };
     case "blocked_conflict":
       return { label: t("todos.status_pr_conflicts"), tone: "red" };
     case "blocked_changes":
       return { label: t("todos.status_pr_changes_requested"), tone: "amber" };
-    case "blocked_ci":
-      return { label: t("todos.status_pr_checks_failed"), tone: "red" };
     case "awaiting_review":
       return { label: t("todos.status_pr_in_review"), tone: "idle" };
     case "checks_pending":

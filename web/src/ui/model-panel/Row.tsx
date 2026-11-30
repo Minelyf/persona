@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
 import { priceTier, shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
+import type { QuotaTone } from "../../lib/quota";
 import { effortTitle } from "../../lib/session-actions";
 import { agentName } from "../../lib/agent-kind";
 import { cx } from "../atoms";
@@ -36,6 +37,12 @@ function RowButton({ icon, label, onClick, className, filled, disabled, ...rest 
   );
 }
 
+export interface RowRouteTag {
+  label: string;
+  quota?: { remaining: number; tone: QuotaTone };
+  title?: string;
+}
+
 interface RowProps {
   row: PanelRow;
   /** The second line ("" for none) and whether it is the model's description (capped at about 30 characters). */
@@ -48,6 +55,8 @@ interface RowProps {
   /** The panel's middle column (#12315): one tighter line, the effort and Fast left to the columns beside it, a check on
    *  the model that runs, a description kept for the tooltip. */
   dense?: boolean;
+  /** Compact right-aligned engine/quota cue shown in model-first view alongside dense rows. */
+  routeTag?: RowRouteTag;
   /** Why it can't be picked (its tooltip); undefined while it can. */
   blocked?: { reason: string };
   customizable: boolean;
@@ -66,7 +75,7 @@ interface RowProps {
   onForget?: () => void;
 }
 
-export function Row({ row, second, describes, keepSecond, asButton, dense, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
+export function Row({ row, second, describes, keepSecond, asButton, dense, routeTag, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
   const { model, provider } = row;
   const saved = row.kind === "favorite" || row.kind === "recent";
   const name = row.kind === "typed" ? t("ui-modelpanel.use_typed", { id: model.id }) : row.preset ? row.preset.name : row.kind === "favorite" || row.kind === "recent" ? `${provider.name} · ${model.name}` : model.name;
@@ -195,7 +204,17 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, block
           <RowButton icon="x" disabled={frozen} label={t("ui-modelpanel.forget", { id: model.id })} onClick={onForget} className={cx("text-ink-3 hover:text-ink-2", REVEAL)} />
         )}
         {dense ? (
-          <span className="ml-auto flex shrink-0 items-center gap-1">
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {routeTag && (
+              <span data-row-route title={routeTag.title ?? routeTag.label} className="flex max-w-[120px] shrink items-center gap-1 truncate text-submeta text-ink-3">
+                <span className="truncate">{routeTag.label}</span>
+                {routeTag.quota && (
+                  <span className={cx("shrink-0 tabular-nums", routeTag.quota.tone === "red" ? "text-red" : routeTag.quota.tone === "orange" ? "text-orange" : "text-ink-3")}>
+                    {routeTag.quota.remaining}%
+                  </span>
+                )}
+              </span>
+            )}
             {speedMark}
             {row.current && <Icon name="check" size={14} stroke={2.5} className="shrink-0 text-ink" />}
           </span>

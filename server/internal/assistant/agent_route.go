@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -185,7 +186,14 @@ func (s *Service) transferTarget(ctx context.Context, cfg Settings, lead string)
 // while that conversation supervises it; blockedBy then names the one that does. routingMu is held by the caller.
 func (s *Service) transferTaskLocked(ctx context.Context, t Todo, lead, requireSupervisor string) (
 	moved Todo, blockedBy string, err error) {
-	v, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
+	direction := lead
+	if !s.isLeader(ctx, lead) {
+		direction = ""
+	}
+	v, changed, err := s.updateSupervisionGuarded(ctx, t.ID, func(live Todo) bool {
+		t = live
+		return !live.closedForGood()
+	}, func(v *Supervision) bool {
 		if requireSupervisor != "" {
 			cur := cmp.Or(v.Supervisor, t.Origin)
 			if cur != requireSupervisor {
@@ -193,12 +201,12 @@ func (s *Service) transferTaskLocked(ctx context.Context, t Todo, lead, requireS
 				return false
 			}
 		}
-		if v.Supervisor == lead && v.SupervisorSource == "explicit" {
+		if v.Supervisor == lead && v.SupervisorSource == "explicit" && t.directionStored && t.DirectionID == direction {
 			return false
 		}
 		v.Supervisor, v.SupervisorSource = lead, "explicit"
 		return true
-	})
+	}, db.TodoSupervisionGuard{DirectionID: &direction})
 	if err != nil {
 		return Todo{}, "", err
 	}
@@ -206,6 +214,7 @@ func (s *Service) transferTaskLocked(ctx context.Context, t Todo, lead, requireS
 		return t, blockedBy, nil
 	}
 	if changed {
+		t.DirectionID, t.directionStored = direction, true
 		s.taskCard(ctx, lead, t.ID, wakeActive)
 	}
 	t.Supervision = &v

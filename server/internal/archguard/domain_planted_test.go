@@ -20,7 +20,12 @@ const plantedDir = "testdata/domainrules/planted"
 var plantedBareIDs = map[string]bool{}
 
 // plantedContracts is contracts.txt for the planted tree.
-var plantedContracts = []string{"internal/assistantwire", "internal/badwire", "internal/listedlib"}
+var plantedContracts = []string{
+	"github.com/nwverse/persona/sdk/go/wire",
+	"internal/assistantwire",
+	"internal/badwire",
+	"internal/listedlib",
+}
 
 // plantedFiles is the planted tree's files, by path under its root, and the domain kit's production files and hooks
 // from the server, under internal/domainkit.
@@ -52,6 +57,22 @@ func plantedFiles(t *testing.T) map[string]string {
 	read(filepath.Join(serverDir, "internal", "domainkit"), "internal/domainkit/", func(rel string) bool {
 		return !strings.HasSuffix(rel, "_test.go") || strings.HasSuffix(rel, "/rules_test.go")
 	})
+	files["go.mod"] = "module " + serverModule + "\n\nreplace github.com/nwverse/persona/sdk/go => ../sdk/go\n"
+	files["../sdk/go/wire/agentpage.go"] = `package wire
+
+// AgentPageTitleRules holds a Fold callback, mirroring sdk/go/wire/agentpage.go.
+type AgentPageTitleRules struct {
+	Reserved []string
+	Owner    bool
+	Fold     func(string) string
+}
+
+// AgentPageSummary is plain data in another module's contract.
+type AgentPageSummary struct {
+	Title string
+	Owner bool
+}
+`
 	return files
 }
 
@@ -158,11 +179,20 @@ var plantedWant = []string{
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:32",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:42",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:47",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:58",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:63",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:68",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/contracts.go:75",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/extcontract.go:16",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/extcontract.go:9",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/foreign.go:14",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/foreign.go:19",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/foreign.go:24",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/foreign.go:29",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/foreign.go:34",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/otherpkg.go:15",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/otherpkg.go:21",
+	"adapter-exported-result internal/assistant/fleetcount/badadapt/otherpkg.go:9",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/outparams.go:11",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/outparams.go:12",
 	"adapter-exported-result internal/assistant/fleetcount/badadapt/outparams.go:16",
@@ -196,7 +226,20 @@ var plantedWant = []string{
 	"core-accessor internal/assistant/badcore/accessor.go:16",
 	"core-accessor internal/assistant/badcore/accessor.go:19",
 	"core-accessor internal/assistant/badcore/accessor.go:25",
+	"core-accessor internal/assistant/badcore/accessor.go:28",
+	"core-accessor internal/assistant/badcore/accessor.go:34",
+	"core-accessor internal/assistant/badcore/accessor.go:40",
+	"core-accessor internal/assistant/badcore/accessor.go:48",
+	"core-accessor internal/assistant/badcore/accessor.go:59",
+	"core-accessor internal/assistant/badcore/accessor.go:66",
+	"core-accessor internal/assistant/badcore/accessor.go:73",
 	"core-accessor internal/assistant/badcore/codecmethod.go:6",
+	"core-accessor internal/assistant/badseam/accessor.go:10",
+	"core-accessor internal/assistant/badseam/accessor.go:15",
+	"core-accessor internal/assistant/badseam/accessor.go:22",
+	"core-accessor internal/assistant/badseam/accessor.go:26",
+	"core-accessor internal/assistant/badseam/accessor.go:32",
+	"core-accessor internal/assistant/badseam/accessor.go:5",
 	"core-accessor internal/assistant/badseam/badseam.go:34",
 	"core-accessor internal/assistant/badseam/badseam.go:38",
 	"core-accessor internal/assistant/badseam/badseam.go:43",
@@ -215,6 +258,8 @@ var plantedWant = []string{
 	"core-constructor internal/assistant/badcore/constructor.go:4",
 	"core-constructor internal/assistant/badcore/constructor.go:7",
 	"core-distinct-shape internal/assistant/badcore/fieldname.go:7",
+	"core-distinct-shape internal/assistant/badseam/badseam.go:40",
+	"core-distinct-shape internal/assistant/badseam/badseam.go:54",
 	"core-doc internal/assistant/nodoc/nodoc.go:1",
 	"core-effect internal/assistant/badcore/effect.go:3",
 	"core-effect internal/assistant/badcore/effect.go:5",
@@ -224,6 +269,10 @@ var plantedWant = []string{
 	"core-fail-family internal/assistant/nofamily/nofamily.go:1",
 	"core-field-name internal/assistant/badcore/fieldname.go:4",
 	"core-field-name internal/assistant/badcore/fieldname.go:7",
+	"core-field-name internal/assistant/badseam/badseam.go:32",
+	"core-field-name internal/assistant/badseam/badseam.go:36",
+	"core-field-name internal/assistant/badseam/badseam.go:40",
+	"core-field-name internal/assistant/badseam/hook_linux.go:3",
 	"core-hook internal/assistant/hookless/hookless.go:1",
 	"core-import internal/assistant/badcore/clock.go:3",
 	"core-import internal/assistant/badcore/import.go:3",
@@ -236,6 +285,7 @@ var plantedWant = []string{
 	"core-outcome-return internal/assistant/badcore/outcomereturn.go:20",
 	"core-outcome-return internal/assistant/badcore/outcomereturn.go:25",
 	"core-outcome-return internal/assistant/badcore/outcomereturn.go:26",
+	"core-package-var internal/assistant/badcore/packagevar.go:18",
 	"core-package-var internal/assistant/badcore/packagevar.go:3",
 	"core-params internal/assistant/badcore/params.go:4",
 	"core-part-name internal/assistant/badcore/partname.go:6",
@@ -286,7 +336,11 @@ var plantedWant = []string{
 	"out-dot-import internal/assistant/badapp/dotimport.go:3",
 	"out-literal internal/assistant/badapp/literal.go:5",
 	"out-log-use internal/assistant/badapp/loguse.go:11",
-	"out-parse-call internal/assistant/badapp/parsecall.go:6",
+	"out-parse-call internal/assistant/badapp/parsecall.go:17",
+	"out-parse-call internal/assistant/badapp/parsecall.go:18",
+	"out-parse-call internal/assistant/badapp/parsecall.go:20",
+	"out-parse-call internal/assistant/badapp/parsecall.go:21",
+	"out-parse-call internal/assistant/badapp/parsecall.go:9",
 	"out-rules-import internal/assistant/badapp/rulesimport.go:3",
 	"out-slot-mint internal/assistant/badapp/slotmint.go:5",
 	"out-unsafe internal/assistant/badapp/unsafe.go:11",

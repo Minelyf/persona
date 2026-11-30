@@ -25,6 +25,7 @@ import (
 type scriptHub struct {
 	n    *Node
 	sock string
+	peer *rpc.Peer
 
 	mu             sync.Mutex
 	created        []proto.Interaction
@@ -36,6 +37,8 @@ type scriptHub struct {
 	decisionAnswer assistantwire.OutsideDecisionReply
 	larkSent       []proto.LarkSent // what the node's gate proxy told of (lark.sent)
 	lark           proto.AssistantLark
+	larkCalls      int
+	larkHook       func(context.Context, proto.AssistantLark) (proto.AssistantLark, error)
 
 	direction      func(context.Context, string, json.RawMessage) (any, error)
 	directionCalls []scriptDirectionCall
@@ -55,7 +58,9 @@ func newScriptHub(t *testing.T, create func(ctx context.Context, ix proto.Intera
 	n2hR, n2hW := io.Pipe()
 	h2nR, h2nW := io.Pipe()
 	n.peer = rpc.New("n", n2hW)
+	n.peer.OnRequest = n.handle
 	hub := rpc.New("h", h2nW)
+	h.peer = hub
 	hub.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case "interaction.create":
@@ -94,7 +99,12 @@ func newScriptHub(t *testing.T, create func(ctx context.Context, ix proto.Intera
 		case "assistant.lark":
 			h.mu.Lock()
 			cfg := h.lark
+			hook := h.larkHook
+			h.larkCalls++
 			h.mu.Unlock()
+			if hook != nil {
+				return hook(ctx, cfg)
+			}
 			return cfg, nil
 		case proto.MethodLarkSent:
 			var s proto.LarkSent

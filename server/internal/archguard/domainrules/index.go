@@ -86,18 +86,22 @@ func (idx Index) domain(path string) bool {
 	return core(l) || l == layerKit
 }
 
-// typeNamed is the declaration of the type name in the package at path (tree.typeNamed), and whether the rules can
-// read that package: false for a package outside the tree, such as another module's contract.
+// typeNamed is the declaration of the type name in the package at path (tree.typeNamed, or tree.externalTypeNamed
+// when go.mod replaces another module locally), and whether the rules can read that package: false for a package
+// outside the tree that go.mod does not replace locally.
 func (idx Index) typeNamed(path, name string) (*typeDecl, bool, error) {
-	dir, ok := strings.CutPrefix(path, idx.module+"/")
-	if path == idx.module {
-		dir, ok = "", true
-	}
-	if !ok || idx.tree == nil {
+	if idx.tree == nil {
 		return nil, false, nil
 	}
-	td, err := idx.tree.typeNamed(dir, name)
-	return td, true, err
+	if dir, ok := strings.CutPrefix(path, idx.module+"/"); ok {
+		td, err := idx.tree.typeNamed(dir, name)
+		return td, true, err
+	}
+	if path == idx.module {
+		td, err := idx.tree.typeNamed("", name)
+		return td, true, err
+	}
+	return idx.tree.externalTypeNamed(path, name)
 }
 
 // pkg is the package at path, or nil.

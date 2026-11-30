@@ -86,7 +86,7 @@ func (s *Service) archiveAndCloseTool(ctx context.Context, machine, self string,
 	now := time.Now().UTC()
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission, ToolName: "agent_archive",
 		Summary: i18n.T(l, "assistant-tools.archive_close_card", i18n.Args{"agent": agentLabel(c), "machine": am.Name}), ToolInput: args,
-		SessionTitle: "Persona", CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
+		SessionTitle: "Persona", DecisionClass: proto.DecisionIrreversible, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
 	if conv, ok := s.session(ctx, machine, self); ok {
 		ix.Cwd = conv.Cwd
 	}

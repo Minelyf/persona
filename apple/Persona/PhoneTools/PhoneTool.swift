@@ -94,7 +94,7 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
         case .photos: String(localized: "Recent photos and screenshots")
         case .device: String(localized: "Battery, storage, OS version, network")
         case .clipboard: String(localized: "Read and write the clipboard")
-        case .notifications: String(localized: "Let Claude send you local notifications")
+        case .notifications: String(localized: "Let Persona send you local notifications")
         case .alarms: String(localized: "Set alarms and timers once you confirm")
         case .messages: String(localized: "Prepare a message for you to send yourself")
         case .calls: String(localized: "Start a call once you confirm")

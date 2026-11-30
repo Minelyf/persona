@@ -34,18 +34,9 @@ func newMergeTrainTask(t *testing.T, s *Service, title, prURL string) Todo {
 	return todoNow(s, task.ID)
 }
 
-func findRepoSnapshot(snap mergetrain.Snapshot, repoKey string) (mergetrain.RepoSnapshot, bool) {
-	for _, r := range snap.Repos {
-		if r.RepoKey == repoKey {
-			return r, true
-		}
-	}
-	return mergetrain.RepoSnapshot{}, false
-}
-
 func readMergeTrainSnapshot(t *testing.T, s *Service) mergetrain.Snapshot {
 	t.Helper()
-	snap, _, err := s.readMergeTrain(t.Context())
+	snap, err := s.readMergeTrain(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +80,7 @@ func TestTodosV2MergeTrainOffBypassAndRestore(t *testing.T) {
 	}
 }
 
-func TestTodosV2MergeTrainSiblingPRGetsItsOwnTurnWake(t *testing.T) {
+func TestTodosV2MergeTrainSnapshotTracksSiblingPRs(t *testing.T) {
 	s, _ := newQuietServiceTimed(t, newMemBlockerStore(), heldSuperviseTimings())
 	setMergeTrainTodosV2Flag(t, s, true, false)
 	const first, second = "https://github.com/example/repo/pull/15", "https://github.com/example/repo/pull/16"
@@ -102,11 +93,36 @@ func TestTodosV2MergeTrainSiblingPRGetsItsOwnTurnWake(t *testing.T) {
 		t.Fatalf("sibling PR overwrote the head badge: %+v", b)
 	}
 	observeMergeTrainPR(t, s, task, TodoPRStatus{URL: first, State: "merged"})
-	sig, ok := pendingMergeTrainTurn(s, task.ID)
-	if !ok || sig.PRURL != second {
-		t.Fatalf("second PR did not get its own turn wake: %+v", sig)
+	after := buildMergeTrainSnapshotResponse(readMergeTrainSnapshot(t, s), nil)
+	if len(after.Repos) != 1 || after.Repos[0].Head == nil || after.Repos[0].Head.PRURL != second || len(after.Repos[0].Queue) != 0 {
+		t.Fatalf("snapshot after a sibling merged: %+v", after)
 	}
-	if _, valid, err := s.mergeTrainHeadForWake(t.Context(), sig); err != nil || !valid {
-		t.Fatalf("turn wake could not be revalidated: %+v, %v", sig, err)
+	if g, ok := pendingMergeTrainTurn(s, task.ID); ok {
+		t.Fatalf("merge of a sibling emitted a promotion: %+v", g)
+	}
+}
+
+func TestTodosV2PRConflictObservationDoesNotBindOrPromote(t *testing.T) {
+	st := newMemBlockerQueueStore()
+	s, _ := newQuietServiceTimed(t, st, heldSuperviseTimings())
+	ctx := t.Context()
+	setTodosV2Enabled(t, s, true)
+	first := newMergeTrainTask(t, s, "First PR", "https://github.com/example/repo/pull/1")
+	second := newMergeTrainTask(t, s, "Conflicting PR", "https://github.com/example/repo/pull/2")
+	observeMergeTrainPR(t, s, first, TodoPRStatus{State: "open", HeadOID: "a"})
+	observeMergeTrainPR(t, s, second, TodoPRStatus{State: "open", HeadOID: "b", Conflicts: true})
+	if observed := todoNow(s, second.ID).PRStatus; observed == nil || !observed.Conflicts {
+		t.Fatalf("missing observed conflict: %+v", observed)
+	}
+	rows, err := st.ListTodoBlockersByTodo(ctx, second.ID)
+	if err != nil || len(rows) != 0 {
+		t.Errorf("observed conflict created blockers: %+v, %v", rows, err)
+	}
+	if r, err := s.taskTodoReadiness(ctx, todoNow(s, second.ID), PlanTask{}); err != nil || !r.ready() {
+		t.Errorf("observed conflict affected start readiness: %+v, %v", r, err)
+	}
+	observeMergeTrainPR(t, s, first, TodoPRStatus{State: "merged", HeadOID: "a"})
+	if g, ok := pendingMergeTrainTurn(s, second.ID); ok {
+		t.Errorf("merge emitted a promotion signal: %+v", g)
 	}
 }

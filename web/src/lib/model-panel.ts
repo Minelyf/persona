@@ -427,6 +427,8 @@ export interface SectionsInput {
   presets?: PanelPreset[];
   /** Families the user unfolded (PanelBlock keys); the others keep their older versions folded. */
   openFamilies?: ReadonlySet<string>;
+  /** Set false to return all concrete rows without folding older family versions (used before cross-provider grouping). */
+  fold?: boolean;
   /** Flat launcher search keeps the real session setup without a Recommended projection. */
   promote?: boolean;
 }
@@ -455,7 +457,7 @@ function resolveCopy(providers: PanelProvider[], copy: PanelConfig): { provider:
  * the older versions folded unless unfolded (`openFamilies`), searched for or in use (lib/model-families.ts); the
  * ALL_GROUP_MAX cut counts the rows shown.
  */
-export function panelSections({ providers, state, view: chosen, query, favorites, recent, overrides, presets, openFamilies, promote = true }: SectionsInput): PanelSection[] {
+export function panelSections({ providers, state, view: chosen, query, favorites, recent, overrides, presets, openFamilies, fold = true, promote = true }: SectionsInput): PanelSection[] {
   const q = query.trim();
   const open = openFamilies ?? NONE_OPEN;
   // an older version the user is using never folds away: the one that runs or waits, a favorite's, a recent setup's,
@@ -515,7 +517,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
     for (const p of shown) if (state.recommended.includes(p.id)) for (const r of groups.get(p.id) ?? []) if (r !== now) promoted.push(r);
     if (promoted.length) {
       // the model that runs stays first; the rest keep their families together
-      const blocks = familyBlocks(now ? promoted.slice(1) : promoted, { fold: !q, keep, open, scope: "recommended", listed });
+      const blocks = familyBlocks(now ? promoted.slice(1) : promoted, { fold: fold && !q, keep, open, scope: "recommended", listed });
       if (blocks && now) blocks.unshift({ key: "recommended\nnow", rows: [now], older: 0 });
       out.push({ key: "recommended", kind: "recommended", rows: blocks ? blocks.flatMap((b) => b.rows) : promoted, ...(blocks ? { blocks } : {}) });
       const moved = new Set(promoted);
@@ -545,7 +547,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
     if (!rows.length) continue;
     // families together, older versions folded (not under a search)
     const key = `provider:${p.id}`;
-    const blocks = familyBlocks(rows, { fold: !q, keep, open, scope: key, listed });
+    const blocks = familyBlocks(rows, { fold: fold && !q, keep, open, scope: key, listed });
     const shownRows = blocks ? blocks.flatMap((b) => b.rows) : rows;
     // the model that runs now stays, wherever it is in the list
     const cut = capped && shownRows.length > ALL_GROUP_MAX ? shownRows.filter((r, i) => i < ALL_GROUP_MAX || r.current) : shownRows;

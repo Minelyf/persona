@@ -2,12 +2,10 @@ package prompts
 
 // SuperviseTodoV2Wakeup carries the live facts for one to-do v2 supervision entry.
 type SuperviseTodoV2Wakeup struct {
-	Lang, Kind                                       string
-	BlockerPRs                                       []string
-	PR, PreviousPR                                   string
-	PreviousClosed, PreviousDismissed, NeedsApproval bool
-	PeerID, PeerTitle                                string
-	Overlaps                                         []string
+	Lang, Kind        string
+	BlockerPRs        []string
+	PeerID, PeerTitle string
+	Overlaps          []string
 }
 
 func RenderSuperviseTodoV2Wakeup(w SuperviseTodoV2Wakeup) string {

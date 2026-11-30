@@ -46,7 +46,6 @@ const load = async () => {
   (await import("../../lib/messages-home")).setMessagesHome(true);
   return {
     ...(await import("./Messages")),
-    ...(await import("../../modules/lark/LarkHomeSwitch")),
     ...(await import("../../lib/messages-prefs")),
     ...(await import("../../views/settings/MessagesSettings")),
     ...(await import("../../lib/agents")),

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "id": "example-setup",
+  "name": "Example Setup",
+  "version": "1.0.0",
+  "contributes": {
+    "prompts": [{"id": "welcome", "kind": "quick", "title": "Welcome", "text": "Help me get started."}]
+  },
+  "secrets": [{"name": "api_key", "title": "API key", "section": "connection"}],
+  "setup_guide": {
+    "title": "Connect your account",
+    "summary": "Create a key and save it in Persona.",
+    "steps": [
+      {
+        "title": "Create a key",
+        "description": "Open your account settings and create an API key.",
+        "url": "https://example.com/settings",
+        "link_label": "Open account settings"
+      },
+      {"title": "Save the key", "description": "Enter the key in the extension's settings."}
+    ]
+  }
+}

@@ -74,6 +74,12 @@ type execDecl struct {
 	machines map[string]proto.MachineReadiness
 	// aliases are sorted by name, one per name.
 	aliases []execAlias
+	// purpose narrows validation when set (for example "assistant").
+	purpose                 string
+	storedLaunchers         map[string]bool
+	assistantAllowed        map[string]map[string]bool
+	assistantRuntimes       map[string]map[string]bool
+	assistantGeneralAllowed map[string]bool
 }
 
 // alias is the launcher called name as an alias; false when there is none.
@@ -115,11 +121,13 @@ type execReason struct {
 
 // execVerdict is a judgement before it is worded.
 type execVerdict struct {
-	spec         proto.ExecutionSpec
-	tier         proto.EdgeTier
-	protocol     proto.WireProtocol
-	wireModel    string
-	wireEffort   string
+	spec       proto.ExecutionSpec
+	tier       proto.EdgeTier
+	protocol   proto.WireProtocol
+	wireModel  string
+	wireEffort string
+	// folded: the effort is wireModel's suffix, so the runtime gets none of its own.
+	folded       bool
 	launcher     string
 	reasons      []execReason
 	alternatives []proto.ExecutionSpec
@@ -159,11 +167,18 @@ func (v execVerdict) rank() int {
 	return r
 }
 
+func (r execReason) messageKey() string {
+	if r.code == proto.ReasonNotAssistantCapable && r.args["machine"] == "" {
+		return "assistant-execution.reason_not_assistant_capable_general"
+	}
+	return "assistant-execution.reason_" + string(r.code)
+}
+
 // err is the first blocking reason as an error worded in the caller's language; nil when it runs.
 func (v execVerdict) err() error {
 	for _, r := range v.reasons {
 		if r.code.Blocks() {
-			return i18n.Err("assistant-execution.reason_"+string(r.code), r.args)
+			return i18n.Err(r.messageKey(), r.args)
 		}
 	}
 	return nil
@@ -172,14 +187,14 @@ func (v execVerdict) err() error {
 // wire is the verdict worded in lang, blocking reasons first.
 func (v execVerdict) wire(lang i18n.Lang) proto.CombinationVerdict {
 	out := proto.CombinationVerdict{Spec: v.spec, Level: v.level(), Tier: v.tier, Protocol: v.protocol, WireModel: v.wireModel,
-		WireEffort: v.wireEffort, Launcher: v.launcher, Recommended: v.recommended(), Alternatives: v.alternatives}
+		WireEffort: v.wireEffort, Recommended: v.recommended(), Alternatives: v.alternatives}
 	reasons := slices.Clone(v.reasons)
 	slices.SortStableFunc(reasons, func(a, b execReason) int {
 		return cmp.Compare(blockOrder(a.code), blockOrder(b.code))
 	})
 	for _, r := range reasons {
 		out.Reasons = append(out.Reasons, proto.CombinationReason{Code: r.code, Dimension: r.dim,
-			Text: i18n.T(lang, "assistant-execution.reason_"+string(r.code), r.args)})
+			Text: i18n.T(lang, r.messageKey(), r.args)})
 	}
 	return out
 }
@@ -206,18 +221,25 @@ func splitEffortSuffix(id string) (base, effort string, ok bool) {
 
 // channelModels is a provider's model list by canonical id: a listed id that is another listed id with a thinking
 // level appended ("m-high" beside "m") is that model at that effort, not a model of its own, and the upstream then
-// takes the effort as the suffix over protocol. Ids are folded only when their base is listed too, so nothing is
-// guessed from a name alone.
+// takes the effort as the suffix over protocol (effortVariants). A base only its variants name ("m-low" and "m-high",
+// no "m") is listed as the model with its first variant's name and windows.
 func channelModels(models []proto.ProviderModel, protocol proto.WireProtocol) []proto.ChannelModel {
-	listed := map[string]bool{}
-	for _, m := range models {
-		listed[m.ID] = true
+	ids := make([]string, len(models))
+	for i, m := range models {
+		ids[i] = m.ID
 	}
+	variants := effortVariants(ids)
 	var out []proto.ChannelModel
 	suffixed := map[string][]string{}
+	named := map[string]bool{}
 	for _, m := range models {
-		if base, effort, ok := splitEffortSuffix(m.ID); ok && listed[base] {
-			suffixed[base] = append(suffixed[base], effort)
+		if v, ok := variants[m.ID]; ok {
+			suffixed[v.base] = append(suffixed[v.base], v.effort)
+			if !slices.Contains(ids, v.base) && !named[v.base] {
+				named[v.base] = true
+				out = append(out, proto.ChannelModel{Canonical: v.base, Name: withoutEffortName(m.Name, v.effort),
+					ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens})
+			}
 			continue
 		}
 		efforts := m.Efforts
@@ -233,11 +255,73 @@ func channelModels(models []proto.ProviderModel, protocol proto.WireProtocol) []
 			continue
 		}
 		out[i].Efforts = proto.ProjectEfforts(append(out[i].Efforts, extra...), proto.EffortWords)
+		if named[out[i].Canonical] && out[i].DefaultEffort == "" {
+			// the upstream serves only the suffixed ids: an effort is always sent, the strongest everyday one first
+			out[i].DefaultEffort = variantDefaultEffort(out[i].Efforts)
+		}
 		if protocol != "" {
 			out[i].Edges = []proto.ChannelEdge{{Protocol: protocol, Tier: proto.EdgeNative, EffortVia: proto.EffortModelSuffix}}
+		} else {
+			out[i].EffortWire = &proto.EffortWire{Via: proto.EffortModelSuffix}
 		}
 	}
 	return out
+}
+
+// effortVariant is a model id read as another model at a thinking level ("m-high": m at high).
+type effortVariant struct{ base, effort string }
+
+// effortVariants are the ids of a list that are another model at a thinking level, by id: "<base>-<level>" where the
+// list has base too, or where at least two ids name base at different levels ("m-low", "m-high"). One id alone with a
+// level-like ending ("m-high" and nothing else of m) is a model of its own: nothing is guessed from one name.
+func effortVariants(ids []string) map[string]effortVariant {
+	listed := map[string]bool{}
+	for _, id := range ids {
+		listed[id] = true
+	}
+	levels := map[string]map[string]bool{}
+	for _, id := range ids {
+		if base, effort, ok := splitEffortSuffix(id); ok {
+			if levels[base] == nil {
+				levels[base] = map[string]bool{}
+			}
+			levels[base][effort] = true
+		}
+	}
+	out := map[string]effortVariant{}
+	for _, id := range ids {
+		if base, effort, ok := splitEffortSuffix(id); ok && (listed[base] || len(levels[base]) > 1) {
+			out[id] = effortVariant{base: base, effort: effort}
+		}
+	}
+	return out
+}
+
+// variantDefaultEffort is the effort a model only its suffixed ids serve runs at when none is picked: high when it has
+// it, else its strongest.
+func variantDefaultEffort(efforts []string) string {
+	if slices.Contains(efforts, "high") {
+		return "high"
+	}
+	if len(efforts) == 0 {
+		return ""
+	}
+	return efforts[len(efforts)-1]
+}
+
+// withoutEffortName is a variant's display name without its level ("Gemini 4 Neon (xhigh)", "Gemini 4 Neon XHigh" →
+// "Gemini 4 Neon"); "" for a name that is its id or does not end in it.
+func withoutEffortName(name, effort string) string {
+	n := strings.TrimSpace(name)
+	lower := strings.ToLower(n)
+	for _, tail := range []string{"(" + effort + ")", "[" + effort + "]", effort} {
+		if rest, ok := strings.CutSuffix(lower, tail); ok && rest != lower {
+			if out := strings.TrimRight(n[:len(rest)], " -_·("); out != "" {
+				return out
+			}
+		}
+	}
+	return ""
 }
 
 // findModel is the model of ch that id names, and the effort id carries as a suffix ("" when none); listed is false
@@ -414,13 +498,49 @@ func (d execDecl) judge(in proto.ExecutionSpec, machine string) execVerdict {
 	v.wireModel = cmp.Or(edge.WireModel, v.spec.Model)
 	if suffixed && v.wireEffort != "" && v.spec.Model != "" {
 		// the effort is the model id's suffix: the runtime gets the suffixed id and no effort of its own
-		v.wireModel, v.wireEffort = wire.WireModel(v.wireModel, v.wireEffort), ""
+		v.wireModel, v.wireEffort, v.folded = wire.WireModel(v.wireModel, v.wireEffort), "", true
 	}
 	v.launcher = d.launcherFor(v.spec.Runtime, v.spec.Channel)
 	if machine != "" {
 		d.judgeMachine(&v, ch, label, machine)
 	}
+	if d.purpose == "assistant" && !v.blocked() {
+		d.judgeAssistant(&v, machine)
+	}
 	return v
+}
+
+// judgeAssistant blocks runtimes/launchers that cannot run Persona assistant chats on machine (or in general).
+func (d execDecl) judgeAssistant(v *execVerdict, machine string) {
+	if machine != "" {
+		mr, ok := d.machines[machine]
+		if ok && mr.Known {
+			allowed := d.assistantAllowed[machine]
+			runtimes := d.assistantRuntimes[machine]
+			fit := false
+			if v.launcher != "" {
+				fit = allowed[v.launcher]
+			} else {
+				fit = runtimes[v.spec.Runtime]
+			}
+			if !fit {
+				v.add(proto.ReasonNotAssistantCapable, "runtime", i18n.Args{
+					"runtime": v.spec.Runtime,
+					"machine": cmp.Or(mr.Name, machine),
+				})
+			}
+			return
+		}
+	}
+	if v.launcher != "" && d.storedLaunchers[v.launcher] {
+		if !d.assistantGeneralAllowed[v.launcher] {
+			v.add(proto.ReasonNotAssistantCapable, "runtime", i18n.Args{"runtime": v.spec.Runtime, "machine": ""})
+		}
+		return
+	}
+	if !slices.Contains([]string{"claude", "codex", "agy"}, v.spec.Runtime) {
+		v.add(proto.ReasonNotAssistantCapable, "runtime", i18n.Args{"runtime": v.spec.Runtime, "machine": ""})
+	}
 }
 
 // suffixWire is how a channel takes m's effort when it is a model id suffix: the model's own declaration, else the

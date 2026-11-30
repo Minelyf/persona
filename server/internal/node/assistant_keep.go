@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A resident node keeps its headless conversations when the hub's connection ends (docs/operations/hub-restart.md "Chats not interrupted: hosting by the resident node"):
@@ -208,6 +209,9 @@ type assistantKeeper struct {
 	unavailable    map[string]time.Time          // models a recovery found the gateway does not serve, by launcher
 	// gp is the process's gate proxy: the conversations kept hold their addresses at it (Node.gates, gateproxy.go).
 	gp *gateProxy
+	// larkCfg is deny-only command metadata handed to the next connection, never the previous connection's allow rules.
+	larkCfg     proto.AssistantLark
+	larkCfgKept bool
 }
 
 func newAssistantKeeper() *assistantKeeper {
@@ -219,6 +223,8 @@ func newAssistantKeeper() *assistantKeeper {
 func (k *assistantKeeper) keep(owner *Node, procs map[string]*assistantProc, recoveries map[string]*assistantTurnRecovery) (stop []*assistantProc) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	// handOverAssistants holds owner.mu. Preserve recognition of existing gate and CLI commands, but none of their allows.
+	k.larkCfg, k.larkCfgKept = denyAssistantLark(owner.larkCfg), true
 	for id, p := range procs {
 		if (p.agent == "claude" || p.agent == "codex" || p.agent == traexAgent) && p.alive() {
 			k.procs[id] = p
@@ -278,7 +284,17 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 	k.recoveryOwners = map[string]*Node{}
 	fallbacks, unavailable := k.fallbacks, k.unavailable
 	k.fallbacks, k.unavailable = nil, nil
+	larkCfg, larkCfgKept := k.larkCfg, k.larkCfgKept
+	k.larkCfg, k.larkCfgKept = proto.AssistantLark{}, false
 	k.mu.Unlock()
+	if larkCfgKept {
+		n.mu.Lock()
+		n.larkCfg = larkCfg
+		n.larkCfgAt, n.larkCfgTryAt = time.Time{}, time.Time{}
+		n.larkCfgInvalid = true
+		n.larkCfgGen++
+		n.mu.Unlock()
+	}
 	if len(unavailable) > 0 {
 		n.mu.Lock()
 		if n.unavailable == nil {

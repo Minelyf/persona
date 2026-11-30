@@ -190,7 +190,7 @@ func (s *Recordings) roomStart(ctx context.Context, e *kb.Engine, id string, now
 		s.roomAsksFallBack(id)
 		return now.Add(roomRetry)
 	}
-	if machine == "" || s.isWorkMachine(machine) {
+	if machine == "" {
 		return unavailable(recordingwire.RoomMachineOffline)
 	}
 	if _, online := s.attendeeMachine(ctx, machine); !online {

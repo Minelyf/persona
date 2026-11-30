@@ -299,6 +299,7 @@ func TestMixedBusySupervisionQueuesOrdinaryWhileKeepingRevalidationPending(t *te
 	if !s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{prSig}, "", time.Now(), time.Time{}) {
 		t.Fatal("pending PR conflict signal failed to deliver once main became idle (dedup leaked?)")
 	}
+	waitForTodoRelayDrain(t, s)
 	if n := f.noticesTo("conv1"); len(n) != 2 || !strings.Contains(n[1], prTask.Title) {
 		t.Fatalf("PR conflict did not deliver after queue drained: %q", n)
 	}

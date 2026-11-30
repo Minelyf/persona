@@ -245,13 +245,38 @@ func modelProfileStatus(err error) int {
 // with the tiers kept. Unknown optional fields from newer clients are ignored during decoding while known fields are
 // strictly type-checked and validated and credential/endpoint fields are rejected.
 type modelProfileInput struct {
-	Revision    *int64                    `json:"revision"`
-	Name        string                    `json:"name"`
-	Description string                    `json:"description"`
-	Purposes    map[string]ModelBinding   `json:"purposes"`
-	Launchers   map[string]LauncherModels `json:"launchers"`
-	Tiers       map[string]ModelTier      `json:"tiers"`
-	Capture     bool                      `json:"capture"`
+	Revision            *int64                    `json:"revision"`
+	Name                string                    `json:"name"`
+	Description         string                    `json:"description"`
+	Purposes            map[string]ModelBinding   `json:"purposes"`
+	Launchers           map[string]LauncherModels `json:"launchers"`
+	Tiers               map[string]ModelTier      `json:"tiers"`
+	Capture             bool                      `json:"capture"`
+	candidatePolicySent map[string]bool
+}
+
+// UnmarshalJSON remembers which tiers explicitly carried candidate_policy. A plain struct cannot distinguish an
+// older client omitting the field from a newer client explicitly resetting it to "".
+func (in *modelProfileInput) UnmarshalJSON(data []byte) error {
+	type plain modelProfileInput
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var raw struct {
+		Tiers map[string]map[string]json.RawMessage `json:"tiers"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*in = modelProfileInput(decoded)
+	in.candidatePolicySent = map[string]bool{}
+	for name, fields := range raw.Tiers {
+		if _, ok := fields["candidate_policy"]; ok {
+			in.candidatePolicySent[name] = true
+		}
+	}
+	return nil
 }
 
 // modelProfileRollbackInput is the optional body of POST /api/v1/model-profiles/rollback.
@@ -350,7 +375,7 @@ func decodeSingleJSONObject(w http.ResponseWriter, r *http.Request, dst any, lim
 // it always was. An alias kept for a client that did not send it gives way to a tier name or an alias the body did
 // send, and to one another tier kept first (in name order): that client cannot see it, so it could not fix the
 // refusal. An alias the body sends itself is checked as it is (checkModelTiers).
-func mergeTierInput(was, in map[string]ModelTier) map[string]ModelTier {
+func mergeTierInput(was, in map[string]ModelTier, candidatePolicySent map[string]bool) map[string]ModelTier {
 	if in == nil {
 		return nil
 	}
@@ -371,6 +396,9 @@ func mergeTierInput(was, in map[string]ModelTier) map[string]ModelTier {
 		}
 		if ok && t.Host == nil {
 			t.Host = old.Host
+		}
+		if ok && !candidatePolicySent[name] {
+			t.CandidatePolicy = old.CandidatePolicy
 		}
 		if t.Aliases == nil {
 			if ok {
@@ -484,7 +512,7 @@ func (s *Service) modelProfileRoutes() {
 		_, err := s.saveModelProfile(ctx, in.Revision, r.PathValue("id"), profileActor(r), func(p *ModelProfile, exists bool) error {
 			p.Name, p.Description = in.Name, in.Description
 			if !in.Capture {
-				p.Purposes, p.Launchers, p.Tiers = in.Purposes, in.Launchers, mergeTierInput(p.Tiers, in.Tiers)
+				p.Purposes, p.Launchers, p.Tiers = in.Purposes, in.Launchers, mergeTierInput(p.Tiers, in.Tiers, in.candidatePolicySent)
 				return nil
 			}
 			purposes, launchers, tiers, err := s.captureModels(ctx)
@@ -493,7 +521,7 @@ func (s *Service) modelProfileRoutes() {
 			}
 			p.Purposes, p.Launchers = purposes, launchers
 			if in.Tiers != nil {
-				p.Tiers = mergeTierInput(p.Tiers, in.Tiers)
+				p.Tiers = mergeTierInput(p.Tiers, in.Tiers, in.candidatePolicySent)
 			} else if !exists {
 				p.Tiers = tiers
 			}

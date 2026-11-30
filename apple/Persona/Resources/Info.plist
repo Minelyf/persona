@@ -50,17 +50,17 @@
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Persona plays Apple Music when you ask, for example a playlist for focused work, and can pause or skip what the Music app is playing.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Persona lets Claude read and add calendar events when you ask, for example to check whether you are free on Friday afternoon or to book a meeting. It also names a meeting recording after the event happening now.</string>
+	<string>Persona can read and add calendar events when you ask, for example to check whether you are free on Friday afternoon or to book a meeting. It also names a meeting recording after the event happening now.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>Persona adds events to your calendar when you ask Claude to, for example to save a meeting it scheduled for you.</string>
+	<string>Persona adds events to your calendar when you ask it to, for example to save a meeting it scheduled for you.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Persona uses the camera to scan the pairing QR code printed by `personad hub pair`, and to take a photo you add to a chat or a meeting, for example a whiteboard during a meeting.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Persona lets Claude look up your contacts when you ask, for example to find a colleague's phone number or email before drafting a message.</string>
+	<string>Persona can look up your contacts when you ask, for example to find a colleague's phone number or email before drafting a message.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Persona asks for Face ID before it types a Mac's remembered password on that Mac's lock screen, when you tap One-Tap Unlock on the Mac's page.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Persona lets Claude read health summaries when you ask, for example how many steps you walked this week or how long you slept last night. With rolling recording on, Persona also checks heart rate, HRV, steps, workouts and the moods you log, on your iPhone only, to keep the minutes around them. The Health home and widgets show Activity rings, steps and sleep.</string>
+	<string>Persona can read health summaries when you ask, for example how many steps you walked this week or how long you slept last night. With rolling recording on, Persona also checks heart rate, HRV, steps, workouts and the moods you log, on your iPhone only, to keep the minutes around them. The Health home and widgets show Activity rings, steps and sleep.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Persona saves individual health samples after you confirm them on your iPhone. When you turn on sync, Persona also automatically writes your water and protein records to Apple Health on this iPhone.</string>
 	<key>NSHomeKitUsageDescription</key>
@@ -70,19 +70,19 @@
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Persona reads your location only when the assistant needs it to answer you, for example when you ask “How far am I from home?” while Persona isn't open. When you move a long way, iOS may wake Persona in the background, but it doesn't record where you go.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Persona shares your current location with Claude only when you ask, for example to find what time it is where you are or which office you are in.</string>
+	<string>Persona shares your current location only when you ask, for example to find what time it is where you are or which office you are in.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Persona records audio when you start a recording or dictate a message, for example a meeting or a spoken note. Recordings are transcribed on your iPhone and only the text is saved to the knowledge base on your hub; the audio stays on your iPhone, except while Talk is on in a meeting: what is said then goes to the voice service. A meeting you choose to transcribe on the hub sends its audio, Talk included, through your hub to the speech service it is set up with, and the hub deletes it once the meeting's minutes are written. In a voice conversation or a call to Persona you start — on the phone, in CarPlay or with Siri — your voice is streamed through your hub to the realtime speech service it is set up with, only while it lasts. On an urgent call you answer, Persona listens on your iPhone and only the text of what you say goes to your hub.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Persona saves images Claude produces to your library when you ask, for example a chart it generated.</string>
+	<string>Persona saves images it produces to your library when you ask, for example a chart it generated.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Persona shows your recent photos under the + button so you can attach them to a message, and lets Claude look at recent photos when you ask, for example to read a screenshot you took.</string>
+	<string>Persona shows your recent photos under the + button so you can attach them to a message, and can look at recent photos when you ask, for example to read a screenshot you took.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Persona lets Claude read and create reminders when you ask, for example to add “review the PR” to your Today list.</string>
+	<string>Persona can read and create reminders when you ask, for example to add “review the PR” to your Today list.</string>
 	<key>NSSiriUsageDescription</key>
 	<string>Persona uses Siri so you can call Persona by saying “Call Persona using Persona”. Siri passes the call to Persona, which calls the assistant on your hub; Persona shares nothing else with Siri.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Persona turns your voice into text when you use the mic button, for example to dictate a reply to Claude, and on an urgent call you answer, to hear what you decide. It does this on your iPhone when it can.</string>
+	<string>Persona turns your voice into text when you use the mic button, for example to dictate a message for Persona, and on an urgent call you answer, to hear what you decide. It does this on your iPhone when it can.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>

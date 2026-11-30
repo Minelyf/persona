@@ -165,7 +165,7 @@ func (s *Service) inboxHandoffTargets(ctx context.Context, todoID, selfSid strin
 			continue
 		}
 		m, ok := s.deviceByMachine(devices, cand.machine)
-		if !ok || s.isWorkMachine(m.ID) {
+		if !ok {
 			continue
 		}
 		key := [2]string{m.ID, cand.session}
@@ -261,9 +261,6 @@ func (s *Service) validateHandoffTarget(ctx context.Context, todoID, selfSid, ra
 	m, ok := s.deviceByMachine(devices, rawMachine)
 	if !ok {
 		return inboxHandoffTarget{}, errSuggestion{fmt.Sprintf("machine %q is not on this manager: choose an eligible conversation on this manager or fall back to reply/agent", rawMachine)}
-	}
-	if s.isWorkMachine(m.ID) {
-		return inboxHandoffTarget{}, errSuggestion{fmt.Sprintf("machine %q is a work machine and cannot receive Inbox handoffs: choose another eligible conversation or fall back to reply/agent", m.ID)}
 	}
 	if err := s.conversationAvailable(ctx, m.ID, rawSession); err != nil {
 		return inboxHandoffTarget{}, errSuggestion{fmt.Sprintf("conversation %s on %s is deleted or unavailable: choose another eligible conversation or fall back to reply/agent", rawSession, m.ID)}

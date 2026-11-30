@@ -233,30 +233,6 @@
               "availability": {
                 "state": "available"
               }
-            },
-            {
-              "source": "service",
-              "ref": {
-                "manager": "assistant",
-                "kind": "service",
-                "id": "mail"
-              },
-              "module_feature": "module.mail",
-              "availability": {
-                "state": "unavailable",
-                "reason": "runtime_error"
-              }
-            },
-            {
-              "source": "service",
-              "ref": {
-                "manager": "assistant",
-                "kind": "service",
-                "id": "lark"
-              },
-              "availability": {
-                "state": "available"
-              }
             }
           ]
         }
@@ -333,40 +309,9 @@
           ],
           "availability": [
             {
-              "source": "extensions",
-              "availability": {
-                "state": "available"
-              }
-            },
-            {
-              "source": "channels",
-              "availability": {
-                "state": "available"
-              }
-            },
-            {
-              "source": "connectors",
-              "availability": {
-                "state": "available"
-              }
-            },
-            {
               "source": "subscriptions",
               "availability": {
                 "state": "available"
-              }
-            },
-            {
-              "source": "service",
-              "ref": {
-                "manager": "assistant",
-                "kind": "service",
-                "id": "mail"
-              },
-              "module_feature": "module.mail",
-              "availability": {
-                "state": "unavailable",
-                "reason": "runtime_error"
               }
             },
             {
@@ -458,18 +403,6 @@
           ],
           "availability": [
             {
-              "source": "extensions",
-              "availability": {
-                "state": "available"
-              }
-            },
-            {
-              "source": "channels",
-              "availability": {
-                "state": "available"
-              }
-            },
-            {
               "source": "connectors",
               "availability": {
                 "state": "available"
@@ -492,17 +425,6 @@
               "availability": {
                 "state": "unavailable",
                 "reason": "runtime_error"
-              }
-            },
-            {
-              "source": "service",
-              "ref": {
-                "manager": "assistant",
-                "kind": "service",
-                "id": "lark"
-              },
-              "availability": {
-                "state": "available"
               }
             }
           ]

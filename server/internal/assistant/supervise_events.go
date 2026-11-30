@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -134,7 +135,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 		detail := c.Reason
 		closed := false
-		v, _, uerr := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
+		v, _, uerr := s.updateSupervisionGuarded(ctx, t.ID, nil, func(v *Supervision) bool {
 			if closed = s.closedSince(t.ID, work) || reviewClosedSince(v, work); closed {
 				return false // accepted or cancelled meanwhile: with the ledger's lock, so no review is undone
 			}
@@ -143,7 +144,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 			}
 			v.State, v.Waits = reviewPending, nil
 			return true
-		})
+		}, db.TodoSupervisionGuard{Run: c.run})
 		if uerr != nil {
 			s.logf("task %s: pending review: %v", t.ID, uerr)
 			return
@@ -175,7 +176,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if c.Verdict == verdictNeedsUser {
 		// An explicit owner action is deterministic evidence, even when the model call carrying the rest of the
 		// judgment failed (#5732). It is not an unjudged stop and must still reach the owner.
-		s.noteOwnerWait(ctx, t, work, c.Reason)
+		s.noteOwnerWait(ctx, t, work, c.Reason, c.run)
 		return
 	}
 	if err != nil {
@@ -243,7 +244,11 @@ var verdictWords = map[string]string{verdictNotDone: "没做完", verdictWaiting
 // passes a real one on with task_review needs_user, which makes the card and its one push; anything else it decides
 // and sends to the agent. Until then the task is not the user's: no Needs you, no badge, and it cannot be accepted
 // while the wait holds (ownerWaitError). The wait ends when the agent goes on (supervisedWorking).
-func (s *Service) noteOwnerWait(ctx context.Context, t Todo, work time.Time, reason string) bool {
+func (s *Service) noteOwnerWait(ctx context.Context, t Todo, work time.Time, reason string, runs ...*db.TodoRun) bool {
+	var run *db.TodoRun
+	if len(runs) > 0 {
+		run = runs[0]
+	}
 	closed := false
 	_, changed, err := s.updateSupervisionGuarded(ctx, t.ID, func(current Todo) bool {
 		// task_review writes its terminal ledger before closing the todo. Check both at this single write boundary:
@@ -262,7 +267,7 @@ func (s *Service) noteOwnerWait(ctx context.Context, t Todo, work time.Time, rea
 			}
 		}
 		return true
-	})
+	}, db.TodoSupervisionGuard{Run: run})
 	if err != nil {
 		s.logf("task %s: owner wait: %v", t.ID, err)
 		return false

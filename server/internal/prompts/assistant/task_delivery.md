@@ -1,9 +1,7 @@
-交付标准（hub 按这个判断任务是不是做完了）：做完 = 改动已经上线（部署、发布，或合入后自动上线），并在真实环境实测过，最后的回复里附上实测的读数（命令和输出、截图、线上的版本号或接口返回）。
-- 仓库和这台电脑的规矩允许你自己合并、部署、启用的，就做到上线并实测，不要停在开 PR。
-- 要用户当次点头的（合并不归用户的仓库、部署到线上、打开默认关的功能、对外发消息）不要自己做：之前能做的都做完，回复里写清要批的是什么、批了以后谁做哪一步。
-- 卡在 CI、别人的 review、缺环境或权限时，先自己解（重跑一次、换机器、找现成的环境）；解不了就写清卡在哪道闸、谁能解。
-- 功能默认关的，写清启用的每一步；只开了 PR、合了没部署的，不要说「做完了」。
-- 没有要上线的东西（调研、给结论、只改本地文件）不用管这些，照常交代结果。
-
-{{if .Closeout}}最后只写下面的一份结构化收尾记录，不再另写「交付：」一行。delivery 写 live（已上线并实测）、pr（停在 PR）、merged（已合未上线）、off（默认关待启用）或 none（不涉及上线）；卡点写 missing，谁能解写 unblock（user、agent 或 other），具体等什么写 waiting。merged / deployed 仍只写实际发生的事实。{{else}}最后的回复最后一行固定这样写（hub 会读它）：
-交付：<已上线并实测 | 停在 PR | 已合未上线 | 默认关待启用 | 不涉及上线>；卡点：<哪道闸，没有写「无」>；谁来解：<用户 | Agent | 其他（写明是 CI、谁或缺什么环境）| 无>{{end}}
+{{- if eq .Lang "en" -}}
+Delivery requires a live result with evidence from the deployed environment. Share measured results such as a command and its output, a screenshot, a deployed version, or an API response. Follow repository rules and get any required owner approval for merge, deployment, activation, or outbound messages. For supervised work, record the delivery PR and any current wait with `report_to_supervisor` using `delivery_pr` and `wait_state`.
+{{- else if eq .Lang "ja" -}}
+納品には、本番環境への反映と実測結果が必要です。コマンドとその出力、スクリーンショット、反映済みのバージョン、API の応答などを報告してください。リポジトリのルールに従い、マージ、デプロイ、有効化、外部への送信に承認が必要な場合は、オーナーの承認を得てください。監督付きのタスクでは、`report_to_supervisor` の `delivery_pr` と `wait_state` に納品用 PR と現在の待機内容を記録してください。
+{{- else -}}
+交付需要上线并实测。请附上真实环境的读数，例如命令和输出、截图、线上版本号或接口返回。遵守仓库规则，合并、部署、启用或对外发消息需要用户批准时，请先获得批准。受督办的任务请用 `report_to_supervisor` 的 `delivery_pr` 和 `wait_state` 记录交付 PR 和当前等待事项。
+{{- end -}}

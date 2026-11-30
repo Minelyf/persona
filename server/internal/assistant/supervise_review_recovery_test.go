@@ -100,8 +100,8 @@ func TestAcceptedRecoversActualPRFromCloseout(t *testing.T) {
 		{"repository-qualified artifact", "o/r#5", true, 200, 200, "5", false},
 		{"recovered PR still unmerged", "https://github.com/o/r/pull/5", false, 200, 200, "5", true},
 		{"recovered PR unavailable", "https://github.com/o/r/pull/5", true, 503, 200, "5", true},
-		{"numbered artifact cannot be confirmed", "#5", true, 403, 403, "4", true},
-		{"full PR URL cannot be confirmed", "https://github.com/o/r/pull/5", true, 403, 403, "4", true},
+		{"numbered artifact cannot be confirmed", "#5", true, 403, 403, "", false},
+		{"full PR URL cannot be confirmed", "https://github.com/o/r/pull/5", true, 403, 403, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := repositorystore.New(todoTestDB(t))
@@ -140,8 +140,12 @@ func TestAcceptedRecoversActualPRFromCloseout(t *testing.T) {
 				t.Fatalf("accepted=%v, want refusal=%v: %s %v", err == nil, tc.refuse, result, err)
 			}
 			got := todoNow(s, todo.ID)
-			if got.PRURL != "https://github.com/o/r/pull/"+tc.want {
-				t.Fatalf("delivery PR = %s, want %s", got.PRURL, tc.want)
+			wantURL := ""
+			if tc.want != "" {
+				wantURL = "https://github.com/o/r/pull/" + tc.want
+			}
+			if got.PRURL != wantURL {
+				t.Fatalf("delivery PR = %s, want %s", got.PRURL, wantURL)
 			}
 			if !tc.refuse && (got.DoneAt == nil || got.Supervision.State != reviewAccepted) {
 				t.Fatalf("recovered PR was not accepted: %+v", got)
@@ -210,14 +214,14 @@ func TestAcceptedReviewPRLinkOverridesFalseRecord(t *testing.T) {
 	}
 }
 
-func TestAcceptedMRWithoutAutomaticOwnershipKeepsGitHubGate(t *testing.T) {
+func TestAcceptanceUsesOnlyVerifiedLegacyArtifacts(t *testing.T) {
 	const mr = "https://code.example.com/team/app/merge_requests/7"
 	const githubPR = "https://github.com/o/r/pull/5"
 	for _, tc := range []struct {
 		name, artifact, saved, wantError string
 	}{
 		{name: "unverified non-GitHub MR", artifact: mr},
-		{name: "unverified GitHub PR", artifact: githubPR, wantError: "delivery PR ownership could not be verified"},
+		{name: "unverified GitHub PR", artifact: githubPR},
 		{name: "non-GitHub MR cannot replace saved GitHub PR", artifact: mr, saved: githubPR, wantError: "the PR is not merged"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -239,7 +243,7 @@ func TestAcceptedMRWithoutAutomaticOwnershipKeepsGitHubGate(t *testing.T) {
 			got := todoNow(s, todo.ID)
 			if tc.wantError == "" {
 				if err != nil || got.DoneAt == nil || got.Supervision.State != reviewAccepted {
-					t.Fatalf("manual acceptance of unsupported MR failed: done=%v, err=%v", got.DoneAt, err)
+					t.Fatalf("manual acceptance with unbound artifact failed: done=%v, err=%v", got.DoneAt, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) || got.DoneAt != nil {
 				t.Fatalf("expected open task and %q, got done=%v, err=%v", tc.wantError, got.DoneAt, err)

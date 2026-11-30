@@ -223,4 +223,29 @@ class AssistantConfigTest {
             Unit
         }
     }
+
+    @Test fun memoryDreamingRoundTripsWithScopedManager(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
+
+            server.enqueue(MockResponse().setBody("""{"manager":"work","memory_dreaming":false}"""))
+            val initial = api.config()
+            assertEquals(false, initial.memoryDreaming)
+            assertEquals("work", server.takeRequest().getHeader(ManagerHeader))
+
+            server.enqueue(MockResponse().setBody("""{"manager":"work","memory_dreaming":true}"""))
+            val saved = api.updateConfig(AssistantConfigUpdate(memoryDreaming = true))
+            val req = server.takeRequest()
+            assertEquals("PUT", req.method)
+            assertEquals("work", req.getHeader(ManagerHeader))
+            assertEquals("work", req.requestUrl?.queryParameter(ManagerQuery))
+            assertEquals("""{"memory_dreaming":true}""", req.body.readUtf8())
+            assertEquals(true, saved.memoryDreaming)
+
+            server.enqueue(MockResponse().setBody("""{"manager":"work"}"""))
+            assertNull(api.config().memoryDreaming)
+            server.takeRequest()
+            Unit
+        }
+    }
 }

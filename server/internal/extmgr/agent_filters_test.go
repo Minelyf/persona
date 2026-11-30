@@ -100,7 +100,7 @@ func TestAgentFiltersFollowTheSetting(t *testing.T) {
 		t.Fatalf("not switched on its own: %d %v", code, out)
 	}
 
-	if code, out := call(t, mux, "PUT", "/api/v1/extensions/bots/-/config", master, `{"config": {"hide_agents": false}}`); code != 200 {
+	if code, out := putTestExtensionConfig(t, mux, "/api/v1/extensions/bots/-/config", master, `{"config": {"hide_agents": false}}`); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
 	if got := h.agentFilters(); len(got) != 0 {
@@ -109,7 +109,7 @@ func TestAgentFiltersFollowTheSetting(t *testing.T) {
 	if got := waitSent(t, node, 2); len(got[1]) != 0 {
 		t.Fatalf("the node drops them: %v", got)
 	}
-	call(t, mux, "PUT", "/api/v1/extensions/bots/-/config", master, `{"config": {"hide_agents": false}}`)
+	putTestExtensionConfig(t, mux, "/api/v1/extensions/bots/-/config", master, `{"config": {"hide_agents": false}}`)
 	time.Sleep(50 * time.Millisecond)
 	waitSent(t, node, 2) // unchanged: not sent again
 	_, out = call(t, mux, "GET", "/api/v1/extensions/bots/-/", master, "")
@@ -117,7 +117,7 @@ func TestAgentFiltersFollowTheSetting(t *testing.T) {
 		t.Fatalf("shown off: %v", c)
 	}
 
-	call(t, mux, "PUT", "/api/v1/extensions/bots/-/config", master, `{"config": {"hide_agents": true}}`)
+	putTestExtensionConfig(t, mux, "/api/v1/extensions/bots/-/config", master, `{"config": {"hide_agents": true}}`)
 	if len(h.agentFilters()) != 1 {
 		t.Fatal("on again")
 	}

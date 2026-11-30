@@ -290,6 +290,7 @@ func (s *Service) recordParentCloseoutWakes(ctx context.Context, wakes []supervi
 
 // parentCloseoutTold persists idempotent wake markers for delivered or durably queued sigParentCloseout signals.
 func (s *Service) parentCloseoutTold(ctx context.Context, list []superviseSignal) {
+	list = legacyTodoSignals(list)
 	var wakes []superviseSignal
 	for _, g := range list {
 		if g.Kind == sigParentCloseout && g.Todo != "" && g.Key != "" {
@@ -409,11 +410,6 @@ func (s *Service) maybeEmitParentCloseout(ctx context.Context, parent Todo) {
 		To:   s.parentCloseoutSupervisor(ctx, cfg, parent, children),
 	}
 	if parent.isConcern() {
-		if s.pendingConcernCloseout(parent.ID, func(pending superviseSignal) bool {
-			return pending.Kind == sigPRMerged && pending.ClosedChildren != nil && pending.ClosedChildren.Key == key
-		}) {
-			return // the pending PR wake includes this exact child set
-		}
 		g.GenerationKey = concernGeneration(parent)
 		delivery, err := s.todoDeliveryPRs(ctx, parent)
 		if err == nil {
@@ -424,7 +420,9 @@ func (s *Service) maybeEmitParentCloseout(ctx context.Context, parent Todo) {
 			}
 		}
 	}
-	s.signal(g)
+	if err := s.enqueueTodoWake(ctx, g); err != nil {
+		s.logf("parent_closeout: queue wake for %s: %v", parent.ID, err)
+	}
 }
 
 // evaluateParentCloseoutForChild checks the part_of parent of completed childID.

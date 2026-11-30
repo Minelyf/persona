@@ -241,6 +241,32 @@ func newSupervisedServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	return s, f, todo
 }
 
+func TestSupervisionRejectsStaleLedgerOnSameRun(t *testing.T) {
+	ctx := t.Context()
+	database := taskRecoveryDatabase(t)
+	s, _, todo := newSupervisedServiceOn(t, database)
+	peer, _ := restartedOn(t, database)
+	if err := peer.ensureTodosLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+		v.State = reviewPending
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	update := func(v *Supervision) bool {
+		v.ExpectMinutes++
+		return true
+	}
+	if _, _, err := peer.updateSupervision(ctx, todo.ID, update); !errors.Is(err, db.ErrTodoSupervisionChanged) {
+		t.Fatalf("stale ledger update = %v", err)
+	}
+	if got, _, err := peer.updateSupervision(ctx, todo.ID, update); err != nil || got.State != reviewPending || got.ExpectMinutes != todo.Supervision.ExpectMinutes+1 {
+		t.Fatalf("retry must keep the committed review round: %+v, %v", got, err)
+	}
+}
+
 func sentToAgent(f *fakeHub) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

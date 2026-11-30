@@ -118,6 +118,7 @@ func (d *Devices) Event(name string, params json.RawMessage) bool {
 		var p bus.DeviceCredential
 		if json.Unmarshal(params, &p) == nil && p.ID != "" {
 			d.heldCredentialRevoked(p.ID)
+			d.netCredentialRevoked(p.ID)
 		}
 	case devicewire.EventNotify:
 		var p devicewire.NodeEvent
@@ -338,6 +339,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	d.usageWindowRoutes(mux)
 	d.adminUsageRoutes(mux)
 	d.shareRoutes(mux)
+	d.personaSessionFilterRoutes(mux)
 	route("PUT /api/v1/machines/{mid}/claude-dirs/blocked", d.putClaudeDirsBlocked)
 	mux.Handle("/", next)
 	return mux

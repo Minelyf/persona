@@ -107,7 +107,7 @@ func (st *workspaceStore) UnlinkTodoSpace(_ context.Context, todo, mid, space st
 	}
 	return nil
 }
-func (st *workspaceStore) LinkTodoAgentWithSource(_ context.Context, todo, mid, sid, title, cwd, agent, startError, source, via string, at time.Time) ([]string, error) {
+func (st *workspaceStore) LinkTodoAgentWithSource(_ context.Context, todo, mid, sid, title, cwd, agent, startError, source, via string, at time.Time, _ ...*db.TodoRun) ([]string, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for i := range st.agents {
@@ -120,7 +120,7 @@ func (st *workspaceStore) LinkTodoAgentWithSource(_ context.Context, todo, mid, 
 	st.agents = append(st.agents, db.TodoAgentRow{TodoID: todo, MachineID: mid, SessionID: sid, Title: title, Cwd: cwd, Agent: agent, StartError: startError, Source: source, Via: via, LinkedAt: at})
 	return nil, nil
 }
-func (st *workspaceStore) AutoLinkUnlinkedTodoAgent(ctx context.Context, todo, mid, sid, title, cwd, agent, startError, source, via string, at time.Time) (bool, []string, error) {
+func (st *workspaceStore) AutoLinkUnlinkedTodoAgent(ctx context.Context, todo, mid, sid, title, cwd, agent, startError, source, via string, at time.Time, _ *db.TodoRun) (bool, []string, error) {
 	if st.autoBefore != nil {
 		st.autoBefore()
 	}

@@ -84,6 +84,7 @@ class AssistantSettingsStateTest {
                     else -> config.autoSupervisionMessages
                 },
                 memoryExtensionStandingBytes = update.memoryExtensionStandingBytes ?: config.memoryExtensionStandingBytes,
+                memoryDreaming = update.memoryDreaming ?: config.memoryDreaming,
             )
             return updateAnswer?.invoke(update) ?: config
         }
@@ -843,6 +844,47 @@ class AssistantSettingsStateTest {
         api.fail = true
         state.setStandingMemoryBytes(StandingMemoryBytes.Kb16)
         assertEquals(StandingMemoryBytes.Kb8, state.state.value.config?.memoryExtensionStandingBytes)
+        assertTrue(state.state.value.notice?.error == true)
+    }
+
+    @Test fun memoryDreamingConfirmsEchoAndRejectsUnconfirmedOrAbsent() = runTest {
+        val absentApi = FakeApi()
+        val absentState = AssistantSettingsState(absentApi, Zone())
+        absentState.load()
+        absentState.setMemoryDreaming(true)
+        assertTrue(absentApi.updates.isEmpty())
+
+        val api = FakeApi().apply {
+            config = config.copy(manager = "assistant", memoryDreaming = false)
+        }
+        val state = AssistantSettingsState(api, Zone())
+        state.load()
+        assertEquals(false, state.state.value.config?.memoryDreaming)
+
+        state.setMemoryDreaming(true)
+        assertEquals(listOf(AssistantConfigUpdate(memoryDreaming = true)), api.updates)
+        assertEquals(true, state.state.value.config?.memoryDreaming)
+        assertNull(state.state.value.notice)
+
+        // Unconfirmed echo keeps true and sets error notice.
+        api.updateAnswer = { api.config.copy(memoryDreaming = true) }
+        state.setMemoryDreaming(false)
+        assertEquals(true, state.state.value.config?.memoryDreaming)
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(res.getString(persona.feature.assistant.R.string.assistant_settings_memory_dreaming_unconfirmed),
+            state.state.value.notice?.shown)
+
+        // Manager mismatch also fails confirmation without mutating the confirmed value.
+        api.updateAnswer = { api.config.copy(manager = "other", memoryDreaming = false) }
+        state.setMemoryDreaming(false)
+        assertEquals(true, state.state.value.config?.memoryDreaming)
+        assertTrue(state.state.value.notice?.error == true)
+
+        // Refusal leaves true unchanged.
+        api.updateAnswer = null
+        api.fail = true
+        state.setMemoryDreaming(false)
+        assertEquals(true, state.state.value.config?.memoryDreaming)
         assertTrue(state.state.value.notice?.error == true)
     }
 }

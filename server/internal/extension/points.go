@@ -394,10 +394,8 @@ func ParseGate(raw []byte) (*GateFile, error) {
 			}
 		}
 	}
-	for _, r := range g.Rules {
-		if r.Action != "allow" && r.Action != "confirm" && r.Action != "deny" || r.Path == "" || r.Method == "" {
-			return nil, fmt.Errorf("gate rule %+v", r)
-		}
+	if err := ValidateGateRules(g.Rules); err != nil {
+		return nil, err
 	}
 	for _, a := range g.Actions {
 		if _, err := regexp.Compile(a.Pattern); err != nil || a.What == "" {
@@ -408,6 +406,16 @@ func ParseGate(raw []byte) (*GateFile, error) {
 		return nil, errors.New("gate tool: a name (a-z0-9_) and a description")
 	}
 	return &g, nil
+}
+
+// ValidateGateRules holds static and dynamic gate rules to the same decisions and required matcher fields.
+func ValidateGateRules(rules []proto.LarkRule) error {
+	for _, r := range rules {
+		if r.Action != "allow" && r.Action != "confirm" && r.Action != "deny" || r.Path == "" || r.Method == "" {
+			return fmt.Errorf("gate rule %+v", r)
+		}
+	}
+	return nil
 }
 
 var namePattern = lazyre.New(`^[a-z][a-z0-9_]{0,47}$`)

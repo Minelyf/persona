@@ -10851,6 +10851,10 @@
     {
       "name": "storage_map_error_failed",
       "value": "Couldn’t load disk storage usage."
+    },
+    {
+      "name": "connector_status_starting",
+      "value": "Starting"
     }
   ]
 }

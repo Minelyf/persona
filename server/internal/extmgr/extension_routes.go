@@ -371,9 +371,19 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/v1/extensions/{id}/-/config", full(func(w http.ResponseWriter, r *http.Request, p *extension.Extension) {
 		var in struct {
 			Config           json.RawMessage `json:"config"`
-			ExpectedRevision *string         `json:"expected_revision"`
+			ExpectedRevision json.RawMessage `json:"expected_revision"`
 		}
 		if !readExtensionJSON(w, r, &in) {
+			return
+		}
+		reg := ps().reg
+		var revision string
+		if in.ExpectedRevision == nil {
+			// Older clients omit the draft revision during the rollout. Use the current revision to guard
+			// against changes while this request is checked and saved.
+			_, revision = reg.ConfigSnapshot(p)
+		} else if err := json.Unmarshal(in.ExpectedRevision, &revision); err != nil {
+			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", err)
 			return
 		}
 		if p.Record.ID == imessageExtensionID { // one Mac only, the other named (imessage_extension.go)
@@ -395,26 +405,13 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		in.Config = kept
 		var meetings *bool
 		if isVolc(h.modules(), p) { // its meetings switch sets the assistant's choice and is not saved with it (volc_extension.go)
-			if in.ExpectedRevision != nil {
-				// Defer the separate choice until the versioned config is accepted.
-				in.Config, _, meetings = h.volcConfigDraft(p, in.Config)
-			} else {
-				rest, changed, err := h.volcConfigWrite(r.Context(), p, in.Config)
-				if err != nil {
-					writeExtensionResponseError(w, r, http.StatusServiceUnavailable, "assistant_offline", err)
-					return
-				}
-				if !changed {
-					writeExtensionJSON(w, r, detailOut(r, ps().detail(r.Context(), ps().reg.Get(p.Record.ID))))
-					return
-				}
-				in.Config = rest
-			}
+			// Defer the separate choice until the config save is accepted.
+			in.Config, meetings = volcConfigDraft(in.Config)
 		}
 		// Only an opted-in full editor may change entry lists. An immediate save can explicitly preserve them while
 		// still receiving the opted-in detail; older full-config drafts always preserve the hub's current arrays.
 		preserveLists := r.URL.Query().Get("entry_lists") != "1" || r.URL.Query().Get("preserve_entries") == "1"
-		cleared, err := ps().reg.SaveConfig(r.Context(), p.Record.ID, in.Config, actor(r), preserveLists, in.ExpectedRevision)
+		cleared, err := reg.SaveConfig(r.Context(), p.Record.ID, in.Config, actor(r), preserveLists, revision)
 		if err != nil {
 			var fe *extension.FieldError
 			if errors.As(err, &fe) {

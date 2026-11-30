@@ -449,9 +449,7 @@ func TestMemoryOwnerExtensionReadsEveryTrack(t *testing.T) {
 		{Slug: "qa-finance", Kind: trackKindSpace, Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}},
 	}}}}
 	s := newServiceOn(t, newFakeHub(), st)
-	if err := st.SetExtensionTrust(ctx, "qa-memory", assistantwire.ExtensionTrustOwner, nil, "user"); err != nil {
-		t.Fatal(err)
-	}
+	setTestExtensionTrust(t, ctx, st, "qa-memory", assistantwire.ExtensionTrustOwner, nil)
 	if !slices.Contains(s.memorySpaces(ctx), "qa-finance") {
 		t.Fatalf("memory spaces %v lack qa-finance", s.memorySpaces(ctx))
 	}

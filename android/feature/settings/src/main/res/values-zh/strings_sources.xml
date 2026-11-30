@@ -41,6 +41,7 @@
         <item quantity="other">%1$d 项已打开</item>
     </plurals>
     <string name="settings_src_state_connected">已连接</string>
+    <string name="settings_src_state_starting">正在启动</string>
     <string name="settings_src_state_not_configured">未配置</string>
     <string name="settings_src_state_unreachable">连不上</string>
     <string name="settings_src_state_signed_out">未登录</string>

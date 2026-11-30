@@ -177,4 +177,27 @@ class AssistantSetupTest {
         val emptyUpdate = JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject
         assertFalse("memory_extension_standing_bytes" in emptyUpdate)
     }
+
+    @Test fun memoryDreamingDecodesBooleanOrAbsentAndWritesSparseUpdate() {
+        val older = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
+        assertNull(older.memoryDreaming)
+        val explicitNull = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+            put("memory_dreaming", kotlinx.serialization.json.JsonNull)
+        })
+        assertNull(explicitNull.memoryDreaming)
+
+        for (value in listOf(false, true)) {
+            val read = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+                put("memory_dreaming", value)
+            })
+            assertEquals(value, read.memoryDreaming)
+
+            val update = JsonCodec.encodeToJsonElement(AssistantConfigUpdate(memoryDreaming = value)).jsonObject
+            assertEquals(setOf("memory_dreaming"), update.keys)
+            assertEquals(value, update.getValue("memory_dreaming").jsonPrimitive.boolean)
+        }
+
+        val emptyUpdate = JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject
+        assertFalse("memory_dreaming" in emptyUpdate)
+    }
 }

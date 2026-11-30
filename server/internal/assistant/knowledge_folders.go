@@ -73,8 +73,8 @@ func (s *Service) toolKnowledgeFolder(ctx context.Context, name string, args jso
 	if folder == nil {
 		return "", fmt.Errorf("unknown knowledge folder %q; call %s with no arguments to list sources", a.Source, knowledgeSearchTool)
 	}
-	if folder.Machine == "" || folder.Machine == DeviceAll || folder.Path == "" || s.isWorkMachine(folder.Machine) {
-		return "", fmt.Errorf("knowledge folder %q needs a folder on a personal computer", a.Source)
+	if folder.Machine == "" || folder.Machine == DeviceAll || folder.Path == "" {
+		return "", fmt.Errorf("knowledge folder %q needs a computer and folder path", a.Source)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

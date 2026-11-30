@@ -222,7 +222,7 @@ func formatLedgerUserDecision(e proto.AssistantEntry) string {
 // and decisions sourced from or relayed via this leader. For main chat, it keeps global and recent (<=14d) user
 // decisions. Results are returned newest first within maxBytes.
 func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, session string, main bool, projectSlug string, maxBytes int) []prompts.RecoveryEntry {
-	if maxBytes <= 0 || s.isWorkMachine(machine) || machine == "" || machine != s.settings(ctx).MachineID {
+	if maxBytes <= 0 || machine == "" || machine != s.settings(ctx).MachineID {
 		return nil
 	}
 	if s.isGuest(ctx, machine, session) {

@@ -106,10 +106,10 @@ func (st *ctxAwareLinkStore) link(ctx context.Context, sessionID string) ([]stri
 	st.mu.Unlock()
 	return nil, nil
 }
-func (st *ctxAwareLinkStore) LinkTodoAgentWithSource(ctx context.Context, _, _, sessionID, _, _, _, _, _, _ string, _ time.Time) ([]string, error) {
+func (st *ctxAwareLinkStore) LinkTodoAgentWithSource(ctx context.Context, _, _, sessionID, _, _, _, _, _, _ string, _ time.Time, _ ...*db.TodoRun) ([]string, error) {
 	return st.link(ctx, sessionID)
 }
-func (st *ctxAwareLinkStore) LinkTodoAgentOfDoneTask(ctx context.Context, _, _, sessionID, _, _, _, _, _, _ string, _ time.Time) ([]string, error) {
+func (st *ctxAwareLinkStore) LinkTodoAgentOfDoneTask(ctx context.Context, _, _, sessionID, _, _, _, _, _, _ string, _ time.Time, _ ...*db.TodoRun) ([]string, error) {
 	return st.link(ctx, sessionID)
 }
 func (st *ctxAwareLinkStore) linkCount() int {

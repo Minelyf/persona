@@ -87,8 +87,8 @@ func (s *Service) emitNeedsUserExternalInfo(ctx context.Context, t Todo, source,
 	return s.enqueueNeedsUserExternalInfo(ctx, t, g, s.needsUserRoundKey(t))
 }
 
-func (s *Service) maybeWakeNeedsUserForPRFeedback(ctx context.Context, t Todo, ev prRoutedEvent, round string) bool {
-	return s.enqueueNeedsUserExternalInfo(ctx, t, superviseSignal{
+func (s *Service) needsUserPRFeedbackSignal(ctx context.Context, t Todo, ev prRoutedEvent, round string) (superviseSignal, bool) {
+	return s.needsUserExternalInfoSignal(ctx, t, superviseSignal{
 		Key:            ev.supervisorKey(),
 		PRURL:          ev.PRURL,
 		PREventID:      ev.EventID,
@@ -99,21 +99,26 @@ func (s *Service) maybeWakeNeedsUserForPRFeedback(ctx context.Context, t Todo, e
 }
 
 func (s *Service) enqueueNeedsUserExternalInfo(ctx context.Context, t Todo, g superviseSignal, round string) bool {
+	g, ok := s.needsUserExternalInfoSignal(ctx, t, g, round)
+	return ok && s.signalReplacing(nil, g)
+}
+
+func (s *Service) needsUserExternalInfoSignal(ctx context.Context, t Todo, g superviseSignal, round string) (superviseSignal, bool) {
 	if g.Detail == "" || g.Key == "" {
-		return false
+		return superviseSignal{}, false
 	}
 	if s.agentSupervised(t) {
 		// A coding task leader works without permission prompts and does not hold the owner's needs_user card;
 		// route external info to the supervising conversation above it.
 		up, _ := s.supervisorAboveTask(ctx, t)
 		if up == "" {
-			return false
+			return superviseSignal{}, false
 		}
 		g.To = up
 	}
 	g.Todo, g.Kind = t.ID, sigNeedsUserExternalInfo
 	g.Key += "@round:" + round
-	return s.signalReplacing(nil, g)
+	return g, true
 }
 
 // needsUserExternalInfoStillHolds revalidates a queued external-info wake right before delivery: the task must still
@@ -156,7 +161,7 @@ func (s *Service) hasOpenNeedsUserAsk(t Todo) bool {
 // idempotent wakes for meaningful external updates (merged, closed, approved, changes_requested, CI transitions,
 // conflicts) without touching the pending needs_user card. Returns true when a merged PR was owned by an open
 // needs_user ask card so applyPRStatus does not double-emit sigPRMerged for the same merge (#13100, #13112).
-func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *TodoPRStatus, status TodoPRStatus) bool {
+func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *TodoPRStatus, status TodoPRStatus, wake func(superviseSignal)) bool {
 	if !needsUserWakeEligible(t) {
 		return false
 	}
@@ -165,6 +170,13 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 		return false
 	}
 	headPart := cmp.Or(strings.TrimSpace(status.HeadOID), "nohead")
+	round := s.needsUserRoundKey(t)
+	emit := func(summary, key string) {
+		g := superviseSignal{Key: key, Detail: clip(oneLine(summary), 500), ExternalSource: clip(status.URL, 160), PRURL: status.URL}
+		if g, ok := s.needsUserExternalInfoSignal(ctx, t, g, round); ok {
+			wake(g)
+		}
+	}
 
 	switch status.State {
 	case "merged":
@@ -173,13 +185,13 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 		}
 		if prev == nil || prev.State != "merged" {
 			summary := fmt.Sprintf("PR %s was merged.", status.URL)
-			s.emitNeedsUserExternalInfo(ctx, t, status.URL, summary, "pr:"+normURL+":merged")
+			emit(summary, "pr:"+normURL+":merged")
 		}
 		return true
 	case "closed":
 		if prev == nil || prev.State != "closed" {
 			summary := fmt.Sprintf("PR %s was closed without merging.", status.URL)
-			s.emitNeedsUserExternalInfo(ctx, t, status.URL, summary, "pr:"+normURL+":closed")
+			emit(summary, "pr:"+normURL+":closed")
 		}
 		return false
 	}
@@ -199,7 +211,7 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 				key += fmt.Sprintf(":rev:%d", status.submittedReview.ID)
 			}
 			summary := fmt.Sprintf("PR %s was approved (checks: %s).", status.URL, cmp.Or(status.Checks, "none"))
-			s.emitNeedsUserExternalInfo(ctx, t, status.URL, summary, key)
+			emit(summary, key)
 		}
 	}
 
@@ -226,18 +238,18 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 			} else {
 				summary += "."
 			}
-			s.emitNeedsUserExternalInfo(ctx, t, status.URL, summary, key)
+			emit(summary, key)
 		}
 	}
 
 	if status.Conflicts && status.HeadOID != "" && (prev == nil || !prev.Conflicts || prev.HeadOID != status.HeadOID) {
 		summary := fmt.Sprintf("PR %s at head %s now has merge conflicts.", status.URL, shortSHA(status.HeadOID))
-		s.emitNeedsUserExternalInfo(ctx, t, status.URL, summary, "pr:"+normURL+":conflict@"+status.HeadOID)
+		emit(summary, "pr:"+normURL+":conflict@"+status.HeadOID)
 	}
 
 	if prev != nil && status.Checks != prev.Checks && (status.Checks == "success" || status.Checks == "failure") {
 		summary := fmt.Sprintf("PR %s CI checks changed from %s to %s.", status.URL, cmp.Or(prev.Checks, "none"), status.Checks)
-		s.emitNeedsUserExternalInfo(ctx, t, status.URL, summary, "pr:"+normURL+":checks:"+status.Checks+"@"+headPart)
+		emit(summary, "pr:"+normURL+":checks:"+status.Checks+"@"+headPart)
 	}
 	return false
 }

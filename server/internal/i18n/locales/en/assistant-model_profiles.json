@@ -18,6 +18,7 @@
   "err_tier_launcher": "Tier {tier} must name a launcher.",
   "err_effort": "Invalid effort {effort} in {where}. Levels: {levels}.",
   "err_tier_speed": "Invalid speed {speed} in tier {tier}. Speeds: standard, fast, ultrafast.",
+  "err_tier_candidate_policy": "Invalid candidate policy {policy} in tier {tier}. Use pace or ordered.",
   "err_cannot_run": "Cannot run {purpose}: {error}",
   "err_profiles": "At most {max} model profiles are allowed.",
   "err_role": "Full access is required to change model profiles.",
@@ -38,5 +39,6 @@
   "err_permission_mode": "Invalid permission mode {mode} in {where}. Modes: {modes}.",
   "err_tier_candidates": "Tier {tier} lists more than {max} candidates.",
   "err_tier_alias": "Tier {tier}: {alias} cannot be an alias; it must be a tier name of its own form and not the name or alias of another tier.",
+  "candidate_policy_ordered": "candidate order: declared order while above reserve",
   "err_forbidden_field": "Model profiles cannot include credential or endpoint field {field}."
 }

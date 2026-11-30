@@ -392,7 +392,7 @@ func TestTaskHandoffDefaultFallbackUsesFittedAlias(t *testing.T) {
 	}
 }
 
-func TestTaskHandoffDetourExcludesFinalWorkMachine(t *testing.T) {
+func TestTaskHandoffDetourIncludesLegacyWorkMachine(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	f.zshrc = map[string][]proto.Launcher{
 		"l4":     {{Name: "work", Agent: "claude"}},
@@ -407,19 +407,19 @@ func TestTaskHandoffDetourExcludesFinalWorkMachine(t *testing.T) {
 	if machines := taskStartMachines(f); len(machines) != 1 || machines[0] != "server" {
 		t.Fatalf("fixture did not detour to server: %v", machines)
 	}
-	if strings.Contains(prompt, "Persona task handoffs") || len(h.infoCalls) != 0 {
-		t.Fatalf("final work-trust destination got handoff tools: %s, %v", prompt, h.infoCalls)
+	if !strings.Contains(prompt, "Persona task handoffs") {
+		t.Fatalf("detoured legacy work destination missed handoff tools: %s", prompt)
 	}
 }
 
-func TestTaskHandoffWorkTrustIsExcluded(t *testing.T) {
+func TestTaskHandoffAllowsLegacyWorkTrust(t *testing.T) {
 	for _, tool := range []string{"task_plan", "agent_start"} {
 		t.Run(tool, func(t *testing.T) {
-			s, f, h := taskHandoffTestFixture(t, "codex")
+			s, f, _ := taskHandoffTestFixture(t, "codex")
 			delegationMachineTrust(t, s, "box", "work")
 			prompt := taskHandoffTestStart(t, s, f, tool)
-			if strings.Contains(prompt, "Persona task handoffs") || len(h.infoCalls) != 0 {
-				t.Fatalf("work-trust machine got handoff tools: %s, %v", prompt, h.infoCalls)
+			if !strings.Contains(prompt, "Persona task handoffs") {
+				t.Fatalf("legacy work-trust machine missed handoff tools: %s", prompt)
 			}
 		})
 	}

@@ -65,5 +65,6 @@
   "verifying": "正在验证…",
   "next": "下一步",
   "summary": "{count} 个已连接",
-  "summary_with_errors": "{on} 个已连接 · {bad} 个异常"
+  "summary_with_errors": "{on} 个已连接 · {bad} 个异常",
+  "settings_moved": "这些渠道设置已在别处更改，因此未保存本次修改。请刷新以获取最新设置。"
 }

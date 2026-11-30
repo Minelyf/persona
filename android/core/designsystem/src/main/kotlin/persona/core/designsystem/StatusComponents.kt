@@ -129,11 +129,11 @@ fun JStatusMark(status: Status, modifier: Modifier = Modifier, animated: Boolean
         AppStyle.Brief -> Box(modifier.size(36.dp).clip(CircleShape).background(palette.surface), contentAlignment = Alignment.Center) {
             when (status) {
                 Status.Working, Status.Waiting -> JSpinner(Modifier.size(18.dp), color = palette.ink)
-                Status.Unread -> JIcon(PhIcons.CheckCircle, null, size = 20.dp, tint = palette.done.dot, selected = true)
+                Status.Unread -> JIcon(PhIcons.CheckCircle, null, size = Tokens.Size.iconXS, tint = palette.done.dot, selected = true)
                 Status.NeedsYou -> Box(Modifier.size(12.dp).clip(CircleShape).background(palette.marker).border(1.5.dp, palette.ink, CircleShape))
                 Status.Idle, Status.Unknown, Status.Muted -> JIcon(PhIcons.Check, null, size = 17.dp, tint = palette.ink3)
                 Status.Offline -> Box(Modifier.size(8.dp).clip(CircleShape).background(palette.offline.dot))
-                Status.Error -> JIcon(PhIcons.WarningCircle, null, size = 20.dp, tint = palette.danger.dot, selected = true)
+                Status.Error -> JIcon(PhIcons.WarningCircle, null, size = Tokens.Size.iconXS, tint = palette.danger.dot, selected = true)
             }
         }
         AppStyle.Board -> Box(modifier.size(22.dp).clip(RoundedCornerShape(4.dp)).background(tone.dot), contentAlignment = Alignment.Center) {

@@ -181,6 +181,9 @@ type syncBinding struct {
 	LastMessages     int       `json:"last_messages,omitempty"`
 	LastDocs         int       `json:"last_docs,omitempty"`
 	RemindedDays     []int     `json:"reminded_days,omitempty"`
+	// RemindedFor is the authorization end RemindedDays were counted against: when the end moves (an authorization
+	// given again, or reminders counted against the rolling refresh token by older hubs), they start over.
+	RemindedFor time.Time `json:"reminded_for,omitzero"`
 	// Failures counts the consecutive failed runs (the circuit, failBackoff).
 	Failures int `json:"failures,omitempty"`
 	// BackfillVersion records the highest completed one-time data repair version for this binding (backfillVersion).
@@ -211,13 +214,11 @@ func (b syncBinding) authorized() bool {
 	return !b.pending() && !b.AuthorizedAt.IsZero() && b.RefreshTokenEnc != ""
 }
 
-// authEnds is when b's authorization ends: a year after it was given, or earlier when the platform said so.
+// authEnds is when b's authorization ends: a year after the owner gave it. RefreshExpiresAt is not it: the refresh
+// token's own end rolls forward (about a week) every time the sync refreshes, so it says how long the hub may stay
+// down without losing the authorization, never when the owner must authorize again.
 func (b syncBinding) authEnds() time.Time {
-	end := b.AuthorizedAt.Add(authLasts)
-	if !b.RefreshExpiresAt.IsZero() && b.RefreshExpiresAt.Before(end) {
-		end = b.RefreshExpiresAt
-	}
-	return end
+	return b.AuthorizedAt.Add(authLasts)
 }
 
 // syncAccount is one Lark account the owner authorized as (bots.feishu.sync.accounts): who it is, nothing secret.

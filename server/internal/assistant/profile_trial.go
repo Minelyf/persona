@@ -200,7 +200,7 @@ func (s *Service) modelProfileCandidates(ctx context.Context, id string) (ModelP
 		stats := s.candidateTierStats(ctx, tierName, now)
 		items := make([]ModelCandidateStatus, len(list))
 		for i, c := range list {
-			h := s.candidateHeadroomAt(ctx, accounts, machine, c.Launcher, c.Model, now)
+			h := s.candidateHeadroomAtFor(ctx, accounts, machine, c.Launcher, c.Model, now, t.policy())
 			items[i] = ModelCandidateStatus{
 				Index:    i,
 				Launcher: c.Launcher,

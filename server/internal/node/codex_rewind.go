@@ -96,7 +96,7 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	}
 	ctx, cancel := context.WithTimeout(ctx, rewindTotalLimit)
 	defer cancel()
-	c, t, err := n.codexOwner(id)
+	c, t, err := n.codexOwnerCtx(ctx, id)
 	if err != nil {
 		return nil, err
 	}

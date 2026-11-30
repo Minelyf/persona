@@ -16,16 +16,17 @@ export const routeInputClass =
 
 export type RouteDimension = "runtime" | "channel" | "model" | "effort";
 
-function Field({ label, value, options, onChange, disabled, testId }: {
+function Field({ label, value, options, onChange, disabled, testId, fallbackLabel }: {
   label: string;
   value: string;
   options: { id: string; label: string }[];
   onChange: (value: string) => void;
   disabled?: boolean;
   testId: string;
+  fallbackLabel?: (id: string) => string;
 }) {
   const id = useId();
-  const shown = value && !options.some((o) => o.id === value) ? [{ id: value, label: value }, ...options] : options;
+  const shown = value && !options.some((o) => o.id === value) ? [{ id: value, label: fallbackLabel ? fallbackLabel(value) : value }, ...options] : options;
   return (
     <label htmlFor={id} className="block min-w-0">
       <span className="mb-1 block text-label font-medium text-ink-2">{label}</span>
@@ -57,13 +58,13 @@ export function RouteFields({ catalog, machine, spec, onChange, dimensions = ["r
     <div data-route-fields="" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {dimensions.map((d) =>
         d === "runtime" ? (
-          <Field key={d} testId="route-runtime" label={t("execution.runtime")} value={spec.runtime ?? ""} options={runtimes} disabled={disabled} onChange={(runtime) => set({ runtime })} />
+          <Field key={d} testId="route-runtime" label={t("execution.runtime")} value={spec.runtime ?? ""} options={runtimes} disabled={disabled} fallbackLabel={runtimeLabel} onChange={(runtime) => set({ runtime })} />
         ) : d === "channel" ? (
-          <Field key={d} testId="route-channel" label={t("execution.channel")} value={spec.channel ?? ""} options={channels} disabled={disabled} onChange={(channel) => set({ channel })} />
+          <Field key={d} testId="route-channel" label={t("execution.channel")} value={spec.channel ?? ""} options={channels} disabled={disabled} fallbackLabel={(id) => channelLabel(catalog, id)} onChange={(channel) => set({ channel })} />
         ) : d === "model" ? (
-          <Field key={d} testId="route-model" label={t("execution.model")} value={spec.model ?? ""} options={models} disabled={disabled} onChange={(model) => set({ model })} />
+          <Field key={d} testId="route-model" label={t("execution.model")} value={spec.model ?? ""} options={models} disabled={disabled} fallbackLabel={(id) => modelLabel(catalog, id)} onChange={(model) => set({ model })} />
         ) : (
-          <Field key={d} testId="route-effort" label={t("execution.effort")} value={spec.effort ?? ""} options={efforts} disabled={disabled} onChange={(effort) => set({ effort })} />
+          <Field key={d} testId="route-effort" label={t("execution.effort")} value={spec.effort ?? ""} options={efforts} disabled={disabled} fallbackLabel={effortTitle} onChange={(effort) => set({ effort })} />
         ),
       )}
     </div>

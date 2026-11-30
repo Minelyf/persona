@@ -30,7 +30,7 @@ type hook[F any] struct {
 func (h *hooks[F]) add(op string, module ModuleName, run F) {
 	for _, e := range h.list {
 		if e.module == module {
-			defect.Raise(op, "module "+strconv.Quote(module.name)+" has a "+h.kind+" hook already")
+			defect.Raise(op, "module "+strconv.Quote(module.moduleName)+" has a "+h.kind+" hook already")
 		}
 	}
 	h.list = append(h.list, hook[F]{module: module, run: run})
@@ -44,7 +44,7 @@ func (k Kernel) TurnSettled(fn func(ctx context.Context, agent agentref.Ref)) {
 	reg := k.registry(op)
 	reg.open(op)
 	if fn == nil {
-		defect.Raise(op, "module "+strconv.Quote(k.module.name)+"'s TurnSettled hook is nil")
+		defect.Raise(op, "module "+strconv.Quote(k.module.moduleName)+"'s TurnSettled hook is nil")
 	}
 	reg.settled.add(op, k.module, fn)
 }
@@ -56,7 +56,7 @@ func (k Kernel) Connected(fn func(ctx context.Context)) {
 	reg := k.registry(op)
 	reg.open(op)
 	if fn == nil {
-		defect.Raise(op, "module "+strconv.Quote(k.module.name)+"'s Connected hook is nil")
+		defect.Raise(op, "module "+strconv.Quote(k.module.moduleName)+"'s Connected hook is nil")
 	}
 	reg.connected.add(op, k.module, fn)
 }
@@ -68,7 +68,7 @@ func (k Kernel) Snapshot(fn func(ctx context.Context, snap *assistantwire.Snapsh
 	reg := k.registry(op)
 	reg.open(op)
 	if fn == nil {
-		defect.Raise(op, "module "+strconv.Quote(k.module.name)+"'s Snapshot hook is nil")
+		defect.Raise(op, "module "+strconv.Quote(k.module.moduleName)+"'s Snapshot hook is nil")
 	}
 	reg.parts.add(op, k.module, fn)
 }

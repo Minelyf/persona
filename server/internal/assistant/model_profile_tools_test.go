@@ -419,6 +419,49 @@ func TestStartTierOverrideAndUnknown(t *testing.T) {
 	}
 }
 
+// A tier's concrete model is explicit for the start, so a managed gateway node does not swap a Claude ID the tier
+// names for its non-Claude dispatch fallback (deepseek-chat).
+func TestStartTierModelIsExplicit(t *testing.T) {
+	s, _, st := modelService(t)
+	ctx := context.Background()
+	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "economy", Name: "Economy", Tiers: map[string]ModelTier{
+		"dev":    {Launcher: "claude", Model: "claude-opus-5-5"},
+		"plain":  {Launcher: "claude"},
+		"native": {Launcher: "codex", Model: "test-standard"},
+	}}}}
+	if err := st.PutSetting(ctx, modelProfilesKey, ps); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "economy"}); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		params   map[string]any
+		explicit string
+	}{
+		{"tier model", map[string]any{"tier": "dev"}, "claude-opus-5-5"},
+		{"other tier model", map[string]any{"tier": "native"}, "test-standard"},
+		{"tier without model", map[string]any{"tier": "plain"}, ""},
+		{"caller model kept", map[string]any{"tier": "dev", "model": "claude-haiku-5-5", "explicit_model": "claude-haiku-5-5"}, "claude-haiku-5-5"},
+		{"other launcher", map[string]any{"tier": "dev", "launcher": "other"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := s.applyStartTier(ctx, tt.params); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := tt.params["explicit_model"].(string)
+			if got != tt.explicit {
+				t.Fatalf("explicit_model=%q want %q (params %v)", got, tt.explicit, tt.params)
+			}
+			if model, _ := tt.params["model"].(string); tt.explicit != "" && model != tt.explicit {
+				t.Fatalf("model=%q, explicit_model=%q: node would drop the tier's Claude ID", model, tt.explicit)
+			}
+		})
+	}
+}
+
 func TestProfileSnapshotFreshOutsideCache(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()

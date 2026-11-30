@@ -9,6 +9,7 @@
   "checking": "Checking…",
   "no_status": "Status unavailable",
   "signed_in_via": "Signed in via",
+  "connection_via": "Connection",
   "last_sync": "Last sync",
   "hub_side_note": "Sign-in is set up in the assistant's configuration (manager.json). This page only shows the status.",
   "fix_title": "How to fix it",

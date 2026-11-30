@@ -334,9 +334,6 @@ A new route rather than a new mode of `search=`:
 - Full-credential devices only: the route is `-` in `server/internal/hub/testdata/route_scopes.txt`, as
   `GET /api/v1/assistant/search` is. Not extension tokens (`agents.read`) and not answer-only devices.
 - The manager asks only its own computers, so a manager never searches another manager's.
-- Work computers (`machines[].trust: "work"`, `docs/operations/config.md`) keep personal data off them. The owner's
-  apps search every computer, as they already show every session. A search made by the assistant from a work computer
-  (`isWorkMachine` in `server/internal/assistant/machine_privacy.go`) covers work computers only.
 - Agents do not get the tool in this plan; guest conversations get only their own tools, as today.
 
 ### 8. The apps

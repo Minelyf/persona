@@ -100,7 +100,11 @@ go server/internal/assistant/supervisionrole/supervisionroleadapt core
 go server/internal/assistant/todo/conflict core
 go server/internal/assistant/todo/mergetrain core
 go server/internal/assistant/todo/projection core
-go server/internal/assistant/todo/stagegate core
+go server/internal/assistant/todo/runtime core
+go server/internal/assistant/todo/state core
+go server/internal/assistant/todo/state/stateadapt core
+go server/internal/assistant/todo/statestore core
+go server/internal/assistant/todo/topology core
 go server/internal/assistant/todo/timeline core
 go server/internal/assistantskills core
 go server/internal/assistantwire core
@@ -221,6 +225,8 @@ go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core
 go server/internal/nodeproto core
+go server/internal/noderunner core
+go server/internal/noderunner/runnerproto core
 go server/internal/nodesign core
 go server/internal/nodeupdate core
 go server/internal/operations/backup core
@@ -263,6 +269,8 @@ go server/internal/shareproof core
 go server/internal/shareproxy core
 go server/internal/shellcmd core
 go server/internal/slowlinksoak core
+go server/internal/startdir core
+go server/internal/startdir/settle core
 go server/internal/streams core
 go server/internal/subscriptions core
 go server/internal/subscriptionsui core
@@ -401,6 +409,7 @@ web web/src/i18n/locales core
 web web/src/lib core
 web web/src/lib/configuration core
 web web/src/lib/html-runtime core
+web web/src/lib/testdata core
 web web/src/modules core
 web web/src/sharing core
 web web/src/showcase core
@@ -410,6 +419,7 @@ web web/src/test core
 web web/src/text-lookup core
 web web/src/ui core
 web web/src/ui/brands core
+web web/src/ui/engines core
 web web/src/ui/font-assets core
 web web/src/ui/model-panel core
 web web/src/ui/stream core

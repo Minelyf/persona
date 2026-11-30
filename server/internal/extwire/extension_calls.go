@@ -29,6 +29,7 @@ const (
 	MethodUIPageSupported      = "ui.page.supported"
 	MethodAssistantCredentials = "assistant.credentials"
 	MethodAssistantSummary     = "assistant.summary"
+	MethodAssistantGateRules   = "assistant.gate_rules"
 
 	MethodProviderModels = "provider.models"
 	MethodUpgradePrepare = "upgrade.prepare"
@@ -57,6 +58,7 @@ var (
 
 	AssistantCredentialsMethod = buswire.Method[AssistantCredentialsParams, AssistantCredentialsResult]{Name: MethodAssistantCredentials}
 	AssistantSummaryMethod     = buswire.Method[AssistantSummaryParams, AssistantSummaryResult]{Name: MethodAssistantSummary}
+	AssistantGateRulesMethod   = buswire.Method[wire.AssistantGateRulesParams, wire.AssistantGateRulesResult]{Name: MethodAssistantGateRules}
 
 	ProviderModelsMethod = buswire.Method[ProviderModelsParams, ProviderModelsResult]{Name: MethodProviderModels}
 	UpgradePrepareMethod = buswire.Method[UpgradePrepareParams, UpgradeCheckResult]{Name: MethodUpgradePrepare}

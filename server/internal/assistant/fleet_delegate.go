@@ -410,7 +410,7 @@ func (s *Service) serveReanswer(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	status, err := s.reanswer(r.Context(), r.PathValue("id"), body.Answers)
+	status, err := s.reanswerFor(r.Context(), r.PathValue("id"), body.Answers, r.Header.Get(RoleHeader) == roleExtension)
 	if err != nil {
 		apierr.Write(w, status, err)
 		return
@@ -421,6 +421,10 @@ func (s *Service) serveReanswer(w http.ResponseWriter, r *http.Request) {
 // reanswer sends the user's answers to a question the assistant answered (id) to its agent, once; the HTTP status
 // goes with an error.
 func (s *Service) reanswer(ctx context.Context, id string, answers map[string]string) (int, error) {
+	return s.reanswerFor(ctx, id, answers, false)
+}
+
+func (s *Service) reanswerFor(ctx context.Context, id string, answers map[string]string, ext bool) (int, error) {
 	st, ok := s.store().(interactionRecorder)
 	if !ok {
 		return http.StatusServiceUnavailable, errors.New("no interaction history")
@@ -429,7 +433,8 @@ func (s *Service) reanswer(ctx context.Context, id string, answers map[string]st
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
-	if rec == nil || rec.Status != "resolved" || rec.Resolution == nil || rec.Resolution.AnsweredBy != proto.AnsweredByAssistant {
+	if rec == nil || (ext && s.extensionHidesInteraction(ctx, *rec)) ||
+		rec.Status != "resolved" || rec.Resolution == nil || rec.Resolution.AnsweredBy != proto.AnsweredByAssistant {
 		return http.StatusConflict, errNotDelegated
 	}
 	ix := rec.Interaction

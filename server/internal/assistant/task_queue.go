@@ -99,6 +99,7 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
 		q := admissionQueueEntry(now, reason, key, retry, pt.Queue)
 		attempt = q.Attempt
+		pt.run = t.run
 		pt.Queue = &q
 		pt.Placement = queuedPlacement(t, &q)
 		pt.Error = ""
@@ -177,10 +178,6 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				s.logf("task %s: admission queue: read prerequisites: %v", pt.TodoID, err)
 				continue
 			}
-			if len(readiness.missingPRs) > 0 {
-				s.recoverApprovedPRBlockers(cctx, todo.ID, readiness.missingPRs)
-				continue
-			}
 			if pt.RequestGate != "" {
 				s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, q.Retry, nil)
 				continue
@@ -243,8 +240,19 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 	reason := i18n.T(s.lang(ctx), "assistant-tasks.admission_queue_timeout", i18n.Args{
 		"limit": admissionQueueMaxWait.Round(time.Minute).String(), "reason": q.Reason})
 	remedied := pt.Start != nil && pt.Start.State == remedying
-	if err := s.failTodo(ctx, pt.TodoID, reason); err != nil {
+	observed := pt.run
+	err := s.queuePlanTodo(ctx, &pt)
+	if err == nil {
+		err = s.failTodo(ctx, pt.TodoID, reason, pt.run)
+	}
+	if err != nil {
+		if errors.Is(err, db.ErrTodoRunChanged) {
+			pt.planID, pt.planIndex = p.ID, i
+			pt.run = observed
+			s.replaceTaskQueue(ctx, pt, nil, queueCAS)
+		}
 		s.logf("task %s: admission queue: fail: %v", pt.TodoID, err)
+		return
 	}
 	if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) {
 		t.Queue = nil

@@ -55,3 +55,38 @@ func TestQuestionPushBody(t *testing.T) {
 		}
 	}
 }
+
+// A question push names the agent only when the hub knows it; a card from an agent it can't name never names a model
+// (#18530, Principle 5): "Has a question", the words DESIGN_SYSTEM.md 5.6 gives a label that cannot name the agent.
+func TestQuestionPushTitleNamesNoModelItCannotName(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ix   proto.Interaction
+		want map[i18n.Lang]string
+	}{
+		{"no agent", proto.Interaction{Kind: proto.IxQuestion},
+			map[i18n.Lang]string{i18n.En: "Has a question", i18n.ZhHans: "在问你", i18n.Ja: "質問があります"}},
+		{"unlabeled runtime", proto.Interaction{Kind: proto.IxQuestion, Agent: "antigravity"},
+			map[i18n.Lang]string{i18n.En: "Has a question", i18n.ZhHans: "在问你", i18n.Ja: "質問があります"}},
+		{"claude code", proto.Interaction{Kind: proto.IxQuestion, Agent: "claude"},
+			map[i18n.Lang]string{i18n.En: "Claude has a question", i18n.ZhHans: "Claude 在问你", i18n.Ja: "Claudeから質問があります"}},
+		{"codex", proto.Interaction{Kind: proto.IxQuestion, Agent: "codex"},
+			map[i18n.Lang]string{i18n.En: "Codex has a question", i18n.ZhHans: "Codex 在问你", i18n.Ja: "Codexから質問があります"}},
+		{"assistant", proto.Interaction{Kind: proto.IxQuestion, ToolName: "ask_user"},
+			map[i18n.Lang]string{i18n.En: "Persona has a question", i18n.ZhHans: "Persona 在问你", i18n.Ja: "Personaから質問があります"}},
+		{"assistant on claude code", proto.Interaction{Kind: proto.IxQuestion, Agent: "claude", ToolName: "ask_user"},
+			map[i18n.Lang]string{i18n.En: "Persona has a question", i18n.ZhHans: "Persona 在问你", i18n.Ja: "Personaから質問があります"}},
+		{"manager on a claude agent's behalf", proto.Interaction{Kind: proto.IxQuestion, Agent: "claude", ToolName: workCardTool},
+			map[i18n.Lang]string{i18n.En: "Your call", i18n.ZhHans: "等你决定", i18n.Ja: "判断を待っています"}},
+	} {
+		for l, want := range c.want {
+			if got := alertOf(t, interactionPayloadIn(l, c.ix, "m1"))["title"]; got != want {
+				t.Errorf("%s (%s): title %q, want %q", c.name, l, got, want)
+			}
+		}
+	}
+	// A Claude Code permission card keeps its unnamed title: only the question names Claude.
+	if got := alertOf(t, interactionPayloadIn(i18n.En, proto.Interaction{Kind: proto.IxPermission, Agent: "claude"}, "m1"))["title"]; got != "Needs your permission" {
+		t.Errorf("claude permission title %q", got)
+	}
+}

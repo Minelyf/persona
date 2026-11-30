@@ -297,7 +297,7 @@ func TestMainChatPickerDefaultRequiresLauncherBinding(t *testing.T) {
 	if err := s.saveModelRecord(ctx, "assistant", 1, ModelBinding{Provider: "launcher.messages"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(); got["provider"] != "messages" || got["model"] != "configured-model" {
+	if got := read(); got["provider"] != "messages" || got["model"] != "configured-model" || got["model_source"] != "launcher" {
 		t.Fatalf("Messages provider's launcher default = %v", got)
 	}
 }

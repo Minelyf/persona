@@ -1,12 +1,15 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -60,22 +63,9 @@ func (s *Service) todoBlockersRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		kind := strings.TrimSpace(in.Kind)
-		if kind != todoBlockerKindExternalPR {
-			apierr.Write(w, http.StatusBadRequest, errors.New("kind must be external_pr"))
-			return
-		}
-		urls, err := parseBlockedByPRURLs([]string{in.TargetRef})
-		if err != nil || len(urls) == 0 {
-			if err == nil {
-				err = errors.New("target_ref must be a valid https:// URL")
-			}
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		row, err := s.AddTodoBlocker(ctx, todoID, kind, urls[0], "")
+		row, err := s.AddTodoBlocker(ctx, todoID, strings.TrimSpace(in.Kind), in.TargetRef, "")
 		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
+			writeTopologyError(w, err)
 			return
 		}
 		if row == nil {
@@ -86,15 +76,34 @@ func (s *Service) todoBlockersRoutes() {
 		apierr.WriteJSON(w, addTodoBlockerResponse{
 			Blocker: todoBlockerHTTPItem{
 				ID:        row.ID,
-				Kind:      row.Kind,
+				Kind:      string(wireBlockerKind(row.Kind)),
 				TargetRef: row.TargetRef,
-				State:     row.State,
+				State:     wireBlockerState(row.State),
 				Attempts:  row.Attempts,
 			},
 		})
 	})
 
-	s.handle("DELETE /api/v1/todos/{id}/blockers/{blockerId}", func(w http.ResponseWriter, r *http.Request) {
+	s.handle("DELETE /api/v1/todos/{id}/blockers/{blockerId}", s.finishTodoBlockerRoute(false))
+	s.handle("POST /api/v1/todos/{id}/blockers/{blockerId}/satisfy", s.finishTodoBlockerRoute(true))
+}
+
+func wireBlockerKind(kind string) assistantwire.TodoActiveBlockerKind {
+	if kind == topology.PRMerged {
+		return assistantwire.TodoActiveBlockerKindExternalPR
+	}
+	return assistantwire.TodoActiveBlockerKind(kind)
+}
+
+func wireBlockerState(state string) string {
+	if state == db.TodoBlockerStateSatisfied {
+		return string(assistantwire.TodoBlockerStateResolved)
+	}
+	return state
+}
+
+func (s *Service) finishTodoBlockerRoute(manual bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
@@ -108,49 +117,69 @@ func (s *Service) todoBlockersRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 			return
 		}
-		todoID := strings.TrimSpace(r.PathValue("id"))
-		blockerID := strings.TrimSpace(r.PathValue("blockerId"))
-		if _, ok := s.todoNow(todoID); !ok {
-			apierr.Write(w, http.StatusNotFound, errors.New("todo not found"))
-			return
-		}
-		st := s.todoBlockerDB()
-		if st == nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errors.New("todo blockers store unavailable"))
-			return
-		}
-		rows, err := st.ListTodoBlockersByTodo(ctx, todoID)
+		id, blocker := strings.TrimSpace(r.PathValue("id")), strings.TrimSpace(r.PathValue("blockerId"))
+		last, err := s.finishExplicitBlocker(ctx, id, blocker, manual)
 		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
+			writeTopologyError(w, err)
 			return
 		}
-		var matched *db.TodoBlockerRow
-		for i := range rows {
-			if rows[i].ID == blockerID {
-				matched = &rows[i]
-				break
-			}
-		}
-		if matched == nil {
-			apierr.Write(w, http.StatusNotFound, errors.New("blocker not found"))
-			return
-		}
-		cancelled, err := s.cancelTodoBlocker(ctx, blockerID)
-		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
-		}
-		if cancelled != nil {
+		if last != nil {
 			s.todosChanged(ctx)
-			if receipts, ok := st.(todoBlockerReceiptStore); ok {
+			if receipts, ok := s.todoBlockerDB().(todoBlockerReceiptStore); ok {
 				if err := s.replayTodoBlockerWakes(ctx, receipts); err != nil {
-					s.logf("todo %s: queue dismissed blocker wake: %v", todoID, err)
+					s.logf("todo %s: queue blocker wake: %v", id, err)
 				}
 			} else {
-				s.emitTodoBlockerWake(ctx, todoBlockerWake{last: *cancelled})
+				s.emitTodoBlockerWake(ctx, todoBlockerWake{last: *last})
 			}
 			s.sweepAdmissionQueue(ctx)
 		}
 		apierr.WriteJSON(w, map[string]any{"ok": true})
+	}
+}
+
+func (s *Service) finishExplicitBlocker(ctx context.Context, todoID, blockerID string, manual bool) (*db.TodoBlockerRow, error) {
+	var settled *db.TodoBlockerRow
+	_, err := s.writeTodoTopology(ctx, nil, func(w *todoTopologyWrite) error {
+		if _, ok := s.todoNow(todoID); !ok {
+			return db.ErrTodoNotFound
+		}
+		if err := w.lockTodos(ctx, []string{todoID}); err != nil {
+			return err
+		}
+		st := w.blockers()
+		if st == nil {
+			return errTodosUnavailable
+		}
+		rows, err := st.Blockers(ctx, todoID)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.ID != blockerID {
+				continue
+			}
+			if manual && row.Kind != topology.ManualWait {
+				return topologyBadRequestError{errors.New("only a manual wait can be confirmed directly")}
+			}
+			if row.State != db.TodoBlockerStateActive {
+				return nil
+			}
+			if manual {
+				if w.pg != nil {
+					settled, err = w.pg.Observe(ctx, row, w.at, nil)
+				} else {
+					settled, err = s.observeBlocker(ctx, row, w.at, nil)
+				}
+				return err
+			}
+			settled, err = st.Remove(ctx, row, true)
+			if err != nil || settled == nil || !row.LegacyAfter {
+				return err
+			}
+			return w.projectAfter(ctx, row.TodoID)
+		}
+		return topology.ErrBlockerNotFound
 	})
+	return settled, err
 }

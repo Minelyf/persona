@@ -354,7 +354,7 @@ func (h *Manager) extensionChannelView(ctx context.Context, pc extensionChannel)
 		out.State = channel.StateDisabled
 	case st.State == connector.StateOK || st.State == string(channel.StateConnected):
 		out.State = channel.StateConnected
-	case st.State == connector.StateNotSignedIn || st.State == string(channel.StateNotConnected) || st.State == "":
+	case st.State == connector.StateStarting || st.State == connector.StateNotSignedIn || st.State == string(channel.StateNotConnected) || st.State == "":
 		out.State, out.Error = channel.StateNotConnected, st.Error
 	default:
 		out.State, out.Error = channel.StateError, st.Error

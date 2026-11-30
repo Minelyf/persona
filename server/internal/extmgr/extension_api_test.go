@@ -64,7 +64,7 @@ func serveAPIExtensionForTest() {
 			}()
 			return nil, nil
 		},
-		Namespaces: map[string]pserve.Handler{"assistant": func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		Namespaces: map[string]pserve.Handler{"assistant": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 			switch method {
 			case "credentials":
 				return map[string]any{"env": map[string]string{"FEED_BASE": "http://127.0.0.1:9", "FEED_TOKEN": "feed-secret", "PERSONA_HUB_TOKEN": "stolen"}}, nil
@@ -74,6 +74,37 @@ func serveAPIExtensionForTest() {
 				}
 				_ = json.Unmarshal(params, &p)
 				return map[string]any{"summary": strings.ReplaceAll(p.Summary, "c42", "示例频道")}, nil
+			case "gate_rules":
+				if calls := os.Getenv("PERSONA_TEST_GATE_RULES_CALLS"); calls != "" {
+					f, err := os.OpenFile(calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+					if err != nil {
+						return nil, err
+					}
+					_, err = fmt.Fprintln(f, pserve.Contribution(params))
+					_ = f.Close()
+					if err != nil {
+						return nil, err
+					}
+				}
+				name := os.Getenv("PERSONA_TEST_GATE_RULES_FILE")
+				if name == "" {
+					return nil, pserve.UnknownMethod("assistant.gate_rules")
+				}
+				raw, err := os.ReadFile(name)
+				if err != nil {
+					return nil, err
+				}
+				switch string(raw) {
+				case "unknown":
+					return nil, pserve.UnknownMethod("assistant.gate_rules")
+				case "error":
+					return nil, fmt.Errorf("dynamic rules unavailable")
+				case "wait":
+					<-ctx.Done()
+					return nil, ctx.Err()
+				default:
+					return json.RawMessage(raw), nil
+				}
 			}
 			return nil, fmt.Errorf("unknown %s", method)
 		}}})

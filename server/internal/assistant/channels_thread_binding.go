@@ -45,7 +45,7 @@ func (s *Service) threadBindingCurrent(r threadBindingRef) bool {
 	return s.chans.bindingCurrent(r)
 }
 
-func (s *Service) resolveThreadBindingLocked(ctx context.Context, id string, m channel.Message, v channel.View, v2 bool) (threadBindingRef, error) {
+func (s *Service) resolveThreadBindingLocked(ctx context.Context, id string, m channel.Message, v channel.View, v2 bool, save func(string, channelPrefs) error) (threadBindingRef, error) {
 	c := &s.chans
 	s.loadChannelsLocked(ctx)
 	if !c.loaded {
@@ -57,12 +57,12 @@ func (s *Service) resolveThreadBindingLocked(ctx context.Context, id string, m c
 	if keys.primary == "" {
 		return ref, nil
 	}
-	return s.resolveThreadTopicLocked(ref, p, keys)
+	return s.resolveThreadTopicLocked(ref, p, keys, save)
 }
 
-// resolveThreadTopicLocked commits newly observed aliases before acknowledging the message. Single-key messages
+// resolveThreadTopicLocked saves newly observed aliases with admission. Single-key messages
 // can then reserve the same queue even while the first delivery is waiting for the node.
-func (s *Service) resolveThreadTopicLocked(ref threadBindingRef, p channelPrefs, keys threadRouteKeys) (threadBindingRef, error) {
+func (s *Service) resolveThreadTopicLocked(ref threadBindingRef, p channelPrefs, keys threadRouteKeys, save func(string, channelPrefs) error) (threadBindingRef, error) {
 	c := &s.chans
 	keys = p.ThreadTopics.matchingKeys(keys)
 	var primary, alias channelTopicID
@@ -103,7 +103,8 @@ func (s *Service) resolveThreadTopicLocked(ref threadBindingRef, p channelPrefs,
 	if len(p.ThreadTopics.Aliases) > channelThreadsKeep {
 		return threadBindingRef{}, errChannelTopicsBusy
 	}
-	if err := s.saveThreadTopicsLocked(ref.channel, p); err != nil {
+	p.Threads = p.ThreadTopics.legacyBindings()
+	if err := save(ref.channel, p); err != nil {
 		return threadBindingRef{}, err
 	}
 	ref.generation = topic.Generation
@@ -136,9 +137,17 @@ func (s *Service) refreshThreadBinding(r threadBindingRef, machine, session stri
 	c := &s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	p, ok := c.refreshedThreadPrefs(r, machine, session)
+	if ok {
+		_ = s.saveChannelsLocked(r.channel, p)
+	}
+	return ok
+}
+
+func (c *channelsBook) refreshedThreadPrefs(r threadBindingRef, machine, session string) (channelPrefs, bool) {
 	topic, ok := c.threadTopic(r)
 	if !ok || !c.bindingCurrent(r) {
-		return false
+		return channelPrefs{}, false
 	}
 	p := c.prefsForUpdate(r.channel)
 	p.ThreadTopics = p.ThreadTopics.clone()
@@ -146,8 +155,8 @@ func (s *Service) refreshThreadBinding(r threadBindingRef, machine, session stri
 	topic.Binding = channelThread{MachineID: machine, SessionID: session, At: now}
 	p.ThreadTopics.Entities[r.topic] = topic
 	c.pruneThreadTopics(r, p, now)
-	_ = s.saveThreadTopicsLocked(r.channel, p)
-	return true
+	p.Threads = p.ThreadTopics.legacyBindings()
+	return p, true
 }
 
 // resetThreadBinding advances the topic's generation and clears its conversation in one write. It hands the
@@ -156,25 +165,29 @@ func (s *Service) resetThreadBinding(r *threadBindingRef) error {
 	c := &s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	topic, ok := c.threadTopic(*r)
-	if !ok || !c.bindingCurrent(*r) {
+	p, generation, ok := c.resetThreadPrefs(*r)
+	if !ok {
 		return nil
+	}
+	if err := s.saveChannelsLocked(r.channel, p); err != nil {
+		return err
+	}
+	r.generation = generation
+	return nil
+}
+
+func (c *channelsBook) resetThreadPrefs(r threadBindingRef) (channelPrefs, uint64, bool) {
+	topic, ok := c.threadTopic(r)
+	if !ok || !c.bindingCurrent(r) {
+		return channelPrefs{}, 0, false
 	}
 	p := c.prefsForUpdate(r.channel)
 	p.ThreadTopics = p.ThreadTopics.clone()
 	topic.Generation++
 	topic.Binding = channelThread{At: c.clock().UTC()}
 	p.ThreadTopics.Entities[r.topic] = topic
-	if err := s.saveThreadTopicsLocked(r.channel, p); err != nil {
-		return err
-	}
-	r.generation = topic.Generation
-	return nil
-}
-
-func (s *Service) saveThreadTopicsLocked(id string, p channelPrefs) error {
 	p.Threads = p.ThreadTopics.legacyBindings()
-	return s.saveChannelsLocked(id, p)
+	return p, topic.Generation, true
 }
 
 func (c *channelsBook) pruneThreadTopics(r threadBindingRef, p channelPrefs, now time.Time) {

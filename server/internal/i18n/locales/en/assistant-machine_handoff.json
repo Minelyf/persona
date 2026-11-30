@@ -1,0 +1,10 @@
+{
+  "invalid": "Choose one to fifty different Agents and two different computers.",
+  "unavailable": "The move could not be saved. Try again.",
+  "computers": "Choose a different computer that is online to take over.",
+  "main_unavailable": "The main chat could not be opened for progress. Try again when it is available.",
+  "request_changed": "This move has already been recorded with a different selection. Confirm the new selection separately.",
+  "workspace": "The destination must have access to the same working folder.",
+  "agent_changed": "This Agent is no longer the only Agent linked to this to-do.",
+  "prior_unconfirmed": "Check whether the previous replacement started before trying this move again."
+}

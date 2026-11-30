@@ -302,7 +302,8 @@ export function buildIntegrationCatalog(input: IntegrationCatalogInput): Integra
       : "";
     const statusText = `${extensionState(ext)}${listAuthNote(ext.auth)}${ext.upgrade?.state === "needs_permission" ? t("settings-extensions.upgrade_pending") : ""}`;
     const errorNote = ext.error || (primaryChannel?.state === "error" ? primaryChannel.error : undefined) || (primaryConnector?.status === "error" ? primaryConnector.error : undefined);
-    const subtitle = errorNote || sandboxNote || needs || primaryChannel?.account?.name || primaryConnector?.account || ext.description;
+    const startingNote = primaryConnector?.status === "starting" ? primaryConnector.error : undefined;
+    const subtitle = errorNote || sandboxNote || startingNote || needs || primaryChannel?.account?.name || primaryConnector?.account || ext.description;
     const authNeedsAttention = ext.auth?.state === "expired" ||
       (ext.status !== "disabled" && ext.status !== "needs_setup" && ext.enabled !== false && ext.auth?.state === "signed_out");
     const alertTone: "red" | "orange" | undefined = errorNote || tone === "red"

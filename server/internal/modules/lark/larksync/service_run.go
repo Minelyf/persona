@@ -352,6 +352,7 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 		rows, chats, docs = outboxRows(binding, res, s.clock())
 		commitErr = store.CommitLarkSyncRun(ctx, key, moved, idx.records(), rows)
 		if commitErr == nil {
+			s.logUnreadable(key, res)
 			committedLinksBackfillVer = linksBackfillVer
 			if len(res.Messages) > 0 {
 				s.host.EmitLarkMessages(binding.Key, res.Messages)
@@ -1015,6 +1016,26 @@ func (s *Service) prepareDroppedLinksBackfill(
 	return updated, true
 }
 
+// logUnreadable writes to the hub's log each minute the run kept only as its reason (no permission on it, a
+// transcript that cannot be exported), and how many other documents it kept that way: the knowledge base holds the
+// reason with each one, the log says it happened.
+func (s *Service) logUnreadable(key string, res larksyncwire.Result) {
+	docs := 0
+	for _, d := range res.Docs {
+		if !strings.HasPrefix(d.Note, "unreadable") {
+			continue
+		}
+		if d.ObjType == "minutes" {
+			s.host.Logf("lark sync: %s: minute %s kept without its transcript: %s", key, d.ObjToken, d.Note)
+			continue
+		}
+		docs++
+	}
+	if docs > 0 {
+		s.host.Logf("lark sync: %s: %d documents kept without their content (each one's reason is in the knowledge base)", key, docs)
+	}
+}
+
 // movedCursors are the cursors of res to save: none of a resource that failed (the reader should not have
 // moved them; this holds it to that).
 func movedCursors(res larksyncwire.Result) map[string]string {
@@ -1404,6 +1425,9 @@ func (s *Service) remind(ctx context.Context) {
 			b := &st.bindings[i]
 			if !b.authorized() || b.Health == larksyncwire.HealthNeedsReauth {
 				continue
+			}
+			if end := b.authEnds(); !b.RemindedFor.Equal(end) {
+				b.RemindedDays, b.RemindedFor = nil, end
 			}
 			days := daysLeft(*b, now)
 			if days <= 0 {

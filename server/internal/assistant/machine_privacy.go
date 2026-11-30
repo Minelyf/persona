@@ -7,24 +7,6 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 )
 
-// Machine trust comes from the manager's device configuration, never node.info or an MCP hint.
-func (s *Service) isWorkMachine(machine string) bool {
-	if s.devs != nil {
-		machine = s.physicalDevices().Canonical(machine)
-		for _, d := range s.devs.List() {
-			if d.ID == machine && d.Trust == "work" {
-				return true
-			}
-		}
-	}
-	for _, id := range s.hello(context.Background()).Assistant.WorkMachines {
-		if s.sameMachine(machine, id) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) sameMachine(a, b string) bool {
 	if a == "" || b == "" {
 		return false
@@ -36,7 +18,7 @@ func (s *Service) sameMachine(a, b string) bool {
 }
 
 // A new runtime can request tools or context before it has a session ID or appears in the node's list.
-// Only manager-initiated starts grant that bootstrap on an explicitly selected personal machine, and
+// Only manager-initiated starts grant that bootstrap on an explicitly selected machine, and
 // each in-flight start also records its target space so an older node's first assistant.context call
 // never leaks the main chat's snapshot into a space conversation (#17557).
 type assistantStarts struct {
@@ -150,7 +132,7 @@ func (s *Service) startingSpace(machine, sessionID string) (space string, known,
 // assistant flag selects the tool set; it does not grant access to it. Unknown sessions on the
 // configured machines are permitted during startup (including Codex's temporary proc-* IDs).
 func (s *Service) assistantCaller(ctx context.Context, machine, session string) bool {
-	if machine == "" || s.isWorkMachine(machine) {
+	if machine == "" {
 		return false
 	}
 	cfg := s.settings(ctx)
@@ -215,7 +197,7 @@ func (s *Service) assistantDiscovery(ctx context.Context, machine, session strin
 	if s.assistantCaller(ctx, machine, session) {
 		return true
 	}
-	if session != "" || machine == "" || s.isWorkMachine(machine) {
+	if session != "" || machine == "" {
 		return false
 	}
 	s.origins.mu.Lock()

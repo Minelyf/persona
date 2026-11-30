@@ -803,7 +803,7 @@ struct AssistantSidebar: View {
     /// The `health` module provides Health's page (#14278); while it is off the row is left out. Observed: a hello that
     /// turns it on or off draws the sidebar again.
     private var hasHealth: Bool { Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil }
-    /// A domain space (#13500, docs/apple/ios.md "Domain spaces"): its latest conversation, else its home; and New
+    /// A domain space (#13500, docs/apple/ios.md "Domain spaces"): its home and space-bound composer; and New
     /// space. nil leaves the Spaces section out.
     var openSpace: ((String) -> Void)? = nil
     var openNewSpace: (() -> Void)? = nil
@@ -1349,7 +1349,7 @@ extension AssistantSidebar {
     // MARK: Spaces (#13500)
 
     /// The assistant has tracks and this sidebar opens spaces.
-    private var showsSpaces: Bool { openSpace != nil && ExtensionSlots.shared.spaceConversationsEnabled && SpaceStore.shared.supported == true }
+    private var showsSpaces: Bool { openSpace != nil && SpaceStore.shared.showsSidebar }
 
     /// The whole sidebar's Spaces: a heading over the spaces' rows and New space, under the places.
     @ViewBuilder private var spacesSection: some View {
@@ -1365,9 +1365,11 @@ extension AssistantSidebar {
         if let openSpace {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(SpaceStore.shared.sidebar) { track in
-                    action(track.name, SpaceIcon.symbol(of: track), id: "sidebar-space-\(track.slug)", place: .space(track.slug)) {
-                        openSpace(track.slug)
+                    AssistantSidebarSpace(track: track, hub: model.hub?.group ?? "", live: model.spaceConversations,
+                                          home: { openSpace(track.slug) }) { session in
+                        row(session)
                     }
+                    .id(SpaceSidebarDisclosure.key(track.slug, hub: model.hub?.group ?? ""))
                 }
                 if let openNewSpace {
                     action(String(localized: "New space"), Theme.Icon.add, id: "sidebar-new-space", place: .newSpace, run: openNewSpace)
@@ -2387,3 +2389,83 @@ nonisolated enum HeadingMenu {
     }
 }
 
+
+/// Uses the ordinary conversation row, including its unread and needs-you state and chat opener.
+/// Kept in this file so every Apple sidebar host uses the same disclosure interaction.
+private struct AssistantSidebarSpace<Conversation: View>: View {
+    let track: AssistantTrack
+    let live: [Session]
+    let home: () -> Void
+    let conversation: (Session) -> Conversation
+    @StoredValue private var folded: Bool
+    @State private var page: SpaceHomeModel
+    @State private var conversations: [Session] = []
+    @State private var waiting: [Session] = []
+
+    init(track: AssistantTrack, hub: String, live: [Session], home: @escaping () -> Void,
+         @ViewBuilder conversation: @escaping (Session) -> Conversation) {
+        self.track = track
+        self.live = live
+        self.home = home
+        self.conversation = conversation
+        _folded = StoredValue(wrappedValue: false, SpaceSidebarDisclosure.key(track.slug, hub: hub))
+        _page = State(initialValue: SpaceHomeModel(slug: track.slug))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.flush) {
+            Button {
+                withAnimation(Theme.Motion.state) { folded.toggle() }
+            } label: {
+                HStack(spacing: Theme.Sidebar.gap) {
+                    ThemedIcon(SpaceIcon.symbol(of: track))
+                        .scaledFrame(width: Theme.Sidebar.glyphColumn)
+                    Text(track.name).font(Theme.Font.labelStrong).lineLimit(1)
+                    Spacer(minLength: Theme.Space.xs)
+                    ThemedIcon(Theme.Icon.disclosure)
+                        .rotationEffect(.degrees(folded ? 0 : 90))
+                }
+                .padding(Theme.Space.m)
+                .tapTargetHeight()
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(folded ? String(localized: "Collapsed") : String(localized: "Expanded"))
+            .accessibilityIdentifier("sidebar-space-\(track.slug)")
+            if folded {
+                ForEach(waiting, id: \.key) { session in
+                    conversation(session)
+                }
+            }
+            if !folded {
+                VStack(alignment: .leading, spacing: Theme.Space.flush) {
+                    Button(action: home) {
+                        Label { Text("About this space").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.home) }
+                    }
+                    .themedButton()
+                    .accessibilityIdentifier("sidebar-space-home-\(track.slug)")
+                    Button(action: home) {
+                        Label { Text("New Chat [Quick Actions ea4b29]").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.add) }
+                    }
+                    .themedButton()
+                    .accessibilityIdentifier("sidebar-space-new-\(track.slug)")
+                    if page.error != nil {
+                        Button("Retry") { Task { await page.loadConversations() } }.themedButton()
+                    }
+                    ForEach(conversations, id: \.key) { session in
+                        conversation(session)
+                    }
+                }
+                .padding(.leading, Theme.Space.m)
+                .task { await page.loadConversations() }
+            }
+        }
+        .onChange(of: live, initial: true) { _, _ in reconcile() }
+        .onChange(of: page.fetched) { _, _ in reconcile() }
+    }
+
+    private func reconcile() {
+        conversations = SpaceHomeModel.merge(page.fetched, live: live, slug: track.slug)
+        waiting = conversations.filter { $0.state == .needsYou }
+    }
+}

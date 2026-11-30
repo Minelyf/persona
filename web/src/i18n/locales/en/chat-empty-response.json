@@ -1,4 +1,5 @@
 {
   "no_response": "No response returned",
+  "no_response_hint": "The assistant finished without sending a reply. Try sending it again.",
   "recover_failed": "Couldn’t recover the original message"
 }

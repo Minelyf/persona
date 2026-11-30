@@ -325,7 +325,6 @@ func TestAgentTransferRefusals(t *testing.T) {
 			cutB()
 			eventually(t, 5*time.Second, "b offline", func() bool { return !b.isOnline() })
 		}, code: "offline", says: "Desktop is offline", audit: true},
-		{name: "work computer", trust: "work", code: "work", says: "Desktop is a work computer", audit: true},
 		{name: "old source", setup: func(src *agentSource, _ *agentTarget, _ *Devices, _, _ *Machine, _ func()) { src.old = true },
 			code: proto.CodeNodeOutdated, says: "Laptop", audit: true},
 		{name: "unknown pack kind", setup: func(src *agentSource, _ *agentTarget, _ *Devices, _, _ *Machine, _ func()) {
@@ -439,5 +438,22 @@ func TestAgentTransferAuditRoute(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("an answer-only device read the audit: %d", rec.Code)
+	}
+}
+
+// A computer whose legacy config has trust="work" participates in Agent transfers like a personal computer.
+func TestAgentTransferAllowsLegacyWorkTrust(t *testing.T) {
+	data := []byte("legacy work transfer payload")
+	src, dst := newAgentSource(proto.FilePackFile, "note.txt", data), &agentTarget{}
+	d, st, _, _, _ := agentTransferDevices(t, src, dst, "work")
+	res, err := d.AgentTransfer(context.Background(), AgentTransfer{From: "a", To: "b", Path: "~/note.txt", Direction: "send"})
+	if err != nil {
+		t.Fatalf("transfer to legacy work computer failed: %v", err)
+	}
+	if res.SHA256 != hexSHA(data) || res.ResultPath == "" {
+		t.Fatalf("result %+v", res)
+	}
+	if rows := st.audit(); len(rows) != 1 || rows[0].State != proto.TransferDone {
+		t.Fatalf("audit %+v", rows)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -377,12 +378,92 @@ const (
 	decisionTextRecorded decisionTextDelivery = "recorded_for_supervisor"
 )
 
+type ownerFindingDropContextKey struct{}
+
+func withOwnerFindingDrop(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownerFindingDropContextKey{}, true)
+}
+
+func ownerFindingDropRequested(ctx context.Context) bool {
+	allowed, _ := ctx.Value(ownerFindingDropContextKey{}).(bool)
+	return allowed
+}
+
+func findingDropProvenance(ctx context.Context, question, choice, leadsTo string) (string, string) {
+	if _, ok := findingDropID(question); !ok || choice != "Drop" || !ownerFindingDropRequested(ctx) {
+		return "", ""
+	}
+	reason := clip(oneLine(leadsTo), 600)
+	if reason == "" {
+		reason = "The owner chose Drop for this investigation finding."
+	}
+	return findingOwnerDecisionPrefix, reason
+}
+
+func (s *Service) recordFindingDropDecision(ctx context.Context, id string, a *acceptAsk, choice, leadsTo string) (string, error) {
+	st := s.todoDB()
+	if st == nil {
+		return "", errNoDecisionStore
+	}
+	at := decisionNow()
+	row := db.TodoDecisionRow{
+		ID: "dec_" + randomHex(8), TodoID: id,
+		Question: decisionText(cmp.Or(a.Reason, i18n.T(s.botLang(ctx), "assistant-reports.verdict_decide"))),
+		Choice:   decisionText(choice), Reason: clip(oneLine(leadsTo), 600),
+		Source: db.DecisionManual, CreatedAt: at,
+	}
+	if source, reason := findingDropProvenance(ctx, a.Reason, choice, leadsTo); source != "" {
+		row.SourceMessage, row.Reason = source+row.ID, reason
+	}
+	ok, err := s.insertDecision(ctx, st, row)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", errors.New("the finding-drop decision was already recorded")
+	}
+	s.ownerDecided(id, row.ID, a.WhyOwner)
+	s.decisionsChanged(ctx, id, at)
+	if err := s.userDecided(ctx, id, a.AskedAt); err != nil {
+		return "", err
+	}
+	finding, _ := findingDropID(a.Reason)
+	l := s.botLang(ctx)
+	s.signal(superviseSignal{
+		Todo: id, Kind: sigIdle, Key: "finding-drop|" + a.AskedAt.UTC().Format(time.RFC3339Nano), Handoff: true,
+		Detail: i18n.T(l, "assistant-reports.finding_drop_to_supervisor", i18n.Args{
+			"finding": finding, "decision": row.ID, "option": clip(oneLine(choice), 120),
+		}),
+	})
+	return row.ID, nil
+}
+
+func (s *Service) markFindingDropSupervisorHandled(ctx context.Context, id string, asked time.Time, choice string) {
+	b := &s.accept
+	b.mu.Lock()
+	if !s.loadAcceptLocked(ctx) {
+		b.mu.Unlock()
+		return
+	}
+	a := b.asks[id]
+	if a == nil || !a.AskedAt.Equal(asked) {
+		b.mu.Unlock()
+		return
+	}
+	a.TextDelivery, a.Chosen, a.OptionTaken = decisionTextRecorded, decisionText(choice), false
+	s.saveAcceptLocked(ctx)
+	cp := *a
+	b.mu.Unlock()
+	s.askChanged(ctx)
+	s.updateAskCards(ctx, id, cp)
+}
+
 // errDecisionOption: the option named is none of the decision's.
 var errDecisionOption = errors.New("option is not one of the decision's options")
 
 // askRound is task id's decision still waiting when asked is its round ("" from a card of its own: the round now); nil
 // when it is over or another round asks. errAcceptStore when the asks cannot be read.
-func (s *Service) askRound(id, asked string) (*acceptAsk, error) {
+func (s *Service) askRound(ctx context.Context, id, asked string) (*acceptAsk, error) {
 	a, err := s.acceptAskLocked(id)
 	if err != nil || a == nil {
 		return nil, err
@@ -400,7 +481,25 @@ func (s *Service) askRound(id, asked string) (*acceptAsk, error) {
 	if !ok || acceptAskEnded(&cp, t) || acceptAskStale(&cp, t) || !cp.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision) {
 		return nil, nil
 	}
+	if err := s.checkDecisionID(ctx, id, cp); err != nil {
+		return nil, err
+	}
 	return &cp, nil
+}
+
+// checkDecisionID uses the durable FSM guard before a reply is sent. Outside requests have their own receipt ledger.
+func (s *Service) checkDecisionID(ctx context.Context, id string, ask acceptAsk) error {
+	store, ok := s.store().(interface {
+		CheckTodoAsk(context.Context, string, string) error
+	})
+	if !ok || ask.OutsideID != "" {
+		return nil
+	}
+	err := store.CheckTodoAsk(ctx, id, projection.DecisionAskID(ask.AskedAt))
+	if errors.Is(err, db.ErrTodoStateConflict) {
+		return errAskStale
+	}
+	return err
 }
 
 // chooseOption: the owner chose option label of task id's decision (asked: its round). The recommended one is taken as
@@ -417,7 +516,7 @@ func (s *Service) chooseOption(ctx context.Context, id, asked, label string) (ac
 // chooseOptionLocked is chooseOption for a caller that already holds the card's action lock (settleSupervisorChoice,
 // which must keep it from its look at the waiting choice until the choice is recorded).
 func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label string) (acceptResult, error) {
-	a, err := s.askRound(id, asked)
+	a, err := s.askRound(ctx, id, asked)
 	if err != nil || a == nil {
 		return acceptResult{}, err
 	}
@@ -432,6 +531,22 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	t, _ := s.todoNow(id)
 	if i >= 0 && terminalResumeLabel(label, t.Agents) {
 		return acceptResult{}, i18n.Err("assistant-reports.manual_terminal_resume")
+	}
+	if _, findingDrop := findingDropID(a.Reason); findingDrop {
+		if i < 0 {
+			return acceptResult{}, errDecisionOption
+		}
+		completeDismissal, err := s.prepareDismissalForAnswer(ctx, t)
+		if err != nil {
+			return acceptResult{}, err
+		}
+		s.deadlineAnswered(ctx, id, a.AskedAt)
+		if _, err := s.recordFindingDropDecision(ctx, id, a, label, a.Options[i].LeadsTo); err != nil {
+			return acceptResult{}, err
+		}
+		s.endAskWithTextDelivery(ctx, id, a.AskedAt, "", label, decisionTextRecorded)
+		completeDismissal()
+		return acceptResult{taken: true, supervisorHandled: true}, nil
 	}
 	switch {
 	case label == a.Recommend && label != "":
@@ -472,11 +587,16 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	result := acceptSucceeded()
 	switch {
 	case a.Check != "":
-		s.checkDecided(ctx, t, a, label, false)
+		err = s.checkDecided(ctx, t, a, label, false)
 	case sendErr != nil:
-		result = s.decisionNotDelivered(ctx, id, a.AskedAt, label, sendErr)
+		result, err = s.decisionNotDelivered(ctx, id, a.AskedAt, label, sendErr)
 	default:
-		s.userDecided(ctx, id)
+		if err := s.userDecided(ctx, id, a.AskedAt); err != nil {
+			return acceptResult{}, wordsSent{err}
+		}
+	}
+	if err != nil {
+		return acceptResult{}, err
 	}
 	s.endAsk(ctx, id, a.AskedAt, "", label)
 	completeDismissal()
@@ -517,7 +637,7 @@ func (s *Service) answerDecisionText(ctx context.Context, id, asked, text string
 }
 
 func (s *Service) answerDecisionTextFromAppLocked(ctx context.Context, id, asked, text string) (acceptResult, error) {
-	if a, err := s.askRound(id, asked); err != nil {
+	if a, err := s.askRound(ctx, id, asked); err != nil {
 		return acceptResult{}, err
 	} else if a != nil && a.OutsideID != "" {
 		return s.answerOutside(ctx, id, asked, outsideAnswer{Text: decisionText(text)}, false)
@@ -574,7 +694,7 @@ func (a *acceptAsk) manualTerminalAnswer(text string, agents []TodoAgent) bool {
 // recorded and handed to the supervisor instead of failing. A zero result means the round is over.
 func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t Todo, asked, text string, undeliverable bool) (FeedItem, acceptResult, error) {
 	id := t.ID
-	a, err := s.askRound(id, asked)
+	a, err := s.askRound(ctx, id, asked)
 	if err != nil || a == nil {
 		return FeedItem{}, acceptResult{}, err
 	}
@@ -590,6 +710,18 @@ func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t 
 		return FeedItem{}, acceptResult{}, err
 	}
 	s.deadlineAnswered(ctx, id, a.AskedAt)
+	if _, findingDrop := findingDropID(a.Reason); findingDrop {
+		leadsTo := ""
+		if option := slices.IndexFunc(a.Options, func(option DecisionOption) bool { return option.Label == decisionText(text) }); option >= 0 {
+			leadsTo = a.Options[option].LeadsTo
+		}
+		if _, err := s.recordFindingDropDecision(ctx, id, a, decisionText(text), leadsTo); err != nil {
+			return FeedItem{}, acceptResult{}, err
+		}
+		completeDismissal()
+		s.endAskWithTextDelivery(ctx, id, a.AskedAt, "", decisionText(text), decisionTextRecorded)
+		return FeedItem{}, acceptResult{taken: true, supervisorHandled: true}, nil
+	}
 	item, sendErr := s.routeToTaskChecked(ctx, t.Origin, id, text, func(cur Todo) bool {
 		return cur.DoneAt == nil && !acceptAskStale(a, cur)
 	})
@@ -615,9 +747,12 @@ func (s *Service) answerDecisionTextLocked(ctx context.Context, st todoStore, t 
 	delivery := decisionTextAgent
 	if sendErr != nil {
 		delivery = decisionTextRecorded
-		result = s.decisionNotDelivered(ctx, id, a.AskedAt, text, sendErr)
-	} else {
-		s.userDecided(ctx, id)
+		result, err = s.decisionNotDelivered(ctx, id, a.AskedAt, text, sendErr)
+		if err != nil {
+			return FeedItem{}, acceptResult{}, err
+		}
+	} else if err := s.userDecided(ctx, id, a.AskedAt); err != nil {
+		return FeedItem{}, acceptResult{}, wordsSent{err}
 	}
 	s.endAskWithTextDelivery(ctx, id, a.AskedAt, "", row.Choice, delivery)
 	return item, result, nil
@@ -674,7 +809,7 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 	if !slices.Contains(ownerResponses, response) {
 		return false, nil
 	}
-	a, err := s.askRound(id, asked)
+	a, err := s.askRound(ctx, id, asked)
 	if err != nil || a == nil {
 		return false, err
 	}
@@ -689,7 +824,7 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 	}
 	now := time.Now().UTC()
 	stays := response == respondExplainFirst || response == respondDecideYourself && neverDefault(a.WhyOwner)
-	v, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+	v, _, err := s.updateSupervisionGuarded(ctx, id, nil, func(v *Supervision) bool {
 		if n := len(v.Reviews); n > 0 && v.Reviews[n-1].Verdict == reviewNeedsUser {
 			r := &v.Reviews[n-1]
 			r.OwnerResponse, r.OwnerResponseAt = response, now
@@ -702,7 +837,10 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 			}
 		}
 		return true
-	})
+	}, db.TodoSupervisionGuard{AnswerAskID: projection.DecisionAskID(a.AskedAt)})
+	if errors.Is(err, db.ErrTodoStateConflict) {
+		return false, errAskStale
+	}
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", errAcceptStore, err)
 	}
@@ -795,7 +933,7 @@ func decisionRecheckDue(a *acceptAsk, now time.Time) bool {
 // closed (hidden) and the next sweep retries it before any signal goes out.
 func (s *Service) markDecisionRecheck(ctx context.Context, id string, asked, at time.Time) bool {
 	eligible := true
-	_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+	_, _, err := s.updateSupervisionGuarded(ctx, id, nil, func(v *Supervision) bool {
 		n := len(v.Reviews)
 		if v.State != reviewNeedsUser || n == 0 {
 			eligible = false
@@ -812,7 +950,7 @@ func (s *Service) markDecisionRecheck(ctx context.Context, id string, asked, at 
 			return true
 		}
 		return false
-	})
+	}, db.TodoSupervisionGuard{AnswerAskID: projection.DecisionAskID(asked)})
 	if err != nil {
 		s.logf("task %s: decision: recheck review: %v", id, err)
 		return false

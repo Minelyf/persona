@@ -91,6 +91,12 @@ func (h *Manager) migrateIMessage(ctx context.Context) {
 	if ok, err := h.store.Setting(ctx, imessageMigratedKey, &done); err == nil && ok && done {
 		return
 	}
+	reg := h.extensions.reg
+	p := reg.Snapshot(imessageExtensionID)
+	if p == nil {
+		return
+	}
+	_, revision := reg.ConfigSnapshot(p)
 	if machines, _ := h.imessageExtensionMachines(); len(machines) > 0 {
 		_ = h.store.PutSetting(ctx, imessageMigratedKey, true) // the user picked one already: theirs stands
 		return
@@ -100,9 +106,8 @@ func (h *Manager) migrateIMessage(ctx context.Context) {
 		h.logf("imessage: manager.json's imessage.machine names no machine of this hub; 信息 reads it from manager.json")
 		return
 	}
-	reg := h.extensions.reg
 	raw, _ := json.Marshal(map[string]any{"machines": []string{id}})
-	if err := reg.SetConfig(ctx, imessageExtensionID, raw, "hub"); err != nil {
+	if _, err := reg.SaveConfig(ctx, imessageExtensionID, raw, "hub", false, revision); err != nil {
 		h.logf("imessage: moving manager.json's machine into 设置 › 扩展 › 信息: %v; 信息 reads it from manager.json", err)
 		return
 	}

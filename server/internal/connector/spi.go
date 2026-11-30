@@ -80,6 +80,7 @@ type (
 
 const (
 	StateOK                              = connectorwire.StateOK
+	StateStarting                        = connectorwire.StateStarting
 	StateNotConfigured                   = connectorwire.StateNotConfigured
 	StateNotSignedIn                     = connectorwire.StateNotSignedIn
 	StateNoPermission                    = connectorwire.StateNoPermission

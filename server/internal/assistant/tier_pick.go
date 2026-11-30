@@ -33,6 +33,7 @@ const (
 	tierReasonOnly        = "only"        // the tier lists one candidate
 	tierReasonFirst       = "first"       // the first candidate, usable (or none was)
 	tierReasonUnavailable = "unavailable" // an earlier candidate cannot start on this computer now
+	dispatchPolicyArg     = "policy"      // dispatch args: the non-default candidate policy
 )
 
 // tierFacts are what a pick knows of the start.
@@ -53,6 +54,7 @@ type tierPick struct {
 	Active    bool      // the profile is the one in use (a trial's is not)
 	Name      string    // the tier's own name (an alias resolved)
 	Tier      ModelTier // the chosen candidate as a one-candidate tier, with the tier's description
+	Policy    string    // pace (the default) or ordered
 	Candidate int       // its position, 0 the first
 	Of        int       // how many the tier lists
 	Reason    string    // tierReasonOnly, tierReasonFirst, tierReasonUnavailable, or the ranker's
@@ -84,6 +86,7 @@ type tierRankInput struct {
 	Active  bool
 	Tier    string
 	Machine string
+	Policy  string
 	List    []TierCandidate
 	Checks  []tierCandidateCheck
 }
@@ -130,7 +133,7 @@ func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile,
 	t := p.Tiers[name]
 	configured := slices.Clone(s.reprojectCandidates(ctx, t.list()))
 	list := slices.Clone(configured)
-	pick := tierPick{Profile: p.ID, Active: active, Name: name, Of: len(list), Reason: tierReasonOnly}
+	pick := tierPick{Profile: p.ID, Active: active, Name: name, Policy: t.policy(), Of: len(list), Reason: tierReasonOnly}
 	if facts.Launcher != "" && facts.Launcher != list[0].Launcher {
 		pick.Candidate, pick.Bypass = -1, true
 		return pick, nil
@@ -213,8 +216,9 @@ func (s *Service) chooseTierCandidate(ctx context.Context, machine string, pick 
 	default:
 		pick.Candidate, pick.Reason = usable, tierReasonUnavailable
 	}
-	in := tierRankInput{Profile: pick.Profile, Active: pick.Active, Tier: pick.Name, Machine: machine, List: list, Checks: pick.Checks}
-	if s.tierRank == nil {
+	in := tierRankInput{Profile: pick.Profile, Active: pick.Active, Tier: pick.Name, Machine: machine, Policy: pick.Policy,
+		List: list, Checks: pick.Checks}
+	if s.tierRank == nil || pick.Policy == candidatePolicyOrdered {
 		choice := s.scoreTier(ctx, in)
 		pick.Scores = choice.Scores
 		if i := choice.Index; i >= 0 && i < len(list) && pick.Checks[i].Available {
@@ -294,12 +298,18 @@ type TaskDispatch struct {
 // dispatch is the pick as a plan task records it.
 func (p tierPick) dispatch() *TaskDispatch {
 	d := &TaskDispatch{Tier: p.Name, Candidate: p.Candidate, Of: p.Of, Launcher: p.Tier.Launcher, Model: p.Tier.Model, Reason: p.Reason}
+	if p.Policy == candidatePolicyOrdered {
+		d.Args = map[string]any{dispatchPolicyArg: candidatePolicyOrdered}
+	}
 	if p.Reason == tierReasonUnavailable || p.Reason == dispatchQuota {
 		var passed []string
 		for _, c := range p.Checks[:p.Candidate] {
 			passed = append(passed, c.Launcher)
 		}
-		d.Args = map[string]any{"passed_over": passed}
+		if d.Args == nil {
+			d.Args = map[string]any{}
+		}
+		d.Args["passed_over"] = passed
 	}
 	if len(p.Args) > 0 || len(p.Scores) > 0 && p.Reason != tierReasonFirst {
 		if d.Args == nil {
@@ -318,6 +328,7 @@ func (p tierPick) dispatch() *TaskDispatch {
 // modelRoutingDetail is a model_routing row's detail: every candidate as the pick judged it.
 type modelRoutingDetail struct {
 	Machine    string               `json:"machine,omitempty"`
+	Policy     string               `json:"policy,omitempty"`
 	Candidates []tierCandidateCheck `json:"candidates,omitempty"`
 	// Scores is every candidate's score, headroom and efficiency when the scorer chose (#14701).
 	Scores []candidateScore `json:"scores,omitempty"`
@@ -327,7 +338,11 @@ type modelRoutingDetail struct {
 
 // modelRoutingOf is one row of model_routing for pick: where the start went (todo, plan task, session) is the caller's.
 func modelRoutingOf(pick tierPick, machine string) db.ModelRoutingRow {
-	raw, _ := json.Marshal(modelRoutingDetail{Machine: machine, Candidates: pick.Checks, Scores: pick.Scores, Args: pick.Args})
+	policy := ""
+	if pick.Policy == candidatePolicyOrdered {
+		policy = candidatePolicyOrdered
+	}
+	raw, _ := json.Marshal(modelRoutingDetail{Machine: machine, Policy: policy, Candidates: pick.Checks, Scores: pick.Scores, Args: pick.Args})
 	return db.ModelRoutingRow{At: time.Now().UTC(), ProfileID: pick.Profile, Active: pick.Active, Tier: pick.Name,
 		Candidate: pick.Candidate, Of: pick.Of, Launcher: pick.Tier.Launcher, Model: pick.Tier.Model, Effort: pick.Tier.Effort,
 		Reason: pick.Reason, Detail: raw}

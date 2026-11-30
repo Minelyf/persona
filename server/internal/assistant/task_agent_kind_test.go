@@ -39,7 +39,7 @@ func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
 	}
 	// The node has reported its empty inventory. A background refresh of its todo marks can use that list
 	// while this test counts every node call the planned start and link make.
-	s.syncTodoTokens("box", []proto.Session{})
+	s.syncTodoTokens("box", time.Time{}, []tokenRow{})
 	tokenSendDone(t, s, "box")
 	before := f.callCount()
 	todo := startAgentKindPlanTask(t, s, PlanTask{

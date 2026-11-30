@@ -7,6 +7,7 @@
     <string name="settings_src_connector_sign_out">Sign out</string>
     <string name="settings_src_connector_sign_in">Sign in to %1$s</string>
     <string name="settings_src_connector_enable_first">Turn it on below first, then sign in.</string>
+    <string name="settings_src_connector_starting">You can sign in once %1$s has started.</string>
     <string name="settings_src_connector_signin_footer">%1$s decides what to fill in. The sign-in is stored encrypted on the hub and deleted when you sign out.</string>
     <string name="settings_src_connector_qr_label">QR code to sign in to %1$s</string>
     <string name="settings_src_connector_waiting_scan">Waiting for you to scan and confirm…</string>

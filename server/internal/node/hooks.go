@@ -137,6 +137,10 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 	if json.Unmarshal(line, &req) != nil {
 		return
 	}
+	if strings.HasPrefix(req.Kind, "net.") {
+		n.serveNetSock(ctx, c, r, line)
+		return
+	}
 	if req.Kind == "hook.display" {
 		// A reply's lines as Claude shows them (livereply.go): Claude shows them only once the hook is done, so it is
 		// answered before anything else is done with them.
@@ -221,6 +225,8 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		}
 	case "preflight": // personad node doctor's path-access check, read with this node's permissions (preflight.go)
 		resp = n.preflightIn(ctx, i18n.Resolve(req.Locale).Or(i18n.Default))
+	case "session_routes": // personad node doctor's multi-route session check (session_routes.go, #12604)
+		resp = map[string]any{"sessions": n.doctorSessionRoutesList()}
 	case "ask": // personad ask (scriptcli.go)
 		resp = n.handleAsk(ctx, req)
 	case "notify": // personad notify (scriptcli.go)

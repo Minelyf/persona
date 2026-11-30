@@ -115,7 +115,7 @@ func TestPlanStartPresentation(t *testing.T) {
 			t.Fatal(err)
 		}
 		stored := FeedItem{Kind: feedPlan, Body: raw}
-		presented := s.presentPlanFeed(ctx, stored)
+		presented := s.presentPlanFeed(ctx, stored, nil)
 		if string(stored.Body) != string(raw) {
 			t.Fatal("presenting a feed item mutated its stored body")
 		}

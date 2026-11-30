@@ -339,6 +339,85 @@ class RegistryTests(unittest.TestCase):
             self.assertTrue(callable(getattr(importlib.import_module(name), "register", None)), name)
         self.assertEqual(len(set(mock_domains.DOMAINS)), len(mock_domains.DOMAINS))
 
+    def test_feishu_group_access_mock_modes_conflict_and_reset(self):
+        import feishu_group_access_mock
+
+        def mount(mode):
+            r, d = registry({"FEISHU_BOT": {"owner": {"name": "Owner"}}})
+            env = {} if mode is None else {"MOCK_BOT_GROUP": mode}
+            with patch.dict(os.environ, env, clear=False):
+                if mode is None:
+                    os.environ.pop("MOCK_BOT_GROUP", None)
+                feishu_group_access_mock.register(d)
+            return r
+
+        def send(r, method, body=None, want=200):
+            h = FakeHandler(feishu_group_access_mock.ROUTE)
+            payload = b"" if body is None else json.dumps(body).encode()
+            self.assertTrue(r.http(h, method, feishu_group_access_mock.ROUTE, payload))
+            status, out = h.sent.pop()
+            self.assertEqual(status, want, out)
+            return out
+
+        r = mount(None)
+        doc = send(r, "GET")
+        self.assertEqual((doc["revision"], doc["paired"], doc["policy"]["mode"]), (3, True, "owner_only"))
+        send(r, "PUT", {"revision": 2, "policy": {"mode": "allowlist"}}, want=409)
+        updated = send(r, "PUT", {"revision": 3, "policy": {"mode": "allowlist"}})
+        self.assertEqual((updated["revision"], updated["policy"]["mode"], updated["policy"]["guest_tools"]), (4, "allowlist", []))
+        r.reset()
+        self.assertEqual(send(r, "GET")["revision"], 3)
+        self.assertEqual(send(r, "GET")["policy"]["mode"], "owner_only")
+
+        r_allow = mount("allowlist")
+        allow_doc = send(r_allow, "GET")
+        self.assertEqual(allow_doc["policy"]["mode"], "allowlist")
+        self.assertEqual(allow_doc["policy"]["guest_tools"], ["wiki_search"])
+        self.assertEqual(len(allow_doc["recent_requests"]), 1)
+
+        r_absent = mount("absent")
+        send(r_absent, "GET", want=404)
+        send(r_absent, "PUT", {"revision": 3, "policy": {"mode": "owner_only"}}, want=404)
+
+    def test_sent_and_viewer_shapes_mocks(self):
+        import plan_start_mock
+        import sent_shapes_mock
+        import viewer_shapes_mock
+
+        r_plan, d_plan = registry({"PLAN_START_REASON": "start_authorization"})
+        with patch.dict(os.environ, {"MOCK_PLAN_START_REASON": "owner_step"}):
+            plan_start_mock.register(d_plan)
+        self.assertEqual(d_plan.hub.PLAN_START_REASON, "owner_step")
+
+        for mod, env_key, added in ((sent_shapes_mock, "MOCK_SENT_SHAPES", 7),
+                                    (viewer_shapes_mock, "MOCK_VIEWER_SHAPES", 11)):
+            with self.subTest(mod=mod.__name__):
+                seq = [0]
+
+                def fake_it(role, kind, ts_min, **kw):
+                    seq[0] += 1
+                    return {"id": f"m{seq[0]}", "seq": seq[0], "ts": ts_min, "role": role, "kind": kind, **kw}
+
+                def fake_looked(name, inp, result, ts_min, *pictures):
+                    tid = f"call_{seq[0] + 1}"
+                    out = [fake_it("assistant", "tool_use", ts_min, tool_use_id=tid, tool_name=name, tool_input=inp),
+                           fake_it("user", "tool_result", ts_min, tool_use_id=tid, text=result)]
+                    return out + [fake_it("user", "image", ts_min, tool_use_id=tid,
+                                          image={"mime": "image/png", "data": p[0], "width": p[1], "height": p[2]}) for p in pictures]
+
+                ns = {"BLOG": "blog-1", "ITEMS": {"blog-1": []}, "it": fake_it, "looked": fake_looked,
+                      "mock_shot": lambda w, h, bg, bar, blocks, bar_h=0.12: f"{w}x{h}", "_cards": lambda *a, **kw: []}
+                r_off, d_off = registry(ns)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop(env_key, None)
+                    mod.register(d_off)
+                self.assertEqual(len(ns["ITEMS"]["blog-1"]), 0)
+
+                r_on, d_on = registry(ns)
+                with patch.dict(os.environ, {env_key: "1"}):
+                    mod.register(d_on)
+                self.assertEqual(len(ns["ITEMS"]["blog-1"]), added)
+
 
 # What each domain module took out of mock_hub.py, by name, with the issue of the move. A branch written before a move
 # that edited the old block can resolve its modify/delete or content conflict by keeping it (#11476, the MCP tool
@@ -370,6 +449,10 @@ MOVED = {
                                         "_home_scene_view", "mock_home_scene")),
     "todo_wait_reasons_mock": ("#16168", ("_wr_work_sid", "_wr_todo")),
     "command_input_mock": ("#14527", ("COMMAND_INPUT", "COMMAND_INPUT_PROMPT", "COMMAND_INPUT_CARD", "MOCK_COMMAND_INPUT")),
+    "plan_start_mock": ("#18546", ()),
+    "feishu_group_access_mock": ("#18546", ("FEISHU_GROUP_ACCESS",)),
+    "sent_shapes_mock": ("#18546", ("SENT_SHAPE_COLORS",)),
+    "viewer_shapes_mock": ("#18546", ("_viewer_shape",)),
 }
 
 

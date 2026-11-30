@@ -133,7 +133,7 @@ func TestTrackConversationsForAnExtension(t *testing.T) {
 	}
 
 	// The user's own extension is shown the finance space and the tagged row.
-	_ = st.SetExtensionTrust(ctx, "qa-owner", assistantwire.ExtensionTrustOwner, nil, "user")
+	setTestExtensionTrust(t, ctx, st, "qa-owner", assistantwire.ExtensionTrustOwner, nil)
 	if _, ids = decodeTrackConversations(t, serveExtension(s, "qa-owner", "/api/v1/assistant/tracks/qa-finance/conversations")); ids != "fin-00-0000" {
 		t.Fatalf("the user's own extension, qa-finance: %s", ids)
 	}

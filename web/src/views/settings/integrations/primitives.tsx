@@ -37,6 +37,8 @@ export interface IntegrationHeroProps {
   loading?: boolean;
   /** Primary top-right control (for example, the extension master enable switch). */
   control?: ReactNode;
+  /** Compact icon actions (refresh, split-pane close) placed at the trailing edge of the hero header. */
+  actions?: ReactNode;
   /** Optional descriptive body rendered beneath the identity row. */
   body?: ReactNode;
   /** Conditional action or status strip (missing setup, sign-in CTA, disabled note, or error). */
@@ -52,6 +54,7 @@ export function IntegrationHero({
   status,
   loading = false,
   control,
+  actions,
   body,
   actionStrip,
   actionTone = "neutral",
@@ -71,10 +74,11 @@ export function IntegrationHero({
             </div>
           )}
         </div>
-        {(loading || control) && (
-          <div className="flex shrink-0 items-center gap-2">
+        {(loading || control || actions) && (
+          <div className="flex shrink-0 items-center gap-1.5">
             {loading && <Spinner />}
             {control && <div data-integration-hero-control>{control}</div>}
+            {actions && <div data-integration-hero-header-actions className="flex shrink-0 items-center gap-1">{actions}</div>}
           </div>
         )}
       </div>
@@ -106,8 +110,8 @@ export function SectionHeading({
   className?: string;
 }) {
   return (
-    <div className={cx("mb-2 flex items-center gap-2 px-1", className)}>
-      <h2 className="min-w-0 flex-1 text-sm font-medium text-ink-2">{title}</h2>
+    <div className={cx("mb-2.5 flex items-center gap-2 px-1", className)}>
+      <h2 className="min-w-0 flex-1 text-meta font-semibold text-ink">{title}</h2>
       {right}
     </div>
   );

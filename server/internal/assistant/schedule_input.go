@@ -114,7 +114,7 @@ func (s *Service) taskInputExecution(ctx context.Context, t Task, record *modelR
 	if t.continuesSource() {
 		c, ok := s.session(ctx, t.MachineID, t.SessionID)
 		d, online := s.device(ctx, t.MachineID)
-		if !online || !d.Online || s.isWorkMachine(t.MachineID) || !ok || !c.Assistant || c.Cwd == "" || s.isGuest(ctx, t.MachineID, t.SessionID) {
+		if !online || !d.Online || !ok || !c.Assistant || c.Cwd == "" || s.isGuest(ctx, t.MachineID, t.SessionID) {
 			return taskInputTarget{}, i18n.Err("assistant-schedule.input_context_unavailable")
 		}
 		sourceCwd := "" // Ordinary continuations use the source conversation's directory.

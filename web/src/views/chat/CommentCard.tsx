@@ -35,8 +35,9 @@ export function elementWhere(e: ElementSpot): string {
   return [e.selector, e.port ? addressOf(e.url, e.port) : e.url].join(" · ");
 }
 
-/** Where a comment points, worded for the reader: a file's lines, or an element of a preview. */
+/** Where a comment points in a reply, a file, or a preview. */
 export function whereOf(c: NonNullable<DraftQuote["comment"]>): string {
+  if (c.image) return t("chat-comments.image_target", { src: c.image.src });
   if (c.file) return c.file.location;
   return c.element ? elementWhere(c.element) : c.spot ? spotWhere(c.spot) : "";
 }
@@ -124,6 +125,21 @@ export function goToComment(q: DraftQuote, handlers?: CommentNavigationHandlers)
   const c = q.comment;
   if (!c) return false;
   const notice = handlers?.onNotice ?? toast;
+  if (c.image) {
+    const { item, src } = c.image;
+    const key = `${handlers?.mid}/${handlers?.sid}`;
+    const chat = [...document.querySelectorAll<HTMLElement>("[data-chat-draft-key]")].find((el) => el.dataset.chatDraftKey === key);
+    const reply = [...chat?.querySelectorAll<HTMLElement>("[data-items]") ?? []].find((el) => el.dataset.items?.split(/\s+/).includes(item));
+    if (!reply) {
+      notice(t("chat-comments.jump_image_gone"));
+      return false;
+    }
+    // A gallery only draws its first six tiles. The reply remains the entry point for the rest.
+    const tile = [...reply.querySelectorAll<HTMLButtonElement>("button[data-reply-picture-src]")].find((el) => el.dataset.replyPictureSrc === src);
+    (tile ?? reply).scrollIntoView({ block: "center" });
+    tile?.focus({ preventScroll: true });
+    return true;
+  }
   const file = fileCommentPanel(c.file, handlers?.mid, handlers?.sid);
   if (file) {
     // Jump again even if the same file is open and the viewer has switched modes or scrolled away.
@@ -321,10 +337,11 @@ export function CommentsChip({ draftKey, comments, onRemove, onAddImages }: {
           autoFocus
           captureEscape
           onJumpToSource={
-            editedQuote.comment?.anchor || editedQuote.comment?.file || editedQuote.comment?.spot || editedQuote.comment?.element
+            editedQuote.comment?.anchor || editedQuote.comment?.image || editedQuote.comment?.file || editedQuote.comment?.spot || editedQuote.comment?.element
               ? () => {
                   const [mid, ...sid] = draftKey.split("/");
-                  goToComment(editedQuote, { mid, sid: sid.join("/") });
+                  const jumped = goToComment(editedQuote, { mid, sid: sid.join("/") });
+                  if (jumped && editedQuote.comment?.image) setEditing(null);
                 }
               : undefined
           }
@@ -385,8 +402,8 @@ export function CommentBlock({ quote, n, open, navigation }: CommentBlockProps) 
         ) : (
           <span className={headClass}>{head}</span>
         )}
-        {where && <span className="max-w-full truncate font-mono text-[11px] text-ink-3">{where}</span>}
-        <Excerpt q={quote} lines={3} />
+        {where && <span className={cx("max-w-full font-mono text-[11px] text-ink-3", c.image ? "[overflow-wrap:anywhere]" : "truncate")}>{where}</span>}
+        {!c.image && <Excerpt q={quote} lines={3} />}
         {omittedOf(c) > 0 && <span className="text-[11px] text-ink-3">{t("chat-comments.omitted", { count: omittedOf(c) })}</span>}
         {c.body && <span className="text-[13px] leading-[1.55] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{c.body}</span>}
       </div>

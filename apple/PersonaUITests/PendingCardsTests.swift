@@ -196,7 +196,7 @@ final class PendingCardsTests: XCTestCase {
             let heights = (0..<5).map { _ -> CGFloat in usleep(200_000); return cards.frame.height }
             XCTAssertEqual(Set(heights).count, 1, "the card's height moves on a still page: \(heights) (\(look))")
             // Folded from its header, it gives the conversation its room back.
-            let title = cards.staticTexts["Claude 在问你"].firstMatch
+            let title = cards.staticTexts["Persona 在问你"].firstMatch
             XCTAssertTrue(title.exists, "the card's header (\(look))")
             let open = cards.frame.height
             title.tap()
@@ -263,7 +263,7 @@ final class PendingCardsTests: XCTestCase {
         // Short drags inside the card's form, held at the end (no momentum), whichever way the option is: a swipe threw a
         // form as short as a small iPhone's past it, and one that starts on the card's header row does not scroll.
         let area = cards.frame.insetBy(dx: -1, dy: -1)
-        let title = cards.staticTexts["Claude 在问你"].firstMatch
+        let title = cards.staticTexts["Persona 在问你"].firstMatch
         let top = (title.exists ? title.frame.maxY : cards.frame.minY) + 16, bottom = cards.frame.maxY - 16 * 2
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let start = origin.withOffset(CGVector(dx: cards.frame.midX, dy: (top + bottom) / 2))
@@ -291,7 +291,7 @@ final class PendingCardsTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard did not go down")
         sleep(1)
         XCTAssertEqual(cards.frame.height, heightBefore, accuracy: 1, "the card did not get its height back with the keyboard down")
-        XCTAssertTrue(cards.staticTexts["Claude 在问你"].firstMatch.waitForExistence(timeout: 5), "the card's header with the keyboard down")
+        XCTAssertTrue(cards.staticTexts["Persona 在问你"].firstMatch.waitForExistence(timeout: 5), "the card's header with the keyboard down")
         shot("question-keyboard-down")
     }
 

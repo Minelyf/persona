@@ -26,8 +26,20 @@
   "err_alias_taken": "启动器名「{launcher}」已被「{channel}」占用，请换一个别名。",
   "err_replace": "「{launcher}」不能并入渠道「{channel}」：它要是一个自建启动器，它的运行时要能用渠道的某个协议（或是渠道提供的直连 API），每个运行时最多一个，地址也要一致。",
   "err_no_last_good": "这个对话还没有成功运行过的记录。",
+  "err_no_alias": "这台电脑上还没有让 {runtime} 走“{channel}”的启动器，暂时不能这样运行。",
   "err_channel_key_is_reference": "渠道「{channel}」：密钥栏只能填密钥本身，不能填密钥引用。请把引用填到引用栏，保存时会读取一次。",
   "reason_runtime_unmanaged": "「{runtime}」不能由托管启动器运行，不能用渠道「{channel}」。",
+  "reason_not_assistant_capable": "{machine} 上的「{runtime}」不能用于 Persona 助手对话。",
+  "reason_not_assistant_capable_general": "「{runtime}」不能用于 Persona 助手对话。",
   "err_channel_runs_nothing": "没有哪个运行时能用渠道「{channel}」提供的协议（{offers}），它也没有直连 API 端点。",
-  "err_rotate_manual": "渠道「{channel}」的密钥是手动填写的，不是从密钥提供方读取的，没有可重新读取的来源。请直接填写新密钥替换。"
+  "err_rotate_manual": "渠道「{channel}」的密钥是手动填写的，不是从密钥提供方读取的，没有可重新读取的来源。请直接填写新密钥替换。",
+  "err_pool_role": "更改执行能力池需要完整权限。",
+  "err_pool_revision": "执行能力池刚被别处改过，请刷新后再试。",
+  "err_pool_not_found": "没有这个执行能力池。",
+  "err_pool_no_rollback": "没有可以回滚到的执行能力池版本。",
+  "err_pool_field": "执行能力池「{pool}」的 {field} 不对，请检查后再保存。",
+  "err_pool_id": "执行能力池 ID「{id}」不能用：只能用小写英文字母、数字、下划线和连字符，并以字母或数字开头。",
+  "err_pool_alias_taken": "别名「{alias}」已被执行能力池「{pool}」占用，请换一个别名。",
+  "err_pool_no_ready_machine": "执行能力池「{pool}」里目前没有可用的电脑能运行该任务。",
+  "err_pool_not_node": "执行能力池「{pool}」是 API 池，不能用于启动电脑上的 Agent 会话。"
 }

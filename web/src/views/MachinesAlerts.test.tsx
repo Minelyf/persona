@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // The Machines page's alerts (#8037): a chip per alert on each card, worst first and the worst computers first; a chip
-// opens the alert sheet on its alert without opening the computer; the hand-off sends one request to Persona's main
-// chat; the Capabilities view lists every computer and is remembered.
+// opens the alert sheet without opening the computer. A confirmed handoff queues a background job.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MachineHandoffRequest } from "../lib/machine-handoff-wire";
+import type { Todo } from "../lib/todos";
 import type { Machine, MachineMetrics, Session } from "../lib/types";
 
 vi.hoisted(() => {
@@ -12,10 +13,10 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 
-const fake = vi.hoisted(() => ({ machines: [] as Machine[], sessions: [] as Session[] }));
+const fake = vi.hoisted(() => ({ machines: [] as Machine[], sessions: [] as Session[], todos: [] as Todo[] }));
 vi.mock("../lib/store", async (load) => {
   const real = await load<typeof import("../lib/store")>();
-  const state = () => ({ ...real.getState(), loaded: true, machines: fake.machines, version: "v1-202611141020", assistant: { machine_id: "hub", main: "main-chat", conversations: [] } });
+  const state = () => ({ ...real.getState(), loaded: true, machines: fake.machines, todos: fake.todos, version: "v1-202611141020", assistant: { machine_id: "hub", main: "main-chat", machine_handoffs: true, conversations: [] } });
   return { ...real, getState: state, refresh: () => Promise.resolve(), useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) => select(state()) };
 });
 vi.mock("../lib/sessions", async (load) => {
@@ -40,10 +41,17 @@ const metric = (mid: string, mem: number, disk = 0.3): MachineMetrics => ({ mach
 let metricsList: MachineMetrics[] = [];
 let health: unknown[] = [];
 const requests: string[] = [];
+const handoffs: MachineHandoffRequest[] = [];
+let refuseHandoff = false;
 
 function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input), "http://x");
   requests.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+  if (url.pathname === "/api/v1/assistant/machine-handoffs" && init?.method === "POST") {
+    handoffs.push(JSON.parse(String(init.body)) as MachineHandoffRequest);
+    if (refuseHandoff) return Promise.resolve(json({ error: "Unable to confirm receipt" }, 503));
+    return Promise.resolve(json({ id: "move-one", conversation: "main-chat", kind: "machine_handoff" }, 202));
+  }
   if (url.pathname === "/api/v1/metrics") return Promise.resolve(json({ machines: metricsList }));
   if (url.pathname === "/api/v1/launchers/health") return Promise.resolve(json({ records: health }));
   if (url.pathname === "/api/v1/launchers/health/check") return Promise.resolve(json({ records: [] }));
@@ -73,8 +81,11 @@ beforeEach(() => {
   resetTools();
   resetCapabilityCache();
   sent.length = 0;
+  handoffs.length = 0;
+  refuseHandoff = false;
   requests.length = 0;
   health = [];
+  fake.todos = [];
   fake.machines = [
     { id: "ok", name: "Office Mini", online: true, os: "darwin", system: { cores: 8, memory: 32 * GB } },
     { id: "box", name: "Build Box", online: true, os: "linux", system: { cores: 8, memory: 32 * GB } },
@@ -85,6 +96,7 @@ beforeEach(() => {
   fake.sessions = [
     { machine_id: "laptop", session_id: "w1", title: "Build the widget", cwd: "/code", status: "working", state: "working", todo: { id: "t1", title: "Ship 1.3" } },
     { machine_id: "laptop", session_id: "i1", title: "Draft the email", cwd: "/code", status: "idle", state: "idle" },
+    { machine_id: "nas", session_id: "off1", title: "Sort the archives", cwd: "/code", status: "offline", state: "offline", todo: { id: "t2", title: "Archive reports" } },
   ];
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.stubGlobal("fetch", vi.fn(hub));
@@ -162,7 +174,7 @@ describe("alert chips on the Machines page", () => {
     expect(location.pathname).toBe("/machines");
   });
 
-  it("hands work to another computer through one message to Persona's main chat", async () => {
+  it("queues a structured handoff and leaves the main chat alone", async () => {
     await act(async () => root.render(<Machines onToggleSidebar={() => {}} />));
     await flush();
     await click(card("Travel Laptop")!.querySelector("[data-alert=memory]"));
@@ -173,20 +185,42 @@ describe("alert chips on the Machines page", () => {
     // Office Mini: same system, more free memory than Build Box, no alert
     expect(($("[data-testid=handoff-targets] [data-target]") as HTMLElement).getAttribute("data-target")).toBe("ok");
     expect((target("ok")?.querySelector("input") as HTMLInputElement).checked).toBe(true);
-    // the to-do's Agent is picked, the loose idle one is not
     expect(($("[data-session=w1] input") as HTMLInputElement).checked).toBe(true);
-    expect(($("[data-session=i1] input") as HTMLInputElement).checked).toBe(false);
+    expect($("[data-session=i1]")).toBeNull();
     await click($("[data-testid=handoff-next]"));
     expect($("[data-testid=handoff-confirm-list]")?.textContent).toContain("Build the widget");
-    expect(sent).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
     await click($("[data-testid=handoff-confirm]"));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ mid: "hub", sid: "main-chat" });
-    expect(sent[0].text).toContain("Travel Laptop（电脑 ID：laptop）");
-    expect(sent[0].text).toContain("Office Mini（电脑 ID：ok）");
-    expect(sent[0].text).toContain("会话 ID：w1");
-    expect(sent[0].text).toContain("待办 ID：t1");
-    expect(sent[0].text).not.toContain("i1");
+    expect(handoffs).toEqual([{
+      request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+      source_machine_id: "laptop", target_machine_id: "ok", session_ids: ["w1"],
+    }]);
+    expect(sent).toHaveLength(0);
+    expect(location.pathname).toBe("/machines");
+  });
+
+  it("offers an offline Agent from a hand-made to-do and retries the same request after a failed acknowledgement", async () => {
+    fake.sessions = fake.sessions.filter((s) => s.machine_id !== "nas");
+    fake.todos = [{
+      id: "t2", title: "Archive reports", created_at: "", updated_at: "",
+      agents: [{ machine_id: "nas", session_id: "off1", title: "Sort the archives", cwd: "/code", linked_at: "" }],
+    }];
+    await act(async () => root.render(<Machines onToggleSidebar={() => {}} />));
+    await flush();
+    await click(card("Garage NAS")!.querySelector("[data-alert=offline]"));
+    await click($("[data-testid=handoff]"));
+    expect(($("[data-session=off1] input") as HTMLInputElement).checked).toBe(true);
+    await click($("[data-testid=handoff-next]"));
+    expect($("[data-testid=handoff-confirm-list]")?.textContent).toContain("Sort the archives");
+    expect($("[data-testid=handoff-confirm-list]")?.parentElement?.textContent).toContain("24 小时");
+    refuseHandoff = true;
+    await click($("[data-testid=handoff-confirm]"));
+    refuseHandoff = false;
+    await click($("[data-testid=handoff-confirm]"));
+    expect(handoffs).toHaveLength(2);
+    expect(handoffs[0]).toMatchObject({ source_machine_id: "nas", session_ids: ["off1"] });
+    expect(handoffs[1]).toEqual(handoffs[0]);
+    expect(sent).toHaveLength(0);
   });
 });
 

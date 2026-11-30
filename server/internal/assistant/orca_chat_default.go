@@ -138,7 +138,7 @@ func (s *Service) routeOrcaChat(ctx context.Context, m Device, own startPick, pa
 		return agent, ""
 	}
 	provider := strings.TrimPrefix(route.launcher.Name, orcaChatLauncherPrefix)
-	for _, k := range []string{"model", "effort", "model_fingerprint", "explicit_model", "speed"} {
+	for _, k := range []string{"model", "effort", "model_fingerprint", "proc_fingerprint", "explicit_model", "speed"} {
 		delete(params, k)
 	}
 	params["launcher"] = route.launcher.Name

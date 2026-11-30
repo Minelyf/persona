@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +30,13 @@ type threadAdmissionHub struct {
 }
 
 func (h *threadAdmissionHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == DeviceAssistantSend {
+	isStart := p.Method == DeviceAssistantSend
+	if p.Method == assistantwire.DeviceChannelStart {
+		var request assistantwire.ChannelStartRequest
+		_ = json.Unmarshal(p.Params, &request)
+		isStart = request.ID != ""
+	}
+	if isStart {
 		switch h.starts.Add(1) {
 		case 1:
 			close(h.entered)
@@ -45,7 +53,7 @@ func (h *threadAdmissionHub) DeviceCall(ctx context.Context, p DeviceCall) (json
 		}
 	}
 	raw, err := h.fakeHub.DeviceCall(ctx, p)
-	if p.Method == DeviceAssistantSend && err == nil {
+	if isStart && err == nil {
 		var r struct {
 			SessionID string `json:"session_id"`
 		}
@@ -59,6 +67,15 @@ func (h *threadAdmissionHub) DeviceCall(ctx context.Context, p DeviceCall) (json
 
 func admissionChannelService(t *testing.T, threads bool, store Store) (*Service, *fakeHub, *threadAdmissionHub) {
 	t.Helper()
+	f, h := newThreadAdmissionHub(threads)
+	if store == nil {
+		store = &memStore{}
+	}
+	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return store }, Logf: testLogf(t)}))
+	return s, f, h
+}
+
+func newThreadAdmissionHub(threads bool) (*fakeHub, *threadAdmissionHub) {
 	f := newFakeHub().withMachine()
 	f.settings = &Settings{MachineID: "server", Main: "m1"}
 	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true})
@@ -67,11 +84,7 @@ func admissionChannelService(t *testing.T, threads bool, store Store) (*Service,
 	})
 	f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	h := &threadAdmissionHub{fakeHub: f, entered: make(chan struct{}), release: make(chan struct{}), second: make(chan struct{})}
-	if store == nil {
-		store = &memStore{}
-	}
-	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return store }, Logf: testLogf(t)}))
-	return s, f, h
+	return f, h
 }
 
 func TestChannelReceiveConcurrentFirstThreadMessages(t *testing.T) {
@@ -169,15 +182,15 @@ func waitAdmissionDrained(t *testing.T, s *Service) {
 func TestChannelOrdinaryReceiptsReserveTheSameOrderedRoute(t *testing.T) {
 	s, _, _ := admissionChannelService(t, true, nil)
 	ctx := context.Background()
-	first, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "first"})
+	first, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "first"}, "")
 	if err != nil || first == nil {
 		t.Fatalf("first ordinary receipt: %v %v", first, err)
 	}
-	second, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "second", Thread: " "})
+	second, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "second", Thread: " "}, "")
 	if err != nil || second == nil || first.reservation.done == nil || second.reservation.prev != first.reservation.done {
 		t.Fatalf("the second ordinary receipt did not follow the first: %v %v", second, err)
 	}
-	topic, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "topic", Thread: "independent"})
+	topic, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "topic", Thread: "independent"}, "")
 	if err != nil || topic == nil || topic.reservation.prev != nil {
 		t.Fatalf("an independent topic waited on the ordinary route: %v %v", topic, err)
 	}
@@ -399,25 +412,27 @@ func TestChannelReceiveSameThreadKeyInOtherChannelDoesNotWait(t *testing.T) {
 
 type admissionClaimStore struct {
 	Store
+	channelAdmissionStore
 	once     sync.Once
 	observed chan bool
 	release  chan struct{}
 	s        *Service
 }
 
-func (st *admissionClaimStore) PutSetting(ctx context.Context, key string, value any) error {
-	if state, ok := value.(channelsState); ok && key == channelsStateKey && slices.Contains(state.Seen["examplechat"], "first") {
+func (st *admissionClaimStore) InsertChannelAdmission(ctx context.Context, row db.ChannelAdmission, settings map[string]any) (int64, error) {
+	if row.MessageID == "first" {
 		st.once.Do(func() {
 			// saveChannelStateLocked holds the book lock: the durable claim must already have its queue position.
 			st.observed <- len(st.s.chans.bindings.pending) == 1
 			<-st.release
 		})
 	}
-	return st.Store.PutSetting(ctx, key, value)
+	return st.channelAdmissionStore.InsertChannelAdmission(ctx, row, settings)
 }
 
 func TestChannelReceiveClaimReservesBeforePersistence(t *testing.T) {
-	st := &admissionClaimStore{Store: &memStore{}, observed: make(chan bool, 1), release: make(chan struct{})}
+	memory := &memStore{}
+	st := &admissionClaimStore{Store: memory, channelAdmissionStore: memory, observed: make(chan bool, 1), release: make(chan struct{})}
 	s, _, h := admissionChannelService(t, true, st)
 	st.s = s
 	var claimRelease, startRelease sync.Once

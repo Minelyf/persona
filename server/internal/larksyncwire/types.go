@@ -41,6 +41,9 @@ var ScopesDocs = []string{
 	"wiki:space:retrieve",
 	"minutes:minutes:readonly",
 	"minutes:minutes.transcript:export",
+	// Search documents and minutes: finds what is shared with the owner (outside their own Drive) and their minutes.
+	"search:docs:read",
+	"minutes:minutes.search:read",
 }
 
 // ScopesFullExtra are what TierFull adds to ScopesDocs.
@@ -101,6 +104,10 @@ const (
 	ResDrive   = "drive"
 	ResWiki    = "wiki"
 	ResMinutes = "minutes"
+	// ResDocSearch finds every document the owner can read (shared with them included) through document search;
+	// ResMinuteSearch lists the minutes the owner owns or took part in. Each one's cursor is its own progress (JSON).
+	ResDocSearch    = "docs_search"
+	ResMinuteSearch = "minutes_search"
 
 	// PendingLinksCursor is the per-binding cursor key in lark_sync_cursors holding the persistent queue of unfetched
 	// or retryable linked cloud documents discovered in synced messages.
@@ -126,12 +133,14 @@ const (
 
 // Entry points a piece of content was found through (SourceRef.Entry).
 const (
-	EntryChat    = "chat"
-	EntrySearch  = "search"
-	EntryDrive   = "drive"
-	EntryWiki    = "wiki"
-	EntryMessage = "message_link" // a link in a message
-	EntryGateway = "gateway"      // already in the knowledge base from the Lark gateway
+	EntryChat         = "chat"
+	EntrySearch       = "search"
+	EntryDrive        = "drive"
+	EntryWiki         = "wiki"
+	EntryDocSearch    = "doc_search"    // found by document search (a document shared with the owner, say)
+	EntryMinuteSearch = "minute_search" // found by listing the owner's minutes
+	EntryMessage      = "message_link"  // a link in a message
+	EntryGateway      = "gateway"       // already in the knowledge base from the Lark gateway
 )
 
 // SourceRef is one place a piece of content was read from: the knowledge base keeps the set (kbwire.SourceRef).

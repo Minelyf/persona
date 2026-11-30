@@ -12,14 +12,20 @@ import (
 // Drive and wiki walking bounds.
 const (
 	driveDepthMost  = 4
-	driveFilesMost  = 2000 // files looked at per run; beyond, the cursor stays and the rest is read next run
+	driveFilesMost  = 2000 // documents read (fetched, not only listed) per walk per run; beyond, the cursor stays
 	drivePagesMost  = 50   // pages of one folder
 	wikiDepthMost   = 6
-	wikiNodesMost   = 3000 // nodes looked at per space per run
-	wikiPagesMost   = 50   // pages of one node's children
+	wikiNodesMost   = 20000 // nodes listed per space per run
+	wikiReadsMost   = 2000  // documents read (fetched, not only listed) per space per run
+	wikiPagesMost   = 50    // pages of one node's children
 	editOverlap     = time.Hour
 	wikiSpacesPages = 10
 )
+
+// fullSuffix marks, next to a Drive or wiki space cursor ("drive:full", "wiki:<space>:full"), that a complete walk
+// with no time floor finished once. Until it is there the walk reads everything, however old: the first run of a new
+// binding, and once more for a binding whose first run only went back the old 30 days.
+const fullSuffix = ":full"
 
 // apiFile is one entry of GET /open-apis/drive/v1/files.
 type apiFile struct {
@@ -36,20 +42,24 @@ type apiFile struct {
 
 // driveWalk is one Drive walk's progress.
 type driveWalk struct {
-	floor  int64 // older edits than this end a folder's listing (newest first)
-	newest int64
-	files  int
-	capped bool
-	over   bool // the budget ran out
+	resource, entry string // where the documents are sighted (the owner's Drive, or a folder search found)
+	floor           int64  // older edits than this end a folder's listing (newest first)
+	newest          int64
+	files           int // documents read (fetched); documents the index already holds at their revision are free
+	capped          bool
+	over            bool // the budget ran out
 }
 
-// readDrive walks the owner's Drive from the root, newest edits first, down to driveDepthMost folders, and reads
-// every document edited since the cursor (less an hour: edits saved late). Cursor "drive" is the newest edit seen.
+// readDrive walks the owner's Drive from the root, newest edits first, down to driveDepthMost folders. The first
+// complete walk reads every document however old (fullSuffix); later walks read what was edited since the cursor
+// (less an hour: edits saved late). Cursor "drive" is the newest edit seen. A walk that fails or stops part way does
+// not move either cursor.
 func (r *run) readDrive(ctx context.Context) error {
 	const resource = larksyncwire.ResDrive
 	old := parseUnix(r.cursors[resource])
-	w := &driveWalk{floor: r.backfillFrom().Unix()}
-	if old > 0 {
+	full := r.cursors[resource+fullSuffix] != ""
+	w := &driveWalk{resource: resource, entry: larksyncwire.EntryDrive}
+	if full && old > 0 {
 		w.floor = old - int64(editOverlap/time.Second)
 	}
 	if err := r.walkFolder(ctx, w, "", 1); err != nil {
@@ -60,9 +70,21 @@ func (r *run) readDrive(ctx context.Context) error {
 		return nil
 	}
 	if !w.capped {
-		r.moveCursor(resource, unixCursor(max(w.newest, old, w.floor)))
+		r.moveCursor(resource, unixCursor(walkCursor(w.newest, old, r.start)))
+		if !full {
+			r.moveCursor(resource+fullSuffix, "1")
+		}
 	}
 	return nil
+}
+
+// walkCursor is a complete walk's cursor: the newest edit seen, never behind the old cursor, and the run's start
+// when nothing was seen at all (an empty Drive or space: nothing older can turn up later).
+func walkCursor(newest, old int64, start time.Time) int64 {
+	if c := max(newest, old); c > 0 {
+		return c
+	}
+	return start.Unix()
 }
 
 func (r *run) walkFolder(ctx context.Context, w *driveWalk, folder string, depth int) error {
@@ -101,10 +123,13 @@ func (r *run) walkFolder(ctx context.Context, w *driveWalk, folder string, depth
 				w.capped = true
 				return nil
 			}
-			w.files++
 			w.newest = max(w.newest, mod)
-			if err := r.driveFile(ctx, f, mod); err != nil {
+			reads := r.reads
+			if err := r.driveFile(ctx, w, f, mod); err != nil {
 				return err
+			}
+			if r.reads > reads {
+				w.files++
 			}
 			if r.overBudget() {
 				w.over = true
@@ -120,7 +145,7 @@ func (r *run) walkFolder(ctx context.Context, w *driveWalk, folder string, depth
 }
 
 // driveFile reads one Drive entry: a document's content, or a minutes token for later.
-func (r *run) driveFile(ctx context.Context, f apiFile, mod int64) error {
+func (r *run) driveFile(ctx context.Context, w *driveWalk, f apiFile, mod int64) error {
 	typ, token := f.Type, f.Token
 	if typ == "shortcut" {
 		typ, token = f.ShortcutInfo.TargetType, f.ShortcutInfo.TargetToken
@@ -130,13 +155,13 @@ func (r *run) driveFile(ctx context.Context, f apiFile, mod int64) error {
 		if t == "" {
 			t = token
 		}
-		r.leads = append(r.leads, minuteLead{token: t, url: f.URL, resource: larksyncwire.ResDrive, entry: larksyncwire.EntryDrive})
+		r.leads = append(r.leads, minuteLead{token: t, url: f.URL, resource: w.resource, entry: w.entry})
 		return nil
 	}
 	if token == "" || !docType(typ) {
 		return nil
 	}
-	return r.consider(ctx, larksyncwire.ResDrive, larksyncwire.EntryDrive, docCandidate{
+	return r.consider(ctx, w.resource, w.entry, docCandidate{
 		objToken: token,
 		objType:  typ,
 		title:    f.Name,
@@ -160,7 +185,8 @@ type wikiWalk struct {
 	space  string
 	floor  int64
 	newest int64
-	nodes  int
+	nodes  int // nodes listed
+	reads  int // documents read (fetched)
 	capped bool
 	over   bool
 }
@@ -202,8 +228,9 @@ func (r *run) readWiki(ctx context.Context) error {
 		}
 		resource := larksyncwire.ResWiki + ":" + space
 		old := parseUnix(r.cursors[resource])
-		w := &wikiWalk{space: space, floor: r.backfillFrom().Unix()}
-		if old > 0 {
+		full := r.cursors[resource+fullSuffix] != ""
+		w := &wikiWalk{space: space}
+		if full && old > 0 {
 			w.floor = old - int64(editOverlap/time.Second)
 		}
 		if err := r.walkNodes(ctx, w, resource, "", 1); err != nil {
@@ -217,7 +244,10 @@ func (r *run) readWiki(ctx context.Context) error {
 			return nil
 		}
 		if !w.capped {
-			r.moveCursor(resource, unixCursor(max(w.newest, old, w.floor)))
+			r.moveCursor(resource, unixCursor(walkCursor(w.newest, old, r.start)))
+			if !full {
+				r.moveCursor(resource+fullSuffix, "1")
+			}
 		}
 	}
 	return nil
@@ -247,7 +277,7 @@ func (r *run) walkNodes(ctx context.Context, w *wikiWalk, resource, parent strin
 			return err
 		}
 		for _, n := range data.Items {
-			if w.nodes >= wikiNodesMost {
+			if w.nodes >= wikiNodesMost || w.reads >= wikiReadsMost {
 				w.capped = true
 				return nil
 			}
@@ -262,6 +292,7 @@ func (r *run) walkNodes(ctx context.Context, w *wikiWalk, resource, parent strin
 				if n.ObjType == "minutes" {
 					r.leads = append(r.leads, minuteLead{token: n.ObjToken, resource: resource, entry: larksyncwire.EntryWiki})
 				} else if docType(n.ObjType) {
+					reads := r.reads
 					err = r.consider(ctx, resource, larksyncwire.EntryWiki, docCandidate{
 						objToken: n.ObjToken,
 						objType:  n.ObjType,
@@ -270,6 +301,9 @@ func (r *run) walkNodes(ctx context.Context, w *wikiWalk, resource, parent strin
 						alias:    n.NodeToken,
 						edited:   edited,
 					})
+					if r.reads > reads {
+						w.reads++
+					}
 				}
 				if err != nil {
 					return err

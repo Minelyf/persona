@@ -102,6 +102,15 @@ class AssistantSettingsShotsTest {
     @Config(sdk = [35], qualifiers = "en-w400dp-h3600dp-xhdpi")
     @Test fun ownerApprovalEnglish() = ownerApprovalShots()
 
+    @Config(sdk = [35], qualifiers = "en-w400dp-h1800dp-xhdpi")
+    @Test fun memoryDreamingEnglish() = memoryDreamingShots("en", "Morning brief", "Keep the morning brief to one screen, conclusion first.")
+
+    @Config(sdk = [35], qualifiers = "zh-w400dp-h1800dp-xhdpi")
+    @Test fun memoryDreamingSimplifiedChinese() = memoryDreamingShots("zh", "早报格式", "早报一屏以内，结论先行。")
+
+    @Config(sdk = [35], qualifiers = "ja-w400dp-h1800dp-xhdpi")
+    @Test fun memoryDreamingJapanese() = memoryDreamingShots("ja", "朝のまとめ", "朝のまとめは1画面以内、結論を先に。")
+
     private class FakeManagement(memoryTitle: String, memoryBody: String) : AssistantManagement {
         private val updated = Instant.now().minusSeconds(3_600).toString()
         var config = AssistantConfig(machineId = "workstation", launcher = "claude", cwd = "/home/me/.persona/assistant",
@@ -124,7 +133,8 @@ class AssistantSettingsShotsTest {
         override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig {
             config = config.copy(timezone = update.timezone ?: config.timezone, notes = update.notes ?: config.notes,
                 nextSuggestions = update.nextSuggestions ?: config.nextSuggestions, dashboards = update.dashboards ?: config.dashboards,
-                recentTaskChats = update.recentTaskChats ?: config.recentTaskChats)
+                recentTaskChats = update.recentTaskChats ?: config.recentTaskChats,
+                memoryDreaming = update.memoryDreaming ?: config.memoryDreaming)
             return config
         }
         override suspend fun endConversation(session: SessionKey) {}
@@ -459,6 +469,50 @@ class AssistantSettingsShotsTest {
             AssistantSettingsPreview.open = p
             part = p
             for (s in AppStyle.entries) for (d in listOf(false, true)) { style = s; dark = d; capture(p) }
+        }
+        AssistantSettingsPreview.open = null
+    }
+
+    private fun memoryDreamingShots(language: String, memoryTitle: String, memoryBody: String) {
+        var style by mutableStateOf(AppStyle.Glass)
+        var dark by mutableStateOf(false)
+        var dreaming by mutableStateOf<Boolean?>(false)
+        val management = FakeManagement(memoryTitle, memoryBody).apply {
+            config = config.copy(memoryDreaming = false)
+        }
+        var title = ""
+        rule.setContent {
+            title = stringResource(R.string.assistant_settings_memory_dreaming)
+            PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                val roster = ManagerRoster(listOf(HubManager("assistant", "Persona", online = true, isDefault = true)), "assistant")
+                CompositionLocalProvider(LocalManagerRoster provides roster) {
+                    Box(Modifier.testTag("memory-dream-shot").width(400.dp).height(1800.dp).background(PersonaTheme.palette.background)) {
+                        key(dreaming) {
+                            AssistantSettingsPreview.open = "memory"
+                            AssistantSettingsScreen(management, machines, onBack = {}, onModelConfiguration = { _, _ -> })
+                        }
+                    }
+                }
+            }
+        }
+        for (value in listOf<Boolean?>(false, true, null)) {
+            management.config = management.config.copy(memoryDreaming = value)
+            AssistantSettingsPreview.open = "memory"
+            dreaming = value
+            rule.waitForIdle()
+            when (value) {
+                false -> rule.onNodeWithTag("assistant-memory-dreaming").assertIsOff()
+                true -> rule.onNodeWithTag("assistant-memory-dreaming").assertIsOn()
+                null -> rule.onNodeWithText(title).assertDoesNotExist()
+            }
+            val part = when (value) { false -> "off"; true -> "on"; null -> "legacy" }
+            for (s in AppStyle.entries) for (d in listOf(false, true)) {
+                style = s
+                dark = d
+                rule.waitForIdle()
+                val image = rule.onNodeWithTag("memory-dream-shot").captureToImage().asAndroidBitmap()
+                save("settings-memory-dreaming-$language-$part-${s.name.lowercase()}-${if (d) "dark" else "light"}.png", image)
+            }
         }
         AssistantSettingsPreview.open = null
     }

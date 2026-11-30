@@ -1,6 +1,13 @@
 package archguard
 
 import (
+	"fmt"
+	"go/importer"
+	"go/token"
+	"go/types"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +20,11 @@ func plantedDirs(t *testing.T, dirs ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for rel, text := range plantedFiles(t) {
-		dir := rel[:strings.LastIndex(rel, "/")]
+		i := strings.LastIndex(rel, "/")
+		if i < 0 {
+			continue
+		}
+		dir := rel[:i]
 		if slices.Contains(dirs, dir) {
 			out[rel] = text
 		}
@@ -212,6 +223,14 @@ func TestDomainRuleCases(t *testing.T) {
 		{"a getter with a dummy parameter", core("// Note is a note. The zero Note is none.\ntype Note struct {\n\ttitle Tag\n\tbody  Tag\n}\n\n" +
 			"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n" +
 			"// Title hands the title out.\nfunc (n Note) Title(_ Tag) Tag { return n.title }\n"), []string{"core-accessor"}},
+		{"multi-statement getter bodies in a core (switch, guard, named return)", core("// Note is a note. The zero Note is none.\ntype Note struct {\n\ttitle Tag\n\tbody  Tag\n}\n\n" +
+			"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n" +
+			"func (n Note) guard() {}\n\n" +
+			"// GuardedTitle hands out a field after a guard call.\nfunc GuardedTitle(n Note) Tag {\n\tn.guard()\n\treturn n.title\n}\n\n" +
+			"// SwitchedTitle hands out a field in every switch branch.\nfunc SwitchedTitle(a, b Note) Tag {\n\tswitch {\n\tcase a == b:\n\t\treturn a.title\n\tdefault:\n\t\treturn b.body\n\t}\n}\n\n" +
+			"// OverwrittenNamed overwrites a named result before naked return, so it is not a getter.\nfunc OverwrittenNamed(n Note) (out Tag) {\n\tout = n.title\n\tvar zero Tag\n\tout = zero\n\treturn\n}\n\n" +
+			"// MaybeBody returns self on one branch, so not every return hands a field out.\nfunc (n Note) MaybeBody(other Note) Note {\n\tif n == other {\n\t\treturn n\n\t}\n\treturn other\n}\n"),
+			[]string{"core-accessor", "core-accessor"}},
 		{"Decide with a sealed Command passes", plantedDirs(t, "internal/assistant/inbox/item"), []string{}},
 		{"another package's interface as a parameter", merged(fleet, core("import \"github.com/nwverse/persona/server/internal/agentref\"\n\n"+
 			"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n"+
@@ -238,6 +257,42 @@ func TestDomainRuleCases(t *testing.T) {
 			app("internal/assistant/sample", "", ""), map[string]string{"internal/assistant/sample/sample_test.go": "package sample\n\n" +
 				"import (\n\t\"github.com/nwverse/persona/server/internal/agentref\"\n\t\"github.com/nwverse/persona/server/internal/" +
 				"agentref/agentrefadapt\"\n)\n\nfunc wire(r agentref.Ref) { _ = agentrefadapt.Wire(r) }\n"}), []string{}},
+		{"calls on a core's package variable, chained aliases, index and type method expression", merged(
+			pkgFiles("internal/assistant/legacycore", "core",
+				"// Parser parses items. The zero Parser is idle.\ntype Parser struct{ parser uint8 }\n\n"+
+					"// ParseItem parses an item.\nfunc (p Parser) ParseItem() Parser { return p }\n\n"+
+					"// RestoreItem restores an item.\nfunc (p Parser) RestoreItem() Parser { return p }\n\n"+
+					"// Describe describes the parser.\nfunc (p Parser) Describe() bool { return false }\n\n"+
+					"// Holder wraps a parser. The zero Holder is idle.\ntype Holder struct{ Holder Parser }\n\n"+
+					"// Default is a package var.\nvar Default Parser\n\n"+
+					"// Holders is a slice package var.\nvar Holders []Holder\n"),
+			app("internal/assistant/caller", "\"github.com/nwverse/persona/server/internal/assistant/legacycore\"",
+				"var aliasB = aliasA\nvar aliasA = legacycore.Default\n\n"+
+					"type fakeParser struct{}\nfunc (fakeParser) ParseItem() {}\n\n"+
+					"func call() {\n"+
+					"\t_ = legacycore.Default.ParseItem()\n"+
+					"\t_ = legacycore.Holders[0].Holder.RestoreItem()\n"+
+					"\t_ = aliasB.ParseItem()\n"+
+					"\t_ = (*legacycore.Parser).RestoreItem(&legacycore.Default)\n"+
+					"\t_ = legacycore.Default.Describe()\n"+
+					"\tif aliasA := (fakeParser{}); true { aliasA.ParseItem() }\n"+
+					"\t_ = aliasA.ParseItem()\n"+
+					"}\n\n"+
+					"func shadowed(aliasA fakeParser) { aliasA.ParseItem() }\n"),
+			map[string]string{
+				"internal/assistant/caller/other.go": "package caller\n\nvar aliasC = aliasB\n\nfunc callFromOtherFile() {\n\t_ = aliasC.ParseItem()\n}\n",
+			},
+		), []string{"core-exported-field", "core-field-name", "core-package-var", "core-package-var",
+			"out-parse-call", "out-parse-call", "out-parse-call", "out-parse-call", "out-parse-call", "out-parse-call"}},
+		{"calls on a core's package variable from its adapter pass", merged(
+			pkgFiles("internal/assistant/legacycore", "core",
+				"// Parser parses items. The zero Parser is idle.\ntype Parser struct{ parser uint8 }\n\n"+
+					"// ParseItem parses an item.\nfunc (p Parser) ParseItem() Parser { return p }\n\n"+
+					"// Default is a package var.\nvar Default Parser\n"),
+			pkgFiles("internal/assistant/legacycore/legacycoreadapt", "adapter",
+				"import \"github.com/nwverse/persona/server/internal/assistant/legacycore\"\n\n"+
+					"func Parse() legacycore.Parser { return legacycore.Default.ParseItem() }\n"),
+		), []string{"core-package-var"}},
 		// A call written as a statement drops its results when the parsed declarations say it has some: another
 		// core's method, an interface method; one they cannot tell (the standard library's, a name declared both
 		// ways) is left alone.
@@ -282,6 +337,30 @@ func TestDomainRuleCases(t *testing.T) {
 			"func Put(w fleetcount.Why, rows assistantwire.Rows) error { return rows.Put(assistantwire.Row{}) }\n\n"+
 				"func Fill(w fleetcount.Why, r *assistantwire.Row) {}\n\n"+
 				"func Rows(w fleetcount.Why) (assistantwire.Rows, []assistantwire.Row) { return nil, nil }\n"), []string{}},
+		{"contract types holding any or interface{} are refused as results and parameters", adapt(contract(""+
+			"// Bag is a map of untyped values.\ntype Bag map[string]any\n\n"+
+			"// Empty is a named empty interface.\ntype Empty interface{}\n\n"+
+			"// Wrap holds a slice of any.\ntype Wrap struct { Items []any }\n\n"+
+			"// EmbedAny embeds any in an interface.\ntype EmbedAny interface { any }\n\n"+
+			"// EmbedEmpty embeds interface{} in an interface.\ntype EmbedEmpty interface { interface{} }\n"),
+			"func ReturnBag(w fleetcount.Why) assistantwire.Bag { return nil }\n\n"+
+				"func ReturnEmpty(w fleetcount.Why) assistantwire.Empty { return nil }\n\n"+
+				"func ReturnWrap(w fleetcount.Why) assistantwire.Wrap { return assistantwire.Wrap{} }\n\n"+
+				"func ReturnEmbedAny(w fleetcount.Why) assistantwire.EmbedAny { return nil }\n\n"+
+				"func ReturnEmbedEmpty(w fleetcount.Why) assistantwire.EmbedEmpty { return nil }\n\n"+
+				"func TakeBag(w fleetcount.Why, b assistantwire.Bag) {}\n\n"+
+				"func TakeWrap(w fleetcount.Why, x assistantwire.Wrap) {}\n\n"+
+				"func TakeEmbedAny(w fleetcount.Why, e assistantwire.EmbedAny) {}\n\n"+
+				"func TakeEmbedEmpty(w fleetcount.Why, e assistantwire.EmbedEmpty) {}\n"),
+			[]string{
+				"adapter-exported-result", "adapter-exported-result", "adapter-exported-result",
+				"adapter-exported-result", "adapter-exported-result", "adapter-exported-result",
+				"adapter-exported-result", "adapter-exported-result", "adapter-exported-result",
+			}},
+		{"contract struct with json.RawMessage and unexported any passes", adapt(contract("import \"encoding/json\"\n\n"+
+			"// Envelope holds raw JSON bytes and an unexported any.\ntype Envelope struct {\n\tRaw    json.RawMessage\n\thidden any\n}\n"),
+			"func Encode(w fleetcount.Why) assistantwire.Envelope { return assistantwire.Envelope{} }\n\n"+
+				"func Decode(w fleetcount.Why, e assistantwire.Envelope) {}\n"), []string{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, findings, _ := domainCase(t, c.files, []string{"internal/assistantwire"})
@@ -716,4 +795,570 @@ func TestDomainHookScope(t *testing.T) {
 			t.Errorf("the hook in %s: %q, want %q", c.scope, v.Failures, c.want)
 		}
 	}
+}
+
+// External module contracts listed in contracts.txt are read through go.mod's local replace directives just like
+// in-tree contracts: func fields, nested callbacks, standard interfaces, generated files and missing types are caught,
+// while plain-data structs and unreplaced external modules pass.
+func TestExternalModuleContracts(t *testing.T) {
+	const (
+		sdkMod     = "github.com/nwverse/persona/sdk/go"
+		sdkWire    = sdkMod + "/wire"
+		remoteWire = "example.com/other/wire"
+	)
+	fc := plantedDirs(t, "internal/agentref", "internal/assistant/fleetcount")
+	adapt := func(extra map[string]string, imports, body string) map[string]string {
+		return merged(fc, extra, pkgFiles("internal/assistant/fleetcount/caseadapt", "adapter",
+			"import (\n\t\"github.com/nwverse/persona/server/internal/assistant/fleetcount\"\n"+imports+")\n\n"+body))
+	}
+	const singleReplace = "module " + serverModule + "\n\nreplace " + sdkMod + " => ../sdk/go // local sdk\n"
+	const blockReplace = "module " + serverModule + "\n\nreplace (\n" +
+		"\t\"example.com/remote/mod\" v1.0.0 => example.com/fork/mod v1.0.1\n" +
+		"\t\"" + sdkMod + "\" => \"../sdk/go\"\n" +
+		")\n"
+	extWire := map[string]string{
+		"../sdk/go/wire/agentpage.go": "package wire\n\nimport \"io\"\n\n" +
+			"type AgentPageTitleRules struct {\n\tReserved []string\n\tOwner bool\n\tFold func(string) string\n}\n\n" +
+			"type Wrapper struct {\n\tRules AgentPageTitleRules\n}\n\n" +
+			"type Upload struct {\n\tBody io.Reader\n}\n\n" +
+			"type Summary struct {\n\tTitle string\n\tMeta  SummaryMeta\n}\n\n" +
+			"type SummaryMeta struct {\n\tCount int\n}\n",
+		"../sdk/go/wire/wire_gen.go": "// Code generated by a case. DO NOT EDIT.\n\npackage wire\n\n" +
+			"type GenHook func(string) string\n\n" +
+			"type GenRow struct {\n\tID string\n}\n",
+	}
+	wireImport := "\t\"" + sdkWire + "\"\n"
+	for _, c := range []struct {
+		name      string
+		files     map[string]string
+		contracts []string
+		want      []string
+	}{
+		{
+			name: "single-line replace catches returned struct with func field",
+			files: adapt(merged(map[string]string{"go.mod": singleReplace}, extWire), wireImport,
+				"func Rules(w fleetcount.Why) wire.AgentPageTitleRules { return wire.AgentPageTitleRules{} }\n"),
+			contracts: []string{sdkWire},
+			want:      []string{"adapter-exported-result"},
+		},
+		{
+			name: "block replace catches parameter struct with func field",
+			files: adapt(merged(map[string]string{"go.mod": blockReplace}, extWire), wireImport,
+				"func Fold(w fleetcount.Why, r wire.AgentPageTitleRules) {}\n"),
+			contracts: []string{sdkWire},
+			want:      []string{"adapter-exported-result"},
+		},
+		{
+			name: "nested type inside external contract is traversed",
+			files: adapt(merged(map[string]string{"go.mod": singleReplace}, extWire), wireImport,
+				"func Wrap(w fleetcount.Why) wire.Wrapper { return wire.Wrapper{} }\n"),
+			contracts: []string{sdkWire},
+			want:      []string{"adapter-exported-result"},
+		},
+		{
+			name: "external contract holding known stdlib interface is refused",
+			files: adapt(merged(map[string]string{"go.mod": singleReplace}, extWire), wireImport,
+				"func Up(w fleetcount.Why) wire.Upload { return wire.Upload{} }\n"),
+			contracts: []string{sdkWire},
+			want:      []string{"adapter-exported-result"},
+		},
+		{
+			name: "generated file in external contract is read",
+			files: adapt(merged(map[string]string{"go.mod": singleReplace}, extWire), wireImport,
+				"func Hook(w fleetcount.Why) wire.GenHook { return nil }\n"),
+			contracts: []string{sdkWire},
+			want:      []string{"adapter-exported-result"},
+		},
+		{
+			name: "missing type in locally replaced contract is refused",
+			files: adapt(merged(map[string]string{"go.mod": singleReplace}, extWire), wireImport,
+				"func Gone(w fleetcount.Why) wire.NoSuchType { return wire.NoSuchType{} }\n"),
+			contracts: []string{sdkWire},
+			want:      []string{"adapter-exported-result"},
+		},
+		{
+			name: "plain-data structs in external contract pass (hand-written and generated)",
+			files: adapt(merged(map[string]string{"go.mod": blockReplace}, extWire), wireImport,
+				"func Plain(w fleetcount.Why, s wire.Summary) (wire.Summary, wire.GenRow) { return s, wire.GenRow{} }\n"),
+			contracts: []string{sdkWire},
+			want:      []string{},
+		},
+		{
+			name: "unreplaced external module contract stays unread and passes as data",
+			files: adapt(map[string]string{"go.mod": singleReplace}, "\t\""+remoteWire+"\"\n",
+				"func Remote(w fleetcount.Why) wire.Opaque { return wire.Opaque{} }\n"),
+			contracts: []string{remoteWire},
+			want:      []string{},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, findings, _ := domainCase(t, c.files, c.contracts)
+			if have := rules(got); !slices.Equal(have, c.want) {
+				var msgs []string
+				for _, f := range findings {
+					msgs = append(msgs, f.String())
+				}
+				t.Errorf("got %q, want %q:\n%s", have, c.want, strings.Join(msgs, "\n"))
+			}
+		})
+	}
+}
+
+// Against the real server/go.mod replace directive and ../sdk/go/wire on disk, an adapter returning or taking
+// wire.AgentPageTitleRules is refused for its Fold callback while a plain-data wire.ToolSpec from wire_gen.go passes.
+func TestRealExternalModuleContractResolve(t *testing.T) {
+	lists, err := domainrules.ReadLists("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goModBytes, err := os.ReadFile(filepath.Join(serverDir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(goModBytes), "replace github.com/nwverse/persona/sdk/go => ../sdk/go") {
+		t.Fatalf("server/go.mod no longer carries the expected local sdk/go replace directive")
+	}
+	realSDKDir, err := filepath.Abs(filepath.Join(serverDir, "..", "sdk", "go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	relSDK, err := filepath.Rel(tmp, realSDKDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const adaptDir = "internal/assistant/fleetcount/extcheckadapt"
+	files := merged(
+		plantedKit(t),
+		plantedDirs(t, "internal/agentref", "internal/assistant/fleetcount"),
+		map[string]string{
+			"go.mod": strings.Replace(
+				string(goModBytes),
+				"replace github.com/nwverse/persona/sdk/go => ../sdk/go",
+				"replace github.com/nwverse/persona/sdk/go => "+filepath.ToSlash(relSDK),
+				1,
+			),
+			adaptDir + "/doc.go":        "// Package extcheckadapt checks real sdk/go/wire resolution.\n//\n//persona:layer adapter\npackage extcheckadapt\n",
+			adaptDir + "/rules_test.go": hook("extcheckadapt"),
+			adaptDir + "/extcheckadapt.go": `package extcheckadapt
+
+import (
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/fleetcount"
+)
+
+func ReturnRules(w fleetcount.Why) wire.AgentPageTitleRules { return wire.AgentPageTitleRules{} }
+
+func TakeRules(w fleetcount.Why, r wire.AgentPageTitleRules) {}
+
+func PlainTool(w fleetcount.Why, spec wire.ToolSpec) wire.ToolSpec { return spec }
+`,
+		},
+	)
+	for rel, text := range files {
+		dst := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs, err := domainrules.Load(tmp, serverModule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := domainrules.NewIndex(serverModule, pkgs, lists.Contracts).WithBareIDs(lists.BareIDs)
+	findings, _, err := domainrules.Run(pkgs, idx, adaptDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range findings {
+		if f.Rule == "adapter-exported-result" {
+			got = append(got, f.Msg)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d adapter-exported-result findings, want 2:\n%s", len(got), strings.Join(got, "\n"))
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"ReturnRules returns wire.AgentPageTitleRules, whose Fold", "TakeRules hands out string through wire.AgentPageTitleRules (Fold)"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("findings missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+// Other packages' types inside a contract's type: in-tree non-contract packages' declarations are read like contracts
+// (interfaces, funcs and structs holding callbacks are refused while plain-data structs and contract-only interfaces
+// pass), and standard-library interfaces are matched by full import path (catching import aliases and newly listed
+// stdlib interfaces while avoiding false matches against local packages that share a base name).
+func TestContractOtherPackageTypes(t *testing.T) {
+	fc := plantedDirs(t, "internal/agentref", "internal/assistant/fleetcount")
+	libFiles := map[string]string{
+		"internal/somelib/somelib.go": "// Package somelib is an in-tree library.\n//\n//persona:layer library\npackage somelib\n\n" +
+			"import (\n\t\"time\"\n\n\t\"github.com/nwverse/persona/server/internal/assistantwire\"\n)\n\n" +
+			"type RawSink interface{ Put(string) }\n\n" +
+			"type Transform func(string) string\n\n" +
+			"type Carrier struct{ On func(string) }\n\n" +
+			"type Plain struct {\n\tTitle string\n\tAt    time.Time\n}\n\n" +
+			"type RowSink interface{ Put(assistantwire.Row) error }\n",
+		"internal/json/json.go": "// Package json is an in-tree library whose base name collides with encoding/json.\n//\n//persona:layer library\npackage json\n\n" +
+			"type Marshaler struct{ Label string }\n",
+	}
+	wireImport := "\t\"github.com/nwverse/persona/server/internal/assistantwire\"\n"
+	adapt := func(wireBody, adaptBody string) map[string]string {
+		wire := map[string]string{
+			"internal/assistantwire/wire.go": "// Package assistantwire is a contract.\n//\n//persona:layer contract\npackage assistantwire\n\n" +
+				wireBody + "\ntype Row struct{ Title string }\n",
+		}
+		return merged(fc, libFiles, wire, pkgFiles("internal/assistant/fleetcount/caseadapt", "adapter",
+			"import (\n\t\"github.com/nwverse/persona/server/internal/assistant/fleetcount\"\n"+wireImport+")\n\n"+adaptBody))
+	}
+	const somelibImport = "import \"github.com/nwverse/persona/server/internal/somelib\"\n\n"
+	contracts := []string{"internal/assistantwire"}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{
+			name: "aliased stdlib interface inside contract is refused on return and parameter",
+			files: adapt("import r \"io\"\n\ntype Upload struct{ Body r.Reader }\n",
+				"func Out(w fleetcount.Why) assistantwire.Upload { return assistantwire.Upload{} }\n"+
+					"func In(w fleetcount.Why, u assistantwire.Upload) {}\n"),
+			want: []string{"adapter-exported-result", "adapter-exported-result"},
+		},
+		{
+			name: "widened stdlib interfaces and callback funcs (fs.FS, http.RoundTripper, http.HandlerFunc, sync.Locker, driver.Valuer, slog.Handler, net.Conn) are refused",
+			files: adapt("import (\n\t\"database/sql/driver\"\n\t\"io/fs\"\n\t\"log/slog\"\n\t\"net\"\n\t\"net/http\"\n\t\"sync\"\n)\n\n"+
+				"type WithFS struct{ FS fs.FS }\n"+
+				"type WithRT struct{ RT http.RoundTripper }\n"+
+				"type WithHF struct{ HF http.HandlerFunc }\n"+
+				"type WithLock struct{ L sync.Locker }\n"+
+				"type WithValuer struct{ V driver.Valuer }\n"+
+				"type WithHandler struct{ H slog.Handler }\n"+
+				"type WithConn struct{ C net.Conn }\n",
+				"func F1(w fleetcount.Why) assistantwire.WithFS { return assistantwire.WithFS{} }\n"+
+					"func F2(w fleetcount.Why) assistantwire.WithRT { return assistantwire.WithRT{} }\n"+
+					"func F3(w fleetcount.Why) assistantwire.WithHF { return assistantwire.WithHF{} }\n"+
+					"func F4(w fleetcount.Why) assistantwire.WithLock { return assistantwire.WithLock{} }\n"+
+					"func F5(w fleetcount.Why) assistantwire.WithValuer { return assistantwire.WithValuer{} }\n"+
+					"func F6(w fleetcount.Why) assistantwire.WithHandler { return assistantwire.WithHandler{} }\n"+
+					"func F7(w fleetcount.Why) assistantwire.WithConn { return assistantwire.WithConn{} }\n"),
+			want: []string{
+				"adapter-exported-result", "adapter-exported-result", "adapter-exported-result",
+				"adapter-exported-result", "adapter-exported-result", "adapter-exported-result",
+				"adapter-exported-result",
+			},
+		},
+		{
+			name: "in-tree non-contract interface taking raw text is refused on return and parameter",
+			files: adapt(somelibImport+"type Env struct{ Sink somelib.RawSink }\n",
+				"func Out(w fleetcount.Why) assistantwire.Env { return assistantwire.Env{} }\n"+
+					"func In(w fleetcount.Why, e assistantwire.Env) {}\n"),
+			want: []string{"adapter-exported-result", "adapter-exported-result"},
+		},
+		{
+			name: "in-tree non-contract func type is refused on return and parameter",
+			files: adapt(somelibImport+"type Env struct{ Fn somelib.Transform }\n",
+				"func Out(w fleetcount.Why) assistantwire.Env { return assistantwire.Env{} }\n"+
+					"func In(w fleetcount.Why, e assistantwire.Env) {}\n"),
+			want: []string{"adapter-exported-result", "adapter-exported-result"},
+		},
+		{
+			name: "in-tree non-contract struct holding callback is refused",
+			files: adapt(somelibImport+"type Env struct{ Carrier somelib.Carrier }\n",
+				"func Out(w fleetcount.Why) assistantwire.Env { return assistantwire.Env{} }\n"),
+			want: []string{"adapter-exported-result"},
+		},
+		{
+			name: "in-tree non-contract plain-data struct and contract-only interface pass",
+			files: adapt(somelibImport+"type Env struct {\n\tPlain somelib.Plain\n\tSink  somelib.RowSink\n}\n",
+				"func Pass(w fleetcount.Why, e assistantwire.Env) assistantwire.Env { return e }\n"),
+			want: []string{},
+		},
+		{
+			name: "local package named json with plain-data struct Marshaler does not falsely match encoding/json.Marshaler",
+			files: adapt("import \"github.com/nwverse/persona/server/internal/json\"\n\ntype Env struct{ M json.Marshaler }\n",
+				"func Pass(w fleetcount.Why, e assistantwire.Env) assistantwire.Env { return e }\n"),
+			want: []string{},
+		},
+		{
+			name: "aliased stdlib interface in a core parameter is caught by core-interface-param",
+			files: merged(fc, pkgFiles("internal/assistant/aliased", "core",
+				"import it \"iter\"\n\n"+
+					"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n"+
+					"// Each walks tags.\nfunc (g Tag) Each(seq it.Seq[Tag]) Tag { return g }\n")),
+			want: []string{"core-interface-param"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, findings, _ := domainCase(t, c.files, contracts)
+			var filtered []string
+			for _, f := range got {
+				if strings.HasPrefix(f, "app-exported-record internal/somelib ") ||
+					strings.HasPrefix(f, "app-exported-record internal/json ") {
+					continue
+				}
+				filtered = append(filtered, f)
+			}
+			if have := rules(filtered); !slices.Equal(have, c.want) {
+				var msgs []string
+				for _, f := range findings {
+					msgs = append(msgs, f.String())
+				}
+				t.Errorf("got %q, want %q:\n%s", have, c.want, strings.Join(msgs, "\n"))
+			}
+		})
+	}
+}
+
+// TestContractExternalInterfacesListed loads every contract package in contracts.txt plus internal/db and
+// internal/prompts with go/types and verifies that every external interface type (outside serverModule and locally
+// replaced sdk/go) referenced by an exported type is listed in domainrules.KnownInterface, and no external named func
+// type escapes unread.
+func TestContractExternalInterfacesListed(t *testing.T) {
+	lists, err := domainrules.ReadLists("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, c := range lists.Contracts {
+		if strings.Contains(strings.Split(c, "/")[0], ".") {
+			targets = append(targets, c)
+		} else {
+			targets = append(targets, serverModule+"/"+c)
+		}
+	}
+	targets = append(targets, serverModule+"/internal/db", serverModule+"/internal/prompts")
+	listed, err := goListExport(serverDir, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		p, ok := listed[path]
+		if !ok || p.Export == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(p.Export)
+	})
+	const sdkPrefix = "github.com/nwverse/persona/sdk/go"
+	readable := func(pkgPath string) bool {
+		return pkgPath == serverModule || strings.HasPrefix(pkgPath, serverModule+"/") ||
+			pkgPath == sdkPrefix || strings.HasPrefix(pkgPath, sdkPrefix+"/")
+	}
+	var missing []string
+	seenMissing := map[string]bool{}
+	var walk func(origin string, typ types.Type, seen map[types.Type]bool)
+	walk = func(origin string, typ types.Type, seen map[types.Type]bool) {
+		if typ == nil || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		switch x := types.Unalias(typ).(type) {
+		case *types.Named:
+			obj := x.Obj()
+			if obj != nil && obj.Pkg() != nil && !readable(obj.Pkg().Path()) {
+				switch u := x.Underlying().(type) {
+				case *types.Interface:
+					if u.NumMethods() > 0 && !domainrules.KnownInterface(obj.Pkg().Path(), obj.Name()) {
+						key := obj.Pkg().Path() + "." + obj.Name()
+						if !seenMissing[key] {
+							seenMissing[key] = true
+							missing = append(missing, origin+" references unlisted external interface "+key)
+						}
+					}
+				case *types.Signature:
+					if !domainrules.KnownInterface(obj.Pkg().Path(), obj.Name()) {
+						key := "func:" + obj.Pkg().Path() + "." + obj.Name()
+						if !seenMissing[key] {
+							seenMissing[key] = true
+							missing = append(missing, origin+" references unlisted external named func type "+obj.Pkg().Path()+"."+obj.Name())
+						}
+					}
+				}
+				return
+			}
+			walk(origin, x.Underlying(), seen)
+		case *types.Pointer:
+			walk(origin, x.Elem(), seen)
+		case *types.Slice:
+			walk(origin, x.Elem(), seen)
+		case *types.Array:
+			walk(origin, x.Elem(), seen)
+		case *types.Map:
+			walk(origin, x.Key(), seen)
+			walk(origin, x.Elem(), seen)
+		case *types.Chan:
+			walk(origin, x.Elem(), seen)
+		case *types.Struct:
+			for i := range x.NumFields() {
+				if f := x.Field(i); f.Exported() {
+					walk(origin+"."+f.Name(), f.Type(), seen)
+				}
+			}
+		case *types.Interface:
+			for i := range x.NumEmbeddeds() {
+				walk(origin, x.EmbeddedType(i), seen)
+			}
+			for i := range x.NumExplicitMethods() {
+				if m := x.ExplicitMethod(i); m.Exported() {
+					walk(origin+"."+m.Name(), m.Type(), seen)
+				}
+			}
+		case *types.Signature:
+			for i := range x.Params().Len() {
+				walk(origin, x.Params().At(i).Type(), seen)
+			}
+			for i := range x.Results().Len() {
+				walk(origin, x.Results().At(i).Type(), seen)
+			}
+		}
+	}
+	for _, path := range targets {
+		pkg, err := imp.Import(path)
+		if err != nil {
+			t.Fatalf("import %s: %v", path, err)
+		}
+		for _, name := range pkg.Scope().Names() {
+			tn, ok := pkg.Scope().Lookup(name).(*types.TypeName)
+			if !ok || !tn.Exported() {
+				continue
+			}
+			walk(pkg.Name()+"."+name, tn.Type(), map[types.Type]bool{})
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		t.Errorf("external interfaces/funcs in contracts, db or prompts not covered by domainrules.KnownInterface:\n%s",
+			strings.Join(missing, "\n"))
+	}
+}
+
+// TestSeamValueObjectRules pins core-field-name and core-distinct-shape on application seam exported struct types
+// (#15088), including grouped vs separate fields, local defined struct types, ID-suffix field naming, unexported
+// structs, and same-name build-variant declarations.
+func TestSeamValueObjectRules(t *testing.T) {
+	seamCase := func(extra map[string]string) []string {
+		files := map[string]string{
+			"internal/assistant/myseam/doc.go":        "// Package myseam is a seam.\n//\n//persona:layer application seam\npackage myseam\n\nimport \"sync\"\n\nfunc locked(mu *sync.Mutex) { mu.Lock() }\n",
+			"internal/assistant/myseam/rules_test.go": hook("myseam"),
+		}
+		for k, v := range extra {
+			files[k] = v
+		}
+		got, _, _ := domainCase(t, files, nil)
+		return got
+	}
+
+	t.Run("wrong single field name fails core-field-name", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\ntype LoopName struct{ name string }\n",
+		})
+		want := []string{"core-field-name internal/assistant/myseam/seam.go:3"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("distinct single-field and ID-suffix seam values pass", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type ModuleName struct{ moduleName string }\n" +
+				"type LoopName struct{ loopName string }\n" +
+				"type ModuleID struct{ module string }\n" +
+				"type box struct{ v string }\n" +
+				"type twin struct{ v string }\n",
+		})
+		if len(got) != 0 {
+			t.Fatalf("compliant seam value objects failed: %v", got)
+		}
+	})
+
+	t.Run("grouped and separate fields share shape", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type RouteKey struct{ kind, id string }\n" +
+				"type AliasKey struct {\n\tkind string\n\tid   string\n}\n",
+		})
+		want := []string{"core-distinct-shape internal/assistant/myseam/seam.go:4"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("defined type over local struct shares shape and field name", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type LoopName struct{ loopName string }\n" +
+				"type ModuleName LoopName\n",
+		})
+		want := []string{
+			"core-distinct-shape internal/assistant/myseam/seam.go:4",
+			"core-field-name internal/assistant/myseam/seam.go:4",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("defined type over multi-field struct shares shape only", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type RouteKey struct{ kind, id string }\n" +
+				"type ModuleRoute RouteKey\n",
+		})
+		want := []string{"core-distinct-shape internal/assistant/myseam/seam.go:4"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("defined type over unexported single-field struct fails core-field-name", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type raw struct{ name string }\n" +
+				"type ModuleName raw\n",
+		})
+		want := []string{"core-field-name internal/assistant/myseam/seam.go:4"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("defined pointer type over struct is not treated as a struct", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type ModuleName struct{ moduleName string }\n" +
+				"type ModulePtr *ModuleName\n",
+		})
+		if len(got) != 0 {
+			t.Fatalf("pointer defined type falsely failed: %v", got)
+		}
+	})
+
+	t.Run("generic instantiations with distinct type arguments do not collide", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/seam.go": "package myseam\n\n" +
+				"type Box[T any] struct{ box T }\n" +
+				"type IntBox Box[int]\n" +
+				"type StrBox Box[string]\n",
+		})
+		if len(got) != 0 {
+			t.Fatalf("distinct generic instantiations falsely failed: %v", got)
+		}
+	})
+
+	t.Run("same-name build variants do not self-collide on shape", func(t *testing.T) {
+		got := seamCase(map[string]string{
+			"internal/assistant/myseam/hook_darwin.go": "package myseam\n\ntype Hook struct{}\n",
+			"internal/assistant/myseam/hook_linux.go":  "package myseam\n\ntype Hook struct{}\n",
+		})
+		if len(got) != 0 {
+			t.Fatalf("same-name build variants falsely failed: %v", got)
+		}
+	})
 }

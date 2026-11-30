@@ -26,7 +26,8 @@ func (n *Node) doctorOptions() DoctorOptions {
 		Dir: n.dir, Bin: n.bin,
 		NodeSock: nodeclient.SocketPath(), RuntimeSock: RuntimeSocketPath(),
 		ClaudeConfigDir: claudeDirOf(n.home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
-		Orca: doctorOrca,
+		Orca:          doctorOrca,
+		SessionRoutes: n.sessionRoutesCheckIn,
 	}
 	if def, err := DefaultDoctorOptions(); err == nil {
 		opts.HerdrSock = def.HerdrSock

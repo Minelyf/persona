@@ -58,12 +58,15 @@ func (s *Service) feedHiddenFromExtension(ctx context.Context, id string) bool {
 		if s.extensionHides(ctx, s.notedSpaces(ctx, []string{id})[id]) {
 			return true
 		}
-		if c, ok := s.session(ctx, s.conversationMachine(ctx, id, ""), id); ok {
-			if hidden := s.extensionHides(ctx, runSpace(c)); hidden {
-				return true
-			}
-			if s.isAssistantRow(c) && !(s.isLogicalOfflineRow(c) && c.Space == "" && c.Cwd == "") {
-				return false
+		if m := s.conversationMachine(ctx, id, ""); m != "" {
+			if c, ok := s.session(ctx, m, id); ok {
+				if hidden := s.extensionHides(ctx, runSpace(c)); hidden {
+					return true
+				}
+				if s.isAssistantRow(c) && !(s.isLogicalOfflineRow(c) && c.Space == "" && c.Cwd == "") &&
+					s.spaceMachineAllowed(ctx, s.settings(ctx), m, id) {
+					return false
+				}
 			}
 		}
 	}

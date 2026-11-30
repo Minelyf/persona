@@ -68,7 +68,8 @@ const deviceUsage = `  personad resource status [resource]  shared runner status
                            words; docs/operations/link.md "Claude Code plugin")
   personad codex-start <file>
                            run the Codex launcher in file (written by the node, removed once read) with the first
-                           message as its last argument, no shell in between (docs/integrations/codex.md "Starting from the phone")`
+                           message as its last argument, no shell in between (docs/integrations/codex.md "Starting from the phone")
+` + netUsageLines
 
 // SysmonUsage is `sysmon`'s line in the usage text.
 const SysmonUsage = `  personad sysmon [n]       print this machine's system info and 1 + n metric samples (n default 3, at most 8640,
@@ -95,6 +96,8 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		return true, sandbox.RunAgentExec(rest)
 	case "node":
 		return true, runNode(ctx, rest, b)
+	case "net":
+		os.Exit(netCommand(ctx, rest, os.Stdin, os.Stdout, os.Stderr))
 	case "hook":
 		nodeclient.RunHook(ctx, rest, os.Stdin, os.Stdout)
 	case "launch": // a launcher kept in Settings › Models: its settings from the local node, then claude (docs/integrations/launchers.md)

@@ -16,8 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import coil3.compose.AsyncImage
-import coil3.decode.BitmapFactoryDecoder
-import coil3.request.ImageRequest
 import coil3.compose.AsyncImagePainter
 import persona.core.contracts.api.SessionFileContent
 import persona.core.contracts.api.SessionFiles
@@ -205,8 +203,8 @@ internal fun fetchedWhole(file: SessionFileContent): Boolean =
 /** A picture to zoom: the preview's bytes, or [whole] (the file fetched whole). */
 @Composable
 private fun FileImage(file: SessionFileContent, modifier: Modifier, whole: java.io.File? = null) {
-    // A file fetched whole goes to Coil as a file (decoded with downsampling, never read whole onto the heap); only a
-    // preview that carries the picture is decoded from its base64.
+    // A file fetched whole goes to Coil as a file, never read whole onto the heap. Static requests decode one
+    // downsampled frame; animated formats opt into ImageDecoder only when motion is allowed.
     val bytes by produceState<ByteArray?>(null, file.data, whole) {
         if (whole != null) return@produceState
         value = withContext(Dispatchers.Default) {
@@ -214,10 +212,17 @@ private fun FileImage(file: SessionFileContent, modifier: Modifier, whole: java.
         }
     }
     val context = LocalContext.current
-    // From a file, BitmapFactory decodes a stream at the size drawn (ImageDecoder's file source isn't needed for that).
-    val model: Any? = if (whole != null) remember(whole) {
-        ImageRequest.Builder(context).data(whole).decoderFactory(BitmapFactoryDecoder.Factory()).build()
-    } else bytes
+    val reduceMotion = PersonaTheme.reduceMotion
+    val imageBytes = bytes
+    val model: Any? = when {
+        whole != null -> remember(whole, reduceMotion, file.mime, file.name) {
+            fileImageRequest(context, file, whole, reduceMotion)
+        }
+        imageBytes == null || imageBytes.isEmpty() -> null
+        else -> remember(imageBytes, reduceMotion, file.mime, file.name) {
+            fileImageRequest(context, file, imageBytes, reduceMotion)
+        }
+    }
     var scale by remember(file.path) { mutableFloatStateOf(1f) }
     var offset by remember(file.path) { mutableStateOf(Offset.Zero) }
     var failed by remember(file.path) { mutableStateOf(false) }
@@ -227,8 +232,9 @@ private fun FileImage(file: SessionFileContent, modifier: Modifier, whole: java.
     }
     Box(modifier.fillMaxWidth().clipToBounds()) {
         when {
+            whole == null && imageBytes?.isEmpty() == true || failed ->
+                JEmptyState(stringResource(R.string.files_image_failed), stringResource(R.string.files_image_failed_message))
             model == null -> Loading()
-            (model as? ByteArray)?.isEmpty() == true || failed -> JEmptyState(stringResource(R.string.files_image_failed), stringResource(R.string.files_image_failed_message))
             else -> AsyncImage(model = model, contentDescription = file.name, contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().transformable(gestures).graphicsLayer {
                     scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y

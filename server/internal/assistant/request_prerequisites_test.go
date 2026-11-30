@@ -199,10 +199,10 @@ func TestRequestPrerequisitesUnconfirmedStartNeverReplays(t *testing.T) {
 	plan := requestTestPlan(t, env.s, dependent)
 	requestTestApprove(t, env, plan)
 	requestTestIdle(t, env.s)
-	reviewTask(t, env.s, first.ID, map[string]any{"verdict": reviewAccepted, "note": "Verified the API"})
 	env.f.mu.Lock()
 	env.f.failStart = rpc.ErrClosed
 	env.f.mu.Unlock()
+	reviewTask(t, env.s, first.ID, map[string]any{"verdict": reviewAccepted, "note": "Verified the API"})
 	env.s.sweepAdmissionQueue(ctx)
 	requestTestIdle(t, env.s)
 	loaded, err := env.s.loadPlan(ctx, plan.ID)

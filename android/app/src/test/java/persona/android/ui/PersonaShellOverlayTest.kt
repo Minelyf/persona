@@ -711,7 +711,12 @@ class PersonaShellOverlayTest {
             frames()
             rule.onNode(hasText("Appearance") and hasClickAction() and !hasSetTextAction()).performClick()
             frames()
-            rule.onNodeWithText("Separate").assertIsDisplayed().assertIsSelected()
+            rule.mainClock.autoAdvance = true
+            try {
+                rule.onNodeWithText("Separate").performScrollTo().assertIsDisplayed().assertIsSelected()
+            } finally {
+                rule.mainClock.autoAdvance = false
+            }
             clickText("Merged")
             rule.onNodeWithText("Merged").assertIsSelected()
             rule.onNodeWithText("Separate").assertIsNotSelected()

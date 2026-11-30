@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("../lib/disconnect", () => ({ revokeThisBrowser: () => fake.revoke(), signOutHere: (id?: string) => fake.signOut(id) }));
 vi.mock("../lib/api", () => ({
+  onCredentialChange: () => () => {},
   handleUnauthorized: (fn: () => void) => {
     const before = fake.handler;
     fake.handler = fn;

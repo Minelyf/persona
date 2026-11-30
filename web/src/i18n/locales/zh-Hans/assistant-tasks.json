@@ -172,6 +172,7 @@
   "preset": "预设 {tier}",
   "needs_group_another": "其他对话",
   "handoff_wake_created": "新建",
+  "handoff_wake_started": "已启动",
   "handoff_wake_active": "已在运行",
   "handoff_wake_continuation": "续接",
   "handoff_wake_resumed": "已恢复",

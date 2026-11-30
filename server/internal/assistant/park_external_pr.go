@@ -90,8 +90,7 @@ func externalParkAcceptsStatus(cur Todo, held *TaskReview, status TodoPRStatus) 
 	return true
 }
 
-func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, status TodoPRStatus, conflictRouted, reviewRouted bool) (bool, error) {
-	held := t.Supervision.parking()
+func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, held *TaskReview, status TodoPRStatus, conflictRouted, reviewRouted bool, wake func(superviseSignal)) (bool, error) {
 	source := externalParkPRURL(held)
 	if source == "" || source != triageNormalizePRURL(status.URL) || held.At.IsZero() ||
 		status.CheckedAt.IsZero() || status.CheckedAt.Before(held.At) ||
@@ -103,6 +102,10 @@ func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, status 
 	hint := ""
 	if status.State == "closed" { // closed unmerged: name the linked PRs that may continue it (#14049)
 		hint = s.closedPRSuccessors(ctx, t, status.URL)
+	}
+	if t.Supervision.externalPRWakeFrom(held, status) {
+		wake(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(t.Supervision), Detail: hint})
+		return true, nil
 	}
 	s.todos.writing.Lock()
 	defer s.todos.writing.Unlock()
@@ -127,10 +130,15 @@ func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, status 
 		return false, err
 	}
 	if changed && v.State == reviewPending {
-		s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: hint})
+		wake(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: hint})
 		return true, nil
 	}
 	return false, nil
+}
+
+func (v *Supervision) externalPRWakeFrom(held *TaskReview, status TodoPRStatus) bool {
+	r := v.externalPRWake()
+	return r != nil && held != nil && r.At.Equal(held.At) && r.ExternalPR.CheckedAt.Equal(status.CheckedAt)
 }
 
 func (v *Supervision) externalPRWake() *TaskReview {

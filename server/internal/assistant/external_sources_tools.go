@@ -30,7 +30,7 @@ func isExternalSourceTool(name string) bool {
 // The rules can read and affect multiple directions. Only the owner's main
 // conversation, on its configured machine, can discover or call these tools.
 func (s *Service) externalSourceToolCaller(ctx context.Context, machine, session string) bool {
-	if machine == "" || session == "" || s.isWorkMachine(machine) {
+	if machine == "" || session == "" {
 		return false
 	}
 	saved, ok := s.savedSettings(ctx)
@@ -173,7 +173,7 @@ func (s *Service) writeExternalSources(ctx context.Context, call ToolCall, store
 	outcome, err := s.waitPreparedCard(ctx, proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: call.MachineID, SessionID: call.SessionID,
 		Kind: proto.IxPermission, ToolName: externalSourcesWriteTool, Summary: change.summary,
-		ToolInput: shown, SessionTitle: "Persona", CreatedAt: now, ExpiresAt: now.Add(settingCardWait),
+		ToolInput: shown, SessionTitle: "Persona", DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: now.Add(settingCardWait),
 	}, approvalops.Operation{
 		Denied: i18n.T(l, "assistant-external_sources.declined"),
 		Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {

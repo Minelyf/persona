@@ -284,7 +284,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		now := time.Now().UTC()
 		a.ID, a.Kind = "ix_"+randomHex(6), "card"
 		res, err := s.ask(ctx, proto.Interaction{ID: a.ID, MachineID: machine, SessionID: session,
-			Kind: proto.IxPermission, ToolName: "message_send", Summary: i18n.T(s.lang(ctx), "assistant-outbound.send_confirm",
+			Kind: proto.IxPermission, ToolName: "message_send", SessionTitle: "Persona",
+			OutwardWrite: true, DecisionClass: proto.DecisionOutward,
+			Summary: i18n.T(s.lang(ctx), "assistant-outbound.send_confirm",
 				i18n.Args{"channel": in.Channel, "target": in.Target, "identity": i18n.T(s.lang(ctx), "assistant-outbound."+identity), "text": in.Text}),
 			CreatedAt: now, ExpiresAt: now.Add(settingCardWait)})
 		if err != nil {

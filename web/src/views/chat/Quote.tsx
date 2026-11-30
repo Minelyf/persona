@@ -80,7 +80,7 @@ export function QuoteStack({ blocks, mid, sid }: { blocks: readonly string[]; mi
         const cwd = mid && sid ? getSession(mid, sid)?.cwd : undefined;
         // the path the agent read is relative to the session's folder; with the folder known it opens again
         let open = spot && mid && cwd ? () => openSpot({ ...spot, mid, sid, cwd, path: spot.diff || spot.file.startsWith("/") ? spot.path : `${cwd.replace(/\/+$/, "")}/${spot.file}` }) : undefined;
-        if (fileCommentPanel(q.comment.file, mid, sid)) open = () => goToComment(q, { mid, sid });
+        if ((q.comment.image && mid && sid) || fileCommentPanel(q.comment.file, mid, sid)) open = () => goToComment(q, { mid, sid });
         // an element of a preview: that session's preview, at the page it was on (the port is the page's)
         const el = q.comment.element;
         const port = el ? Number(new URL(el.url, "http://localhost").port) : 0;

@@ -88,7 +88,7 @@ func TestChannelReceiveTopicBridgeRetriesUntilOldQueuesDrain(t *testing.T) {
 	dual.ID, dual.Text = "bridge", "cross-format delivery"
 	structured := dual
 	structured.ID, structured.Thread = "prior", ""
-	held, err := s.admitChannelMessage(t.Context(), "examplechat", structured)
+	held, err := s.admitChannelMessage(t.Context(), "examplechat", structured, "")
 	if err != nil || held == nil {
 		t.Fatalf("reserve the old structured route: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestChannelReceiveTopicBridgeRetriesUntilOldQueuesDrain(t *testing.T) {
 	if err := receive(); !errors.As(err, &retry) || retry.Code != CodeTryAgain {
 		t.Fatalf("merge while a formerly independent queue is active = %v, want try_again", err)
 	}
-	held.run(s, structured, "")
+	held.run(s)
 	if err := receive(); err != nil {
 		t.Fatal(err)
 	}
@@ -264,50 +264,6 @@ func TestThreadBindingRefreshAndResetPersistence(t *testing.T) {
 		ref := reloaded.storedThreadBindingForTest("examplechat", key, false)
 		if ref.topic != legacy.topic || ref.generation != structured.generation+1 || reloaded.lookupThreadBinding(ref) != nil {
 			t.Fatalf("after reload %q resolved to %+v, want the reset topic %+v", key, ref, legacy)
-		}
-	}
-}
-
-func TestThreadBindingFollowsDeliveryAfterRefreshFailure(t *testing.T) {
-	ctx := context.Background()
-	store := &failPutKeyStore{memStore: &memStore{}, key: channelsKey, err: errors.New("synthetic refresh write failure")}
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	previous := now.Add(-time.Hour)
-	if err := store.memStore.PutSetting(ctx, channelsKey, map[string]channelPrefs{"examplechat": {Threads: map[string]*channelThread{
-		testLegacyThreadKey: {MachineID: "server", SessionID: "topic-session", At: previous},
-		testTopicThreadKey:  {MachineID: "server", SessionID: "topic-session", At: previous},
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	s, f, hub := admissionChannelService(t, true, store)
-	close(hub.release)
-	registerAssistantSession(f, "topic-session")
-	s.setChannelTestClock(func() time.Time { return now })
-
-	m := testDualThreadMessage()
-	m.ID, m.Text = "delivered", "Continue the topic"
-	raw, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ChannelReceive(ctx, ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
-		t.Fatal(err)
-	}
-	waitAdmissionDrained(t, s)
-	if got := lastSendOnceSession(f); got != "topic-session" {
-		t.Errorf("delivered to %q, want topic-session", got)
-	}
-	var state channelsState
-	if found, err := store.Setting(ctx, channelsStateKey, &state); !found || err != nil || len(state.Runs) != 1 {
-		t.Fatalf("delivered turn was not persisted for following: found=%t runs=%d err=%v", found, len(state.Runs), err)
-	}
-	if got := state.Runs[0].SessionID; got != "topic-session" {
-		t.Fatalf("following conversation %q, want topic-session", got)
-	}
-	for _, key := range []string{testLegacyThreadKey, testTopicThreadKey} {
-		ref := s.storedThreadBindingForTest("examplechat", key, false)
-		if got := s.lookupThreadBinding(ref); got == nil || !got.At.Equal(previous) {
-			t.Errorf("failed refresh changed the in-memory binding for %q: %+v", key, got)
 		}
 	}
 }

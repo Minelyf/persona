@@ -245,6 +245,40 @@ describe("negotiated bounded runtime lists", () => {
     expect(getState().sessionSummaries).toEqual([]);
     expect(requests.some((r) => r.pathname === "/api/v1/sessions" && !r.search)).toBe(true);
   });
+
+  it("bounds display-settings reads across paged session-list bursts", async () => {
+    hello(["sessions_list", "sessions_lookup", "sessions_hierarchy", "sessions_agents_only"]);
+    await settle();
+    const displayReads = () => requests.filter((r) => r.pathname === "/api/v1/agents/display-settings").length;
+    const initial = displayReads();
+    for (const revision of ["r2", "r3", "r4"]) {
+      Socket.last.push({ type: "sessions_list", revision });
+      await settleThrottled();
+    }
+    expect(displayReads()).toBe(initial);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    Socket.last.push({ type: "sessions_list", revision: "r5" });
+    await settleThrottled();
+    expect(displayReads()).toBe(initial + 1);
+  });
+
+  it("bounds display-settings reads across legacy session pushes", async () => {
+    hello(["sessions_delta"]);
+    await settle();
+    const displayReads = () => requests.filter((r) => r.pathname === "/api/v1/agents/display-settings").length;
+    const initial = displayReads();
+    for (let index = 0; index < 3; index++) {
+      Socket.last.push({ type: "sessions", machine_id: "demo", sessions: [session(`legacy-${index}`)] });
+    }
+    await settle();
+    expect(displayReads()).toBe(initial);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    Socket.last.push({ type: "sessions", machine_id: "demo", sessions: [session("legacy-later")] });
+    await settle();
+    expect(displayReads()).toBe(initial + 1);
+  });
 });
 
 describe("summary-aware background state", () => {

@@ -431,9 +431,6 @@ func (s *Service) pageRoutineCallerOf(ctx context.Context, machine, session stri
 	if machine == "" || session == "" {
 		return pageRoutineCaller{}, refusePage("only a routine's assistant conversation may refresh a dashboard.")
 	}
-	if s.isWorkMachine(machine) {
-		return pageRoutineCaller{}, refusePage("a conversation on a work computer does not write dashboards.")
-	}
 	if _, guest, err := s.guestOf(ctx, machine, session); err != nil || guest {
 		return pageRoutineCaller{}, refusePage("a meeting guest does not write dashboards.")
 	}

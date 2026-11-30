@@ -1,26 +1,31 @@
-// Handing work to another computer and stopping idle Agents (#8037): the one message the assistant gets, which Agents
-// a hand-off picks by itself, which Agents "Stop idle Agents" may stop, and that stopping goes one at a time and says
-// how each went.
+// Machine handoff selection and the separate Stop idle Agents action.
 import { describe, expect, it } from "vitest";
-import { defaultHandoff, handoffMessage, stopAgents, stoppableAgents } from "./machine-handoff";
+import { defaultHandoff, offlineHandoffAgents, stopAgents, stoppableAgents } from "./machine-handoff";
 import type { Session } from "./types";
 
 const agent = (over: Partial<Session>): Session => ({ machine_id: "laptop", session_id: "s", title: "Agent", cwd: "/code", status: "idle", state: "idle", ...over });
 
-describe("handoffMessage", () => {
-  it("names both computers, every Agent and to-do by title and id, and how to do it", () => {
-    const text = handoffMessage({ id: "laptop", name: "Travel Laptop" }, { id: "mini", name: "Office Mini" }, [
-      agent({ session_id: "s1", title: "Widget", todo: { id: "t1", title: "Ship 1.3" } }),
-      agent({ session_id: "s2", title: "Screenshots" }),
+describe("offlineHandoffAgents", () => {
+  it("recovers only active links on open to-dos without live sessions", () => {
+    const todo = {
+      id: "todo", title: "Open work", origin: "main", created_at: "", updated_at: "",
+      agents: [
+        { machine_id: "laptop", session_id: "cached", title: "Cached work", linked_at: "" },
+        { machine_id: "laptop", session_id: "old", linked_at: "", released_at: "yesterday" },
+        { machine_id: "laptop", session_id: "dismissed", linked_at: "", dismissed_at: "yesterday" },
+      ],
+    };
+    const done = {
+      id: "done", title: "Completed work", created_at: "", updated_at: "", done_at: "2026-01-02T00:00:00Z",
+      agents: [{ machine_id: "laptop", session_id: "closed", linked_at: "" }],
+    };
+    const cancelled = {
+      ...done, id: "cancelled", title: "Cancelled work", cancelled_at: done.done_at,
+      agents: [{ machine_id: "laptop", session_id: "cancelled", linked_at: "" }],
+    };
+    expect(offlineHandoffAgents({ id: "laptop", name: "Laptop", online: false }, [], [todo, done, cancelled])).toMatchObject([
+      { session_id: "cached", title: "Cached work", state: "offline", todo: { id: "todo" } },
     ]);
-    expect(text).toContain("Travel Laptop（电脑 ID：laptop）");
-    expect(text).toContain("Office Mini（电脑 ID：mini）");
-    expect(text).toContain("待办「Ship 1.3」（待办 ID：t1），Agent「Widget」（会话 ID：s1）");
-    expect(text).toContain("Agent「Screenshots」（会话 ID：s2，无关联待办）");
-    expect(text).toContain("continues");
-    // the source stops only after the new one started
-    expect(text.indexOf("启动后")).toBeLessThan(text.indexOf("再停止 Travel Laptop"));
-    expect(text.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(2);
   });
 });
 
@@ -31,10 +36,11 @@ describe("defaultHandoff", () => {
       agent({ session_id: "work", status: "working", state: "working", todo }),
       agent({ session_id: "idle", todo }),
       agent({ session_id: "done", status: "done", state: "unread", todo }),
+      agent({ session_id: "offline", status: "offline", state: "offline", todo }),
       agent({ session_id: "needs", status: "blocked", state: "needs_you", todo }),
       agent({ session_id: "loose" }),
     ];
-    expect(defaultHandoff(list).map((s) => s.session_id)).toEqual(["work", "idle", "done"]);
+    expect(defaultHandoff(list).map((s) => s.session_id)).toEqual(["work", "idle", "done", "offline"]);
   });
 });
 

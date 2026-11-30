@@ -38,11 +38,12 @@ const (
 )
 
 type mainChatFitResult struct {
-	fit          mainChatFit
-	refusal      error
-	transient    bool
-	launchers    []ConfiguredLauncher
-	discoveryErr error
+	fit           mainChatFit
+	refusal       error
+	configRefusal error
+	transient     bool
+	launchers     []ConfiguredLauncher
+	discoveryErr  error
 }
 
 func (s *Service) mainChatFit(ctx context.Context, machine, name string) (mainChatFit, error) {
@@ -74,7 +75,11 @@ func (s *Service) mainChatFitState(ctx context.Context, machine, name string, re
 			if err != nil || allowed[name] {
 				return mainChatFitResult{fit: mainChatFits}
 			}
-			return mainChatFitResult{fit: mainChatRefused, refusal: s.mainChatRefusal(ctx, machine, name, "")}
+			return mainChatFitResult{
+				fit:           mainChatRefused,
+				refusal:       s.mainChatRefusal(ctx, machine, name, ""),
+				configRefusal: s.mainChatConfigRefusal(ctx, machine, name, ""),
+			}
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -121,7 +126,12 @@ func (s *Service) mainChatFitState(ctx context.Context, machine, name string, re
 	case slices.ContainsFunc(picker, named):
 		label := launcherLabel(picker[slices.IndexFunc(picker, named)])
 		instead, _ := assistantFor(fits, name)
-		return mainChatFitResult{fit: mainChatRefused, refusal: s.mainChatRefusal(ctx, machine, label, launcherLabel(instead)), launchers: fits}
+		return mainChatFitResult{
+			fit:           mainChatRefused,
+			refusal:       s.mainChatRefusal(ctx, machine, label, launcherLabel(instead)),
+			configRefusal: s.mainChatConfigRefusal(ctx, machine, label, launcherLabel(instead)),
+			launchers:     fits,
+		}
 	}
 	return mainChatFitResult{fit: mainChatGone, transient: true, launchers: fits}
 }
@@ -380,6 +390,17 @@ func (s *Service) mainChatRefusal(ctx context.Context, machine, launcher, instea
 		return i18n.Err("assistant-start.launcher_not_main_chat_instead", args)
 	}
 	return i18n.Err("assistant-start.launcher_not_main_chat", args)
+}
+
+// mainChatConfigRefusal says that launcher can't run the assistant on machine when validating settings changes,
+// avoiding the send-message wording ("this message wasn't sent").
+func (s *Service) mainChatConfigRefusal(ctx context.Context, machine, launcher, instead string) error {
+	d, _ := s.device(ctx, machine)
+	args := i18n.Args{"launcher": launcher, "machine": firstNonEmpty(d.Name, machine), "instead": instead}
+	if instead != "" {
+		return i18n.Err("assistant-model_pick.err_not_main_chat_instead", args)
+	}
+	return i18n.Err("assistant-model_pick.err_not_main_chat", args)
 }
 
 // assistantFor is the launcher in fits (the main chat's list on a computer) that declares it runs the assistant for

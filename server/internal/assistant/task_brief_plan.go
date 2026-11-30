@@ -183,13 +183,17 @@ func (s *Service) checkContinuationScope(t *PlanTask) error {
 	}
 	current, ok := s.briefOfTodo(t.Continues)
 	if !ok || t.Brief == nil || current.ID != t.Brief.ID || !current.scopeRevision().Equal(t.Brief.scopeRevision()) {
-		return fmt.Errorf("the scope of %s changed or is unavailable; read its brief and plan the continuation again", t.Continues)
+		return continuationScopeChanged(t.Continues)
 	}
 	if !current.ClockAt.Equal(t.Brief.ClockAt) {
 		t.ExpectMinutes, t.EstimateSource = automaticEstimate(current.ExpectNow, current.EstimateSourceNow)
 		t.EstimateEvidence, t.Brief = current.EstimateEvidenceNow, &current
 	}
 	return nil
+}
+
+func continuationScopeChanged(todoID string) error {
+	return fmt.Errorf("the scope of %s changed or is unavailable; read its brief and plan the continuation again", todoID)
 }
 
 // briefStarted keeps the brief of plan p's task t and appends one dispatch round: the card's brief, dated from the

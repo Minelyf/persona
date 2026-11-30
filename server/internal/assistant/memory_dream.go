@@ -41,10 +41,34 @@ func (s *Service) memoryDreamLoop(ctx context.Context) {
 	}
 }
 
+// memoryDreamingOn reports the effective memory dreaming switch: an explicit saved setting wins,
+// otherwise manager.json's assistant.memory_dreaming (default false).
+func (s *Service) memoryDreamingOn(ctx context.Context, v Settings) bool {
+	if v.MemoryDreaming != nil {
+		return *v.MemoryDreaming
+	}
+	return s.hello(ctx).Assistant.MemoryDreaming
+}
+
+// memoryDreamCanCommit reports whether this instance, active main conversation, and effective switch
+// still permit advancing memory dreaming state after an RPC or model round-trip.
+func (s *Service) memoryDreamCanCommit(ctx context.Context, cfg Settings, machine string) bool {
+	current := s.settings(ctx)
+	return current.Main == cfg.Main &&
+		s.sameMachine(current.MachineID, machine) &&
+		s.sameMachine(s.confirmedMainMachine(ctx, current), machine) &&
+		!s.hello(ctx).Assistant.Standby &&
+		s.memoryDreamingOn(ctx, current)
+}
+
+func (s *Service) memoryDreaming(ctx context.Context) bool {
+	return s.memoryDreamingOn(ctx, s.settings(ctx))
+}
+
 // memoryDream checks only the current main conversation, once per day when it has new user text.
 func (s *Service) memoryDream(ctx context.Context) {
 	h := s.hello(ctx)
-	if !h.Assistant.MemoryDreaming || h.Assistant.Standby {
+	if h.Assistant.Standby {
 		return
 	}
 	st := s.store()
@@ -52,8 +76,11 @@ func (s *Service) memoryDream(ctx context.Context) {
 		return
 	}
 	cfg := s.settings(ctx)
+	if !s.memoryDreamingOn(ctx, cfg) {
+		return
+	}
 	machine := s.confirmedMainMachine(ctx, cfg)
-	if !s.sameMachine(machine, cfg.MachineID) || s.isWorkMachine(machine) {
+	if !s.sameMachine(machine, cfg.MachineID) {
 		return
 	}
 	chat, ok := s.session(ctx, machine, cfg.Main)
@@ -113,6 +140,9 @@ func (s *Service) memoryDream(ctx context.Context) {
 		Messages []string `json:"user_messages"`
 	}{snapshot.Note, snapshot.Index, messages})
 
+	if !s.memoryDreamCanCommit(ctx, cfg, machine) {
+		return
+	}
 	// Throttle failed attempts as well. Checkpoint the input only after processing it.
 	progress.Machine, progress.Session, progress.CheckedAt = machine, cfg.Main, time.Now()
 	if err := st.PutSetting(ctx, memoryDreamKey, progress); err != nil {
@@ -132,11 +162,11 @@ func (s *Service) memoryDream(ctx context.Context) {
 	if len(body) > 4000 {
 		return
 	}
+	if !s.memoryDreamCanCommit(ctx, cfg, machine) {
+		return
+	}
 	if body != "" {
-		current := s.settings(ctx)
-		if current.Main != cfg.Main || !s.sameMachine(current.MachineID, machine) ||
-			!s.sameMachine(s.confirmedMainMachine(ctx, current), machine) ||
-			!s.hello(ctx).Assistant.MemoryDreaming || s.isWorkMachine(machine) || s.sessionBusy(ctx, machine, cfg.Main) {
+		if s.sessionBusy(ctx, machine, cfg.Main) {
 			return
 		}
 		if err := s.call(ctx, machine, DeviceAssistantMemory, map[string]any{

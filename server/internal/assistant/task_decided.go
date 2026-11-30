@@ -151,7 +151,7 @@ func (s *Service) decisionTold(ctx context.Context, id, label, machine, session,
 
 // decisionToldLocked also serves exact owner replies observed under the task's action lock.
 func (s *Service) decisionToldLocked(ctx context.Context, id, label, machine, session, said string) (bool, error) {
-	a, err := s.askRound(id, "")
+	a, err := s.askRound(ctx, id, "")
 	if err != nil || a == nil {
 		return false, err
 	}
@@ -169,9 +169,12 @@ func (s *Service) decisionToldLocked(ctx context.Context, id, label, machine, se
 		return false, err
 	}
 	if a.Check != "" { // a recurring check's decision goes to the supervisor, as from its card (#11747)
-		s.checkDecided(ctx, t, a, label, true)
+		err = s.checkDecided(ctx, t, a, label, true)
 	} else {
-		s.userDecided(ctx, id)
+		err = s.userDecided(ctx, id, a.AskedAt)
+	}
+	if err != nil {
+		return false, err
 	}
 	chosen := label
 	if label == a.Recommend && a.Check == "" {

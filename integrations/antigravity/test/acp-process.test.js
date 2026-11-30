@@ -397,3 +397,34 @@ describe('ACP session recovery', () => {
     c2.proc = null
   })
 })
+
+it('cold-start gate is single flight and stop cancels it without spawning', TIMEOUT, async (t) => {
+  const { waitForColdStart } = await import('../lib/start-gate.js')
+  let entered = 0
+  const { client, pids } = fakeClient(t, 'normal', {
+    beforeStart: signal => {
+      entered++
+      return waitForColdStart({ busy: () => true, signal, maxMs: 1000, pollMs: 20 })
+    },
+  })
+  const first = client.ensureStarted()
+  const second = client.ensureStarted()
+  const settled = Promise.allSettled([first, second])
+  await waitFor(() => entered === 1, 500, 'single gate')
+  assert.deepEqual(pids(), [])
+  await client.stop()
+  assert.ok((await settled).every(r => r.status === 'rejected'))
+  assert.deepEqual(pids(), [])
+  assert.equal(client.startFlight, null)
+})
+
+it('a failed gate can retry without leaking a startup flight', TIMEOUT, async (t) => {
+  let fail = true
+  const { client } = fakeClient(t, 'normal', { beforeStart: async () => {
+    if (fail) throw new Error('gate failed')
+  } })
+  await assert.rejects(client.ensureStarted(), /gate failed/)
+  fail = false
+  await client.ensureStarted()
+  assert.ok(client.proc?.pid)
+})

@@ -7,9 +7,9 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 )
 
-func TestMachineTrustIncludesEveryPath(t *testing.T) {
+func TestLegacyWorkTrustLoadsNormallyAcrossPaths(t *testing.T) {
 	for _, trust := range []string{"", "personal", "work"} {
-		t.Run(trust, func(t *testing.T) {
+		t.Run("trust_"+trust, func(t *testing.T) {
 			d := New(Options{Hub: &fakeHost{}})
 			personal := newMachine(d, MachineConfig{ID: "personal", Kind: "ssh"})
 			alias := newMachine(d, MachineConfig{ID: "alias", Kind: "ssh", Trust: trust})
@@ -18,22 +18,17 @@ func TestMachineTrustIncludesEveryPath(t *testing.T) {
 			d.fleet.init()
 			d.fleet.uids["cfg:personal"], d.fleet.uids["cfg:alias"] = "same-computer", "same-computer"
 			d.fleetRegroup()
-			for _, id := range []string{"personal", "alias"} {
-				if got := d.IsWork(id); got != (trust == "work") {
-					t.Fatalf("%s work = %v", id, got)
-				}
-			}
-			if list := d.List(); len(list) != 1 || list[0].Trust != trust {
+			if list := d.List(); len(list) != 1 || list[0].ID != "personal" {
 				t.Fatalf("summary: %+v", list)
 			}
-			if views := d.Views(); len(views) != 1 || views[0].Trust != trust {
+			if views := d.Views(); len(views) != 1 || views[0].ID != "personal" {
 				t.Fatalf("views: %+v", views)
 			}
 		})
 	}
 }
 
-func TestDerivedMachineTrustFollowsCurrentMemberConfig(t *testing.T) {
+func TestDerivedMachineWithLegacyWorkTrustLoadsNormally(t *testing.T) {
 	d := New(Options{Hub: &fakeHost{}})
 	var retained *Machine
 	for _, trust := range []string{"", "work", "personal"} {
@@ -41,7 +36,7 @@ func TestDerivedMachineTrustFollowsCurrentMemberConfig(t *testing.T) {
 		d.cfg.Mesh = &devicewire.Mesh{Members: []devicewire.MemberRecord{{HubID: "member", Machines: []devicewire.RecMachine{{ID: "remote", Cfg: cfg}}}}}
 		d.fleetRegroup()
 		list := d.List()
-		if len(list) != 1 || list[0].Trust != trust || d.IsWork(list[0].ID) != (trust == "work") {
+		if len(list) != 1 || list[0].ID == "" {
 			t.Fatalf("%s summary: %+v", trust, list)
 		}
 		m := d.machineByID(list[0].ID)

@@ -424,7 +424,7 @@ func (s *Service) dropQueuedSupervisionMatchingAtomic(conversation string, ids m
 	} else {
 		r.st.Queue[conversation] = kept
 	}
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 	r.mu.Unlock()
 
 	if replay != nil {
@@ -485,7 +485,7 @@ func (s *Service) dropQueuedTool(conversation, tool string) int {
 	} else {
 		b.st.Queue[conversation] = kept
 	}
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 	return n
 }
 

@@ -23,9 +23,9 @@ esac
 
 // fakeCLI is the machine's claude -p in cliTest: it appends its args to $CLI_FAKE_DIR/cli-argv and keeps its
 // CLAUDE_CONFIG_DIR in cli-profile, keeps every stdin line in stdin.jsonl, answers control requests (an error from
-// control-mode-error.json or control-effort-error.json, held while control-hold exists, after the lines in
-// control-extra.jsonl, exiting at control-exit), and plays a fixed turn for each user message (no result while
-// $CLI_FAKE_DIR/hold exists).
+// control-mode-error.json, control-model-error.json or control-effort-error.json, held while control-hold exists,
+// after the lines in control-extra.jsonl, exiting at control-exit), and plays a fixed turn for each user message (no
+// result while $CLI_FAKE_DIR/hold exists).
 const fakeCLI = fakeCLIAuthStatus + `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
 printf '%s\n' "$CLAUDE_CONFIG_DIR" > "$CLI_FAKE_DIR/cli-profile"
 echo '{"type":"system","subtype":"init"}'
@@ -41,9 +41,10 @@ while IFS= read -r line; do
       fi
       if [ -f "$CLI_FAKE_DIR/control-exit" ]; then exit 0; fi
       case "$line" in
-        *'"subtype":"set_permission_mode"'*|*'"subtype":"apply_flag_settings"'*)
+        *'"subtype":"set_permission_mode"'*|*'"subtype":"apply_flag_settings"'*|*'"subtype":"set_model"'*)
           case "$line" in
             *'"subtype":"set_permission_mode"'*) error_file="$CLI_FAKE_DIR/control-mode-error.json" ;;
+            *'"subtype":"set_model"'*) error_file="$CLI_FAKE_DIR/control-model-error.json" ;;
             *) error_file="$CLI_FAKE_DIR/control-effort-error.json" ;;
           esac
           if [ -f "$error_file" ]; then

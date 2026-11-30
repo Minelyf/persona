@@ -82,6 +82,11 @@ export interface TodoImage {
 export interface TodoCreateOptions {
   images?: { id: string; mime: string; data: string; name?: string }[];
   operationId?: string;
+  plan?: {
+    item_type?: "personal" | "task";
+    direction_id?: string;
+    priority?: string;
+  };
 }
 
 /** What the hub last read of a PR on GitHub (pr_status.go). */
@@ -635,9 +640,10 @@ export function openMergePRs(todo: Todo, now: number): PRFacts[] {
 
 function prBlockerLook(blockers: readonly string[] | undefined): { label: string; tone: TodoTone } | undefined {
   if (!blockers?.length) return undefined;
+  // Severity aligned with server/internal/assistant/todo_repo_gate.go: ci > conflict > changes.
+  if (blockers.includes("checks_failing") || blockers.includes("checks_failed")) return { label: t("todos.status_pr_checks_failed"), tone: "red" };
   if (blockers.includes("conflicts")) return { label: t("todos.status_pr_conflicts"), tone: "red" };
   if (blockers.includes("changes_requested")) return { label: t("todos.status_pr_changes_requested"), tone: "amber" };
-  if (blockers.includes("checks_failing") || blockers.includes("checks_failed")) return { label: t("todos.status_pr_checks_failed"), tone: "red" };
   if (blockers.includes("review_required")) return { label: t("todos.status_pr_in_review"), tone: "idle" };
   if (blockers.includes("checks_pending")) return { label: t("todos.status_pr_checks_pending"), tone: "idle" };
   return undefined;
@@ -645,9 +651,9 @@ function prBlockerLook(blockers: readonly string[] | undefined): { label: string
 
 function openPRFactsLook(prs: readonly PRFacts[]): { label: string; tone: TodoTone } | undefined {
   if (!prs.length) return undefined;
+  if (prs.some((f) => f.checks === "failure" || (f.checks as string) === "failing")) return { label: t("todos.status_pr_checks_failed"), tone: "red" };
   if (prs.some((f) => f.conflicts)) return { label: t("todos.status_pr_conflicts"), tone: "red" };
   if (prs.some((f) => f.review === "changes_requested")) return { label: t("todos.status_pr_changes_requested"), tone: "amber" };
-  if (prs.some((f) => f.checks === "failure" || (f.checks as string) === "failing")) return { label: t("todos.status_pr_checks_failed"), tone: "red" };
   if (prs.some((f) => f.review === "required" || (f.review as string) === "review_required")) return { label: t("todos.status_pr_in_review"), tone: "idle" };
   if (prs.some((f) => f.checks === "pending")) return { label: t("todos.status_pr_checks_pending"), tone: "idle" };
   return { label: t("todos.status_pr_waiting_merge"), tone: "idle" };
@@ -1375,11 +1381,20 @@ export async function confirmTodoCreate(result: TodoCreateResponse, images: Todo
 export async function createTodo(title: string, notes?: string, due?: { due_at?: string; due_date?: string }, options?: TodoCreateOptions): Promise<Todo> {
   const withImages = Boolean(options?.images?.length);
   const headers = withImages ? { ...currentHeaders(), "X-Persona-Op-Id": options!.operationId! } : currentHeaders();
+  const plan = options?.plan;
   // a to-do made here is the current assistant's (the list shows only its own)
   const r = await api<TodoCreateResponse>("/todos", {
     method: "POST",
     headers,
-    json: { title: title.trim(), notes: notes?.trim() || undefined, ...due, ...(withImages ? { images: options!.images } : {}) },
+    json: {
+      title: title.trim(),
+      notes: notes?.trim() || undefined,
+      ...due,
+      ...(plan?.item_type ? { item_type: plan.item_type } : {}),
+      ...(plan?.direction_id ? { direction_id: plan.direction_id } : {}),
+      ...(plan?.priority ? { priority: plan.priority } : {}),
+      ...(withImages ? { images: options!.images } : {}),
+    },
   });
   return confirmTodoCreate(r, options?.images, { headers });
 }

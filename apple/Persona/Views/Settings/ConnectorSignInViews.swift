@@ -187,7 +187,14 @@ struct ConnectorSignInSections: View {
     var body: some View {
         ConnectorSwitchSection(connector: connector, model: model, reload: reload)
         if connector.isEnabled && !connector.isSignedIn {
-            if connector.signsInHere {
+            if connector.status == "starting" {
+                if connector.error?.isEmpty ?? true {
+                    Section {
+                        Text("You can sign in once \(connector.name) is on.").foregroundStyle(.secondary)
+                            .accessibilityIdentifier("connector.starting")
+                    }
+                }
+            } else if connector.signsInHere {
                 ConnectorSignInSteps(name: connector.name, model: model, reload: reload,
                                      footer: ConnectorText.signInFooter(connector))
             } else {

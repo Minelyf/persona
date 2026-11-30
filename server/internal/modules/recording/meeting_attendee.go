@@ -38,7 +38,6 @@ type attendeeTarget struct {
 // attendeeFacts are what attendeeVerdict needs beyond the session's row.
 type attendeeFacts struct {
 	ours    bool // its computer is one this manager carries
-	work    bool // that computer's trust is work
 	online  bool // and its node can be reached now
 	found   bool // the session is listed there
 	guest   bool // a guest conversation (guest.go)
@@ -51,7 +50,7 @@ type attendeeFacts struct {
 // attendeeVerdict says what becomes of a batch for sess: "" it goes now, attendeeBusy it waits, or the problem.
 func attendeeVerdict(sess proto.Session, f attendeeFacts) string {
 	switch {
-	case !f.ours || f.work:
+	case !f.ours:
 		return attendeeNotAllowed
 	case !f.online, !f.found:
 		return attendeeUnavailable
@@ -116,8 +115,7 @@ func (s *Recordings) attendeeCheckRead(ctx context.Context, ref recordingwire.Se
 	var f attendeeFacts
 	machine := ref.MachineID
 	f.ours, f.online = s.attendeeMachine(ctx, machine)
-	f.work = s.isWorkMachine(machine)
-	if !f.ours || f.work || !f.online {
+	if !f.ours || !f.online {
 		return t, attendeeVerdict(proto.Session{}, f)
 	}
 	var sess proto.Session

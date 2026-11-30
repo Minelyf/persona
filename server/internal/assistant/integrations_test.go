@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,34 +47,110 @@ type integrationFixture struct {
 	configurationCalls   []string
 	configurationFailure error
 	configurationGroups  []string
+	onRead               func(string)
+}
+
+func (f *integrationFixture) recordRead(source string) {
+	if f.onRead != nil {
+		f.onRead(source)
+	}
 }
 
 func (f *integrationFixture) IntegrationExtensions(context.Context) ([]assistantwire.IntegrationExtensionRead, error) {
+	f.recordRead("extensions")
 	return f.input.extensions, f.input.extensionsErr
 }
 
 func (f *integrationFixture) IntegrationChannels(context.Context) ([]channel.View, error) {
+	f.recordRead("channels")
 	return f.input.channels, f.input.channelsErr
 }
 
 func (f *integrationFixture) IntegrationConnectors(context.Context) ([]assistantwire.IntegrationConnectorRead, error) {
+	f.recordRead("connectors")
 	return f.input.connectors, f.input.connectorsErr
 }
 
 func (f *integrationFixture) IntegrationSubscriptions(context.Context) ([]assistantwire.IntegrationSubscriptionRead, error) {
+	f.recordRead("subscriptions")
 	return f.input.subscriptions, f.input.subscriptionsErr
 }
 
 func (f *integrationFixture) IntegrationServices(context.Context) []assistantwire.IntegrationServiceRead {
+	f.recordRead("services")
 	return f.input.services
 }
 
+func (f *integrationFixture) IntegrationServiceRegistrations(context.Context) []assistantwire.IntegrationServiceRegistration {
+	f.recordRead("service registrations")
+	var out []assistantwire.IntegrationServiceRegistration
+	for _, service := range f.input.services {
+		out = append(out, assistantwire.IntegrationServiceRegistration{
+			IntegrationServiceRead: service,
+			Probe: func(context.Context) (assistantwire.IntegrationAvailability, bool) {
+				f.recordRead("probe " + string(service.ID))
+				return service.Availability, service.CredentialsReadOnly
+			},
+		})
+	}
+	return out
+}
+
 func (f *integrationFixture) IntegrationConfiguration(_ context.Context, extension string) ([]string, error) {
+	f.recordRead("configuration")
 	f.configurationCalls = append(f.configurationCalls, extension)
 	if f.configurationGroups != nil {
 		return f.configurationGroups, f.configurationFailure
 	}
 	return []string{"inbox", "connection", "channel", "advanced", "", "future"}, f.configurationFailure
+}
+
+func TestIntegrationDetailReadsOnlyRequiredSources(t *testing.T) {
+	for _, tc := range []struct {
+		path  string
+		code  int
+		reads []string
+	}{
+		{"/push_source/shortcut", 200, []string{"subscriptions"}},
+		{"/push_source/missing", 404, []string{"subscriptions"}},
+		{"/subscription/missing", 404, []string{"subscriptions"}},
+		{"/extension/missing", 404, []string{"extensions"}},
+		{"/channel/apps", 200, []string{"channels", "service registrations"}},
+		{"/channel/feishu", 200, []string{"probe bot", "service registrations"}},
+		{"/connector/archive", 200, []string{"connectors", "service registrations", "subscriptions"}},
+		{"/subscription/archive-feed", 200, []string{"connectors", "service registrations", "subscriptions"}},
+		{"/connector/gateway", 200, []string{"probe gateway", "service registrations", "subscriptions"}},
+		{"/service/mail", 200, []string{"connectors", "probe mail", "service registrations", "subscriptions"}},
+		{"/service/missing", 404, []string{"service registrations"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []string
+			s := New(Options{})
+			s.integrationReads = &integrationFixture{onRead: func(source string) {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, source)
+			}, input: integrationInput{
+				channels:   []channel.View{{ID: "apps", Source: channel.SourceBuiltin, State: channel.StateConnected}},
+				connectors: []assistantwire.IntegrationConnectorRead{{ID: "archive", Builtin: true, Availability: integrationAvailable()}},
+				services: []assistantwire.IntegrationServiceRead{
+					{ID: "mail", Connector: "mail", Availability: integrationAvailable()},
+					{ID: "bot", Channel: channel.Feishu, Availability: integrationAvailable()},
+					{ID: "gateway", Connector: "gateway", LegacyConnectorAlias: true, Availability: integrationAvailable()},
+				},
+				subscriptions: []assistantwire.IntegrationSubscriptionRead{
+					{ID: "shortcut", Push: true, Availability: integrationAvailable()},
+					{ID: "archive-feed", Connector: "archive", Availability: integrationAvailable()},
+				},
+			}}
+			integrationGET(t, s, tc.path, tc.code, nil)
+			slices.Sort(calls)
+			if !slices.Equal(calls, tc.reads) {
+				t.Fatalf("read %v, want %v", calls, tc.reads)
+			}
+		})
+	}
 }
 
 func integrationGET(t *testing.T, target *Service, suffix string, status int, out any) string {
@@ -245,6 +322,11 @@ func TestIntegrationProjectionCatalogAndOwnedDetail(t *testing.T) {
 		!slices.Equal(sectionIDs[assistantwire.IntegrationSectionKindInboxAndSync], []assistantwire.IntegrationResourceID{"records", "bridge", "sub-records"}) ||
 		!slices.Equal(sectionIDs[assistantwire.IntegrationSectionKindInformationAccess], []assistantwire.IntegrationResourceID{"bridge"}) {
 		t.Fatalf("section owners: %v", sectionIDs)
+	}
+	for _, alias := range []string{"/channel/messages", "/subscription/sub-records"} {
+		if got := integrationGET(t, a, alias, 200, nil); got != body {
+			t.Fatalf("%s did not return its owner's detail: %s", alias, got)
+		}
 	}
 	var push assistantwire.IntegrationDetail
 	integrationGET(t, a, "/push_source/records", 200, &push)
@@ -452,8 +534,19 @@ func TestIntegrationProjectionIsolatesFailedReads(t *testing.T) {
 	}) {
 		t.Fatalf("detail sections: %+v", detail.Sections)
 	}
-	integrationGET(t, s, "/connector/one", 503, nil)
-	integrationGET(t, s, "/push_source/shortcuts", 200, nil)
+	if body := integrationGET(t, s, "/connector/one", 503, nil); !strings.Contains(body, `"code":"unavailable"`) || strings.Contains(body, readError.Error()) {
+		t.Fatalf("failed connector read: %s", body)
+	}
+	if !slices.ContainsFunc(detail.Availability, func(v assistantwire.IntegrationSourceAvailability) bool {
+		return v.Source == assistantwire.IntegrationSourceConnectors && v.Availability.Reason == assistantwire.IntegrationReasonReadFailed
+	}) {
+		t.Fatalf("missing failure from an extension dependency: %+v", detail.Availability)
+	}
+	integrationGET(t, s, "/push_source/shortcuts", 200, &detail)
+	if len(detail.Availability) != 1 || detail.Availability[0].Source != assistantwire.IntegrationSourceSubscriptions ||
+		detail.Availability[0].Availability != integrationAvailable() {
+		t.Fatalf("push source detail included unrelated availability: %+v", detail.Availability)
+	}
 	integrationGET(t, s, "/extension/missing", 404, nil)
 }
 

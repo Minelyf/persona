@@ -25,12 +25,11 @@ import { STATE_LABEL, stateName } from "../../lib/state-labels";
 import { SESSION_LIST_METRICS, SESSION_LIST_STYLE } from "../../ui/list-metrics";
 import { SectionAdd } from "../SectionAdd";
 import { GroupCount, NeedsCount, Section, ShowMoreRow, SidebarGroup } from "../SidebarSection";
-import { ClearSeenButton } from "./SeenRowsNotice";
+import ClearSeenButton from "./ClearSeenButton";
 
 /** Held-seen rows kept in their state sections during a visit (#12585): merged into open sections and offered to Clear seen. */
 export interface HeldSeenGroups<T> {
   rows: readonly T[];
-  stay: boolean;
   sectionOf: (row: T) => string | undefined;
   onClear: (rows: readonly T[]) => void;
   onRows?: (rows: readonly T[]) => void;
@@ -215,7 +214,7 @@ function GroupList<T>({ groups, onExcluded, dimension, kind, scope, source, rend
       return <GroupSection key={group.key} group={group} first={i === 0} startsOpen={sectionHeld.length > 0 || opens(group, i)} dimension={dimension} kind={kind} scope={scope} source={source}
         renderRow={renderRow} name={groupName(group)} lead={groupLead?.(group)} tip={groupTip?.(group)} machineName={machineName} several={several}
         holds={Boolean((open && holdsPlace(group, dimension, open)) || (dimension === "todo" && !group.rest && group.needs > 0))} foldScope={foldScope} onExcluded={onExcluded}
-        heldRows={sectionHeld} hideIds={hideIds} stay={Boolean(heldSeen?.stay)} onClearSeen={heldSeen?.onClear} onRows={heldSeen?.onRows}
+        heldRows={sectionHeld} hideIds={hideIds} onClearSeen={heldSeen?.onClear} onRows={heldSeen?.onRows}
         start={startIn(group, kind, dimension, machines)} />;
     })}
     {adjusted.length > shown.length && (
@@ -278,14 +277,14 @@ function ComputerGroup<T>({ section, first, machine, ...p }: SectionProps<T> & {
 const REVEALED = "opacity-0 transition-opacity duration-150 group-hover/sec:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
 const STEP_ASIDE = "transition-transform duration-150 group-hover/sec:-translate-x-6 group-has-[[data-space-add]_:focus-visible]/sec:-translate-x-6 [@media(hover:none)]:mr-6";
 
-function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, source, renderRow, name, lead, tip, machineName, several, holds, foldScope, onExcluded, start, heldRows, hideIds, stay, onClearSeen, onRows }: {
+function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, source, renderRow, name, lead, tip, machineName, several, holds, foldScope, onExcluded, start, heldRows, hideIds, onClearSeen, onRows }: {
   group: SessionGroup; first: boolean; startsOpen: boolean; dimension: GroupDimension; kind: string; scope: ListFilters; source: GroupedSource<T>;
   renderRow: (row: T, within: GroupDimension, group: SessionGroup) => ReactNode; name: string; lead?: ReactNode; tip?: string; machineName: (id: string) => string; several: boolean; holds: boolean; foldScope?: string;
   /** Hears how many of its rows it leaves out while open (a computer's heading counts without them too). */
   onExcluded?: (key: string, n: number) => void;
   /** Its heading's + (#13523): a new Agent where its sessions are. */
   start?: () => void;
-  heldRows: readonly T[]; hideIds?: ReadonlySet<string>; stay: boolean; onClearSeen?: (rows: readonly T[]) => void; onRows?: (rows: readonly T[]) => void;
+  heldRows: readonly T[]; hideIds?: ReadonlySet<string>; onClearSeen?: (rows: readonly T[]) => void; onRows?: (rows: readonly T[]) => void;
 }) {
   // The first few start open, the rest folded: an open section keeps a list of its own up to date. "Expand all"
   // leaves them alone for the same reason (it would start one read per group), except in the sidebar, whose title row
@@ -313,7 +312,7 @@ function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, sou
         right={<>
           {/* the numbers step aside for the + where it shows: under the pointer, on keyboard focus, always on a touch screen */}
           <span className={cx("flex shrink-0 items-center gap-1", start && STEP_ASIDE)}>
-            {dimension === "state" && stay && onClearSeen && heldRows.length > 0 && (
+            {dimension === "state" && onClearSeen && heldRows.length > 0 && (
               <ClearSeenButton count={heldRows.length} onClear={() => onClearSeen(heldRows)} />
             )}
             <NeedsCount n={group.needs} />

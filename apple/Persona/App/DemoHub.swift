@@ -54,7 +54,7 @@ final class DemoHub {
     private var made = 0
 
     private static let history = "demo-1"
-    static let reply = String(localized: "This is demo mode: your message didn't actually reach a computer, and the agents here are sample data. Once you connect your own hub, Claude carries on on that computer.")
+    static let reply = String(localized: "This is demo mode: your message didn't actually reach a computer, and the agents here are sample data. Once you connect your own hub, Persona carries on on that computer.")
 
     /// The demo's agents and conversations (drafts typed into them go with the demo).
     var sessionKeys: Set<SessionKey> {

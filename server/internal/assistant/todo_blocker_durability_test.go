@@ -13,14 +13,14 @@ func TestTodoBlockerReceiptReplaysAfterCommitPostgres(t *testing.T) {
 	setBlockersTodosV2Flag(t, s, true, false)
 	item := createRequestAndPiece(t, s, "conv1", "Wait for review", "", "", nil)
 	const pr = "https://github.com/example/app/pull/102"
-	if _, err := s.AddTodoBlocker(ctx, item.ID, todoBlockerKindExternalPR, pr, ""); err != nil {
+	if _, err := s.AddTodoBlocker(ctx, item.ID, todoBlockerKindPRMerged, pr, ""); err != nil {
 		t.Fatal(err)
 	}
-	fact := todoBlockerPRFact{URL: pr, State: "merged", Merged: true}
+	fact := todoBlockerPRFact{URL: pr, State: "merged", Merged: true, CheckedAt: time.Now()}
 	s.blockerReconcile.mu.Lock()
 	now := time.Now()
 	s.blockerReconcile.prs.record(pr, fact, true, now, now)
-	summary, _, err := s.reconcileBlockerRows(ctx, st, pr)
+	summary, _, err := s.observeBlockerRows(ctx, st, pr)
 	s.blockerReconcile.mu.Unlock()
 	if err != nil || len(summary.ResolvedIDs) != 1 || len(sendsToConversation(f, "conv1")) != 0 {
 		t.Fatalf("expected the commit before any delivery: %+v, err=%v", summary, err)

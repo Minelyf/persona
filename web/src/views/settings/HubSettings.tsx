@@ -18,6 +18,7 @@ import { isResumed } from "../../lib/reconnect";
 import { onHubEvent, useStore } from "../../lib/store";
 import { Button, copyText, cx, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { scrollBehavior } from "../../ui/stream/motion";
 import { PageBoundary } from "../PageBoundary";
 import { Group, Pill, Row, Switch, SettingsHint, settingsInputClass } from "./SettingsParts";
 import { SettingsChapter } from "./SettingsToc";
@@ -270,7 +271,7 @@ function HubUpdates() {
   const inspectBackup = (snapshotId: string) => {
     setExplorerRequest({ mode: "snapshot", snapshotId, nonce: ++explorerNonce.current });
     setExplorerOpen(true);
-    explorerRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    explorerRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
   };
 
   if (unsupported) {

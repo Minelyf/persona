@@ -78,7 +78,8 @@ func TestExtensionStatusHTTP(t *testing.T) {
 					t.Fatalf("warning %s absent: %v", key, out)
 				}
 			}
-			code, out = request("PUT", "/api/v1/extensions/example-status/-/config", `{"config":{"items":["x",0]}}`)
+			code, out = request("PUT", "/api/v1/extensions/example-status/-/config",
+				configEditAtRevision(t, out, `{"config":{"items":["x",0]}}`))
 			wantMessage := i18n.T(l, "extension-status.schema_item", i18n.Args{"count": 2, "err": i18n.T(l, "extension-status.schema_string")})
 			if code != 400 || out["field"] != "items" || out["message"] != wantMessage || out["error"] != "items: "+wantMessage {
 				t.Fatalf("nested validation: HTTP %d %v; want %s", code, out, wantMessage)

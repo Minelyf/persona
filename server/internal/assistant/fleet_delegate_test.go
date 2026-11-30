@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -319,6 +320,91 @@ func TestReanswer(t *testing.T) {
 	answerOf(t, answered)
 	if code := post("ix_mine", `{"answers":{"用哪个分支？":"feat/x"}}`); code != 409 {
 		t.Fatalf("reanswer of the user's own answer: %d", code)
+	}
+}
+
+// #12216 item 3: an extension token calling POST /api/v1/interactions/{id}/reanswer on a private card,
+// a health-space card (by cwd, listed session, or noted space), or an empty-cwd card whose session is not
+// listed must be refused identically to an unknown/non-delegated card without sending anything to the agent.
+func TestReanswerRefusesExtensionOnHiddenAndPrivateCards(t *testing.T) {
+	df := newDelegateFleet(t, func(DelegateParams) (DelegateResult, error) {
+		return DelegateResult{Answer: true, Answers: map[string]string{"用哪个分支？": "feat/x"}, Reason: "任务在 feat/x"}, nil
+	})
+	healthDir := identity.HealthDir("/home/owner")
+	list := []proto.Session{
+		{SessionID: "s1", Title: "修登录", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()},
+		{SessionID: "sh", Title: "Health chat", Cwd: healthDir, Space: SpaceHealth, Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()},
+	}
+	df.d.setSessions("mac", list)
+	df.f.setSessions("mac", list...)
+	df.s.noteConversationSpaces(context.Background(), []db.ConversationSpace{{MachineID: "mac", SessionID: "sh_quiet", Space: SpaceHealth}})
+
+	makeCard := func(id, sid, cwd string, private bool) proto.Interaction {
+		ix := delegateQuestion(id)
+		ix.SessionID = sid
+		ix.Cwd = cwd
+		ix.Private = private
+		return ix
+	}
+	seedAssistantResolved := func(ix proto.Interaction) {
+		res := &proto.Resolution{Answers: map[string]string{"用哪个分支？": "feat/x"}, AnsweredBy: proto.AnsweredByAssistant}
+		df.st.fmu.Lock()
+		df.st.recs = append(df.st.recs, db.InteractionRecord{Interaction: ix, Status: "resolved", Resolution: res})
+		df.st.status[ix.ID] = "resolved"
+		df.st.res[ix.ID] = res
+		df.st.fmu.Unlock()
+	}
+	for _, ix := range []proto.Interaction{
+		makeCard("ix_ok", "s1", "/code/app", false),
+		makeCard("ix_private", "s1", "/code/app", true),
+		makeCard("ix_health_cwd", "s1", healthDir, false),
+		makeCard("ix_health_session", "sh", "", false),
+		makeCard("ix_health_noted", "sh_quiet", "/code/app", false),
+		makeCard("ix_unlisted_empty", "s_gone", "", false),
+	} {
+		seedAssistantResolved(ix)
+	}
+
+	h := df.s.fleetHandler(http.NotFoundHandler())
+	postAs := func(role, id, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/v1/interactions/"+id+"/reanswer", strings.NewReader(body))
+		if role != "" {
+			req.Header.Set(RoleHeader, role)
+			req.Header.Set(ExtensionHeader, "example-ext")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	unknown := postAs(roleExtension, "ix_does_not_exist", `{"answers":{"用哪个分支？":"main"}}`)
+	if unknown.Code != http.StatusConflict {
+		t.Fatalf("unknown id: %d %s", unknown.Code, unknown.Body)
+	}
+	for _, id := range []string{"ix_private", "ix_health_cwd", "ix_health_session", "ix_health_noted", "ix_unlisted_empty"} {
+		for _, body := range []string{`{"answers":{"用哪个分支？":"main"}}`, `{"answers":{}}`} {
+			w := postAs(roleExtension, id, body)
+			if w.Code != unknown.Code || w.Body.String() != unknown.Body.String() {
+				t.Fatalf("extension reanswer %s (%s): got %d %q, want %d %q", id, body, w.Code, w.Body.String(), unknown.Code, unknown.Body.String())
+			}
+		}
+	}
+	if sent := df.f.sentToAgents(); len(sent) != 0 {
+		t.Fatalf("refused extension reanswers sent messages to agents: %q", sent)
+	}
+	if strings.Contains(df.f.eventTypes(), "interaction_reanswered") {
+		t.Fatalf("refused extension reanswers broadcast event: %s", df.f.eventTypes())
+	}
+
+	// Normal visible delegated card still works for an extension caller.
+	if w := postAs(roleExtension, "ix_ok", `{"answers":{"用哪个分支？":"main"}}`); w.Code != http.StatusOK {
+		t.Fatalf("extension reanswer visible card: %d %s", w.Code, w.Body)
+	}
+	// Full device can still reanswer private and health cards.
+	for _, id := range []string{"ix_private", "ix_health_cwd"} {
+		if w := postAs("", id, `{"answers":{"用哪个分支？":"main"}}`); w.Code != http.StatusOK {
+			t.Fatalf("full device reanswer %s: %d %s", id, w.Code, w.Body)
+		}
 	}
 }
 

@@ -2,7 +2,7 @@
 // Loaded lazily when 3+ hand-off cards or consecutive hand-off feed items appear so the cold first screen stays
 // well within FIRST_SCREEN_BUDGET.
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react";
-import { field, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { field, itemPlan, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { interruption } from "../../lib/todos";
 import { stateOf } from "../../lib/format";
 import { stateCount } from "../../lib/state-labels";
@@ -16,7 +16,6 @@ import {
   HANDOFF_COLLAPSE_MIN,
   HandoffCard,
   HandoffGroupStateContext,
-  itemPlan,
   planTaskTodo,
   sessionIn,
   TASK_LINE_SLACK_MS,
@@ -179,7 +178,7 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
           const task = plan.tasks[i]!;
           const id = planTaskTodo(plan, i, s.todos);
           const superseded = Boolean(id && !task.todo_id && Object.values(plans).some((p) => p.id !== plan.id && p.tasks.some((x) => x.todo_id === id)));
-          for (const h of taskHandoffs(id ? s.todos.find((x) => x.id === id) : undefined, { key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded }, task.continues ? "continuation" : "created", plans, s.todosLoaded, item.at)) {
+          for (const h of taskHandoffs(id ? s.todos.find((x) => x.id === id) : undefined, { key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded }, task.continues ? "continuation" : "started", plans, s.todosLoaded, item.at)) {
             const key = seen.has(h.key) ? `${item.id}:${h.key}` : h.key;
             seen.add(key);
             out.push(key === h.key ? h : { ...h, key });

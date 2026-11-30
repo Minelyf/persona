@@ -19,12 +19,12 @@ import (
 )
 
 const (
-	loopbackAuthDefaultTTL   = 3 * time.Minute
-	loopbackAuthMinTTL       = 30 * time.Second
-	loopbackAuthMaxTTL       = 5 * time.Minute
-	loopbackAuthDoneRetain   = time.Minute
-	loopbackAuthMaxSessions  = 64
-	loopbackAuthTokenBytes   = 32
+	loopbackAuthDefaultTTL  = 3 * time.Minute
+	loopbackAuthMinTTL      = 30 * time.Second
+	loopbackAuthMaxTTL      = 5 * time.Minute
+	loopbackAuthDoneRetain  = time.Minute
+	loopbackAuthMaxSessions = 64
+	loopbackAuthTokenBytes  = 32
 )
 
 type loopbackAuthSession struct {

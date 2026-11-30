@@ -877,3 +877,32 @@ printf '%s\n' "$settings"
 		}
 	}
 }
+
+// A managed gateway launcher that serves Claude IDs (its own Model is one): the tier's explicit Claude model is the
+// one the start runs, while a start that names none falls back to the non-Claude dispatch model. The hub marks a
+// tier's model explicit (assistant applyStartTier) so control.go hands it through as requested.
+func TestClaudeGatewayKeepsExplicitClaudeModel(t *testing.T) {
+	home := t.TempDir()
+	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+	launcher := proto.ManagedLauncher{Name: "claude-gateway", BaseURL: "https://gateway.example.com", Model: "claude-opus-5-5"}
+	n.setManaged([]proto.ManagedLauncher{launcher})
+	shared, err := n.mergeManagedSettings(launcher.Name, launcher, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, requested, want string }{
+		{"explicit tier model", "claude-opus-5-5", "claude-opus-5-5"},
+		{"no model", "", "deepseek-chat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, selected, err := n.claudeModelAliasSettings(t.Context(), launcher.Name, home, shared, nil, tc.requested)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := readSettings(t, path)["env"].(map[string]any)
+			if selected != tc.want || env["ANTHROPIC_MODEL"] != tc.want {
+				t.Fatalf("selected %q, ANTHROPIC_MODEL %v, want %q", selected, env["ANTHROPIC_MODEL"], tc.want)
+			}
+		})
+	}
+}

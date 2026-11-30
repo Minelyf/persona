@@ -121,7 +121,7 @@ func (st *logicalSpaceMemStore) WithDrainedConversationEpoch(context.Context, st
 func (st *logicalSpaceMemStore) BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error {
 	return nil
 }
-func (st *logicalSpaceMemStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, int) error {
+func (st *logicalSpaceMemStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
 	return nil
 }
 func (st *logicalSpaceMemStore) ActivateConversationSegment(context.Context, string, string, string, int64) error {

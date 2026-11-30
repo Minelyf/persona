@@ -744,7 +744,7 @@ func TestIPhonePhonesOnlyFromTheConsent(t *testing.T) {
 		`{"config": {"machines": ["mac"], "phones": []}}`,                                      // taking one away
 		`{"config": {"machines": ["mac"]}}`,                                                    // leaving it out (a form without it)
 	} {
-		code, out := call(t, mux, "PUT", "/api/v1/extensions/iphone/-/config", h.cfg.Token, body)
+		code, out := putTestExtensionConfig(t, mux, "/api/v1/extensions/iphone/-/config", h.cfg.Token, body)
 		if code != 200 || strings.Join(phones(), ",") != "dev-a1" {
 			t.Fatalf("%s: %d %v → %v", body, code, out, phones())
 		}
@@ -871,7 +871,7 @@ func TestIPhoneSelfApp(t *testing.T) {
 	if s := h.iphone(); strings.Join(s.SelfApps, ",") != "com.example.persona" || strings.Join(s.SelfNames, ",") != "Persona" {
 		t.Fatalf("%+v", s)
 	}
-	code, _ := call(t, mux, "PUT", "/api/v1/extensions/iphone/-/config", h.cfg.Token, `{"config": {"machines": ["mac"], "self_apps": [], "self_names": ["x"]}}`)
+	code, _ := putTestExtensionConfig(t, mux, "/api/v1/extensions/iphone/-/config", h.cfg.Token, `{"config": {"machines": ["mac"], "self_apps": [], "self_names": ["x"]}}`)
 	if s := h.iphone(); code != 200 || strings.Join(s.SelfApps, ",") != "com.example.persona" || strings.Join(s.SelfNames, ",") != "Persona" {
 		t.Fatalf("the settings route keeps them: %d %+v", code, s)
 	}

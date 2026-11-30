@@ -187,7 +187,7 @@ func TestSettingsCheckProxyRoutes(t *testing.T) {
 	px.Register(p.Record.ID, egress.Rule{Hosts: p.Record.Granted.Network})
 	put := func(gateway string) (int, map[string]any) {
 		b, _ := json.Marshal(map[string]any{"config": map[string]string{"gateway_url": gateway}})
-		return call(t, mux, "PUT", "/api/v1/extensions/example-gateway/-/config", master, string(b))
+		return putTestExtensionConfig(t, mux, "/api/v1/extensions/example-gateway/-/config", master, string(b))
 	}
 	given := func() string {
 		t.Helper()

@@ -8,7 +8,7 @@ import {
 import { ConfigurationController } from "../../lib/configuration/controller";
 import { currentAssistant, ownedAssistant } from "../../lib/scoped-assistant-api";
 import { toast } from "../../ui/atoms";
-import { channelRoutingSource, saveChannelFields } from "./integrations/model";
+import { channelRoutingSource, isChannelSettingsMoved, saveChannelFields } from "./integrations/model";
 import { abortedConfiguration, ResourceConfiguration, resourceConfigurations } from "./integrations/resourceConfiguration";
 import { useResourceConfiguration } from "./integrations/useResourceConfiguration";
 import { useScopedAssistant } from "./integrations/useScopedAssistant";
@@ -20,6 +20,8 @@ export interface ChannelController {
   resourceKey?: string;
   detail: ChannelDetail | null;
   error: string;
+  /** Plain-language notice when a channel write was rejected with HTTP 409 settings_moved; cleared after refreshing. */
+  conflict: string;
   loading: boolean;
   busy: string;
   routing?: ChannelRouting;
@@ -70,15 +72,38 @@ export function useChannelController(channelId: string | null, manager?: string)
     return () => { view.active = false; };
   }, [view]);
   const [testFeedback, setTestFeedback] = useState<{ view: typeof view; feedback: TestFeedback } | null>(null);
+  const [conflictState, setConflictState] = useState<{ view: typeof view; remote: ChannelDetail | null; text: string } | null>(null);
   const notifyError = (error: unknown) => {
     if (view.active && !isAbort(error)) toast(errorText(error), "error");
+  };
+
+  const load = async () => {
+    if (!resource) return;
+    await resource.refresh();
+    if (!resource.snapshot().readError) {
+      if (view.active) setConflictState(null);
+      if (entry?.routing.form.snapshot().blocked) entry.routing.form.reload();
+    }
   };
 
   const change: ChannelController["change"] = async (label, body) => {
     if (!resource || !view.active) return;
     try {
-      if (await saveChannelFields(resource, label, body)) forgetChannels();
+      if (await saveChannelFields(resource, label, body)) {
+        if (view.active) setConflictState(null);
+        forgetChannels();
+      }
     } catch (error) {
+      if (isChannelSettingsMoved(error)) {
+        if (view.active) {
+          setConflictState({
+            view,
+            remote: resource.snapshot().remote,
+            text: t("settings-channels.settings_moved"),
+          });
+        }
+        return;
+      }
       notifyError(error);
     }
   };
@@ -131,8 +156,17 @@ export function useChannelController(channelId: string | null, manager?: string)
 
   return {
     resourceKey: resource?.client.key,
-    detail: state.remote, error: state.readError ? errorText(state.readError) : "", loading: state.loading,
-    busy: state.saving ?? "", routing: entry?.routing, load: resource?.refresh ?? noChannel, bind, change, unbind, runTest,
+    detail: state.remote,
+    error: state.readError ? errorText(state.readError) : "",
+    conflict: conflictState && conflictState.view === view && conflictState.remote === state.remote ? conflictState.text : "",
+    loading: state.loading,
+    busy: state.saving ?? "",
+    routing: entry?.routing,
+    load: resource ? load : noChannel,
+    bind,
+    change,
+    unbind,
+    runTest,
     testFeedback: testFeedback?.view === view ? testFeedback.feedback : null,
   };
 }

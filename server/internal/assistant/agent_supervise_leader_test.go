@@ -79,9 +79,8 @@ func TestAdoptTaskLeader(t *testing.T) {
 func TestAdoptTaskLeaderRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, caller, role, owner, reason string
-		work, noCriteria                  bool
+		noCriteria                        bool
 	}{
-		{name: "work computer", caller: "conv1", role: "leader", work: true, reason: "work-trust computer"},
 		{name: "blank criteria", caller: "lead0001", role: "leader", noCriteria: true, reason: "done_when"},
 		{name: "unsupported role", caller: "conv1", role: "manager", reason: "role"},
 		{name: "side conversation", caller: "side0001", role: "leader", reason: "only the main conversation and a direction's lead"},
@@ -92,9 +91,6 @@ func TestAdoptTaskLeaderRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := boxAgent("external1")
 			s, f := leadTakeEnv(t, c)
-			if tc.work {
-				f.hello.Assistant.WorkMachines = []string{"box"}
-			}
 			if tc.owner != "" {
 				onBoxTask(t, s, c.SessionID, tc.owner, false, "original scope")
 			}
@@ -119,10 +115,22 @@ func TestAdoptTaskLeaderRefusals(t *testing.T) {
 	}
 }
 
-func TestAdoptWithoutRoleKeepsWorker(t *testing.T) {
+func TestAdoptTaskLeaderAllowsLegacyWorkMachine(t *testing.T) {
 	c := boxAgent("external1")
 	s, f := leadTakeEnv(t, c)
 	f.hello.Assistant.WorkMachines = []string{"box"}
+	res, err := runJSON(t, s, "conv1", "agent_supervise", map[string]any{"machine": "box", "session_id": c.SessionID, "role": "leader", "done_when": []string{"checks pass"}})
+	if err != nil {
+		t.Fatalf("leader adoption on legacy work machine: %s %v", res, err)
+	}
+	if todoCount(s) != 1 || len(sentOnce(f)) == 0 {
+		t.Fatalf("leader adoption did not open task or notify leader: todos=%d sent=%d", todoCount(s), len(sentOnce(f)))
+	}
+}
+
+func TestAdoptWithoutRoleKeepsWorker(t *testing.T) {
+	c := boxAgent("external1")
+	s, f := leadTakeEnv(t, c)
 	res, err := runJSON(t, s, "conv1", "agent_supervise", map[string]any{"machine": "box", "session_id": c.SessionID})
 	if err != nil || !strings.Contains(res, "agent was not told") {
 		t.Fatalf("worker adoption: %s %v", res, err)

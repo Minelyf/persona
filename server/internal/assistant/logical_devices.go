@@ -22,7 +22,7 @@ type logicalConversationStore interface {
 	WithConversationEpoch(context.Context, string, string, int64, func(*db.LogicalConversation) error) error
 	WithDrainedConversationEpoch(context.Context, string, string, int64, func(*db.LogicalConversation) error) error
 	BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error
-	PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, int) error
+	PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error
 	ActivateConversationSegment(context.Context, string, string, string, int64) error
 	ConversationSwitch(context.Context, string, string, string) (*db.ConversationSwitch, error)
 	ObserveConversationSource(context.Context, string, string, string) error

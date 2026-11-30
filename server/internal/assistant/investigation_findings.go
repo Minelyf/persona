@@ -27,12 +27,13 @@ type investigationFinding struct {
 }
 
 type findingDisposition struct {
-	ID         string `json:"id"`
-	FollowUp   string `json:"follow_up_todo_id,omitempty"`
-	WaitTarget string `json:"wait_target,omitempty"`
-	Done       string `json:"done_evidence,omitempty"`
-	Drop       string `json:"owner_drop_decision_id,omitempty"`
-	NeedsUser  string `json:"needs_user_todo_id,omitempty"`
+	ID         string   `json:"id"`
+	FollowUp   string   `json:"follow_up_todo_id,omitempty"`
+	FollowUps  []string `json:"follow_up_todo_ids,omitempty"`
+	WaitTarget string   `json:"wait_target,omitempty"`
+	Done       string   `json:"done_evidence,omitempty"`
+	Drop       string   `json:"owner_drop_decision_id,omitempty"`
+	NeedsUser  string   `json:"needs_user_todo_id,omitempty"`
 }
 
 type findingReview struct {
@@ -78,9 +79,7 @@ func cleanInvestigationFindings(in []investigationFinding) ([]investigationFindi
 		f.Summary = clip(oneLine(f.Summary), 200)
 		f.Next = oneLine(f.Next)
 		f.Source = clip(oneLine(f.Source), 600)
-		if f.ID == "" || len(f.ID) > 48 || strings.ContainsFunc(f.ID, func(c rune) bool {
-			return !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '-' || c == '_')
-		}) {
+		if !validInvestigationFindingID(f.ID) {
 			return nil, errors.New("a finding id must be 1–48 ASCII letters, digits, hyphens or underscores")
 		}
 		if seen[f.ID] || f.Summary == "" || f.Next == "" || clip(f.Next, 200) != f.Next || f.Source == "" {
@@ -90,6 +89,31 @@ func cleanInvestigationFindings(in []investigationFinding) ([]investigationFindi
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+func validInvestigationFindingID(id string) bool {
+	return id != "" && len(id) <= 48 && !strings.ContainsFunc(id, func(c rune) bool {
+		return !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '-' || c == '_')
+	})
+}
+
+func findingDropID(question string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(question), findingDropQuestionPrefix)
+	if !ok || !strings.HasSuffix(rest, "?") {
+		return "", false
+	}
+	id := strings.TrimSuffix(rest, "?")
+	return id, validInvestigationFindingID(id)
+}
+
+func (d findingDisposition) followUpIDs() []string {
+	if len(d.FollowUps) > 0 {
+		return d.FollowUps
+	}
+	if d.FollowUp != "" {
+		return []string{d.FollowUp}
+	}
+	return nil
 }
 
 func (r *investigationFindings) current(t Todo, v *Supervision) bool {
@@ -119,10 +143,14 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 		}
 		return true
 	}, func(v *Supervision) bool {
-		r := v.Investigation
-		if r == nil {
-			r = &investigationFindings{}
+		if v.Investigation == nil {
+			if len(in) == 0 {
+				return false
+			}
+			blocked = errors.New("report_to_supervisor findings require a task started with multi_issue_report: true")
+			return false
 		}
+		r := v.Investigation
 		current, _ := s.todoNow(t.ID)
 		if !r.ReportedAt.IsZero() && now.Before(r.ReportedAt) {
 			blocked = errors.New("a newer investigation report is already recorded")
@@ -173,10 +201,33 @@ func (r *investigationFindings) review(t Todo, v *Supervision, in findingReview,
 		}
 		seen[d.ID] = true
 		d.FollowUp, d.WaitTarget = strings.TrimSpace(d.FollowUp), clip(oneLine(d.WaitTarget), 200)
+		followUps := make([]string, 0, len(d.FollowUps))
+		seenFollowUps := map[string]bool{}
+		for _, id := range d.FollowUps {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			if seenFollowUps[id] {
+				return fmt.Errorf("finding %q repeats follow_up_todo_ids entry %q", d.ID, id)
+			}
+			seenFollowUps[id] = true
+			followUps = append(followUps, id)
+		}
+		d.FollowUps = followUps
 		d.Done, d.Drop = clip(oneLine(d.Done), 600), strings.TrimSpace(d.Drop)
 		d.NeedsUser = strings.TrimSpace(d.NeedsUser)
+		if d.FollowUp != "" && len(d.FollowUps) > 0 {
+			return fmt.Errorf("finding %q must use follow_up_todo_id or follow_up_todo_ids, not both", d.ID)
+		}
 		count := 0
-		for _, value := range []string{d.FollowUp, d.WaitTarget, d.Done, d.Drop, d.NeedsUser} {
+		values := []string{d.WaitTarget, d.Done, d.Drop, d.NeedsUser}
+		if len(d.FollowUps) > 0 {
+			values = append(values, "follow_up_todo_ids")
+		} else if d.FollowUp != "" {
+			values = append(values, d.FollowUp)
+		}
+		for _, value := range values {
 			if value != "" {
 				count++
 			}
@@ -378,27 +429,101 @@ func staleInvestigationCancelAllowed(cur Todo, checked []TodoAgent, workersGone 
 }
 
 func completedFollowUpActionMet(parent, target Todo, next string) bool {
-	return target.ID != parent.ID && target.DoneAt != nil && !target.isConcern() && !target.Cancelled() &&
-		target.StartError == "" && target.Supervision != nil && target.Supervision.Supervisor != "" &&
-		slices.Contains(target.Supervision.DoneWhen, next) && findingActionMet(target.Supervision, next)
+	if target.ID == parent.ID || target.DoneAt == nil || target.isConcern() || target.Cancelled() ||
+		target.StartError != "" || target.Supervision == nil || target.Supervision.Supervisor == "" ||
+		!findingHandoffBound(parent, target, next) {
+		return false
+	}
+	if findingDoneWhenHas(target.Supervision.DoneWhen, next) {
+		return findingActionMet(target.Supervision, next)
+	}
+	return target.DoneBy == db.DoneByReview && findingCriteriaSupervisorMet(target.Supervision)
 }
 
-func (s *Service) investigationActionCovered(parent Todo, f recordedFinding) bool {
-	target, ok := s.todoNow(f.Disposition.FollowUp)
-	if !ok {
+func findingHandoffBound(parent, target Todo, next string) bool {
+	if target.ID == parent.ID || target.isConcern() || target.Cancelled() || target.StartError != "" ||
+		target.Supervision == nil || target.Supervision.Supervisor == "" {
+		return false
+	}
+	return target.PartOf == parent.ID || findingDoneWhenHas(target.Supervision.DoneWhen, next) ||
+		findingTextBinding(target.Title, next) || findingTextBinding(target.Notes, next)
+}
+
+// findingTextBinding accepts an explicit finding reference, not an arbitrary substring. A title must repeat the
+// next action; a note may put it after the explicit Completes: or Finding: marker.
+func findingTextBinding(text, next string) bool {
+	if sameCriterion(strings.TrimSpace(text), next) {
+		return true
+	}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		for _, prefix := range []string{"completes:", "finding:"} {
+			if strings.HasPrefix(lower, prefix) && sameCriterion(strings.TrimSpace(line[len(prefix):]), next) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func findingDoneWhenHas(doneWhen []string, next string) bool {
+	return slices.ContainsFunc(doneWhen, func(criterion string) bool { return sameCriterion(criterion, next) })
+}
+
+func findingCriteriaSupervisorMet(v *Supervision) bool {
+	if v == nil || len(v.Criteria) == 0 {
+		return false
+	}
+	for _, criterion := range v.Criteria {
+		if criterion.State != criterionMet || strings.TrimSpace(criterion.Evidence) == "" ||
+			!strings.HasPrefix(criterion.By, "supervisor:") {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) findingFollowUpCovered(parent Todo, target Todo, next string) bool {
+	if target.ID == parent.ID || target.isConcern() || target.Cancelled() ||
+		target.StartError != "" || target.Supervision == nil || target.Supervision.Supervisor == "" ||
+		!findingHandoffBound(parent, target, next) {
 		return false
 	}
 	if target.DoneAt != nil {
-		return completedFollowUpActionMet(parent, target, f.Next)
-	}
-	if target.ID == parent.ID || target.isConcern() || target.Cancelled() ||
-		target.StartError != "" || target.Supervision == nil || target.Supervision.Supervisor == "" ||
-		!slices.Contains(target.Supervision.DoneWhen, f.Next) {
-		return false
+		return completedFollowUpActionMet(parent, target, next)
 	}
 	// After this parent would leave the handoff stranded during a park.
 	if slices.Contains(target.After, parent.ID) && parent.DoneAt == nil {
 		return false
+	}
+	return true
+}
+
+func (s *Service) investigationActionCovered(parent Todo, f recordedFinding) bool {
+	ids := f.Disposition.followUpIDs()
+	if len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		target, ok := s.todoNow(id)
+		if !ok || !s.findingFollowUpCovered(parent, target, f.Next) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) investigationFollowUpDone(parent Todo, f recordedFinding) bool {
+	ids := f.Disposition.followUpIDs()
+	if len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		target, ok := s.todoNow(id)
+		if !ok || !completedFollowUpActionMet(parent, target, f.Next) {
+			return false
+		}
 	}
 	return true
 }
@@ -441,7 +566,7 @@ func findingActionMet(v *Supervision, next string) bool {
 		return false
 	}
 	return slices.ContainsFunc(v.Criteria, func(c db.TodoCriterion) bool {
-		return c.Criterion == next && c.State == criterionMet && strings.TrimSpace(c.Evidence) != "" &&
+		return sameCriterion(c.Criterion, next) && c.State == criterionMet && strings.TrimSpace(c.Evidence) != "" &&
 			strings.HasPrefix(c.By, "supervisor:")
 	})
 }
@@ -492,7 +617,7 @@ func (s *Service) investigationTransitionError(ctx context.Context, t Todo, v *S
 		switch {
 		case d.Done != "" && s.findingDoneCovered(t, v, f.Next):
 			continue
-		case d.FollowUp != "" && s.investigationActionCovered(t, f):
+		case len(d.followUpIDs()) > 0 && s.investigationActionCovered(t, f):
 			continue
 		case d.NeedsUser != "" && s.investigationDecisionCovers(ctx, t, f):
 			continue
@@ -544,18 +669,25 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 			if !slices.ContainsFunc(in.Dispositions, func(d findingDisposition) bool { return d.ID == f.ID }) {
 				continue
 			}
-			if d := f.Disposition; d.FollowUp != "" {
+			if d := f.Disposition; len(d.followUpIDs()) > 0 {
 				if !s.investigationActionCovered(current, f) {
-					problem = fmt.Errorf("finding %q needs an open or completed independent to-do with the exact next action as a supervised criterion", f.ID)
+					problem = fmt.Errorf("finding %q needs open or completed independent, supervised follow-up to-dos explicitly bound to its exact next action", f.ID)
 					return false
 				}
 			}
 			if d := f.Disposition; d.Done != "" {
-				// The disposition itself is not evidence. Keep the concrete
-				// check and reviewer in the ordinary supervision ledger.
-				if slices.Contains(v.DoneWhen, f.Next) && slices.ContainsFunc(checks, func(c ReviewCheck) bool {
-					return c.Criterion == f.Next && c.Met && clip(oneLine(c.Evidence), 600) == d.Done
+				if slices.ContainsFunc(checks, func(c ReviewCheck) bool {
+					return sameCriterion(c.Criterion, f.Next) && !c.Met
 				}) {
+					problem = fmt.Errorf("finding %q conflicts with a met: false check for its next action; remove the contradiction before recording done_evidence", f.ID)
+					return false
+				}
+				scoped := findingDoneWhenHas(v.DoneWhen, f.Next)
+				if !scoped && !s.findingDoneCovered(current, v, f.Next) {
+					problem = fmt.Errorf("finding %q needs its exact next action in the task's done_when before recording done_evidence; add it with task_scope, or hand the finding to a completed follow-up to-do", f.ID)
+					return false
+				}
+				if scoped {
 					v.applyChecks([]ReviewCheck{{Criterion: f.Next, Met: true, Evidence: d.Done}}, time.Now().UTC(), "supervisor:"+reviewer)
 				}
 				if !s.findingDoneCovered(current, v, f.Next) {
@@ -593,18 +725,23 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 	return fmt.Sprintf("Recorded investigation findings review version %d. The task state stays open for its next review.", in.Version), nil
 }
 
+type receivedFinding struct {
+	ParentID string
+	Finding  recordedFinding
+}
+
 // A handoff remains actionable after the parent is closed. Refuse to close its
 // receiver without completion evidence so that cancellation cannot hide it.
-func (s *Service) investigationReceivedFindings(id string) []recordedFinding {
+func (s *Service) investigationReceivedFindings(id string) []receivedFinding {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
-	var found []recordedFinding
+	var found []receivedFinding
 	for _, t := range s.todos.todos {
 		if t.Supervision != nil && t.Supervision.Investigation != nil {
 			r := t.Supervision.Investigation
 			for _, f := range r.Items {
-				if f.Disposition.FollowUp == id {
-					found = append(found, f)
+				if slices.Contains(f.Disposition.followUpIDs(), id) {
+					found = append(found, receivedFinding{ParentID: t.ID, Finding: f})
 				}
 			}
 		}
@@ -613,10 +750,16 @@ func (s *Service) investigationReceivedFindings(id string) []recordedFinding {
 }
 
 func (s *Service) receivedFindingsCloseError(t Todo, checks []ReviewCheck) error {
-	for _, f := range s.investigationReceivedFindings(t.ID) {
+	for _, received := range s.investigationReceivedFindings(t.ID) {
+		f := received.Finding
 		if findingActionMet(t.Supervision, f.Next) || slices.ContainsFunc(checks, func(c ReviewCheck) bool {
-			return c.Criterion == f.Next && c.Met && strings.TrimSpace(c.Evidence) != ""
+			return sameCriterion(c.Criterion, f.Next) && c.Met && strings.TrimSpace(c.Evidence) != ""
 		}) {
+			continue
+		}
+		if len(checks) > 0 && reviewChecksHaveEvidence(checks) &&
+			findingHandoffBound(Todo{ID: received.ParentID}, t, f.Next) &&
+			(len(t.Supervision.DoneWhen) == 0 || completeReviewCriteriaError(t.Supervision.DoneWhen, checks) == nil) {
 			continue
 		}
 		return i18n.ErrEnglish("assistant-tasks.investigation_handoff_open", i18n.Args{"finding": f.Summary})
@@ -624,16 +767,21 @@ func (s *Service) receivedFindingsCloseError(t Todo, checks []ReviewCheck) error
 	return nil
 }
 
+func reviewChecksHaveEvidence(checks []ReviewCheck) bool {
+	return slices.ContainsFunc(checks, func(c ReviewCheck) bool {
+		return c.Met && strings.TrimSpace(c.Evidence) != ""
+	})
+}
+
 func (s *Service) investigationParentDeleteError(t Todo) error {
 	if t.Supervision == nil || t.Supervision.Investigation == nil {
 		return nil
 	}
 	for _, f := range t.Supervision.Investigation.Items {
-		if f.Disposition.FollowUp == "" {
+		if len(f.Disposition.followUpIDs()) == 0 {
 			continue
 		}
-		target, ok := s.todoNow(f.Disposition.FollowUp)
-		if ok && findingActionMet(target.Supervision, f.Next) {
+		if s.investigationFollowUpDone(t, f) {
 			continue
 		}
 		return i18n.ErrEnglish("assistant-tasks.investigation_parent_handoff_open", i18n.Args{"finding": f.Summary})

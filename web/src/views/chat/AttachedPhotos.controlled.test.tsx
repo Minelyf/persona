@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   fileDownloadURL: vi.fn(),
 }));
 vi.mock("../../lib/store", () => ({ getSession: mocks.getSession }));
-vi.mock("../../lib/api", () => ({ fileThumbURL: mocks.fileThumbURL, fileDownloadURL: mocks.fileDownloadURL }));
+vi.mock("../../lib/api", () => ({ fileThumbURL: mocks.fileThumbURL, fileDownloadURL: mocks.fileDownloadURL, onCredentialChange: vi.fn() }));
 vi.mock("../../ui/icons", () => ({ Icon: ({ name }: { name: string }) => <span data-icon={name} /> }));
 vi.mock("./ImageViewer", () => ({
   ImageViewer: ({ images, start, onClose }: { images: { id: string; src: string }[]; start: number; onClose: () => void }) => (

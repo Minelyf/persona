@@ -1,14 +1,16 @@
-// "Hand work to another computer", the alert sheet's second step (#8037): which Agents (the working and idle ones that
-// belong to a to-do are picked), which computer (the others, ranked and each with why: lib/machine-capabilities.ts
-// rankTargets; the best eligible one is picked and marked, none when none is eligible), then a confirmation naming
-// the source, the target and the Agents. Confirming sends one request to the assistant's main chat
-// (lib/machine-handoff.ts), which starts the work on the target and stops the source Agents after.
-import { useEffect, useMemo, useState } from "react";
+// Confirm the selected work and destination before asking the assistant to move it in the background.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { sessionTitle, stateOf } from "../../lib/format";
 import { rankTargets } from "../../lib/machine-capabilities";
 import { onToolsChange, requestTools, toolsOf } from "../../lib/machine-diagnosis";
-import { defaultHandoff, handoffMessage, sendToPersona } from "../../lib/machine-handoff";
+import { errorText } from "../../lib/api";
+import { conversationPage } from "../../lib/conversation-page";
+import { machineID, sessionID } from "../../lib/ids-wire";
+import { defaultHandoff, MACHINE_HANDOFF_LIMIT, newMachineHandoffID, queueMachineHandoff } from "../../lib/machine-handoff";
+import type { MachineHandoffRequest } from "../../lib/machine-handoff-wire";
+import { navigate } from "../../lib/router";
+import { getState } from "../../lib/store";
 import type { Machine, MachineMetrics, Session } from "../../lib/types";
 import { Button, cx, Dialog, StatePill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -49,7 +51,8 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
     // the pick goes away when that computer is no longer eligible; a first eligible one is picked when there was none
     if (!ranked.some((r) => r.eligible && r.machine.id === target)) setTarget(best);
   }, [ranked, target, best]);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<{ target: Machine; agents: Session[] } | null>(null);
+  const lastSubmission = useRef<{ selection: string; request: MachineHandoffRequest }>(null);
   const [sending, setSending] = useState(false);
   const chosen = agents.filter((s) => picked.has(s.session_id));
   const to = machines.find((m) => m.id === target);
@@ -57,18 +60,29 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
   const toggle = (sid: string) => {
     const next = new Set(picked);
     if (next.has(sid)) next.delete(sid);
-    else next.add(sid);
+    else if (next.size < MACHINE_HANDOFF_LIMIT) next.add(sid);
     setPicked(next);
   };
   const send = async () => {
-    if (!to) return;
+    if (!asking || sending) return;
+    const assistant = getState().assistant;
+    const manager = source.manager ?? assistant?.manager;
+    const sessionIDs = asking.agents.map((s) => sessionID(s.session_id));
+    const selection = JSON.stringify([source.id, asking.target.id, [...sessionIDs].sort()]);
+    const request = lastSubmission.current?.selection === selection ? lastSubmission.current.request : {
+      request_id: newMachineHandoffID(), source_machine_id: machineID(source.id), target_machine_id: machineID(asking.target.id), session_ids: sessionIDs,
+    };
+    lastSubmission.current = { selection, request };
     setSending(true);
     try {
-      const ok = await sendToPersona(handoffMessage(source, to, chosen), (text, tone, action) => toast(text, tone, action));
-      setAsking(false);
-      if (ok) onDone();
+      const item = await queueMachineHandoff(request, manager);
+      toast(t("machines-alerts.handoff_saved"), "ok", {
+        label: t("machines-alerts.handoff_view_progress"),
+        run: () => navigate(conversationPage(item.conversation, assistant?.main_machine_id ?? assistant?.machine_id, manager)),
+      });
+      onDone();
     } catch (e) {
-      toast(String(e instanceof Error ? e.message : e), "error");
+      toast(errorText(e), "error");
     } finally {
       setSending(false);
     }
@@ -80,7 +94,7 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
         <Icon name="chevron" size={12} className="rotate-90" />
         {t("machines-alerts.handoff_back")}
       </button>
-      <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.handoff_intro", { machine: source.name })}</p>
+      <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.handoff_intro")}</p>
 
       <h3 className="mt-4 mb-1.5 text-label font-medium text-ink-3">{t("machines-alerts.handoff_which")}</h3>
       {agents.length ? (
@@ -90,10 +104,10 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
             return (
               <li key={s.session_id}>
                 <label className="flex cursor-pointer items-center gap-2 rounded-control px-1 py-1.5 hover:bg-hover" data-session={s.session_id}>
-                  <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={picked.has(s.session_id)} onChange={() => toggle(s.session_id)} />
+                  <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={picked.has(s.session_id)} disabled={!picked.has(s.session_id) && picked.size >= MACHINE_HANDOFF_LIMIT} onChange={() => toggle(s.session_id)} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-meta text-ink">{sessionTitle(s)}</span>
-                    <span className="block truncate text-submeta text-ink-3">{s.todo ? t("machines-alerts.handoff_todo", { title: s.todo.title }) : needs ? t("machines-alerts.handoff_needs_you") : t("machines-alerts.handoff_no_todo")}</span>
+                    <span className="block truncate text-submeta text-ink-3">{needs ? t("machines-alerts.handoff_needs_you") : s.todo && t("machines-alerts.handoff_todo", { title: s.todo.title })}</span>
                   </span>
                   <StatePill state={stateOf(s)} />
                 </label>
@@ -128,38 +142,39 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
         {ranked.length > 0 && !best && <p className="text-meta text-ink-2" role="status">{t("machines-alerts.handoff_none_eligible")}</p>}
       </div>
 
+      {agents.length > MACHINE_HANDOFF_LIMIT && <p className="text-submeta text-ink-3">{t("machines-alerts.handoff_limit", { count: MACHINE_HANDOFF_LIMIT })}</p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button tone="primary" icon="forward" disabled={!to || !chosen.length} onClick={() => setAsking(true)} testId="handoff-next">
+        <Button tone="primary" icon="forward" disabled={!to || !chosen.length} onClick={() => to && setAsking({ target: to, agents: chosen })} testId="handoff-next">
           {t("machines-alerts.handoff_send")}
         </Button>
         <span className="text-submeta text-ink-3">{t("machines-alerts.handoff_note")}</span>
       </div>
 
       <Dialog
-        open={asking}
-        onClose={() => !sending && setAsking(false)}
+        open={!!asking}
+        onClose={() => !sending && setAsking(null)}
         title={t("machines-alerts.handoff_confirm_title")}
         footer={
           <>
-            <Button tone="quiet" disabled={sending} onClick={() => setAsking(false)}>
+            <Button tone="quiet" disabled={sending} onClick={() => setAsking(null)}>
               {t("common.cancel")}
             </Button>
             <Button tone="primary" busy={sending} onClick={() => void send()} testId="handoff-confirm">
-              {t("machines-alerts.handoff_confirm")}
+              {sending ? t("machines-alerts.handoff_saving") : t("machines-alerts.handoff_confirm")}
             </Button>
           </>
         }
       >
-        <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.handoff_confirm_body", { source: source.name, target: to?.name ?? "", count: chosen.length })}</p>
+        <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.handoff_confirm_body", { source: source.name, target: asking?.target.name ?? "", count: asking?.agents.length ?? 0 })}</p>
         <ul className="mt-2 space-y-1" data-testid="handoff-confirm-list">
-          {chosen.map((s) => (
+          {asking?.agents.map((s) => (
             <li key={s.session_id} className="flex items-center gap-2 text-meta">
               <span className="min-w-0 flex-1 truncate text-ink">{sessionTitle(s)}</span>
               {s.todo && <span className="max-w-[45%] shrink-0 truncate text-submeta text-ink-3">{s.todo.title}</span>}
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-submeta text-ink-3">{t("machines-alerts.handoff_confirm_note", { source: source.name })}</p>
+        <p className="mt-2 text-submeta text-ink-3">{source.online ? t("machines-alerts.handoff_confirm_note") : t("machines-alerts.handoff_wait_for_source", { source: source.name })}</p>
       </Dialog>
     </div>
   );

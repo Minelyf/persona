@@ -16,6 +16,12 @@ export interface TodoRowActions {
   pickDue: () => void;
   /** Opens the hand-over dialog. */
   handOver: () => void;
+  /** Optional v2 quick action: marks an unseen finished item as seen. */
+  markSeen?: () => void;
+  /** Optional v2 quick action: opens direction picker for this to-do. */
+  changeDirection?: () => void;
+  /** Optional v2 quick action: opens parent-goal picker for this to-do. */
+  changeParent?: () => void;
   /** Opens the delete confirmation. */
   remove: () => void;
 }
@@ -118,6 +124,13 @@ export function todoRowMenu(todo: Todo, open: boolean, now: number, act: TodoRow
       ],
     },
     ...(todo.done_at ? [] : [{ key: "hand-over", label: t("todos-menu.hand_over"), icon: "hand", divider: true, onSelect: act.handOver } satisfies MenuItem]),
+    ...(act.markSeen ? [{ key: "mark-seen", label: t("todos.v2_menu_mark_seen"), icon: "check", divider: Boolean(todo.done_at), onSelect: act.markSeen } satisfies MenuItem] : []),
+    ...(act.changeDirection
+      ? [{ key: "move-direction", label: t("todos.detail_change_direction"), icon: "target", divider: !act.markSeen && Boolean(todo.done_at), onSelect: act.changeDirection } satisfies MenuItem]
+      : []),
+    ...(act.changeParent
+      ? [{ key: "change-parent", label: t("todos.detail_change_parent"), icon: "layers", onSelect: act.changeParent } satisfies MenuItem]
+      : []),
     { key: "delete", label: t("todos.delete_menu"), icon: "trash", danger: true, divider: true, onSelect: act.remove },
   ];
 }

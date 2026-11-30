@@ -736,18 +736,8 @@ struct CodeTabsBar: View {
             ForEach(tabs.items, id: \.value) { t in
                 let picked = t.value == current
                 Button {
-                    if let displayed {
-                        let before = model.values[tabs.name]
-                        model.values[tabs.name] = t.value
-                        var chosen = [tabs.name: t.value]
-                        if model.view?.search != nil { chosen["q"] = model.query }
-                        let execute = model.prepared(tabs.action, with: chosen, displayed: displayed)
-                        Task {
-                            let outcome = await execute()
-                            if outcome.error != nil || outcome.cancelled { model.values[tabs.name] = before }
-                            ExtensionOutcome.show(outcome, app: app, link: $link)
-                        }
-                    } else { Task { ExtensionOutcome.show(await model.pickTab(t.value), app: app, link: $link) } }
+                    let execute = model.preparedTab(t.value, displayed: displayed)
+                    Task { ExtensionOutcome.show(await execute(), app: app, link: $link) }
                 } label: {
                     HStack(spacing: Theme.Space.xs) {
                         Text(t.title?.isEmpty == false ? t.title! : t.value).lineLimit(1)

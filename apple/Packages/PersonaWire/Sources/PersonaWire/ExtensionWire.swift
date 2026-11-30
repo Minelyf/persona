@@ -58,6 +58,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
     /// clients draw declared entry lists after opting in; other clients receive compatibility projections.
     public var configuration: JSONValue?
     public var secrets: [ExtensionSecretSpec]?
+    public var setupGuide: ExtensionSetupGuideSpec?
     /// The program checks a change of its settings or secrets before the hub saves it (settings.check).
     public var settingsCheck: Bool?
     public var permissions: ExtensionPermissions?
@@ -71,7 +72,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
     public var hostIntegrations: [ExtensionHostIntegrationSpec]?
     public var upgrade: ExtensionUpgradeSpec?
 
-    public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, tags: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, hostIntegrations: [ExtensionHostIntegrationSpec]? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
+    public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, tags: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, setupGuide: ExtensionSetupGuideSpec? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, hostIntegrations: [ExtensionHostIntegrationSpec]? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
         self.manifestVersion = manifestVersion
         self.id = id
         self.name = name
@@ -92,6 +93,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         self.extensionPack = extensionPack
         self.configuration = configuration
         self.secrets = secrets
+        self.setupGuide = setupGuide
         self.settingsCheck = settingsCheck
         self.permissions = permissions
         self.tools = tools
@@ -121,6 +123,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         case extensionPack = "extension_pack"
         case configuration
         case secrets
+        case setupGuide = "setup_guide"
         case settingsCheck = "settings_check"
         case permissions
         case tools
@@ -151,6 +154,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         self.extensionPack = try? c.decodeIfPresent([ExtensionPackMember].self, forKey: .extensionPack)
         self.configuration = try? c.decodeIfPresent(JSONValue.self, forKey: .configuration)
         self.secrets = try? c.decodeIfPresent([ExtensionSecretSpec].self, forKey: .secrets)
+        self.setupGuide = try? c.decodeIfPresent(ExtensionSetupGuideSpec.self, forKey: .setupGuide)
         self.settingsCheck = try? c.decodeIfPresent(Bool.self, forKey: .settingsCheck)
         self.permissions = try? c.decodeIfPresent(ExtensionPermissions.self, forKey: .permissions)
         self.tools = try? c.decodeIfPresent([ExtensionToolSpec].self, forKey: .tools)
@@ -732,14 +736,18 @@ public nonisolated struct ExtensionSecretSpec: Codable, Hashable, Sendable {
     public var name: String
     public var title: String
     public var description: String?
+    /// Optional settings section, using the same vocabulary as configuration fields. An empty string is equivalent to
+    /// omission.
+    public var section: String?
     public var required: Bool?
     /// last4: once set, the settings show its last four characters.
     public var hint: JSONValue?
 
-    public init(name: String = "", title: String = "", description: String? = nil, required: Bool? = nil, hint: JSONValue? = nil) {
+    public init(name: String = "", title: String = "", description: String? = nil, section: String? = nil, required: Bool? = nil, hint: JSONValue? = nil) {
         self.name = name
         self.title = title
         self.description = description
+        self.section = section
         self.required = required
         self.hint = hint
     }
@@ -748,6 +756,7 @@ public nonisolated struct ExtensionSecretSpec: Codable, Hashable, Sendable {
         case name
         case title
         case description
+        case section
         case required
         case hint
     }
@@ -757,8 +766,65 @@ public nonisolated struct ExtensionSecretSpec: Codable, Hashable, Sendable {
         self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
         self.description = try? c.decodeIfPresent(String.self, forKey: .description)
+        self.section = try? c.decodeIfPresent(String.self, forKey: .section)
         self.required = try? c.decodeIfPresent(Bool.self, forKey: .required)
         self.hint = try? c.decodeIfPresent(JSONValue.self, forKey: .hint)
+    }
+}
+
+/// Plain-text instructions for setting up the extension, in the order its author declares.
+public nonisolated struct ExtensionSetupGuideSpec: Codable, Hashable, Sendable {
+    public var title: String
+    public var summary: String?
+    public var steps: [ExtensionSetupGuideStep]
+
+    public init(title: String = "", summary: String? = nil, steps: [ExtensionSetupGuideStep] = []) {
+        self.title = title
+        self.summary = summary
+        self.steps = steps
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case summary
+        case steps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.summary = try? c.decodeIfPresent(String.self, forKey: .summary)
+        self.steps = (try? c.decodeIfPresent([ExtensionSetupGuideStep].self, forKey: .steps)) ?? []
+    }
+}
+
+public nonisolated struct ExtensionSetupGuideStep: Codable, Hashable, Sendable {
+    public var title: String
+    public var description: String?
+    /// An absolute HTTPS link with a host and no credentials, whitespace, or backslashes.
+    public var url: String?
+    public var linkLabel: String?
+
+    public init(title: String = "", description: String? = nil, url: String? = nil, linkLabel: String? = nil) {
+        self.title = title
+        self.description = description
+        self.url = url
+        self.linkLabel = linkLabel
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case description
+        case url
+        case linkLabel = "link_label"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
+        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
+        self.linkLabel = try? c.decodeIfPresent(String.self, forKey: .linkLabel)
     }
 }
 

@@ -42,7 +42,7 @@ func (s *Service) runtimeWithoutSupervisionPolicy(ctx context.Context, machine, 
 
 func (s *Service) supervisionInstructions(ctx context.Context, machine, id string) (string, error) {
 	cfg := s.settings(ctx)
-	if id == "" || s.isWorkMachine(machine) {
+	if id == "" {
 		return "", nil
 	}
 	main := id == cfg.Main

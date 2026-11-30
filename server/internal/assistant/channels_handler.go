@@ -35,14 +35,14 @@ func (s *Service) ChannelReceive(ctx context.Context, p ChannelReceive) error {
 	if m.Owner != nil && !*m.Owner {
 		return badRequest(errors.New(i18n.T(s.botLang(ctx), "assistant-channels_plugin.mention_owner_required")))
 	}
-	admission, err := s.admitChannelMessage(ctx, p.Channel, m)
+	admission, err := s.admitChannelMessage(ctx, p.Channel, m, p.Action)
 	if err != nil {
 		return &rpc.Error{Code: CodeTryAgain, Message: err.Error()} // the hub hands it over again
 	}
 	if admission == nil {
-		return nil // delivered again
+		return nil // the provider repeated a receipt
 	}
-	go admission.run(s, m, p.Action)
+	go admission.run(s)
 	return nil
 }
 
@@ -232,6 +232,7 @@ func (s *Service) channelsReconnected(ctx context.Context) {
 	if _, err := s.chat().Status(ctx); err != nil { // the pairing as it is now (feishuReconcile)
 		s.logf("channels: the Feishu bot's status: %v", err)
 	}
+	s.recoverChannelAdmissions(ctx)
 	go s.sweepChannelRuns()
 	s.channelsCatchUp(ctx)
 }

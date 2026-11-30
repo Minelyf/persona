@@ -253,9 +253,9 @@ func TestTodosV2DetailInheritsDirectionOnlyFromVisibleAncestors(t *testing.T) {
 			MachineID: "server", SessionID: "private", Cwd: identity.HealthDir("/home/owner"),
 		})
 	})
-	child := e.task("Child outside the private space", func(todo *Todo) { todo.PartOf = parent })
+	child := e.task("Child outside the private space", func(todo *Todo) { todo.PartOf, todo.directionStored = parent, false })
 	public := e.task("Visible parent", func(todo *Todo) { todo.DirectionID = "conv_lead_b" })
-	publicChild := e.task("Visible child", func(todo *Todo) { todo.PartOf = public })
+	publicChild := e.task("Visible child", func(todo *Todo) { todo.PartOf, todo.directionStored = public, false })
 
 	read := func(role, id string) (int, listedTodo) {
 		t.Helper()
@@ -289,16 +289,16 @@ func TestTodosV2DirectionVisibilityHTTPListPaginatedAndSingle(t *testing.T) {
 		todo.DirectionID = "conv_lead_a"
 	})
 	inheritedChildID := e.task("Inherited child", func(todo *Todo) {
-		todo.PartOf = explicitParentID
+		todo.PartOf, todo.directionStored = explicitParentID, false
 	})
 
-	umbrellaID := e.task("Umbrella goal", func(todo *Todo) {})
+	umbrellaID := e.task("Umbrella goal", func(todo *Todo) { todo.directionStored = false })
 	umbrellaChildID := e.task("Umbrella directed child", func(todo *Todo) {
-		todo.PartOf = umbrellaID
+		todo.PartOf, todo.directionStored = umbrellaID, false
 		todo.Supervision = &Supervision{Supervisor: "conv_lead_b"}
 	})
 	umbrellaSiblingID := e.task("Umbrella undirected sibling", func(todo *Todo) {
-		todo.PartOf = umbrellaID
+		todo.PartOf, todo.directionStored = umbrellaID, false
 	})
 
 	mixedParentID := e.task("Mixed umbrella", func(todo *Todo) {})
@@ -550,14 +550,14 @@ func TestTodosV2DirectionVisibilityTodoCreateAutoPopulate(t *testing.T) {
 		return created
 	}
 
-	// 1. todos_v2=false: leader and part_of creates leave direction_id empty (legacy unchanged).
+	// 1. Creation stores ownership even with the legacy view selected.
 	legacyLeader := callCreate("conv_lead_a", map[string]any{"title": "Legacy leader create"})
-	if legacyLeader.DirectionID != "" {
-		t.Fatalf("todos_v2=false leader todo_create: direction_id = %q, want empty", legacyLeader.DirectionID)
+	if legacyLeader.DirectionID != "conv_lead_a" {
+		t.Fatalf("todos_v2=false leader todo_create: direction_id = %q, want conv_lead_a", legacyLeader.DirectionID)
 	}
 	legacyPiece := callCreate("conv_main", map[string]any{"title": "Legacy piece create", "part_of": parentWithDirID})
-	if legacyPiece.DirectionID != "" {
-		t.Fatalf("todos_v2=false part_of todo_create: direction_id = %q, want empty", legacyPiece.DirectionID)
+	if legacyPiece.DirectionID != "conv_lead_b" {
+		t.Fatalf("todos_v2=false part_of todo_create: direction_id = %q, want conv_lead_b", legacyPiece.DirectionID)
 	}
 
 	// 2. Enable todos_v2=true.

@@ -146,6 +146,9 @@ type Interaction struct {
 	// the owner (node/larkgate.go). Runtimes cannot declare it (node/runtimes_events.go clears it), and the
 	// manager honors it only on permission cards.
 	OutwardWrite bool `json:"outward_write,omitempty"`
+	// DecisionClass identifies which of the owner's six decision classes this trusted server-produced card
+	// belongs to. Runtimes and nodes cannot declare it (node/runtimes_events.go and assistant/fleet_ix.go clear it).
+	DecisionClass DecisionClass `json:"decision_class,omitempty"`
 	// Format is a script ask's opt-in card rendering. Only "markdown" is emitted; absent keeps literal text.
 	Format          string       `json:"format,omitempty"`
 	Summary         string       `json:"summary,omitempty"`

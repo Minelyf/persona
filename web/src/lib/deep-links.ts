@@ -24,7 +24,7 @@ export type DeepPage =
   | { page: "knowledge-entry"; kind: string; id: string }
   | { page: "machines" }
   | ({ page: "machine"; id: string } & MachineLocation)
-  | { page: "settings"; tab?: string; item?: string; manager?: string; otherManager?: string; filter?: string; prefill?: string; integration?: string }
+  | { page: "settings"; tab?: string; item?: string; manager?: string; otherManager?: string; filter?: string; flow?: string; prefill?: string; integration?: string }
   | { page: "extension"; extension: string; ui: string; state?: string };
 
 /** The knowledge base's kinds (lib/kb.ts KB_KINDS; a test keeps the two the same). */
@@ -35,7 +35,7 @@ export const DEEP_KB_KINDS = ["projects", "topics", "chats", "people", "docs", "
 export const DEEP_SETTINGS_TABS: Record<string, string | null> = {
   general: null, appearance: null, persona: null, prompts: null, notifications: null, models: "purpose", agents: null, channels: "channel",
   connectors: "connector", sources: "state", extensions: "extension", integrations: "integration", shortcuts: null, advanced: null, devices: null, hub: null,
-  managers: null, knowledge: null, avatar: null, labs: null,
+  managers: null, messaging: null, knowledge: null, avatar: null, labs: null,
 };
 
 export type LegacyIntegrationTab = "channels" | "connectors" | "extensions" | "sources";
@@ -70,9 +70,10 @@ export function parseSettingsPath(path: string): { tab: string; sub: string | nu
 
   const parts = slash >= 0 ? rest.slice(slash + 1).split("/") : [];
   const first = decodeURIComponentSafe(parts[0] ?? "");
+  const firstId = splitSettingsOwner(first).id;
   // The integration sub-codec owns the escaping inside a sources route. Other settings
   // items (including legacy sources state) use decoded path components.
-  let sub = tab === "integrations" && splitSettingsOwner(first).id === "-sources"
+  let sub = tab === "integrations" && (firstId === "-sources" || firstId.startsWith("-sources:"))
     ? [first, ...parts.slice(1)].join("/")
     : parts.map(decodeURIComponentSafe).join("/");
 
@@ -82,7 +83,7 @@ export function parseSettingsPath(path: string): { tab: string; sub: string | nu
     const segments = sub.split("/");
     const ownerIndex = segments[0] === "-market" ? 2 : segments[0] === "-channels" ? 1 : 0;
     const item = segments[ownerIndex];
-    if (item && (!item.startsWith("-") || item === "-sources") && !splitSettingsOwner(item).manager) {
+    if (item && (!item.startsWith("-") || item === "-sources" || item === "-sent" || item.startsWith("-sources:")) && !splitSettingsOwner(item).manager) {
       segments[ownerIndex] = `${item}@${manager}`;
       sub = segments.join("/");
     }
@@ -118,7 +119,7 @@ function settingsPage(q: URLSearchParams, route?: ReturnType<typeof parseSetting
     const set = q.getAll("set");
     const prefill = set.length === 1 ? set[0] : undefined;
     const integration = tab === "integrations" ? undefined : q.get("integration") ?? undefined;
-    return clean({ page: "settings", tab, item: item ?? undefined, manager, otherManager, filter: q.get("filter") ?? undefined, prefill, integration });
+    return clean({ page: "settings", tab, item: item ?? undefined, manager, otherManager, filter: q.get("filter") ?? undefined, flow: q.get("flow") ?? undefined, prefill, integration });
   }
   return clean({ page: "settings", tab, item: item ?? undefined, manager });
 }
@@ -282,7 +283,7 @@ export function pagePath(p: DeepPage): string {
     case "settings": {
       const key = p.tab ? DEEP_SETTINGS_TABS[p.tab] : null;
       return withQuery("/settings", [["tab", p.tab], [key ?? "", key ? p.item : undefined],
-        ["manager", p.manager], ["manager", p.otherManager], ["filter", p.filter], ["set", p.prefill], ["integration", p.integration]]);
+        ["manager", p.manager], ["manager", p.otherManager], ["filter", p.filter], ["flow", p.flow], ["set", p.prefill], ["integration", p.integration]]);
     }
     case "extension":
       return withQuery(`/extension/${enc(p.extension)}/${enc(p.ui)}`, [["state", p.state]]);

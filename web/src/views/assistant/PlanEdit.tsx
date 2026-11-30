@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { PLAN_PERMISSIONS, planEditsChanged, planEditsOf, planEditsToSend, type PlanTask, type PlanTaskEdit, type TaskPlan } from "../../lib/feed";
 import { getState, hubHas, useStore } from "../../lib/store";
-import { machineStartBlocked, ULTRACODE_FEATURE } from "../../lib/ultracode";
+import { machineStartBlocked, planOffersUltracode, ULTRACODE_FEATURE } from "../../lib/ultracode";
 import { Button, Dialog } from "../../ui/atoms";
 import { askConfirm } from "../../ui/confirm";
 import { UltracodeStartRow } from "../chat/UltracodeControls";
@@ -106,7 +106,7 @@ export function PlanEditDialog({ plan, original, ultracode, onClose, onStart }: 
                 <label htmlFor={`${id}-model`} className={LABEL}>{t("assistant-taskeditor.plan_edit_model")}</label>
                 <input id={`${id}-model`} value={task.model ?? ""} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder={modelPlaceholder(plan.tasks[i]?.model, plan.tasks[i]?.tier)} onChange={(e) => set(i, { model: e.target.value })} className={FIELD} />
               </div>
-              {ultracodeOffered && (
+              {ultracodeOffered && planOffersUltracode(plan.tasks[i]!) && (
                 <div data-testid="plan-edit-ultracode">
                   <UltracodeStartRow on={task.ultracode} blocked={machineStartBlocked({ features, machines }, task.machine)} onChange={(on) => set(i, { ultracode: on })} />
                 </div>

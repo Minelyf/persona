@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"reflect"
 	"regexp"
 	"slices"
@@ -442,7 +441,10 @@ func TestWritableTaskPlanNeedsNoExplicitPermission(t *testing.T) {
 			t.Fatalf("%s, read-only: %v", self, err)
 		}
 	}
-	if got := len(s.tasks.plans); got != 14 {
+	s.tasks.mu.Lock()
+	got := len(s.tasks.plans)
+	s.tasks.mu.Unlock()
+	if got != 14 {
 		t.Fatalf("plans saved: %d", got)
 	}
 }
@@ -472,13 +474,14 @@ func TestTaskPlanRoleFromAnyConversation(t *testing.T) {
 	if _, err := s.toolTaskPlan(ctx, "conv1", leaderPlanArgs("boss")); err == nil || !strings.Contains(err.Error(), `"boss" is not one`) {
 		t.Fatalf("a made-up role: %v", err)
 	}
-	if _, err := s.toolTaskPlan(ctx, "conv1", leaderPlanArgs("leader")); err != nil {
+	res, err = s.toolTaskPlan(ctx, "conv1", leaderPlanArgs("leader"))
+	if err != nil {
 		t.Fatalf("the main conversation's leader: %v", err)
 	}
 	// A client's edit on the card can change what the user may, never the role.
-	p := &TaskPlan{}
-	for _, pl := range s.tasks.plans {
-		p = pl
+	p, err := s.loadPlan(ctx, planIDRe.FindString(res))
+	if err != nil {
+		t.Fatal(err)
 	}
 	task := p.Tasks[0]
 	applyPlanEdit(&task, PlanTask{Role: "", Parent: "todo_x", Machine: "box"})
@@ -1766,59 +1769,20 @@ func TestLeaderRestartedOnAnotherComputerIsStillReached(t *testing.T) {
 	}
 }
 
-// A leader of a writable task on a work-trust computer is refused at planning and at start, readably, because that
-// computer's agents get no task_plan / task_review.
-func TestTaskLeaderRefusedOnWorkTrustMachine(t *testing.T) {
+// A task leader on a computer listed in legacy WorkMachines is planned, started, retried, and health-detoured
+// identically to any personal computer.
+func TestTaskLeaderAllowsLegacyWorkTrustMachine(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()
 	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = []string{"box"} })
-	args := leaderPlanArgs("leader")
-	if _, err := s.toolTaskPlan(ctx, "conv1", args); err == nil || !strings.Contains(err.Error(), "work-trust computer") {
-		t.Fatalf("planning a leader on a work-trust computer: %v", err)
-	}
-	// A saved plan that names one is held at Start too.
-	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = nil })
-	res, err := s.toolTaskPlan(ctx, "conv1", args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = []string{"box"} })
-	_, err = s.startPlan(ctx, planIDRe.FindString(res), nil, false)
-	var invalid planInvalid
-	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "work-trust computer") {
-		t.Fatalf("starting a saved leader plan on a work-trust computer: %v", err)
-	}
-	if len(f.starts) != 0 {
-		t.Fatalf("it started: %v", f.starts)
-	}
-}
-
-// A task leader never lands on a work-trust computer by any other road either: a retry of a saved plan, a recovered or
-// remedy start (startTaskAgent), nor a flexible task moved by the health check.
-func TestTaskLeaderNeverLandsOnWorkTrustMachine(t *testing.T) {
-	s, f := newQuietService(t)
-	ctx := context.Background()
-	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = []string{"box"} })
-	_, _, err := s.startTaskAgent(ctx, &PlanTask{Title: "L", Prompt: "p", Machine: "box", Cwd: "/code/app", Role: roleLeader, Permission: "bypassPermissions"}, true)
-	if err == nil || !strings.Contains(err.Error(), "work-trust computer") {
-		t.Fatalf("starting a task leader on a work-trust computer: %v", err)
-	}
-	f.mu.Lock()
-	starts := len(f.starts)
-	f.mu.Unlock()
-	if starts != 0 {
-		t.Fatalf("a start went out: %v", f.starts)
-	}
-	// Retry of a saved leader plan on a computer that is work-trust now.
-	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = nil })
 	res, err := s.toolTaskPlan(ctx, "conv1", leaderPlanArgs("leader"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("planning a leader on a legacy work-trust computer: %v", err)
 	}
 	id := planIDRe.FindString(res)
 	started, err := s.startPlan(ctx, id, nil, false)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("starting a leader plan on a legacy work-trust computer: %v", err)
 	}
 	todo := started.Tasks[0].TodoID
 	waitFor(t, "the first start", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.starts) == 1 })
@@ -1826,22 +1790,21 @@ func TestTaskLeaderNeverLandsOnWorkTrustMachine(t *testing.T) {
 	if err := s.failTodo(ctx, todo, "did not start"); err != nil {
 		t.Fatal(err)
 	}
-	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = []string{"box"} })
-	if _, err := s.retryTask(ctx, todo); err == nil || !strings.Contains(err.Error(), "work-trust computer") {
-		t.Fatalf("retrying a leader plan on a work-trust computer: %v", err)
+	if _, err := s.retryTask(ctx, todo); err != nil {
+		t.Fatalf("retrying a leader plan on a legacy work-trust computer: %v", err)
 	}
 }
 
-// healthyPlace never moves a flexible task leader to a work-trust computer, while an ordinary task may go there.
-func TestHealthDetourSkipsWorkTrustForTaskLeaders(t *testing.T) {
+// healthyPlace moves a flexible task leader to a healthy computer even when listed in legacy WorkMachines.
+func TestHealthDetourAllowsLegacyWorkTrustForTaskLeaders(t *testing.T) {
 	s, f := rerouteHub(t)
 	f.setHello(func(h *Hello) { h.Assistant.WorkMachines = []string{"box"} })
 	blockWorkLauncher(s, "l4")
 	failWorkLauncherCheck(s, "server") // box is the only healthy alternative
 	ctx := context.Background()
 	leader := PlanTask{Title: "L", Machine: "l4", Cwd: "~/code/app", Launcher: "work", MachinePolicy: machineFlexible, Role: roleLeader}
-	if s.healthyPlace(ctx, &leader) || leader.Machine != "l4" {
-		t.Fatalf("a task leader was moved to a work-trust computer: %+v", leader)
+	if !s.healthyPlace(ctx, &leader) || leader.Machine != "box" {
+		t.Fatalf("a task leader was not moved to legacy work-trust computer: %+v", leader)
 	}
 	ordinary := PlanTask{Title: "O", Machine: "l4", Cwd: "~/code/app", Launcher: "work", MachinePolicy: machineFlexible}
 	if !s.healthyPlace(ctx, &ordinary) || ordinary.Machine != "box" {

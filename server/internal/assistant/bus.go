@@ -332,15 +332,6 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 			svc.refreshToolVisibility(ctx, func() bool { return true }, keep)
 		}
 	}
-	if own, err := readOwnConfig(b.opts.ConfigFile); err == nil {
-		if err := own.validatePlacement(h); err != nil {
-			// Existing node connections survive a failed hub handshake. Keep its new
-			// restrictions before rejecting placement, so they cannot serve stale access.
-			keepHello()
-			b.helloKept(conn)
-			return err
-		}
-	}
 	keepHello()
 	// The outbox waits until what follows has reported the manager's state on this connection (its extensions, its
 	// cards): a card's push needs the card, an extension's live update the extension (outbox.go).
@@ -445,9 +436,6 @@ func (b *BusHub) setHello(h Hello) Hello {
 	}
 	b.legacyMu.Unlock()
 	own, err := readOwnConfig(b.opts.ConfigFile)
-	if err == nil {
-		err = own.validatePlacement(h)
-	}
 	b.mu.Lock()
 	if err != nil {
 		own = b.own
@@ -779,6 +767,26 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		return s.Rename(ctx, p)
 	case assistantwire.MethodAgentStartParams, assistantwire.MethodAgentResumeParams, assistantwire.MethodAgentTabName:
 		return b.agentRequest(ctx, s, method, decode) // agents_bus.go
+	case assistantwire.MethodExecutionPoolResolve:
+		var p assistantwire.ExecutionPoolResolveParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		res, err := s.resolveExecutionPool(ctx, p.Request, s.appLang(ctx, p.Lang))
+		if err != nil {
+			return nil, badRequest(err, s.appLang(ctx, p.Lang))
+		}
+		return res, nil
+	case assistantwire.MethodEntitySessionLinks:
+		var p assistantwire.EntitySessionLinksParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		links, err := s.attachSessionStartLinks(ctx, p.Session, p.Links)
+		if err != nil {
+			return nil, badRequest(err, s.requestCtxLang(ctx))
+		}
+		return map[string]any{"ok": true, "links": links}, nil
 	// The channels' (channels.go, feishu.go).
 	case assistantwire.MethodChannelUnbound:
 		var p ChannelUnbound
@@ -831,6 +839,9 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return b.askPreparedHub(ctx, p.Interaction, p.Replacement)
+	case assistantwire.MethodAssistantLarkInvalidate:
+		return handleBusRequest(ctx, assistantwire.AssistantLarkInvalidateMethod, decode,
+			func(ctx context.Context, _ buswire.None) (buswire.None, error) { return s.invalidateAssistantLark(ctx) })
 	}
 	if out, ok, err := s.kbRequest(ctx, method, params); ok { // the knowledge base's (kb_bus.go)
 		return out, err

@@ -58,7 +58,7 @@
   "mail_client_id_empty": "Enter your Entra app's Application (client) ID",
   "mail_client_id_invalid": "That doesn't look like a client ID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)",
   "setting_awaySummaryEnabled": "Recap when you return",
-  "setting_awaySummaryEnabled_detail": "After you have been away 5 minutes or more, Claude first sums up what happened",
+  "setting_awaySummaryEnabled_detail": "After you have been away 5 minutes or more, Persona first sums up what happened",
   "setting_alwaysThinkingEnabled": "Always think first",
   "setting_alwaysThinkingEnabled_detail": "Claude thinks carefully before every answer: better, but slower and uses more of your quota",
   "setting_effortLevel": "Thinking effort",

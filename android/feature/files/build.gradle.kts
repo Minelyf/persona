@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.androidx.activity)
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.markdown)
     implementation(libs.androidx.core)
     testImplementation(libs.junit)

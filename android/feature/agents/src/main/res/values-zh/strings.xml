@@ -165,7 +165,8 @@
     <string name="agents_repo_actions">仓库操作</string>
     <string name="agents_copy_workspace_path">拷贝工作区路径</string>
     <string name="agents_idle_repositories">空闲的仓库</string>
-    <string name="agents_card_question">Claude 在问你</string>
+    <string name="agents_card_question">Persona 在问你</string>
+    <string name="agents_card_question_claude">Claude 在问你</string>
     <string name="agents_card_question_by">%1$s 在问你</string>
     <string name="agents_card_permission">在等你批准</string>
     <string name="agents_card_permission_by">%1$s 在等你批准</string>

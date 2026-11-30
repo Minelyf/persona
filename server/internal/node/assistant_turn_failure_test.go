@@ -1,6 +1,8 @@
 package node
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -63,4 +65,133 @@ func TestAssistantTurnFailureFromResult(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
+	t.Run("unexpected busy exit with stderr surfaces and clears on new turn or reply", func(t *testing.T) {
+		n := assistantNode(t)
+		done := make(chan struct{})
+		close(done)
+		p := &assistantProc{
+			id:         "11111111-2222-3333-4444-555555555555",
+			busy:       true,
+			stderrDone: done,
+			stderrTail: []string{"fatal error: out of memory"},
+		}
+		n.recordAssistantExitError(p.id, p, errors.New("exit status 137"))
+
+		s := proto.Session{SessionID: p.id, Status: proto.StatusIdle}
+		n.decorate(&s)
+		if !strings.Contains(s.TurnError, "fatal error: out of memory") || s.TurnErrorKind != "" {
+			t.Fatalf("unexpected exit decorate = %q (%q)", s.TurnError, s.TurnErrorKind)
+		}
+
+		working := proto.Session{SessionID: p.id, Status: proto.StatusWorking}
+		n.decorate(&working)
+		if working.TurnError != "" {
+			t.Fatalf("working session kept exit error: %q", working.TurnError)
+		}
+		after := proto.Session{SessionID: p.id, Status: proto.StatusIdle}
+		n.decorate(&after)
+		if after.TurnError != "" {
+			t.Fatalf("exit error survived working state: %q", after.TurnError)
+		}
+	})
+
+	t.Run("auth error stderr tail sets user turn error kind", func(t *testing.T) {
+		n := assistantNode(t)
+		p := &assistantProc{
+			id:         "77777777-2222-3333-4444-555555555555",
+			busy:       true,
+			stderrTail: []string{"Invalid API key · Fix external API key"},
+		}
+		n.recordAssistantExitError(p.id, p, errors.New("exit status 1"))
+		s := proto.Session{SessionID: p.id, Status: proto.StatusIdle}
+		n.decorate(&s)
+		if !strings.Contains(s.TurnError, "Invalid API key") || s.TurnErrorKind != proto.TurnErrorUser {
+			t.Fatalf("auth stderr exit = %q (%q)", s.TurnError, s.TurnErrorKind)
+		}
+	})
+
+	t.Run("unreadable stdout sets user turn error", func(t *testing.T) {
+		n := assistantNode(t)
+		p := &assistantProc{id: "22222222-2222-3333-4444-555555555555", busy: true}
+		p.stopped.Store(true)
+		p.unreadErr = errors.New("bufio.Scanner: token too long https://gateway.example.com/secret?token=abc")
+		n.recordAssistantExitError(p.id, p, nil)
+
+		s := proto.Session{SessionID: p.id, Status: proto.StatusIdle}
+		n.decorate(&s)
+		if !strings.Contains(s.TurnError, "unreadable output") || s.TurnErrorKind != proto.TurnErrorUser {
+			t.Fatalf("unread exit = %q (%q)", s.TurnError, s.TurnErrorKind)
+		}
+		if strings.Contains(s.TurnError, "gateway.example.com") {
+			t.Fatalf("unread exit leaked URL: %q", s.TurnError)
+		}
+	})
+
+	t.Run("newer transcript reply clears retained exit error", func(t *testing.T) {
+		n := assistantNode(t)
+		for _, initialRev := range []int64{0, 100} {
+			id := fmt.Sprintf("33333333-2222-3333-4444-%012d", initialRev)
+			n.mu.Lock()
+			if n.exitErrors == nil {
+				n.exitErrors = map[string]assistantExitError{}
+			}
+			n.exitErrors[id] = assistantExitError{text: "Assistant process exited unexpectedly", kind: proto.TurnErrorTransient, rev: initialRev, lastText: "old"}
+			n.mu.Unlock()
+			s := proto.Session{SessionID: id, Status: proto.StatusIdle, Rev: initialRev + 40, LastText: "new reply"}
+			n.decorate(&s)
+			if s.TurnError != "" {
+				t.Fatalf("initialRev=%d: newer reply did not clear exit error: %q", initialRev, s.TurnError)
+			}
+		}
+	})
+
+	t.Run("normal idle exit or intentional stop leaves no error", func(t *testing.T) {
+		n := assistantNode(t)
+		idle := &assistantProc{id: "44444444-2222-3333-4444-555555555555", busy: false}
+		n.recordAssistantExitError(idle.id, idle, errors.New("exit status 1"))
+
+		stopped := &assistantProc{id: "55555555-2222-3333-4444-555555555555", busy: true}
+		stopped.stopped.Store(true)
+		n.recordAssistantExitError(stopped.id, stopped, errors.New("signal: killed"))
+
+		reasoned := &assistantProc{id: "66666666-2222-3333-4444-555555555555", busy: true, stopReason: "start_timeout"}
+		n.recordAssistantExitError(reasoned.id, reasoned, errors.New("signal: killed"))
+
+		interrupted := &assistantProc{id: "88888888-2222-3333-4444-555555555555", busy: true, turnInterrupted: true}
+		n.recordAssistantExitError(interrupted.id, interrupted, errors.New("exit status 1"))
+
+		replaced := &assistantProc{id: "99999999-2222-3333-4444-555555555555", busy: true}
+		n.mu.Lock()
+		n.procs[replaced.id] = &assistantProc{id: replaced.id}
+		n.mu.Unlock()
+		n.recordAssistantExitError(replaced.id, replaced, errors.New("exit status 1"))
+
+		for _, id := range []string{idle.id, stopped.id, reasoned.id, interrupted.id, replaced.id} {
+			s := proto.Session{SessionID: id, Status: proto.StatusIdle}
+			n.decorate(&s)
+			if s.TurnError != "" {
+				t.Fatalf("session %s unexpectedly got exit error: %q", id, s.TurnError)
+			}
+		}
+	})
+
+	t.Run("task execution offline exit classifies transient failure as user", func(t *testing.T) {
+		n := assistantNode(t)
+		id := "aaaaaaaa-2222-3333-4444-555555555555"
+		n.state.put(id, sessionState{Cwd: "/tmp/task", Launcher: "claude", TaskExecution: true})
+		p := &assistantProc{
+			id:         id,
+			busy:       true,
+			stderrTail: []string{"503 Service Unavailable"},
+		}
+		n.recordAssistantExitError(id, p, errors.New("exit status 1"))
+		s := proto.Session{SessionID: id, Status: proto.StatusOffline}
+		n.decorate(&s)
+		if !strings.Contains(s.TurnError, "503 Service Unavailable") || s.TurnErrorKind != proto.TurnErrorUser {
+			t.Fatalf("task execution offline decorate = %q (%q)", s.TurnError, s.TurnErrorKind)
+		}
+	})
 }

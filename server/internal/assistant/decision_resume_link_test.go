@@ -270,7 +270,7 @@ func TestDecisionTerminalEventForwardingCannotSupplyRefusal(t *testing.T) {
 					t.Fatalf("wrong forwarding result: %+v", result)
 				}
 			case "PR":
-				_, err := s.deliverPREventToAgent(t.Context(), todo, prRoutedEvent{Kind: prEventKindReview, ReviewState: "CHANGES_REQUESTED"}, "pr-event")
+				_, err := s.deliverPREventToAgent(t.Context(), todo, prRoutedEvent{Kind: prEventKindReview, ReviewState: "CHANGES_REQUESTED"}, "pr-event", func(_, _, _ string) error { return nil })
 				if err == nil || !strings.Contains(err.Error(), "user's Resume") {
 					t.Fatalf("wrong PR refusal: %v", err)
 				}

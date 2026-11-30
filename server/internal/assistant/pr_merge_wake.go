@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -181,6 +182,13 @@ func (s *Service) prMergeWakeRecorded(ctx context.Context, todoID, prURL string,
 	if key == "" {
 		return false, nil
 	}
+	if box, ok := s.todoOutbox(); ok {
+		g := superviseSignal{Todo: todoID, Kind: sigPRMerged, Key: prMergeSignalKeyFor(prURL, gen)}
+		e, found, err := box.Lookup(ctx, wakeDeliveryKey(g))
+		if err != nil || found {
+			return found && e.State() == todoruntime.Acked(), err
+		}
+	}
 	b := &s.todos
 	b.prMergeWakeMu.Lock()
 	defer b.prMergeWakeMu.Unlock()
@@ -248,7 +256,7 @@ func (s *Service) recordPRMergeWakes(ctx context.Context, merged []superviseSign
 func (s *Service) prMergeWakeTold(ctx context.Context, list []superviseSignal) {
 	var merged []superviseSignal
 	var coveredParents []superviseSignal
-	for _, g := range list {
+	for _, g := range legacyTodoSignals(list) {
 		switch g.Kind {
 		case sigParentCloseout:
 			if len(g.MergedPRs) > 0 {
@@ -328,50 +336,42 @@ func (s *Service) hasPendingReviewSignal(todoID string) bool {
 // delivery PR transitions to merged (or is observed merged while sitting in stage: merge / waiting supervision) and no
 // other delivery PR of the task remains open. Parked tasks (including unrelated active parks) and tasks already
 // carrying a PR-park or pending sigReview wake are left untouched.
-func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL string, held *TaskReview, parkWoke, wasOpen bool, preStage string) {
+func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL string, held *TaskReview, parkWoke, wasOpen bool, preStage string) error {
 	if parkWoke || parkWaitsOnPR(held, prURL) {
-		return
+		return nil
 	}
 	cur, ok := s.todoNow(todoID)
 	if !ok {
-		return
+		return nil
 	}
 	if !cur.isConcern() {
 		if cur.Supervision == nil || parkWaitsOnPR(cur.Supervision.parking(), prURL) || cur.Supervision.externalPRWake() != nil {
-			return
+			return nil
 		}
 		if s.hasPendingReviewSignal(cur.ID) {
-			return
+			return nil
 		}
 		st := cur.Supervision.state(cur)
 		if st == reviewPending && !wasOpen {
-			return
+			return nil
 		}
 		// A parked task's supervisor is not watching its PRs: a delivery PR first read merged while it waits (one only in
 		// its repository links, polled since #14049) is news too, once per PR (the marker below).
 		if !wasOpen && preStage != "merge" && st != reviewNeedsUser && st != reviewTimedOut && st != reviewRework && st != reviewParked {
-			return
+			return nil
 		}
 	}
 	otherMerged, ready, err := s.checkUnparkedPRMerged(ctx, cur, prURL)
 	if err != nil || !ready {
-		return
+		return err
 	}
 	generation := concernGeneration(cur)
-	targetKey := normalizePRKey(prURL)
-	if cur.isConcern() && s.pendingConcernCloseout(cur.ID, func(g superviseSignal) bool {
-		return (g.Kind == sigParentCloseout || g.Kind == sigPRMerged) && g.GenerationKey == generation &&
-			slices.ContainsFunc(g.MergedPRs, func(u string) bool { return normalizePRKey(u) == targetKey })
-	}) {
-		return
-	}
 	recorded, err := s.prMergeWakeRecorded(ctx, cur.ID, prURL, generation)
 	if err != nil {
-		s.logf("pr_merged: check wake marker for %s (%s): %v", cur.ID, prURL, err)
-		return
+		return err
 	}
 	if recorded {
-		return
+		return nil
 	}
 	g := superviseSignal{
 		Todo:          cur.ID,
@@ -381,14 +381,15 @@ func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL s
 		Key:           prMergeSignalKeyFor(prURL, generation),
 		GenerationKey: generation,
 	}
-	if cur.isConcern() && !s.pendingConcernCloseout(cur.ID, func(g superviseSignal) bool {
-		return g.Kind == sigParentCloseout && g.GenerationKey == generation
-	}) {
+	if cur.isConcern() {
 		if children, evidence, ready, err := s.checkParentCloseoutReady(ctx, cur); err == nil && ready {
-			g.ClosedChildren = &concernClosedChildren{Key: parentCloseoutKey(cur, children), Children: evidence}
+			key := parentCloseoutKey(cur, children)
+			if !s.pendingConcernCloseout(cur.ID, func(g superviseSignal) bool { return g.Kind == sigParentCloseout && g.Key == key }) {
+				g.ClosedChildren = &concernClosedChildren{Key: key, Children: evidence}
+			}
 		}
 	}
-	s.signal(g)
+	return s.enqueueTodoWake(ctx, g)
 }
 
 // prMergedDigestEntry builds and revalidates a sigPRMerged supervision entry at delivery time, returning retry=true on

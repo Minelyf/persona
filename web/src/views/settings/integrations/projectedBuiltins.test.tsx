@@ -9,7 +9,7 @@ import { MANAGER_HEADER, resetManagerChoice, shownManager } from "../../../lib/m
 import { resetRoster, setRoster } from "../../../lib/managers";
 import { applyCompleteSessions, reset } from "../../../lib/store";
 import type { Session } from "../../../lib/types";
-import "../../../modules/mail/test-register";
+import { installedMailbox, preloadMailbox } from "../../../test/installed-mailbox";
 import { Integrations } from "../Integrations";
 import { decodeIntegrationsRoute, readIntegrationsAddress, type IntegrationsRoute } from "../integrations-route";
 
@@ -166,7 +166,8 @@ it("opens projected extension:imessage and its connector alias with the same gua
   expect(host.textContent).toContain(t("settings-hubconnector.imessage_delete"));
 });
 
-it("opens projected Mail with account errors, editable defaults and connected work", async () => {
+it.skipIf(!installedMailbox)("opens projected Mail with account errors, editable defaults and connected work", async () => {
+  await preloadMailbox("Settings");
   await render(decodeIntegrationsRoute("integrations", null));
   await selectIntegration("mail");
   await wait(() => expect(host.textContent).toContain("mail@example.com"));

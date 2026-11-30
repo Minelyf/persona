@@ -138,7 +138,9 @@ func (h *Manager) extensionChannelCall(extensionID, method string, params json.R
 			return nil, errors.New("a message without an id")
 		}
 		in.Message.ChatKind = in.Message.ChatKind.Known()
-		go h.channelReceive(id, in.Message)
+		if err := h.channelReceive(id, in.Message); err != nil {
+			return nil, err
+		}
 		return struct{}{}, nil
 	case channel.MStatus:
 		var in channel.StatusParams
@@ -169,10 +171,9 @@ func (h *Manager) channelStatus(id string) *channel.StatusParams {
 // bus carries a message of at most 64 MiB, the data as base64 in it.
 const channelMessageMost = 40 << 20
 
-// channelReceive hands one of the owner's messages to the assistant (channels.receive), which takes it from there:
-// it waits while the assistant is not connected (toAssistant), and only then is the owner told it can't be reached,
-// once per message.
-func (h *Manager) channelReceive(id string, m channel.Message) {
+// channelReceive waits for the assistant's admission receipt before replying to
+// the plugin. The assistant delivers the committed message in the background.
+func (h *Manager) channelReceive(id string, m channel.Message) error {
 	total := 0
 	keep := func(kind string) func(channel.Blob) bool {
 		return func(b channel.Blob) bool {
@@ -188,24 +189,31 @@ func (h *Manager) channelReceive(id string, m channel.Message) {
 	m.Files = slices.DeleteFunc(m.Files, keep("文件"))
 	raw, err := json.Marshal(m)
 	if err != nil {
-		return
+		return err
 	}
 	// The owner wrote it (the channel's program only hands over the owner's): what it answers, it answers once, in
 	// this channel, and only a card the channel takes a typed answer for.
 	action := h.issueMessageAction(id, channel.TypedAnswerKinds...)
 	err = h.toAssistant(assistantwire.MethodChannelReceive, assistantwire.ChannelReceive{Channel: id, Message: raw, Action: action})
 	if err == nil {
-		return
+		return nil
 	}
 	if !errors.Is(err, errAssistantOffline) {
 		h.logf("channels: %s: hand the message to the assistant: %v", id, err)
 	}
-	if !h.claimOfflineNote(id + "-" + m.ID) {
-		return // told once: the chat app delivered it again
+	if h.claimOfflineNote(id + "-" + m.ID) {
+		// The plugin can finish the request before it has to handle channel.send.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			h.channelTell(ctx, id, m.ID, i18n.T(h.userLang(), "hub-channels_extension.not_sent",
+				i18n.Args{"error": clip(oneLine(err.Error()), 200)}), channel.OutNote)
+		}()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	h.channelTell(ctx, id, m.ID, i18n.T(h.userLang(), "hub-channels_extension.not_sent", i18n.Args{"error": clip(oneLine(err.Error()), 200)}), channel.OutNote)
+	if errors.Is(err, errAssistantOffline) {
+		return &rpc.Error{Code: assistantwire.CodeTryAgain, Message: err.Error()}
+	}
+	return err
 }
 
 // claimOfflineNote: the first time the hub tells the owner about this message (a chat app delivers some again).

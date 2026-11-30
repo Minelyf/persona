@@ -70,6 +70,11 @@ func TestAssistantCallsOmitEmptyContribution(t *testing.T) {
 		`{"summary":""}`, `{"summary":""}`)
 }
 
+func TestAssistantGateRulesWire(t *testing.T) {
+	checkMethodWire[wire.AssistantGateRulesParams, wire.AssistantGateRulesResult](t, extwire.AssistantGateRulesMethod, "assistant.gate_rules",
+		`{"contribution":"provider"}`, `{"rules":[{"method":"POST","path":"/documents/*","body":{"kind":"safe"},"action":"allow"}]}`)
+}
+
 func TestProviderModelsOmitsEmptyContribution(t *testing.T) {
 	checkMethodWire[extwire.ProviderModelsParams, extwire.ProviderModelsResult](t, extwire.ProviderModelsMethod, "provider.models",
 		`{}`, `{"models":[]}`)

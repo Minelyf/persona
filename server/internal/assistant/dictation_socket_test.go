@@ -151,14 +151,10 @@ func TestDictationConcurrencyAndCancel(t *testing.T) {
 	if err := a.Write(ctx, websocket.MessageText, []byte(`{"type":"cancel"}`)); err != nil {
 		t.Fatal(err)
 	}
-	jobs := f.jobsOf(extwire.TranscriptionLive)
-	deadline := time.Now().Add(2 * time.Second)
-	for len(jobs) > 0 && !jobs[0].over() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(jobs) != 1 || !jobs[0].over() {
-		t.Fatal("cancel did not close job")
-	}
+	waitUntil(t, func() bool {
+		jobs := f.jobsOf(extwire.TranscriptionLive)
+		return len(jobs) == 1 && jobs[0].over()
+	})
 }
 
 func TestDictationUpstreamErrorAndDisconnect(t *testing.T) {
@@ -199,14 +195,10 @@ func TestDictationUpstreamErrorAndDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.CloseNow()
-	jobs := f.jobsOf(extwire.TranscriptionLive)
-	deadline := time.Now().Add(2 * time.Second)
-	for len(jobs) > 1 && !jobs[1].over() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(jobs) != 2 || !jobs[1].over() {
-		t.Fatal("disconnect did not close job")
-	}
+	waitUntil(t, func() bool {
+		jobs := f.jobsOf(extwire.TranscriptionLive)
+		return len(jobs) == 2 && jobs[1].over()
+	})
 }
 
 func TestDictationReadinessDoesNotBlockProfile(t *testing.T) {
@@ -257,21 +249,17 @@ func TestDictationReadinessDoesNotBlockProfile(t *testing.T) {
 		t.Fatal("profile waited for probe")
 	}
 	close(release)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	var ready bool
+	waitUntil(t, func() bool {
 		s.dictationReady.mu.Lock()
 		done := !s.dictationReady.probing
-		ready := s.dictationReady.ready
+		ready = s.dictationReady.ready
 		s.dictationReady.mu.Unlock()
-		if done {
-			if !ready {
-				t.Fatal("ready probe was not published")
-			}
-			return
-		}
-		time.Sleep(time.Millisecond)
+		return done
+	})
+	if !ready {
+		t.Fatal("ready probe was not published")
 	}
-	t.Fatal("probe did not complete")
 }
 
 func TestDictationTargetFollowsMeeting(t *testing.T) {
@@ -308,18 +296,11 @@ func TestDictationCancelWhileStarting(t *testing.T) {
 			if err := c.Write(ctx, websocket.MessageText, []byte(`{"type":"start"}`)); err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(2 * time.Second)
 			var jobs []*fakeJob
-			for time.Now().Before(deadline) {
+			waitUntil(t, func() bool {
 				jobs = f.jobsOf(extwire.TranscriptionLive)
-				if len(jobs) > 0 {
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
-			if len(jobs) != 1 {
-				t.Fatal("job did not start")
-			}
+				return len(jobs) == 1
+			})
 			if how == "cancel" {
 				if err := c.Write(ctx, websocket.MessageText, []byte(`{"type":"cancel"}`)); err != nil {
 					t.Fatal(err)
@@ -327,13 +308,7 @@ func TestDictationCancelWhileStarting(t *testing.T) {
 			} else {
 				c.CloseNow()
 			}
-			deadline = time.Now().Add(2 * time.Second)
-			for !jobs[0].over() && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if !jobs[0].over() {
-				t.Fatal("starting job not closed promptly")
-			}
+			waitUntil(t, func() bool { return jobs[0].over() })
 		})
 	}
 }

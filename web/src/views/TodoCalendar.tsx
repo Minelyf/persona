@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { t } from "../i18n";
 import { repoGatePRLook } from "../features/todos/repo-gate";
 import {
+  MORNING,
   calendarDays,
   calendarEntries,
   calendarRange,
@@ -241,14 +242,23 @@ function Axis({
         <span className="pt-1.5 pr-2 text-right text-[11px] text-ink-3">{t("todos.calendar_all_day")}</span>
         {days.map((d) => {
           const target = drag?.drop && drag.drop.at === undefined && sameDay(drag.drop.day, d);
+          const dayLabel = formatMonthDay(d);
           return (
             <div
               key={d}
+              role="button"
+              tabIndex={0}
+              aria-label={t("todos.v2_calendar_add_all_day", { day: dayLabel })}
               data-testid="todo-calendar-all-day"
               data-drop="all-day"
               data-day={d}
               onClick={() => onAdd({ day: d })}
-              className={cx("flex min-h-7 min-w-0 cursor-cell flex-col gap-0.5 border-l border-line p-1", target && "bg-accent/10")}
+              onKeyDown={(ev) => {
+                if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
+                ev.preventDefault();
+                onAdd({ day: d });
+              }}
+              className={cx("flex min-h-7 min-w-0 cursor-cell flex-col gap-0.5 border-l border-line p-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent", target && "bg-accent/10")}
             >
               {entriesOn(d, entries)
                 .filter((e) => e.allDay)
@@ -278,17 +288,26 @@ function Axis({
           </div>
           {days.map((d) => {
             const mine = entriesOn(d, timed);
+            const dayLabel = formatMonthDay(d);
             return (
               <div
                 key={d}
+                role="button"
+                tabIndex={0}
+                aria-label={t("todos.v2_calendar_add_on_day", { day: dayLabel })}
                 data-testid="todo-calendar-column"
                 data-drop="axis"
                 data-day={d}
-                className="relative cursor-cell border-l border-line"
+                className="relative cursor-cell border-l border-line focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                 style={{ backgroundImage: `repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px ${HOUR}px)` }}
                 onClick={(ev) => {
                   const box = ev.currentTarget.getBoundingClientRect();
                   onAdd({ day: d, at: slotAt(d, ((ev.clientY - box.top) / HOUR) * 60) });
+                }}
+                onKeyDown={(ev) => {
+                  if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
+                  ev.preventDefault();
+                  onAdd({ day: d, at: slotAt(d, MORNING * 60) });
                 }}
               >
                 {lanes(mine, BLOCK_MINUTES).map((p) => (
@@ -377,15 +396,24 @@ function Month({
           const fit = fitDay(entriesOn(d, entries), MONTH_LINES);
           const date = new Date(d);
           const target = drag?.drop && sameDay(drag.drop.day, d);
+          const dayLabel = formatMonthDay(d);
           return (
             <div
               key={d}
+              role="button"
+              tabIndex={0}
+              aria-label={dayLabel}
               data-testid="todo-calendar-month-day"
               data-drop="month"
               data-day={d}
               onClick={() => onPickDay(d)}
+              onKeyDown={(ev) => {
+                if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
+                ev.preventDefault();
+                onPickDay(d);
+              }}
               className={cx(
-                "flex min-h-0 min-w-0 cursor-pointer flex-col gap-0.5 overflow-hidden p-1 hover:bg-hover",
+                "flex min-h-0 min-w-0 cursor-pointer flex-col gap-0.5 overflow-hidden p-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
                 i >= 7 && "border-t border-line",
                 i % 7 > 0 && "border-l border-line",
                 !inMonth && "bg-inset",
@@ -617,7 +645,7 @@ export function TodoCalendar({
   const root = useRef<HTMLDivElement>(null);
   const { dragging, start: startDrag } = useDrag(root, drop);
   const onDrag = onMove ? startDrag : undefined;
-  const undated = useMemo(() => undatedCount(todos), [todos]);
+  const undated = useMemo(() => undatedCount(todos, now), [todos, now]);
   const step = useCallback((n: number) => onAnchor(stepAnchor(anchor, shown, n)), [anchor, shown, onAnchor]);
 
   // ← → turn the page and T comes back to today, while nothing is being typed.
@@ -641,13 +669,13 @@ export function TodoCalendar({
   return (
     <div ref={root} className={cx("flex min-h-0 flex-1 flex-col", dragging && "cursor-grabbing select-none")} data-testid="todo-calendar" data-mode={shown} data-dragging={dragging ? "" : undefined}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-3 sm:px-6">
-        <Button tone="secondary" icon="chevronLeft" onClick={() => step(-1)} className="h-8 px-2" title={t("todos.calendar_previous")}>
+        <Button tone="secondary" icon="chevronLeft" onClick={() => step(-1)} className="h-8 px-2" aria-label={t("todos.calendar_previous")} title={t("todos.calendar_previous")}>
           {null}
         </Button>
         <Button tone="secondary" onClick={() => onAnchor(startOfDay(Date.now()))} className="h-8 text-[12.5px]">
           {t("todos.calendar_today")}
         </Button>
-        <Button tone="secondary" icon="chevronRight" onClick={() => step(1)} className="h-8 px-2" title={t("todos.calendar_next")}>
+        <Button tone="secondary" icon="chevronRight" onClick={() => step(1)} className="h-8 px-2" aria-label={t("todos.calendar_next")} title={t("todos.calendar_next")}>
           {null}
         </Button>
         <h2 data-testid="todo-calendar-title" className="ml-1 truncate text-[16px] font-semibold text-ink">

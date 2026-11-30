@@ -169,6 +169,44 @@ func userScreen(ix proto.Interaction) string {
 	return ""
 }
 
+// screenDecisionClass classifies a hub-parsed terminal dialog (createScreenInteraction) that userScreen
+// reserves for the owner into its trusted decision class, or "" when a supervisor may handle it or the
+// screen has no parsed dialog.
+func screenDecisionClass(ix proto.Interaction) proto.DecisionClass {
+	d := ix.Dialog
+	if d == nil || ix.Secret || len(ix.Fields) > 0 {
+		return ""
+	}
+	for _, o := range d.Options {
+		label := strings.ToLower(strings.TrimSpace(o.Label))
+		trust := label == "yes, i trust this folder" || label == "yes, allow external imports"
+		bypass := label == "yes, i accept" && strings.Contains(d.Detail+" "+d.Question, "Bypass Permissions mode")
+		if trust || bypass {
+			return proto.DecisionInPerson
+		}
+	}
+	if d.Risk == screen.RiskDelete {
+		return proto.DecisionIrreversible
+	}
+	text := strings.ToLower(strings.Join([]string{d.Question, d.Command, d.Description}, "\n"))
+	for _, w := range []string{"购买", "付费", "续费", "充值"} { // i18n-ignore: matched against the card
+		if strings.Contains(text, w) {
+			return proto.DecisionMoney
+		}
+	}
+	for _, w := range []string{"删除", "delete"} { // i18n-ignore: matched against the card
+		if strings.Contains(text, w) {
+			return proto.DecisionIrreversible
+		}
+	}
+	for _, w := range []string{"发消息", "回复", "评论", "comment", "send", "发送"} { // i18n-ignore: matched against the card
+		if strings.Contains(text, w) {
+			return proto.DecisionOutward
+		}
+	}
+	return ""
+}
+
 // terminalQuestionText is the question and its choice labels, as plain text in the
 // supervisor's conversation and the bot's text fallback, with the command it asks about and the agent's warning when
 // it has them. A free-text row may contain what the user is typing, so only selectable labels are quoted.
@@ -590,12 +628,12 @@ func (s *Service) ringAsks(todo string, ids []string, d *proto.Delegate, esc esc
 			s.recordConfirmationNotification(ix)
 			s.heldAnnounced(ix.ID) // no Feishu card or channel message, now or when the channels catch up
 			if !pushed {
-				s.notifyInteractionAt(ix, s.machineName(ix.MachineID), false, esc.level, esc.key)
+				s.notifyInteractionAt(ix, s.machineName(ix.MachineID), false, esc.level, esc.key, esc.whyOwner)
 			}
 		case esc.level != "":
 			s.recordConfirmationNotification(ix)
 			if !pushed && !s.muted(ix.MachineID, ix.SessionID) {
-				s.notifyInteractionAt(ix, s.machineName(ix.MachineID), s.linkCovers(ix), esc.level, esc.key)
+				s.notifyInteractionAt(ix, s.machineName(ix.MachineID), s.linkCovers(ix), esc.level, esc.key, esc.whyOwner)
 				go s.threadAgentAsks(ix)
 			}
 			s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: ix})
@@ -642,8 +680,8 @@ func (s *Service) waitingCards(t Todo, terminalOnly bool) []string {
 // escalation is how an escalated card rings (ringAsks): its push level and related key, and whether low-distraction mode holds it
 // back from the phone. The zero value is a timeout's: the level the hub derives, as before.
 type escalation struct {
-	level, key string
-	held       bool
+	level, key, whyOwner string
+	held                 bool
 }
 
 // quietPushWhys are the why_owner values whose escalation still pushes in low-distraction mode: what cannot be undone, what other
@@ -700,7 +738,7 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	if len(ids) == 0 {
 		return "", fmt.Errorf("task %s has no card waiting that the user has not been told of", t.ID)
 	}
-	esc := escalation{level: escalateLevel(a.WhyOwner, a.P0)}
+	esc := escalation{level: escalateLevel(a.WhyOwner, a.P0), whyOwner: a.WhyOwner}
 	esc.held = esc.level != assistantwire.LevelP0 && s.quietModeOn(ctx)
 	rung := s.ringAsks(t.ID, ids, &proto.Delegate{Reason: reason, Recommend: recommend}, esc)
 	if len(rung) == 0 {

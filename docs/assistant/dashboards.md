@@ -90,7 +90,7 @@ Who calls is only the MCP route's machine and conversation, never an argument. T
 conversation that may write (`guardTools`) and each call checks again. Refused, with a sentence saying why: Inbox
 handling chats (`inboxReadOnlyTools`), conversations that write to other people (`outwardOrigins`: Inbox, Lark /agent,
 an extension's, and any an extension's token opened), meeting guests, the background supervisor and its rounds
-(`roundToolNames` does not list `page`), a scheduled routine's own conversation, conversations on work computers,
+(`roundToolNames` does not list `page`), a scheduled routine's own conversation,
 spaces (the Health space included), and every conversation of a manager other than the built-in one.
 
 `page list` gives the pages the caller writes; the main conversation also reads the others' kept pages (read only), to

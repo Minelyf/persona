@@ -75,7 +75,7 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	e.s.todos.todos[blockedID].UpdatedAt = idleSince
 	e.s.todos.todos[blockedID].Supervision.UpdatedAt = idleSince
 	e.s.todos.mu.Unlock()
-	if _, err := e.s.AddTodoBlocker(ctx, blockedID, todoBlockerKindExternalPR, "https://github.com/example/upstream/pull/42", ""); err != nil {
+	if _, err := e.s.AddTodoBlocker(ctx, blockedID, todoBlockerKindPRMerged, "https://github.com/example/upstream/pull/42", ""); err != nil {
 		t.Fatalf("AddTodoBlocker: %v", err)
 	}
 
@@ -204,7 +204,7 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 	e.s.todos.todos[blockedID].UpdatedAt = idleAt
 	e.s.todos.todos[blockedID].Supervision.UpdatedAt = idleAt
 	e.s.todos.mu.Unlock()
-	if _, err := e.s.AddTodoBlocker(ctx, blockedID, todoBlockerKindExternalPR, "https://github.com/example/repo/pull/77", ""); err != nil {
+	if _, err := e.s.AddTodoBlocker(ctx, blockedID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/77", ""); err != nil {
 		t.Fatalf("AddTodoBlocker: %v", err)
 	}
 
@@ -239,7 +239,7 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 	eLegacy.s.todos.todos[legacyBlockedID].UpdatedAt = idleAt
 	eLegacy.s.todos.todos[legacyBlockedID].Supervision.UpdatedAt = idleAt
 	eLegacy.s.todos.mu.Unlock()
-	if _, err := eLegacy.s.AddTodoBlocker(ctx, legacyBlockedID, todoBlockerKindExternalPR, "https://github.com/example/repo/pull/77", ""); err != nil {
+	if _, err := eLegacy.s.AddTodoBlocker(ctx, legacyBlockedID, todoBlockerKindPRMerged, "https://github.com/example/repo/pull/77", ""); err != nil {
 		t.Fatalf("AddTodoBlocker legacy: %v", err)
 	}
 	legacyGot := eLegacy.reports(now, true)

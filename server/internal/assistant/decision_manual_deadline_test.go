@@ -214,7 +214,12 @@ func TestTerminalResumeDeadlineRechecksTaskBeforeReminder(t *testing.T) {
 				switch state {
 				case "closed", "reopened":
 					done := state == "closed"
-					if _, err := e.s.editTodo(t.Context(), id, db.TodoEdit{Done: &done, RestartWork: !done}); err != nil {
+					edit := db.TodoEdit{Done: &done}
+					if !done {
+						at := time.Now().UTC()
+						edit.RestartWorkAt = &at
+					}
+					if _, err := e.s.editTodo(t.Context(), id, edit); err != nil {
 						t.Fatal(err)
 					}
 				case "deleted":
@@ -271,7 +276,7 @@ func TestTerminalResumeOverduePushRechecksRoundAndTask(t *testing.T) {
 			e.s.todos.todos["task"].Origin = "conv"
 			a := e.s.accept.asks["task"]
 			a.Recommend, a.Options[0].Label, a.DueAt = legacyTerminalOption, legacyTerminalOption, time.Now().UTC()
-			checked, err := e.s.askRound("task", a.AskedAt.Format(timeKeyLayout))
+			checked, err := e.s.askRound(t.Context(), "task", a.AskedAt.Format(timeKeyLayout))
 			if err != nil || checked == nil || checked.DueAt.IsZero() {
 				t.Fatalf("fixture has no handled deadline: %+v, %v", checked, err)
 			}

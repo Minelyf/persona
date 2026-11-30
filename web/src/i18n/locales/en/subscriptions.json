@@ -40,8 +40,9 @@
   "flow_tab_overview": "Flow overview",
   "flow_tab_rules": "Rules & connected work",
   "flow_tab_sources": "All subscription sources",
-  "graph_paused": "Paused",
-  "graph_filter_issues": "Issues {count}",
+  "graph_paused": "Paused or failing",
+  "graph_filter_issues": "Paused or failing {count}",
+  "graph_hint_v2": "Faint lines are paused or failing sources: pick one to see why and how to fix it.",
   "graph_filter_empty": "No sources match this filter.",
   "graph_filter_reset": "Show all sources"
 }

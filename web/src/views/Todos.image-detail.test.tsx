@@ -19,6 +19,8 @@ const launch = vi.hoisted(() => vi.fn());
 vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/atoms")>()), toast }));
 vi.mock("../lib/new-agent", async (orig) => ({ ...(await orig<typeof import("../lib/new-agent")>()), launchAgent: (input: unknown) => { launch(input); return "local-image-todo"; } }));
 const { TodosView } = await import("./Todos");
+const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+await HandoverDialog.preload();
 await import("./chat/ImageViewer");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -88,7 +88,7 @@ func TestElicitationPushGoesOnlyToPhonesThatTakeIt(t *testing.T) {
 		t.Fatalf("the form is in its push: %s", raw)
 	}
 	aps, alert := alertOf(p)
-	if aps["category"] != "INTERACTION_ELICITATION" || p["ask"] != nil || aps["interruption-level"] != "time-sensitive" {
+	if aps["category"] != "INTERACTION_ELICITATION" || p["ask"] != nil || aps["interruption-level"] != "active" {
 		t.Fatalf("aps %v ask %v", aps, p["ask"])
 	}
 	if alert["title"] != i18n.T(lang, "push.elicitation_server_title", i18n.Args{"server": "example-mcp"}) ||

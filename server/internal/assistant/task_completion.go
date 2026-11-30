@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -383,11 +384,11 @@ func (s *Service) taskRuntimeSettled(ctx context.Context, t Todo) bool {
 
 // A turn that starts before this lock invalidates the judgment. One that starts
 // afterwards reopens the automatically closed task through taskWorking.
-func (s *Service) finishCurrentTask(ctx context.Context, id, reason string, work time.Time) (bool, error) {
+func (s *Service) finishCurrentTask(ctx context.Context, id, reason string, work time.Time, runs ...*db.TodoRun) (bool, error) {
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	if !s.taskWorkCurrent(id, work) {
 		return false, nil
 	}
-	return s.autoDoneTodo(ctx, id, reason, work)
+	return s.autoDoneTodo(ctx, id, reason, work, runs...)
 }

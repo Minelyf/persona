@@ -275,7 +275,7 @@ download route takes.
 
 - **Answered on the agent's machine**: the node there intercepts the call (`server/internal/node/mailattachment.go`, from MCP,
   a runtime or `personad tool`) and asks its manager for the bytes with `mail.attachment` (`docs/protocol/protocol.md`). The
-  manager applies the checks of `mcp.call` first (never a work machine; an assistant call only from an assistant conversation;
+  manager applies the checks of `mcp.call` first (an assistant call only from an assistant conversation;
   a guest conversation only when it was given the tool), then hands the bytes over only while the mail connector offers
   `mail_save_attachment` to that caller (it is on and ok). The bytes come from the same lookup as the download
   (`FetchAttachment` in `attachment.go`, `BODY.PEEK`, so the message is not marked as read). A call that reaches the

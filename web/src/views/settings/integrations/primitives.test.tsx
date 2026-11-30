@@ -84,8 +84,9 @@ describe("integrations v2 shared primitives (#18077)", () => {
     });
     const heading = host.querySelector("h2")!;
     expect(heading.textContent).toBe("Account & connection");
-    expect(heading.className).toContain("text-sm");
-    expect(heading.className).toContain("text-ink-2");
+    expect(heading.className).toContain("text-meta");
+    expect(heading.className).toContain("font-semibold");
+    expect(heading.className).toContain("text-ink");
     expect(host.querySelector("[data-right]")?.textContent).toBe("1");
   });
 

@@ -840,9 +840,13 @@ func (h *Manager) askSubscriptionCard(ctx context.Context, by asker, label, acti
 	apply func(context.Context) (string, error)) (any, error) {
 	shown, _ := json.Marshal(map[string]string{"subscription": label, "action": action})
 	now := time.Now().UTC()
+	class := proto.DecisionOwnerKnows
+	if action == "delete" {
+		class = proto.DecisionIrreversible
+	}
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session,
 		Kind: proto.IxPermission, ToolName: "subscription_save", Summary: text, ToolInput: shown, SessionTitle: "Persona",
-		Cwd: h.askerCwd(by), CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
+		Cwd: h.askerCwd(by), DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
 	outcome, err := h.waitPrepared(ctx, ix, approval.Operation{
 		Replacement: by.machine + "\x00" + by.session + "\x00subscription\x00" + replacement,
 		Denied:      "The user declined on the phone: nothing changed. Do not retry unless they ask.",

@@ -263,8 +263,8 @@ func TestTodoReorganizeIncludeChildrenSubtreeAndTransferSupervision(t *testing.T
 	if got, _ := s.todoNow(root.ID); got.DirectionID != "dir_only_root" {
 		t.Fatalf("root direction_id=%q", got.DirectionID)
 	}
-	if got, _ := s.todoNow(childRunning.ID); got.DirectionID != "" {
-		t.Fatalf("child should not change when include_children=false, got %q", got.DirectionID)
+	if got, _ := s.todoNow(childRunning.ID); got.DirectionID != childRunning.DirectionID {
+		t.Fatalf("child direction changed with include_children=false, got %q", got.DirectionID)
 	}
 
 	// 2. With include_children=true and transfer_supervision=true targeting a non-leader direction_id:

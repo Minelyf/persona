@@ -27,9 +27,9 @@ func codexCompactCommand(text string, images []proto.Image) bool {
 // the app-server just before: a turn begun since the node last heard is not cut short. Refused, nothing is sent; it is
 // never steered into the turn.
 func (n *Node) compactCodex(ctx context.Context, id string) error {
-	c, t, err := n.codexOwner(id)
+	c, t, err := n.codexOwnerCtx(ctx, id)
 	if err != nil {
-		return refusal("codex_read_only", err.Error(), nil)
+		return codexOwnerRefusal(err, "仅查看")
 	}
 	busy := t.status == proto.StatusWorking || t.status == proto.StatusBlocked
 	if !busy {

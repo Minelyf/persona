@@ -53,7 +53,7 @@
   "mail_client_id_empty": "请输入 Entra 应用的「应用程序(客户端) ID」",
   "mail_client_id_invalid": "客户端 ID 格式不正确，应为 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
   "setting_awaySummaryEnabled": "返回时总结进展",
-  "setting_awaySummaryEnabled_detail": "离开 5 分钟及以上后返回时，Claude 会先为你汇总期间的进展。",
+  "setting_awaySummaryEnabled_detail": "离开 5 分钟及以上后返回时，Persona 会先为你汇总期间的进展。",
   "setting_alwaysThinkingEnabled": "回答前始终先思考",
   "setting_alwaysThinkingEnabled_detail": "Claude 每次回答前都会先深入思考：结果更准确，但响应较慢且消耗更多额度。",
   "setting_effortLevel": "思考强度",

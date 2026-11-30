@@ -208,14 +208,13 @@ func TestTaskStageChangeSeen(t *testing.T) {
 		{"commit artifact", "<closeout status=\"done\">\nartifact: commit 1a2b3c4\n</closeout>", true},
 		{"branch artifact", "<closeout status=\"done\">\nartifact: branch fix/login\n</closeout>", true},
 		{"doc artifact", "<closeout status=\"done\">\nartifact: doc https://example.com/report\n</closeout>", false},
-		{"held at a PR", "交付：停在 PR；卡点：等评审；谁来解：维护者", true},
-		{"merged, not live", "交付：已合未上线；卡点：等部署；谁来解：用户", true},
+		{"held at a PR", "交付：停在 PR；卡点：等评审；谁来解：维护者", false},
+		{"merged, not live", "交付：已合未上线；卡点：等部署；谁来解：用户", false},
 		{"nothing to ship", "交付：不涉及上线；卡点：无；谁来解：无", false},
 		{"plain progress", "Still reading the code.", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, marked := deliveryMark(tc.reply)
-			if got := changeSeen(tc.reply, d, marked); got != tc.want {
+			if got := changeSeen(tc.reply); got != tc.want {
 				t.Fatalf("changeSeen = %v, want %v", got, tc.want)
 			}
 		})

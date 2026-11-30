@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -168,6 +169,7 @@ type taskTurn struct {
 // was told unjudged), or why the hub does not judge the task at all (Skip, autoDoneSkip).
 type turnJudged struct {
 	Check     taskDoneCheck  `json:"check"`
+	Run       *db.TodoRun    `json:"run,omitempty"`
 	ReasonKey string         `json:"reason_key,omitempty"`
 	Unlinked  []unlinkedPane `json:"agy_unlinked,omitempty"`
 	Err       string         `json:"err,omitempty"`
@@ -742,7 +744,7 @@ func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, 
 	if !ok || e.State != turnDone {
 		return
 	}
-	j := &turnJudged{Check: c, ReasonKey: c.reasonKey, Unlinked: c.unlinked, Skip: skip, At: time.Now().UTC()}
+	j := &turnJudged{Check: c, Run: c.run, ReasonKey: c.reasonKey, Unlinked: c.unlinked, Skip: skip, At: time.Now().UTC()}
 	if err != nil {
 		j.Err = clip(oneLine(err.Error()), 300) // only that it failed is used again; a model service's error can be a page
 	}
@@ -988,6 +990,9 @@ func (s *Service) turnAgain(ctx context.Context, t Todo, e taskTurn, last proto.
 	if !worked || !since.After(j.At) || j.Skip != "" {
 		return // no start since: the todo and the ledger are as the judgment left them
 	}
+	if !s.judgmentRunCurrent(ctx, t.ID, j.Run) {
+		return
+	}
 	s.logf("task %s: its agent's turn %s was handled already: its judgment stands", t.ID, clip(e.Key, 40))
 	s.advanceTaskReplyAt(ctx, t, last.MachineID, last.SessionID, text, last.UpdatedAt) // its stage, as its reply left it
 	current, ok := s.todoNow(t.ID)
@@ -995,8 +1000,7 @@ func (s *Service) turnAgain(ctx context.Context, t Todo, e taskTurn, last proto.
 		return
 	}
 	c := j.Check
-	c.reasonKey = j.ReasonKey
-	c.unlinked = j.Unlinked
+	c.run, c.reasonKey, c.unlinked = j.Run, j.ReasonKey, j.Unlinked
 	var err error
 	if j.Err != "" {
 		err = errors.New(j.Err)
@@ -1021,6 +1025,18 @@ func (s *Service) turnAgain(ctx context.Context, t Todo, e taskTurn, last proto.
 		b.mu.Unlock()
 	}()
 	s.applyTaskDone(ctx, current, since, worked, c, err)
+}
+
+func (s *Service) judgmentRunCurrent(ctx context.Context, id string, expected *db.TodoRun) bool {
+	if expected == nil {
+		return true // A judgment saved before run tracking is still identified by its turn and work time.
+	}
+	current, err := s.readTodoRun(ctx, id)
+	if err != nil {
+		s.logf("task %s: read the judged run: %v", id, err)
+		return false
+	}
+	return current != nil && *current == *expected
 }
 
 // rowsProven is agents with an unknown status read as idle where the session's transcript showed its turn closed at
@@ -1238,6 +1254,9 @@ func (s *Service) restoreUnlinkedJudgment(ctx context.Context, t Todo, e taskTur
 	if !s.taskCompletionCurrent(ctx, t, e.Work) {
 		return
 	}
+	if !s.judgmentRunCurrent(ctx, t.ID, e.Judged.Run) {
+		return
+	}
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	current, ok := s.todoNow(t.ID)
@@ -1262,7 +1281,7 @@ func (s *Service) restoreUnlinkedJudgment(ctx context.Context, t Todo, e taskTur
 	b.doc.Turns[t.ID] = entry
 	b.mu.Unlock()
 	check := e.Judged.Check
-	check.reasonKey, check.unlinked = e.Judged.ReasonKey, e.Judged.Unlinked
+	check.run, check.reasonKey, check.unlinked = e.Judged.Run, e.Judged.ReasonKey, e.Judged.Unlinked
 	s.superviseJudged(ctx, current, e.Work, check, nil)
 }
 

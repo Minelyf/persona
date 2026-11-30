@@ -279,12 +279,13 @@ func (h *Manager) migrateGitHubConfig(ctx context.Context, extensionID string) {
 		return
 	}
 	reg := h.extensions.reg
-	p := reg.Get(extensionID)
+	p := reg.Snapshot(extensionID)
 	if p == nil {
 		return
 	}
+	saved, revision := reg.ConfigSnapshot(p)
 	cfg := map[string]any{}
-	_ = json.Unmarshal(p.Record.Config, &cfg)
+	_ = json.Unmarshal(saved, &cfg)
 	props := map[string]json.RawMessage{}
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -323,13 +324,13 @@ func (h *Manager) migrateGitHubConfig(ctx context.Context, extensionID string) {
 	}
 	if moved {
 		raw, _ := json.Marshal(cfg)
-		if err := reg.SetConfig(ctx, extensionID, raw, "hub"); err != nil {
+		if _, err := reg.SaveConfig(ctx, extensionID, raw, "hub", true, revision); err != nil {
 			h.logf("github: moving manager.json's github.proxy / auth.host into the extension's settings: %v", err)
 			return
 		}
 		h.logf("github: manager.json's github.proxy / auth.host moved into 设置 › 扩展 › %s", p.Full.Name)
 	}
-	if cur := reg.Get(extensionID); cur != nil {
+	if cur := reg.Snapshot(extensionID); cur != nil {
 		p = cur
 	}
 	if err := h.store.PutSetting(ctx, githubMigratedKey, githubInstall(p)); err != nil {

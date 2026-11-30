@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -62,10 +64,7 @@ func verifyReason(l i18n.Lang, delivery *TodoDelivery) string {
 	case deliveryMerged:
 		return i18n.T(l, "assistant-reports.verdict_verify_merged")
 	case deliveryOff:
-		if hasDefaultOffGate(delivery.Gate) {
-			return i18n.T(l, "assistant-reports.verdict_verify_off")
-		}
-		return i18n.T(l, "assistant-reports.verdict_verify")
+		return i18n.T(l, "assistant-reports.verdict_verify_off")
 	default:
 		return i18n.T(l, "assistant-reports.verdict_verify")
 	}
@@ -249,10 +248,11 @@ func liveText(l i18n.Lang, st todoStage) string {
 
 // conclusionInput is what a review says of a task's result, for its conclusion card.
 type conclusionInput struct {
-	Outcome   string // outcomeDone, outcomeCannot or outcomeDecide
-	Reason    string // one sentence of why (the review's note when it gave none)
-	Link      string // the link it gave ("" or not a web address: one is found, see conclusionLink)
-	Recommend string // a decision's recommended option
+	AskedAt   time.Time // the review that raised this decision
+	Outcome   string    // outcomeDone, outcomeCannot or outcomeDecide
+	Reason    string    // one sentence of why (the review's note when it gave none)
+	Link      string    // the link it gave ("" or not a web address: one is found, see conclusionLink)
+	Recommend string    // a decision's recommended option
 	Note      string
 	Checks    []ReviewCheck
 	// Deadline and Reversible: a decision's deadline and whether it can be undone (#3127, decision_deadline.go).
@@ -309,8 +309,12 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 	if in.Outcome == outcomeDecide {
 		reasonLimit = decisionReasonMaxRunes
 	}
+	askedAt := in.AskedAt
+	if askedAt.IsZero() {
+		askedAt = time.Now().UTC()
+	}
 	a := acceptAsk{Conclusion: true, Outcome: in.Outcome, Reason: clip(oneLine(cmp.Or(strings.TrimSpace(in.Reason), note)), reasonLimit),
-		Recommend: clip(oneLine(in.Recommend), 120), Link: s.conclusionLink(ctx, t, in), AskedAt: time.Now().UTC(), Earlier: earlier}
+		Recommend: clip(oneLine(in.Recommend), 120), Link: s.conclusionLink(ctx, t, in), AskedAt: askedAt, Earlier: earlier}
 	if in.Outcome == outcomeDecide && a.Recommend != "" {
 		a.Deadline, a.Reversible = in.Deadline, in.Reversible
 	}
@@ -496,6 +500,20 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 	if !ok {
 		return acceptResult{}, db.ErrTodoNotFound
 	}
+	if _, findingDrop := findingDropID(a.Reason); findingDrop {
+		if a.ByDefault {
+			return acceptResult{}, errors.New("a finding-drop decision is never taken by default")
+		}
+		leadsTo := ""
+		if option := slices.IndexFunc(a.Options, func(option DecisionOption) bool { return option.Label == a.Recommend }); option >= 0 {
+			leadsTo = a.Options[option].LeadsTo
+		}
+		if _, err := s.recordFindingDropDecision(ctx, id, &a, a.Recommend, leadsTo); err != nil {
+			return acceptResult{}, err
+		}
+		s.markFindingDropSupervisorHandled(ctx, id, a.AskedAt, a.Recommend)
+		return acceptResult{taken: true, supervisorHandled: true}, nil
+	}
 	l := s.botLang(ctx)
 	msg := i18n.T(l, "assistant-reports.verdict_take_to_agent", i18n.Args{"option": a.Recommend})
 	row := db.TodoDecisionRow{Question: cmp.Or(a.Reason, i18n.T(l, "assistant-reports.verdict_decide")), Choice: decisionText(a.Recommend),
@@ -533,11 +551,15 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 	case a.OutsideID != "":
 		// An outside caller polls the answer; there is no Agent or supervisor to relay to.
 	case a.Check != "":
-		s.checkDecided(ctx, t, &a, a.Recommend, false)
+		if err := s.checkDecided(ctx, t, &a, a.Recommend, false); err != nil {
+			return acceptResult{}, err
+		}
 	case sendErr != nil:
-		return s.decisionNotDelivered(ctx, id, a.AskedAt, a.Recommend, sendErr), nil
+		return s.decisionNotDelivered(ctx, id, a.AskedAt, a.Recommend, sendErr)
 	default:
-		s.userDecided(ctx, id)
+		if err := s.userDecided(ctx, id, a.AskedAt); err != nil {
+			return acceptResult{}, wordsSent{err}
+		}
 	}
 	return acceptSucceeded(), nil
 }
@@ -545,8 +567,8 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 // userDecided: the owner answered supervised task id's decision, and the answer went to its agent or its supervisor for
 // delivery. The task no longer waits for them, so its agent's next stop comes back to the supervisor as any stop does
 // (superviseJudged), whether it finished or not, and the supervision messages are about it again.
-func (s *Service) userDecided(ctx context.Context, id string) {
-	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+func (s *Service) userDecided(ctx context.Context, id string, askedAt time.Time) error {
+	_, _, err := s.updateSupervisionGuarded(ctx, id, nil, func(v *Supervision) bool {
 		if v.State != reviewNeedsUser {
 			return false
 		}
@@ -555,7 +577,9 @@ func (s *Service) userDecided(ctx context.Context, id string) {
 			v.State = reviewRework
 		}
 		return true
-	}); err != nil {
-		s.logf("task %s: supervision: %v", id, err)
+	}, db.TodoSupervisionGuard{AnswerAskID: projection.DecisionAskID(askedAt)})
+	if errors.Is(err, db.ErrTodoStateConflict) {
+		return errAskStale
 	}
+	return err
 }

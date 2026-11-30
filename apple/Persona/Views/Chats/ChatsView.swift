@@ -1539,6 +1539,12 @@ private struct AgentsList: View {
             }
         }
         #if os(iOS)
+        // The one sidebar's column (#18438): what runs on down to its foot (the Needs You jump, the usage, New Chat) fades
+        // out into the column's color instead of stopping flush against it, where the jump read as laid over the rows.
+        // Here under the notice below, which floats at the list's foot over it; the fog's room at the list's end lets
+        // the last row scroll clear of it. Elsewhere the list's own margin, as before.
+        .overlay(alignment: .bottom) { if unified != nil { ListEdgeFog(edge: .bottom, color: UnifiedSidebar.columnColor) } }
+        .contentMargins(.bottom, unified != nil ? ListEdgeFog.height : nil, for: .scrollContent)
         // The changed default said once (#12514, PRINCIPLES 1), when a read row first stays, with the way to change it
         // back: floating at the list's foot, not in the list, so no row moves when it comes or goes. A section at the
         // list's top, put in while the chat was open over it, moved the rows ~570 pt on the way back.

@@ -552,6 +552,32 @@ func TestA2AIsDefaultForTrustedSessionsAndDispatch(t *testing.T) {
 	}
 }
 
+// Computers carrying legacy trust="work" metadata participate in A2A discovery and messaging like personal computers.
+func TestA2AAllowsLegacyWorkMachine(t *testing.T) {
+	s, h, _, _, parent, child := a2aFixture(t)
+	ctx := t.Context()
+	h.hello.Agents.A2A = assistantwire.A2AConfig{}
+	h.hello.Assistant.WorkMachines = []string{parent.Ref.Machine, child.Machine}
+
+	if tools := s.sessionMCPTools(ctx, parent.Ref.Machine, parent.Ref.Session, false, false); !toolListed(tools, "a2a_send") {
+		t.Fatal("legacy work machine did not receive a2a_send")
+	}
+	sessionsRes := s.mcpCall(ctx, parent.Ref.Machine, parent.Ref.Session, "a2a_sessions", json.RawMessage(`{}`), false)
+	if sessionsRes.IsError || !strings.Contains(resultText(sessionsRes), child.Session) {
+		t.Fatalf("legacy work a2a_sessions: err=%v out=%s", sessionsRes.IsError, resultText(sessionsRes))
+	}
+	sendArgs, _ := json.Marshal(map[string]any{
+		"machine_id": child.Machine,
+		"session_id": child.Session,
+		"message_id": "legacy-work-msg-1",
+		"text":       "check build status",
+	})
+	sendRes := s.mcpCall(ctx, parent.Ref.Machine, parent.Ref.Session, "a2a_send", sendArgs, false)
+	if sendRes.IsError {
+		t.Fatalf("legacy work a2a_send failed: %s", resultText(sendRes))
+	}
+}
+
 func TestA2AExplicitEmptyScopeSurvivesJSON(t *testing.T) {
 	cfg := assistantwire.A2AConfig{Machines: []string{}}
 	raw, err := json.Marshal(cfg)
@@ -1299,5 +1325,32 @@ func TestA2ASubagentPersistenceAndVisibilityDecoupling(t *testing.T) {
 	})
 	if done := restarted.mcpCall(ctx, subRef.Machine, subRef.Session, "a2a_report", doneArgs, false); done.IsError {
 		t.Fatalf("A2A subagent could not report completion: %s", resultText(done))
+	}
+}
+
+func TestA2ATurnErrorItemFailsInsteadOfCompleting(t *testing.T) {
+	s, h, st, cfg, parent, child := a2aFixture(t)
+	ctx := t.Context()
+	tk, err := s.a2aStart(ctx, st, cfg, parent, child, "fail-task", "", "Run check.", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk = a2aProcessOne(t, s, st, cfg, tk.ID)
+	seq := tk.Events[len(tk.Events)-2].Seq
+	h.setItems(
+		proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, ClientMsgID: a2aDeliveryID(tk.ID, seq), Text: "Run check."},
+		proto.Item{ID: "p1", Role: "assistant", Kind: proto.KindText, Text: "Checking now."},
+		proto.Item{ID: "e1", Role: "assistant", Kind: proto.KindText, IsError: true, Text: "API Error: unexpected status 503 Service Unavailable"},
+		proto.Item{ID: "d1", Role: "system", Kind: "turn_duration"},
+	)
+	setStatus(h.fakeHub, child.Machine, child.Session, proto.StatusDone)
+	tk = a2aProcessOne(t, s, st, cfg, tk.ID)
+	if tk.State != a2aFailed {
+		t.Fatalf("expected A2A task to fail on trailing IsError item, got state=%s events=%+v", tk.State, tk.Events)
+	}
+	for _, ev := range tk.Events {
+		if strings.Contains(ev.Text, "503 Service Unavailable") || strings.Contains(ev.Text, "Checking now.") {
+			t.Fatalf("unexpected reply leaked into A2A failure event: %+v", ev)
+		}
 	}
 }

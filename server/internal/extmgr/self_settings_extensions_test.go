@@ -3,6 +3,9 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -187,10 +190,12 @@ func TestSelfSettingsExtensionChangedMeanwhile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	th := hubOf(h)
+	userHours := 12
 	th.mu.Lock()
 	th.answer = func(proto.Interaction) proto.Resolution {
 		// The phone's settings page saved hours while the card was open.
-		if err := h.extensions.reg.SetConfig(ctx, "example-chat", json.RawMessage(`{"hours":12,"allow":["产品群"]}`), "device:phone"); err != nil {
+		cfg := fmt.Sprintf(`{"hours":%d,"allow":["产品群"]}`, userHours)
+		if err := h.extensions.reg.SetConfig(ctx, "example-chat", json.RawMessage(cfg), "device:phone"); err != nil {
 			t.Error(err)
 		}
 		yes := true
@@ -205,5 +210,77 @@ func TestSelfSettingsExtensionChangedMeanwhile(t *testing.T) {
 	_ = json.Unmarshal(h.extensions.reg.SavedConfig(h.extensions.reg.Get("example-chat")), &c)
 	if c["hours"] != float64(12) {
 		t.Fatalf("overwritten: %v", c)
+	}
+	userHours = 18
+	_, err = h.toolPersonaSettings(ctx, "server", "s1", json.RawMessage(`{"action":"set","key":"extension.example-chat","value":{"reply_mode":"thread"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(h.extensions.reg.SavedConfig(h.extensions.reg.Get("example-chat")), &c)
+	if c["hours"] != float64(18) || c["reply_mode"] != "thread" {
+		t.Fatalf("disjoint edits were not both kept: %v", c)
+	}
+}
+
+func TestSelfSettingsExtensionChecksRevisionAtCommit(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	const id = "example-config"
+	const path = "/api/v1/extensions/" + id + "/-/"
+	reg := h.extensions.reg
+	if err := reg.AddBuiltin(&extension.Manifest{ID: id, Name: "Example Config", Version: "1.0.0", SettingsCheck: true,
+		Configuration: json.RawMessage(`{"type":"object","properties":{"first":{"type":"string"},"second":{"type":"string"}}}`)}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	change, err := h.setExtensionSettings(id, "Example Config", json.RawMessage(`{"first":"assistant draft"}`))
+	if err != nil || change == nil || change.apply == nil {
+		t.Fatalf("prepare approval: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	checking, resume := make(chan struct{}), make(chan struct{})
+	reg.SettingsCheck = func(_ context.Context, _ *extension.Extension, cfg json.RawMessage, _ map[string]string) error {
+		if !strings.Contains(string(cfg), "assistant draft") {
+			return nil
+		}
+		close(checking)
+		select {
+		case <-resume:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	pending := make(chan error, 1)
+	go func() {
+		_, err := change.apply(ctx, nil)
+		pending <- err
+	}()
+	select {
+	case <-checking:
+	case <-ctx.Done():
+		t.Fatal("the approved edit did not reach its settings check")
+	}
+	mux := h.routes()
+	token := deviceToken("settings-device", roleFull)
+	_, base := call(t, mux, http.MethodGet, path, token, "")
+	save := func(config string, revision any) map[string]any {
+		t.Helper()
+		body := fmt.Sprintf(`{"config":%s,"expected_revision":%q}`, config, revision)
+		code, out := call(t, mux, http.MethodPut, path+"config", token, body)
+		if code != http.StatusOK || out["revision"] == revision {
+			t.Fatalf("user save: %d %v", code, out)
+		}
+		return out
+	}
+	changed := save(`{"second":"user edit"}`, base["revision"])
+	restored := save(`{}`, changed["revision"])
+	// The saved fields match the original snapshot again, but two user commits have advanced the revision.
+	close(resume)
+	if err := <-pending; !errors.Is(err, extension.ErrSettingsMoved) {
+		t.Fatalf("assistant apply after the user edits: %v", err)
+	}
+	code, out := call(t, mux, http.MethodGet, path, token, "")
+	if code != http.StatusOK || out["revision"] != restored["revision"] || len(out["config"].(map[string]any)) != 0 {
+		t.Fatalf("assistant changed the user's configuration: %d %v", code, out)
 	}
 }

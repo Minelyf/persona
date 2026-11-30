@@ -299,4 +299,41 @@ describe("ChannelPage saves", () => {
     await answer(hub.asked.shift(), detail(false, false));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
+
+  it("sends expected_revision on save, shows inline conflict banner with one-click Refresh on 409 settings_moved, and keeps saved target distinct from target_override", async () => {
+    const refreshBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-channels.refresh")}"]`)!;
+    await act(async () => refreshBtn.click());
+    await answer(hub.asked.shift(), {
+      ...detail(false, false),
+      revision: "rev-demo-1",
+      target: { kind: "main" },
+      target_override: { mode: "groups_and_topics" },
+    });
+
+    // Saved destination ("Main chat") and active target_override hint are both clearly rendered without confusion.
+    expect(host.querySelector('[data-channel-saved-target="main"]')?.textContent).toBe(t("lib-channels.target_main"));
+    expect(host.querySelector('[data-target-override="groups_and_topics"]')?.textContent)
+      .toContain(t("settings-channels.target_override_groups_and_topics"));
+
+    // Flipping a feature sends expected_revision: "rev-demo-1".
+    await flip("Feature A");
+    const put = hub.asked.shift()!;
+    expect(put).toMatchObject({ kind: "put", body: { features: { a: true }, expected_revision: "rev-demo-1" } });
+
+    // Server returns 409 settings_moved -> inline conflict banner appears with plain-language copy and Refresh button.
+    await fail(put, new ApiError(409, "Settings moved", { code: "settings_moved", error: "Settings moved" }, true));
+    const conflictBanner = host.querySelector("[data-channel-conflict]");
+    expect(conflictBanner).not.toBeNull();
+    expect(conflictBanner?.textContent).toContain(t("settings-channels.settings_moved"));
+    expect(conflictBanner?.textContent).not.toMatch(/409|revision|settings_moved/i);
+
+    // One-click Refresh reloads the latest server state & revision and clears the banner.
+    const conflictRefresh = host.querySelector<HTMLButtonElement>("[data-channel-conflict-refresh]")!;
+    await act(async () => conflictRefresh.click());
+    const reload = hub.asked.shift()!;
+    expect(reload.kind).toBe("get");
+    await answer(reload, { ...detail(true, false), revision: "rev-demo-2" });
+    expect(host.querySelector("[data-channel-conflict]")).toBeNull();
+    expect(sw("Feature A").getAttribute("aria-checked")).toBe("true");
+  });
 });

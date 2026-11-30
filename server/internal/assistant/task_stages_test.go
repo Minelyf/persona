@@ -100,12 +100,10 @@ func TestTaskStageClippedProgressReply(t *testing.T) {
 
 func TestTaskStageDeliveryPriority(t *testing.T) {
 	url := "https://example.com/g/r/merge_requests/3"
-	for _, tc := range []struct{ mark, stage string }{
-		{"停在 PR", "review"}, {"已合未上线", "merge"}, {"默认关待启用", "deploy"}, {"已上线并实测", "deploy"}, {"不涉及上线", "develop"},
-	} {
-		reply := "Merged " + url + ", deployed and verified\n交付：" + tc.mark
-		if got, pr := stageOf(reply); got != tc.stage || pr != url {
-			t.Errorf("mark %s = %s %s, want %s", tc.mark, got, pr, tc.stage)
+	for _, mark := range []string{"停在 PR", "已合未上线", "默认关待启用", "已上线并实测", "不涉及上线"} { // i18n-ignore: legacy reply markers
+		reply := "Merged " + url + ", deployed and verified\n交付：" + mark // i18n-ignore: legacy reply fixture
+		if stage, pr := stageOf(reply); stage != "verify" || pr != url {
+			t.Errorf("mark %s: got %s %s, want verify %s", mark, stage, pr, url)
 		}
 	}
 	s, f := newTaskService(t)
@@ -269,6 +267,7 @@ func TestTaskStageReviewVerdict(t *testing.T) {
 			setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 			todo := startedTask(t, s, f)
 			ctx := context.Background()
+			s.setTaskStage(ctx, todo.ID, "merge", "")
 			s.setTaskDelivery(ctx, todo.ID, TodoDelivery{State: deliveryMerged})
 			_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
 				v.Supervisor = "conv1"

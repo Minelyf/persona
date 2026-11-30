@@ -82,7 +82,9 @@ func (h *Manager) Run(ctx context.Context) error {
 	return nil
 }
 
-// stopExtensions stops every program (the manager is going: its children go with it).
+// stopExtensions stops every program (the manager is going: its children go with it). Each stopped run's token is
+// revoked as it stops (startToken.release, #18405); the record's writes are flushed before this returns, so a manager
+// that stops records them as stopped rather than leaving them to its next start (revokeLastRun, manager_restart).
 func (h *Manager) stopExtensions() {
 	ps := h.extensions
 	if ps == nil {
@@ -99,6 +101,7 @@ func (h *Manager) stopExtensions() {
 		wg.Go(hp.stop)
 	}
 	wg.Wait()
+	h.extTokens.flush()
 }
 
 // Started is closed once Run has started everything.

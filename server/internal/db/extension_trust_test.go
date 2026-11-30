@@ -19,6 +19,19 @@ func TestExtensionTrust(t *testing.T) {
 		}
 		return all
 	}
+	revisions := map[string]string{}
+	save := func(id, trust string, cats []string) {
+		t.Helper()
+		revision, ok := revisions[id]
+		if !ok {
+			revision = DefaultExtensionTrustRevision
+		}
+		state, err := d.ReplaceExtensionTrust(ctx, id, trust, cats, "user", &revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revisions[id] = state.Revision
+	}
 	if all := got(); len(all) != 0 {
 		t.Fatalf("a new store: %v", all)
 	}
@@ -30,9 +43,7 @@ func TestExtensionTrust(t *testing.T) {
 		{"qa-other", "third_party", []string{"finance", "health"}},
 		{"qa-other", "third_party", []string{"health"}},
 	} {
-		if err := d.SetExtensionTrust(ctx, step.ext, step.trust, step.cats, "user"); err != nil {
-			t.Fatal(err)
-		}
+		save(step.ext, step.trust, step.cats)
 	}
 	all := got()
 	if m := all["qa-memory"]; m.Trust != "owner" || len(m.Categories) != 0 {
@@ -41,9 +52,7 @@ func TestExtensionTrust(t *testing.T) {
 	if o := all["qa-other"]; o.Trust != "third_party" || !slices.Equal(o.Categories, []string{"health"}) {
 		t.Errorf("qa-other: %+v", o)
 	}
-	if err := d.SetExtensionTrust(ctx, "qa-other", "third_party", nil, "user"); err != nil {
-		t.Fatal(err)
-	}
+	save("qa-other", "third_party", nil)
 	if o := got()["qa-other"]; len(o.Categories) != 0 {
 		t.Errorf("grants taken away: %+v", o)
 	}
@@ -53,7 +62,7 @@ func TestExtensionTrust(t *testing.T) {
 	if _, ok := got()["qa-memory"]; ok {
 		t.Error("a removed extension's trust is kept")
 	}
-	if err := d.SetExtensionTrust(ctx, "", "owner", nil, "user"); err == nil {
+	if _, err := d.ReplaceExtensionTrust(ctx, "", "owner", nil, "user", nil); err == nil {
 		t.Error("no extension")
 	}
 }
@@ -63,7 +72,8 @@ func TestExtensionTrustConcurrentReplacements(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	const id = "example-extension"
-	base, err := first.ReplaceExtensionTrust(ctx, id, "third_party", []string{"health", "finance"}, "user", nil)
+	revision := DefaultExtensionTrustRevision
+	base, err := first.ReplaceExtensionTrust(ctx, id, "third_party", []string{"health", "finance"}, "user", &revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,5 +110,44 @@ func TestExtensionTrustConcurrentReplacements(t *testing.T) {
 	got, err = second.ExtensionTrusts(ctx)
 	if err != nil || got[id].Revision != winner.state.Revision || !slices.Equal(got[id].Categories, winner.state.Categories) {
 		t.Fatalf("a stale edit changed the grant: %+v, %v", got, err)
+	}
+}
+
+func TestExtensionTrustConcurrentGrantEdits(t *testing.T) {
+	first, second := open(t), connectTestDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	const id = "example-extension"
+	revision := DefaultExtensionTrustRevision
+	base, err := first.ReplaceExtensionTrust(ctx, id, "third_party", []string{"finance", "health"}, "user", &revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	go func() {
+		<-start
+		_, err := first.SetExtensionGrant(ctx, id, "health", false, "user")
+		results <- err
+	}()
+	go func() {
+		<-start
+		_, err := second.SetExtensionGrant(ctx, id, "emotion", true, "user")
+		results <- err
+	}()
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, err := first.ReplaceExtensionTrust(ctx, id, "third_party", base.Categories, "user", &base.Revision)
+	if !errors.Is(err, ErrExtensionTrustMoved) || current.Revision == base.Revision ||
+		current.Trust != base.Trust || !slices.Equal(current.Categories, []string{"emotion", "finance"}) {
+		t.Fatalf("concurrent grant edits were not both kept: %+v, %v", current, err)
+	}
+	replay, err := second.SetExtensionGrant(ctx, id, "health", false, "user")
+	if err != nil || replay.Revision != current.Revision || !slices.Equal(replay.Categories, current.Categories) {
+		t.Fatalf("revocation replay changed the state: %+v, %v", replay, err)
 	}
 }

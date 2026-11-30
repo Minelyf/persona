@@ -7,7 +7,8 @@ import { enabledSettingsTabs } from "../../core/module-settings";
 import { t } from "../../i18n";
 import { settingsTab } from "../../lib/channels";
 import type { IconName } from "../../ui/icons";
-import { SUB } from "./href";
+import { AGENT_KINDS, SUB } from "../../lib/settings-href";
+import type { AgentTab, CoreTab, SettingsSection, Tab } from "../../lib/settings-href";
 import { INTEGRATIONS_SETTINGS_REGISTRATION } from "./integrations-registration";
 import {
   integrationManager,
@@ -17,19 +18,12 @@ import {
   type IntegrationsRoute,
 } from "./integrations-route";
 
-export { settingsHref } from "./href";
+export { AGENT_KINDS, settingsHref } from "../../lib/settings-href";
+export type { AgentTab, CoreTab, ModuleTab, SettingsSection, Tab } from "../../lib/settings-href";
 export { INTEGRATIONS_SETTINGS_REGISTRATION } from "./integrations-registration";
 
-export type CoreTab = "general" | "appearance" | "messaging" | "persona" | "prompts" | "notifications" | "models" | "agents" | "integrations" | "channels" | "connectors" | "sources" | "extensions" | "shortcuts" | "advanced" | "devices" | "hub" | "managers" | "knowledge" | "avatar" | "labs";
-/** A feature module's category (core/module-host.ts `settingsTabs`): its key, never a core one. */
-export type ModuleTab = string & { readonly moduleTab?: never };
-/** A category: one of the core's, or an enabled module's. */
-export type Tab = CoreTab | ModuleTab;
 /** The core's categories (core/module-host.ts CORE_SETTINGS_TABS names the same; nav.test.ts keeps them in step). */
 export const TABS: CoreTab[] = ["general", "appearance", "messaging", "persona", "prompts", "notifications", "models", "agents", "integrations", "channels", "connectors", "sources", "extensions", "shortcuts", "advanced", "devices", "hub", "managers", "knowledge", "avatar", "labs"];
-export const AGENT_KINDS = ["claude", "codex", "agy", "omp", "grok"] as const;
-export type AgentTab = (typeof AGENT_KINDS)[number];
-export type SettingsSection = "providers" | "model-config" | "runtimes" | "execution-channels" | "translation" | "seen-rows" | "repositories" | "knowledge-items" | AgentTab;
 /** A host-owned secondary page, not a connector ID. */
 export const SENT_SUB = "-sent";
 
@@ -239,9 +233,9 @@ function sectionOfHash(hash: string, tab: Tab): SettingsSection | null {
   if (tab === "persona" && hash === "#repositories") return "repositories";
   if (tab === "knowledge" && hash === "#knowledge-items") return "knowledge-items";
   const section = hash.startsWith("#settings-") ? hash.slice("#settings-".length) : "";
-  if (tab === "models" && (section === "providers" || section === "model-config" || section === "runtimes" || section === "execution-channels")) return section;
+  if (tab === "models" && (section === "providers" || section === "model-config" || section === "runtimes" || section === "execution-channels" || section === "execution-pools" || section === "execution-zones")) return section;
   if (tab === "agents" && (AGENT_KINDS as readonly string[]).includes(section)) return section as AgentTab;
-  if (tab === "general" && (section === "translation" || section === "seen-rows")) return section;
+  if (tab === "general" && section === "translation") return section;
   return null;
 }
 

@@ -98,6 +98,9 @@ struct OnboardingChecklistView: View {
                             }
                         }
                     }
+                    // The readiness step is where notifications start to matter: Persona's own ask, never the system's
+                    // prompt over the first screen (HIG-069, #18008).
+                    PushPermissionAskNotice(onChecklist: true)
                 }
                 .padding(.horizontal, Theme.Space.page)
                 .padding(.bottom, Theme.Space.xl)

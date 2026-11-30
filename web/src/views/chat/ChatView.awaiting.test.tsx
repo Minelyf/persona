@@ -569,6 +569,20 @@ describe("a follow-up waiting for its own outcome (#15859)", () => {
 
     await update({ state: "working", status: "working", state_since: at(3_000), turn_error: undefined });
     await update({ state: "idle", status: "done", state_since: at(3_200), turn_error: "Synthetic follow-up error" });
+    const errorBanner = host.querySelector("[data-error-banner]");
+    expect(errorBanner).not.toBeNull();
+    expect(errorBanner!.textContent).toContain(t("chat-lines.retry"));
+    expect(host.textContent).not.toContain(t("chat-empty-response.no_response"));
+  });
+
+  it("renders empty-response retry once the follow-up turn settles with no error", async () => {
+    await update({ state: "working", status: "working", state_since: at(-2_000) });
+    await update({}, [...transcript.items, input()]);
+    await update({ state: "idle", status: "done", state_since: at(300) });
+    await afterHandoff();
+    await update({ state: "working", status: "working", state_since: at(3_000) });
+    await update({ state: "idle", status: "done", state_since: at(3_200) });
+    expect(host.textContent).toContain(t("chat-empty-response.no_response"));
     expect(retry()).toBeDefined();
   });
 

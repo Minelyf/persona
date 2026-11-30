@@ -40,7 +40,7 @@ The clients show "From <machine>" on threads started over a link.
 | Placement | Task plans default to `fixed` and may opt into `flexible`. Dispatch keeps its named computer. Manager placement records the applicable filters in report mode, including a busy machine or full launcher group (#13355). |
 | Following and results | Supervision in the main conversation: task cards, `agent_read`, `agent_send`, `agent_interrupt`, the Agents' `report_to_supervisor`, independent review, triage and wakeups (`docs/assistant/unified-entry.md`, `docs/assistant/agent-work.md`). |
 | Watching from anywhere | Every session is visible and answerable in all clients. |
-| Privacy boundaries | Work computers and guest conversations get a reduced tool set (`server/internal/assistant/fleet_tools.go`). |
+| Privacy boundaries | Guest conversations get a reduced tool set (`server/internal/assistant/fleet_tools.go`). |
 
 ## Comparison
 
@@ -102,8 +102,8 @@ Agent on computer A ──MCP──► node A ──► hub ──► manager �
 - **Limits**:
   - One level: a session that is itself a dispatched task cannot dispatch.
   - At most `max_active` of one Agent's dispatched tasks may be working at a time.
-  - Never to the caller's own computer (that is what in-session subagents are for), to a work computer, or to an offline computer.
-  - Work computers' Agents and guest conversations do not get the tools.
+  - Never to the caller's own computer (that is what in-session subagents are for) or to an offline computer.
+  - Guest conversations do not get the tools.
 - **A start with no answer** is not reported as a failure and not recorded: the Agent is told that a session may exist and to tell the user instead of starting again.
 - **Visibility**: the child is a normal session. The user sees it in every client, can answer its questions, and can stop it. Triage and notifications treat it as any Agent.
 - **Supervision** (#3439): the child also becomes a to-do supervised by the main conversation, through the path `agent_supervise` uses (`adoptAgent` in `server/internal/assistant/agent_control.go`). Its notes say which Agent on which computer handed it out, its task card appears in the main conversation, the main conversation gets its supervision messages (done, stuck, no progress) and closes it with `task_review`, and the live snapshot lists it. The caller still reads the result with `dispatch_read`. With no main conversation no to-do is made and the task runs untracked; a failure to make the to-do never fails the start.

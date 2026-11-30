@@ -118,7 +118,7 @@ func raiseDecision(t *testing.T, s *Service, f *fakeHub, todo Todo, allTodos []T
 	if _, err := reviewErr(s, todo.ID, decision); err != nil {
 		t.Fatalf("reviewErr(%s): %v", todo.ID, err)
 	}
-	a, err := s.askRound(todo.ID, "")
+	a, err := s.askRound(context.Background(), todo.ID, "")
 	if err != nil || a == nil {
 		t.Fatalf("expected pending decision on %s, got ask=%v err=%v", todo.ID, a, err)
 	}
@@ -183,7 +183,7 @@ func TestTodoDecisionsBatchDistinctOptions(t *testing.T) {
 		t.Fatalf("tdB decisions: %+v err=%v", decsB, err)
 	}
 	for _, id := range []string{tdA.ID, tdB.ID} {
-		if a, err := s.askRound(id, ""); err != nil || a != nil {
+		if a, err := s.askRound(context.Background(), id, ""); err != nil || a != nil {
 			t.Fatalf("todo %s still waiting after batch decision: ask=%v err=%v", id, a, err)
 		}
 	}
@@ -227,7 +227,7 @@ func TestTodoDecisionsBatchSharedCustomReply(t *testing.T) {
 		if err != nil || len(decs) != 1 || decs[0].Choice != sharedReply {
 			t.Fatalf("todo %s decisions: %+v err=%v", id, decs, err)
 		}
-		if a, err := s.askRound(id, ""); err != nil || a != nil {
+		if a, err := s.askRound(context.Background(), id, ""); err != nil || a != nil {
 			t.Fatalf("todo %s still waiting: ask=%v err=%v", id, a, err)
 		}
 	}
@@ -357,10 +357,10 @@ func TestTodoDecisionsBatchPartialSuccess(t *testing.T) {
 	if gotSent := len(sentToAgent(f)) - sentBefore; gotSent != 1 {
 		t.Fatalf("expected 1 agent message for the valid item, got %d", gotSent)
 	}
-	if a, err := s.askRound(validTodo.ID, ""); err != nil || a != nil {
+	if a, err := s.askRound(context.Background(), validTodo.ID, ""); err != nil || a != nil {
 		t.Fatalf("validTodo still waiting: ask=%v err=%v", a, err)
 	}
-	if a, err := s.askRound(badOptionTodo.ID, ""); err != nil || a == nil {
+	if a, err := s.askRound(context.Background(), badOptionTodo.ID, ""); err != nil || a == nil {
 		t.Fatalf("badOptionTodo should still be waiting after invalid option: ask=%v err=%v", a, err)
 	}
 }
@@ -411,7 +411,7 @@ func TestTodoDecisionsBatchValidationAndPermissions(t *testing.T) {
 	}
 
 	// Pending decision must remain untouched after all rejected requests.
-	if a, err := s.askRound(td.ID, ""); err != nil || a == nil {
+	if a, err := s.askRound(context.Background(), td.ID, ""); err != nil || a == nil {
 		t.Fatalf("decision should still be pending after 400/403 rejections: ask=%v err=%v", a, err)
 	}
 }

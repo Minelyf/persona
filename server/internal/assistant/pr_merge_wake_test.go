@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -113,7 +114,7 @@ func TestPRMergedWakeUnparkedOpenTaskTransition(t *testing.T) {
 		t.Fatalf("sigPRMerged should be urgent and batch-immediate: %+v", g)
 	}
 
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	notices := f.notices()
 	if len(notices) != 1 {
 		t.Fatalf("got %d notices, want 1: %q", len(notices), notices)
@@ -124,14 +125,8 @@ func TestPRMergedWakeUnparkedOpenTaskTransition(t *testing.T) {
 		}
 	}
 
-	// Durable marker persisted per (todo_id, pr_url, merged).
-	var markers map[string]prMergeWakeMarker
-	if found, err := st.Setting(ctx, prMergeWakesKey, &markers); err != nil || !found {
-		t.Fatalf("expected persisted pr_merge_wakes marker: found=%v err=%v", found, err)
-	}
-	if _, ok := markers[prMergeWakeMarkerKey(task.ID, task.PRURL)]; !ok {
-		t.Fatalf("missing canonical (todo_id, pr_url, merged) marker in %+v", markers)
-	}
+	key := wakeDeliveryKey(superviseSignal{Todo: task.ID, Kind: sigPRMerged, Key: prMergeSignalKey(task.PRURL)})
+	requireTodoDeliveryState(t, s, key, todoruntime.Acked())
 }
 
 func TestPRMergedWakeUnparkedStageMergeAndNeedsUser(t *testing.T) {
@@ -165,7 +160,7 @@ func TestPRMergedWakeUnparkedStageMergeAndNeedsUser(t *testing.T) {
 			if _, ok := pendingPRMerged(s, task.ID, task.PRURL); !ok {
 				t.Fatalf("%s: did not queue sigPRMerged", mode)
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			if notices := f.notices(); len(notices) != 1 || !strings.Contains(notices[0], "signal="+sigPRMerged) {
 				t.Fatalf("%s: expected 1 sigPRMerged notice, got %q", mode, notices)
 			}
@@ -215,7 +210,7 @@ func TestPRMergedWakeMultiPRWaitsUntilAllDeliveryPRsTerminal(t *testing.T) {
 	if _, ok := pendingPRMerged(s, task.ID, pr2); !ok {
 		t.Fatal("did not queue sigPRMerged after last open delivery PR merged")
 	}
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	notices := f.notices()
 	if len(notices) != 1 || !strings.Contains(notices[0], pr2) || !strings.Contains(notices[0], pr1) {
 		t.Fatalf("multi-PR merge wake = %q; want 1 notice naming %s and %s", notices, pr2, pr1)
@@ -334,14 +329,14 @@ func TestPRMergedWakeIdempotentAcrossSweepsAndRestart(t *testing.T) {
 	s1.sweepPRStatuses(ctx, now)
 	forge.status.State = "merged"
 	s1.sweepPRStatuses(ctx, now.Add(deployRecheck))
-	sendPendingPRConflicts(s1)
+	sendPendingPRConflicts(t, s1)
 	if len(f1.notices()) != 1 || !strings.Contains(f1.notices()[0], "signal="+sigPRMerged) {
 		t.Fatalf("initial merge wake failed: %q", f1.notices())
 	}
 
 	// Repeated sweep on the same service must not re-emit.
 	s1.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
-	sendPendingPRConflicts(s1)
+	sendPendingPRConflicts(t, s1)
 	if len(f1.notices()) != 1 {
 		t.Fatalf("repeated sweep emitted duplicate wake: %q", f1.notices())
 	}
@@ -356,12 +351,19 @@ func TestPRMergedWakeIdempotentAcrossSweepsAndRestart(t *testing.T) {
 	s2.todos.mu.Unlock()
 	s2.deploy.forge = &statusForge{status: TodoPRStatus{State: "merged", HeadOID: "h55"}}
 	s2.sweepPRStatuses(ctx, now.Add(3*deployRecheck))
-	sendPendingPRConflicts(s2)
+	sendPendingPRConflicts(t, s2)
 	if len(f2.notices()) != 0 {
 		t.Fatalf("restarted service re-emitted duplicate pr_merged wake: %q", f2.notices())
 	}
 
 	// Closing the task allows prunePRMergeWakes to clean up the stored marker.
+	legacy := prMergeWakeMarkerKey(task.ID, prURL)
+	if err := st.PutSetting(ctx, prMergeWakesKey, map[string]prMergeWakeMarker{legacy: {TodoID: task.ID, PRURL: prURL, State: "merged", At: now}}); err != nil {
+		t.Fatal(err)
+	}
+	s2.todos.prMergeWakeMu.Lock()
+	s2.todos.prMergeWakesLoaded = false
+	s2.todos.prMergeWakeMu.Unlock()
 	if _, err := s2.editTodo(ctx, task.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +372,7 @@ func TestPRMergedWakeIdempotentAcrossSweepsAndRestart(t *testing.T) {
 	if _, err := st.Setting(ctx, prMergeWakesKey, &markers); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := markers[prMergeWakeMarkerKey(task.ID, prURL)]; ok {
+	if _, ok := markers[legacy]; ok {
 		t.Fatalf("closed task marker was not pruned: %+v", markers)
 	}
 }

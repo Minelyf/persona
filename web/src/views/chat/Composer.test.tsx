@@ -26,7 +26,9 @@ vi.mock("../../lib/image-scale", () => ({
 }));
 /** Settles the `i`th read once it has started (the scaling module is imported first). */
 const settle = async (i: number, p: { mime: string; data: string } | null = { mime: "image/png", data: btoa("png") }) => {
-  for (let n = 0; n < 200 && !reads[i]; n++) await act(async () => void (await new Promise((ok) => setTimeout(ok, 2))));
+  const deadline = Date.now() + 5_000;
+  while (!reads[i] && Date.now() < deadline) await act(async () => void (await new Promise((ok) => setTimeout(ok, 2))));
+  expect(reads[i], `image scaling read ${i} starts`).toBeDefined();
   await act(async () => reads[i](p));
 };
 vi.mock("../../lib/file-ops", () => ({
@@ -282,6 +284,24 @@ describe("inline selection comment images", () => {
     expect(bar().querySelector("img")?.alt).toBe("detail.png");
   });
 
+  it("returns mixed text and whole-image comments to the composer on refusal, then sends the same batch once", async () => {
+    const onSend = vi.fn<(message: Outgoing) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true);
+    renderChat(onSend);
+    await comment();
+    save();
+    const image = { item: "reply-2", src: "revised/chart.png" };
+    act(() => { addQuote(key, { text: image.src, comment: { body: "Update the legend", image } }, false); });
+    const original = getQuotes(key).list;
+    await send();
+    expect(onSend.mock.calls[0][0].restoreCommentDraft).toBe(true);
+    expect(getQuotes(key).list).toEqual(original);
+    await send();
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1][0]).toEqual(onSend.mock.calls[0][0]);
+    expect(splitQuotes(onSend.mock.calls[1][0].text)?.quotes).toHaveLength(2);
+    expect(getQuotes(key).list).toEqual([]);
+  });
+
   it("restores a refused send's images alongside a newer draft and can retry", async () => {
     let refuse!: (ok: boolean) => void;
     const onSend = vi.fn<(m: Outgoing) => Promise<boolean>>()
@@ -310,7 +330,8 @@ describe("inline selection comment images", () => {
 
 /** Waits inside act until `check` passes: the "/" palette is a lazy chunk. */
 const until = async (check: () => void) => {
-  for (let i = 0; i < 200; i++) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
     await act(async () => {
       await new Promise((ok) => setTimeout(ok, 5));
     });
@@ -631,7 +652,7 @@ describe("Composer image limits", () => {
     for (let i = 0; i < 5; i++) putImage("a");
     await act(async () => {}); // the word comes once the tick's pictures are in
     expect(trayImages()).toBe(4);
-    expect(toast).toHaveBeenCalledWith(t("chat-composeroverlays.too_many_images", { max: 4 }), "error");
+    await until(() => expect(toast).toHaveBeenCalledWith(t("chat-composeroverlays.too_many_images", { max: 4 }), "error"));
   });
 
   it("sends a picture past the hub's count to the session's computer as a file", async () => {

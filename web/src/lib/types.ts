@@ -334,7 +334,11 @@ export interface Session {
    *  with now). `launcher` above stays the one it runs on until then (docs/protocol/protocol.md "Switching a running Agent
    *  to another provider"). */
   pending_switch?: PendingSwitch;
+  /** The model its transcript says answered, which a gateway may name otherwise than the one asked for. */
   model?: string;
+  /** A Persona-managed session: the last model ID its process was started with, "" its launcher's default; absent from
+   *  an observed session or an older node (docs/protocol/protocol.md, "Summary rows"). */
+  requested_model?: string;
   permission_mode?: string;
   effort?: string;
   /** This Claude Code may switch to Allow All while it runs: it was started with a flag that allows it (#1379). */
@@ -1145,6 +1149,8 @@ export interface TodosV2AttentionPrefs {
 }
 
 export interface AssistantInfo {
+  /** The assistant can save and track an owner-confirmed move in its main chat. */
+  machine_handoffs?: boolean;
   /** The manager that answered, including the default whose request carried no manager header. */
   manager?: string;
   machine_id: string;

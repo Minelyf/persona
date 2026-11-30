@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // Settings category navigation keeps the existing URLs and phone history while moving beside the content.
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const viewport = vi.hoisted(() => ({
-  phone: false, integrationsV2: false, inboxSources: false, selected: undefined as string | undefined,
+  phone: false, integrationsV2: false, extensions: true, inboxSources: false, selected: undefined as string | undefined,
   otherModes: {} as Record<string, boolean | null>,
 }));
 const profileReads = vi.hoisted(() => vi.fn((manager: string) => ({
@@ -30,7 +30,7 @@ vi.mock("../lib/store", async (original) => ({
     assistant: { manager?: string; integrations_v2: boolean };
   }) => unknown) =>
     select({
-      features: ["channels", "extension_manager", "connectors", ...(viewport.inboxSources ? ["inbox_sources", "inbox_sources_graph"] : [])],
+      features: ["channels", "connectors", ...(viewport.extensions ? ["extension_manager"] : []), ...(viewport.inboxSources ? ["inbox_sources", "inbox_sources_graph"] : [])],
       machines: [],
       conn: "online",
       link: { networkUp: true, restarting: false },
@@ -42,6 +42,8 @@ vi.mock("../lib/store", async (original) => ({
 }));
 vi.mock("./settings/ShortcutSettings", () => ({ ShortcutSettings: () => <div data-page="shortcuts" /> }));
 vi.mock("./settings/NotificationSettings", () => ({ NotificationSettings: () => <div data-page="notifications" /> }));
+vi.mock("./settings/HubSettings", () => ({ HubSettings: () => <div data-page="hub" /> }));
+vi.mock("./settings/RecoverySettings", () => ({ RecoverySettings: () => <div data-page="recovery" /> }));
 vi.mock("./settings/ModelConfiguration", () => ({
   ModelConfiguration: ({ open, onOpen }: { open: string | null; onOpen: (id: string | null) => void }) => (
     <div data-page="model-config" data-open={open}>
@@ -111,7 +113,7 @@ vi.mock("./subscriptions/SourcesUI", () => ({
 }));
 
 import { enabledNavItems, registerModule, resetModulesForTest } from "../core/module-host";
-import { forgetModuleSwitches, MODULE_SWITCH_KEY } from "../core/module-switch";
+import { forgetModuleSwitches, MODULE_SWITCH_KEY, setModuleSwitchedOff } from "../core/module-switch";
 import { initI18n, t } from "../i18n";
 import { Settings } from "./Settings";
 import { chooseManager, chosenManager, resetManagerChoice } from "../lib/manager-choice";
@@ -130,6 +132,7 @@ beforeAll(() => loadPages());
 beforeEach(() => {
   viewport.phone = false;
   viewport.integrationsV2 = false;
+  viewport.extensions = true;
   viewport.inboxSources = false;
   viewport.selected = undefined;
   viewport.otherModes = {};
@@ -161,6 +164,222 @@ const popped = (go: () => void) => act(async () => {
   await pop;
 });
 const category = (label: string) => [...nav().querySelectorAll("button")].find((button) => button.textContent?.startsWith(label))!;
+
+describe("remembering the last Settings page", () => {
+  const storageKey = "persona.settings.lastPage";
+  const currentHref = () => location.pathname + location.search + location.hash;
+  const settings = () => <StrictMode><Settings onToggleSidebar={() => {}} /></StrictMode>;
+  const leave = () => act(async () => {
+    navigate("/todos");
+    root.render(null);
+  });
+  const enter = (url = "/settings", state: Record<string, unknown> | null = null) => act(async () => {
+    navigate(url, false, state);
+    root.render(settings());
+  });
+  const backButton = () => host.querySelector<HTMLButtonElement>("header button")!;
+
+  it.each([
+    ["/settings?tab=hub", false, '[data-page="hub"]'],
+    ["/settings?tab=persona", false, '[data-page="persona"]'],
+    ["/settings?tab=hub&page=recovery", false, '[data-page="recovery"]'],
+    ["/settings?tab=extensions&extension=example", false, '[data-page="extensions"][data-open="example"]'],
+    ["/settings?tab=integrations&integration=ext%3Aexample&filter=tools", true, '[data-page="integrations"][data-open="ext:example"]'],
+  ])("restores %s in place and reaches Todos with one browser Back", async (destination, unified, page) => {
+    viewport.integrationsV2 = unified;
+    await mount(destination);
+    await leave();
+    const entries = history.length;
+    const replace = vi.spyOn(history, "replaceState");
+    const state = { entry: "settings" };
+    await enter("/settings/", state);
+    expect(currentHref()).toBe(destination);
+    expect(host.querySelector(page)).not.toBeNull();
+    expect(replace).toHaveBeenCalledExactlyOnceWith(state, "", destination);
+    expect(history.length).toBe(entries + 1);
+    expect(history.state).toEqual(state);
+    await popped(() => history.back());
+    expect(currentHref()).toBe("/todos");
+  });
+
+  it.each([
+    ["/settings?tab=models", "/settings?tab=models"],
+    ["/settings/extensions/example", "/settings?tab=extensions&extension=example"],
+    ["/settings#settings-translation", "/settings#settings-translation"],
+  ])("honors the explicit destination %s", async (url, expected) => {
+    await mount("/settings?tab=hub");
+    await leave();
+    await enter(url);
+    expect(currentHref()).toBe(expected);
+  });
+
+  it("returns to Models without reopening a purpose dialog or scrolling to its anchor", async () => {
+    await mount("/settings?tab=models&purpose=agent.triage#settings-model-config");
+    expect(host.querySelector('[data-page="model-config"]')?.getAttribute("data-open")).toBe("agent.triage");
+    await leave();
+    await enter();
+    expect(currentHref()).toBe("/settings?tab=models");
+    expect(host.querySelector("[data-models-page]")?.getAttribute("data-models-page")).toBe("connections");
+    expect(host.querySelector('[data-page="model-config"][data-open]')).toBeNull();
+    expect(location.hash).toBe("");
+  });
+
+  it("restores an explicitly owned integration without replaying its prefill or sign-in link", async () => {
+    const destination = "/settings?tab=integrations&integration=ext%3Aexample%40work&manager=work";
+    viewport.otherModes.work = true;
+    await mount(`${destination}&set=%7B%22color%22%3A%22blue%22%7D&startSignIn=example#account`);
+    await leave();
+    chooseManager("research");
+    viewport.selected = "research";
+    await enter();
+    expect(currentHref()).toBe(destination);
+    expect(host.querySelector('[data-page="integrations"][data-manager="work"][data-view="extension"]')).not.toBeNull();
+    expect(chosenManager()).toBe("research");
+  });
+
+  it("returns to the category when the user picked a different assistant outside Settings", async () => {
+    await mount("/settings?tab=extensions&extension=example");
+    await leave();
+    chooseManager("work");
+    viewport.selected = "work";
+    await enter();
+    expect(currentHref()).toBe("/settings?tab=extensions");
+    expect(host.querySelector('[data-page="extensions"][data-open="example"]')).toBeNull();
+    expect(host.querySelector('[data-page="extensions"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["/settings?tab=extensions&extension=example", "/settings?tab=integrations&integration=ext%3Aexample", true],
+    ["/settings?tab=integrations&integration=ext%3Aexample", "/settings?tab=extensions&extension=example", false],
+  ])("waits for the Labs mode before translating %s", async (before, after, unified) => {
+    viewport.integrationsV2 = !unified;
+    await mount(before);
+    await leave();
+    const remembered = localStorage.getItem(storageKey);
+    viewport.selected = "stale";
+    viewport.integrationsV2 = unified;
+    const replace = vi.spyOn(history, "replaceState");
+    await enter();
+    expect(currentHref()).toBe("/settings");
+    expect(host.querySelector('[data-settings-group="about-persona"], [data-page="integrations"], [data-page="extensions"]')).toBeNull();
+    expect(host.querySelector('[role="status"]')).not.toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+    expect(localStorage.getItem(storageKey)).toBe(remembered);
+
+    viewport.selected = undefined;
+    await act(async () => root.render(settings()));
+    expect(currentHref()).toBe(after);
+    expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", after);
+    expect(JSON.parse(localStorage.getItem(storageKey)!).href).toBe(after);
+  });
+
+  it("lets an explicit jump take over while a remembered integration waits for the Labs mode", async () => {
+    await mount("/settings?tab=extensions&extension=example");
+    await leave();
+    viewport.selected = "stale";
+    await enter();
+    await act(async () => navigate("/settings?tab=models#settings-providers"));
+    viewport.selected = undefined;
+    await act(async () => root.render(settings()));
+    expect(currentHref()).toBe("/settings?tab=models#settings-providers");
+    expect(host.querySelector("[data-models-page]")?.getAttribute("data-models-page")).toBe("connections");
+  });
+
+  it.each([
+    [false, false], [true, false], [false, true],
+  ])("falls back from a hidden category after the Labs mode changes (phone: %s, unified: %s)", async (phone, unified) => {
+    viewport.phone = phone;
+    viewport.integrationsV2 = !unified;
+    await mount(unified ? "/settings?tab=extensions&extension=example" : "/settings?tab=integrations&integration=ext%3Aexample");
+    await leave();
+    viewport.integrationsV2 = unified;
+    viewport.extensions = false;
+    await enter();
+    expect(currentHref()).toBe("/settings");
+    expect(host.querySelector('[data-page="extensions"], [data-page="integrations"]')).toBeNull();
+    expect(host.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe(phone ? undefined : t("settings-nav.tab_general"));
+    if (phone) expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+
+  it("falls back when a remembered module is switched off", async () => {
+    forgetModuleSwitches();
+    registerModule({
+      id: "garden", title: () => "Garden", description: () => "A synthetic module",
+      settingsTabs: [{ key: "garden", label: () => "Garden", hint: () => "Garden settings", icon: "heart", group: "hub" }],
+      load: async () => ({ settings: { garden: () => <div data-page="garden" /> } }),
+    });
+    try {
+      await mount("/settings?tab=garden");
+      await leave();
+      expect(JSON.parse(localStorage.getItem(storageKey)!).href).toBe("/settings?tab=garden");
+      setModuleSwitchedOff("garden", true);
+      await enter();
+      expect(currentHref()).toBe("/settings");
+      expect(host.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe(t("settings-nav.tab_general"));
+      expect(host.querySelector('[data-page="garden"]')).toBeNull();
+    } finally {
+      await act(async () => resetModulesForTest());
+      localStorage.removeItem(MODULE_SWITCH_KEY);
+      forgetModuleSwitches();
+    }
+  });
+
+  it("falls back when the remembered assistant can no longer resolve its integration page", async () => {
+    await mount("/settings?tab=extensions&extension=example%40work");
+    expect(JSON.parse(localStorage.getItem(storageKey)!).href).toContain("manager=work");
+    await leave();
+    viewport.otherModes.work = null;
+    await enter();
+    expect(currentHref()).toBe("/settings");
+    expect(host.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe(t("settings-nav.tab_general"));
+    expect(host.textContent).not.toContain(t("settings.start_page_unavailable"));
+  });
+
+  it("uses the desktop default when storage is corrupted", async () => {
+    localStorage.setItem(storageKey, "{");
+    await mount("/settings");
+    expect(currentHref()).toBe("/settings");
+    expect(host.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe(t("settings-nav.tab_general"));
+  });
+
+  it("clears the remembered page when browser Back lands on the phone category list", async () => {
+    viewport.phone = true;
+    await mount("/settings");
+    await act(async () => category(t("settings-nav.tab_profile")).click());
+    expect(history.state).toEqual({ [FROM_LIST]: true });
+    expect(JSON.parse(localStorage.getItem(storageKey)!).href).toBe("/settings?tab=persona");
+    await popped(() => history.back());
+    expect(currentHref()).toBe("/settings");
+    expect(nav()).not.toBeNull();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+    await leave();
+    await enter();
+    expect(currentHref()).toBe("/settings");
+    expect(nav()).not.toBeNull();
+  });
+
+  it.each([
+    ["/settings?tab=persona", null],
+    ["/settings?tab=extensions&extension=example", "/settings?tab=extensions"],
+  ])("allows the phone header Back to reach the list after restoring %s", async (destination, parent) => {
+    viewport.phone = true;
+    await mount(destination);
+    await leave();
+    await enter();
+    expect(currentHref()).toBe(destination);
+    expect(history.state).toBeNull();
+    if (parent) {
+      await act(async () => backButton().click());
+      expect(currentHref()).toBe(parent);
+    }
+    await act(async () => backButton().click());
+    expect(currentHref()).toBe("/settings");
+    expect(nav()).not.toBeNull();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+    await popped(() => history.back());
+    expect(currentHref()).toBe("/todos");
+  });
+});
 
 describe("Settings category navigation", () => {
   it("shows a neutral source link at the foot of General in every language and viewport, without touching old prompt data", async () => {
@@ -537,7 +756,8 @@ describe("Settings category navigation", () => {
     // the page scrolled to a section; the sidebar keeping its current category in view (block "nearest") is not one
     const toSection = () => scroll.mock.calls.filter(([options]) => options?.block === "start").length;
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    await mount("/settings?tab=models");
+    // the uses are on their own page of the tab (#18378): a use that opens and closes stays on it
+    await mount("/settings?tab=models&view=uses");
     const page = host.querySelector<HTMLElement>('[role="region"]')!;
     const purpose = (name: string) => host.querySelector<HTMLButtonElement>(`[data-purpose="${name}"]`)!;
     page.scrollTop = 400;
@@ -548,9 +768,40 @@ describe("Settings category navigation", () => {
     expect(page.scrollTop).toBe(400);
     await act(async () => purpose("close").click());
     expect(host.querySelector('[data-page="model-config"]')?.hasAttribute("data-open")).toBe(false);
-    expect(location.search + location.hash).toBe("?tab=models");
+    expect(location.search + location.hash).toBe("?tab=models&view=uses");
     expect(page.scrollTop).toBe(400);
     expect(toSection()).toBe(0);
+  });
+
+  it("opens a page of Models from its control, at an address of its own (#18378)", async () => {
+    await mount("/settings?tab=models");
+    const shown = () => host.querySelector("[data-models-page]")?.getAttribute("data-models-page");
+    const segment = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === label)!;
+    // this hub announces no pools: the tab opens on the providers, as it did
+    expect(shown()).toBe("connections");
+    expect(host.querySelector('[data-page="model-config"]')).toBeNull();
+    await act(async () => segment(t("execution.models_page_uses")).click());
+    expect(location.search + location.hash).toBe("?tab=models&view=uses");
+    expect(shown()).toBe("uses");
+    expect(host.querySelector('[data-page="model-config"]')).not.toBeNull();
+    expect(category(t("settings-nav.tab_models")).getAttribute("aria-current")).toBe("page");
+    await act(async () => segment(t("execution.models_page_connections")).click());
+    expect(location.search + location.hash).toBe("?tab=models&view=connections");
+    expect(shown()).toBe("connections");
+  });
+
+  it.each([
+    ["/settings?tab=models#settings-model-config", "uses"],
+    ["/settings?tab=model-config", "uses"], // the tab from before the categories were combined
+    ["/settings?tab=models&view=uses#settings-providers", "connections"],
+    ["/settings?tab=models&add=1", "connections"],
+    ["/settings?tab=models&view=pools", "connections"], // a page this hub does not have
+  ])("opens %s on the page that holds what it names", async (address, page) => {
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    await mount(address);
+    await act(async () => {});
+    expect(host.querySelector("[data-models-page]")?.getAttribute("data-models-page")).toBe(page);
   });
 
   it("scrolls a link to a model purpose to its section once, and closing the dialog leaves the page there", async () => {
@@ -815,6 +1066,7 @@ describe("Settings category navigation", () => {
   it("folds channels/connectors/extensions/sources 4-in-1 under integrations_v2 on desktop and phone and restores losslessly when off", async () => {
     viewport.inboxSources = true;
     for (const phone of [false, true]) {
+      localStorage.clear();
       viewport.phone = phone;
       viewport.integrationsV2 = true;
       await mount(phone ? "/settings" : "/settings?tab=general");
@@ -969,8 +1221,23 @@ describe("Settings category navigation", () => {
     expect(profileReads).toHaveBeenCalledWith("work");
     expect(host.querySelector('[data-page="extensions"], [data-page="integrations"]')).toBeNull();
     expect(host.textContent).toContain(t("settings.start_page_unavailable"));
+    expect(host.querySelector("[data-retry-integrations-mode]")).not.toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('[role="region"] button')!.click());
     expect(host.querySelector('[data-page="integrations"]')?.getAttribute("data-view")).toBe("list");
+  });
+
+  it("offers an in-place Retry button when another assistant is unavailable and opens the page after recovery", async () => {
+    viewport.integrationsV2 = true;
+    viewport.otherModes.work = null;
+    await mount("/settings?tab=extensions&manager=work&extension=example");
+    expect(host.textContent).toContain(t("settings.start_page_unavailable"));
+    const retry = host.querySelector<HTMLButtonElement>("[data-retry-integrations-mode]");
+    expect(retry).not.toBeNull();
+
+    viewport.otherModes.work = true;
+    await act(async () => retry!.click());
+    expect(host.querySelector('[data-page="integrations"]')?.getAttribute("data-manager")).toBe("work");
+    expect(host.querySelector('[data-page="integrations"]')?.getAttribute("data-open")).toBe("ext:example@work");
   });
 
   it("keeps a complete parent across a same-address filter replacement and browser Forward", async () => {

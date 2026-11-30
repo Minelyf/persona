@@ -188,5 +188,21 @@
       "contact:user.base:readonly"
     ],
     "full_only": true
+  },
+  {
+    "reader": "Document search (shared documents)",
+    "url": "https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/search-v2/doc_wiki/search",
+    "any_of": [
+      "search:docs:read"
+    ],
+    "full_only": false
+  },
+  {
+    "reader": "Minutes search",
+    "url": "https://open.feishu.cn/document/minutes-v1/minute/search",
+    "any_of": [
+      "minutes:minutes.search:read"
+    ],
+    "full_only": false
   }
 ]

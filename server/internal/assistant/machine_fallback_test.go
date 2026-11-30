@@ -284,7 +284,7 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 		cfg.MainMachineID = "server"
 		cfg.Leaders = nil
 		cfg.Launcher = "claude"
-		cfg.MachineFallbacks = []string{"work-pc", "backup-a", "backup-b"}
+		cfg.MachineFallbacks = []string{"backup-a", "backup-b"}
 		cfg.MachineFallbackMinutes = &mins
 	})
 	r.seedHistory(t, "server", "main-chat", "We are shipping v2 this week.")
@@ -318,9 +318,8 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 		t.Fatalf("expected 1 machine fallback batch, got %+v", batches)
 	}
 	b := batches[0]
-	// work-pc must be skipped; backup-a must be selected.
 	if b.MachineFallback.TargetMachine != "backup-a" || b.Items[0].Target.Machine != "backup-a" {
-		t.Fatalf("expected failover to backup-a (skipping work-pc), got %+v", b)
+		t.Fatalf("expected failover to backup-a, got %+v", b)
 	}
 
 	conversationSwitchTestDrive(t, r.s, b.ID, map[string]string{"main-chat": conversationSwitchSwitched})
@@ -589,9 +588,9 @@ func TestMachineFallbackScheduleRoutineFallback(t *testing.T) {
 	r.setOnline("server", false)
 	r.s.noteNodeOffline("server", time.Now().Add(-10*time.Minute))
 
-	// Unbound routine falls back to backup-a (skipping work-pc).
-	if got := r.s.taskMachine(ctx, Task{ID: "unbound"}); got != "backup-a" {
-		t.Fatalf("expected unbound routine to fall back to backup-a, got %q", got)
+	// Unbound routine falls back to work-pc (legacy WorkMachines is treated as personal).
+	if got := r.s.taskMachine(ctx, Task{ID: "unbound"}); got != "work-pc" {
+		t.Fatalf("expected unbound routine to fall back to work-pc, got %q", got)
 	}
 	// Routine pinned to a specific machine stays pinned.
 	if got := r.s.taskMachine(ctx, Task{ID: "pinned-machine", ExecutionMachineID: "server"}); got != "server" {
@@ -608,9 +607,9 @@ func TestMachineFallbackSettingsValidation(t *testing.T) {
 	r := newMachineFallbackRig(t)
 	ctx := context.Background()
 
-	// Reject work machine.
-	if _, err := r.s.setMachineFallbacks(ctx, json.RawMessage(`["work-pc"]`)); err == nil {
-		t.Fatalf("expected work machine to be rejected")
+	// Accept a computer listed in legacy WorkMachines (treated as personal).
+	if ch, err := r.s.setMachineFallbacks(ctx, json.RawMessage(`["work-pc"]`)); err != nil || ch == nil || ch.apply == nil {
+		t.Fatalf("expected legacy work machine to be accepted: ch=%+v err=%v", ch, err)
 	}
 	// Reject unknown machine.
 	if _, err := r.s.setMachineFallbacks(ctx, json.RawMessage(`["no-such-pc"]`)); err == nil {

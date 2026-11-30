@@ -35,7 +35,7 @@ type skillImportTarget struct {
 func (s *Service) skillImportTarget(ctx context.Context) (skillImportTarget, error) {
 	machine := s.settings(ctx).MachineID
 	d, ok := s.device(ctx, machine)
-	if !ok || machine == "" || d.Home == "" || s.isWorkMachine(machine) {
+	if !ok || machine == "" || d.Home == "" {
 		return skillImportTarget{}, s.missingAssistantMachine(ctx)
 	}
 	id := s.id

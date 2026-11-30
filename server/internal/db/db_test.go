@@ -24,6 +24,11 @@ import (
 // TestMain runs the tests on a database of their own (dbtest, #583): other runs on the same machine do not touch it.
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 
+// The external test fixture binds the same machine as the assistant without adding a DB import cycle.
+var testTodoState TodoStateMachine
+
+func SetTestTodoStateMachine(machine TodoStateMachine) { testTodoState = machine }
+
 // open connects to PERSONA_TEST_DATABASE_URL (a throwaway database; scripts/test/test-server.sh creates it on the hub machine)
 // and wipes every table so each test starts clean.
 func open(t testing.TB) *DB {
@@ -46,6 +51,7 @@ func connectTestDB(t testing.TB) *DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	d.UseTodoState(testTodoState)
 	t.Cleanup(d.Close)
 	return d
 }

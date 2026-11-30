@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import type { Todo } from "./todos";
 
 export type SharedBlockerKind = "pull_request" | "issue" | "todo" | "external_target";
+export type SharedBlockerTargetStatus = "open" | "done" | "cancelled" | "needs_you" | (string & {});
 
 export interface SharedBlocker {
   key: string;
@@ -14,6 +15,8 @@ export interface SharedBlocker {
   url?: string;
   /** Internal prerequisite to-do ID when `kind === "todo"`, allowing direct navigation in the list. */
   todo_id?: string;
+  /** Server-reported (or attention-enriched) status for internal prerequisite to-dos. */
+  target_status?: SharedBlockerTargetStatus;
   todo_ids: string[];
   count: number;
 }
@@ -99,6 +102,7 @@ export function parseSharedBlockers(
   raw: unknown,
   visibleTodoIds?: ReadonlySet<string>,
   todosById?: ReadonlyMap<string, Pick<Todo, "id" | "title">>,
+  needsYouIds?: ReadonlySet<string>,
 ): SharedBlocker[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
 
@@ -145,6 +149,13 @@ export function parseSharedBlockers(
           ? (rawKind as SharedBlockerKind)
           : "external_target";
     const url = safeBlockerUrl(rec.url);
+    const rawTargetStatus = typeof rec.target_status === "string" ? rec.target_status.trim() : "";
+    const targetStatus: SharedBlockerTargetStatus | undefined =
+      kind === "todo"
+        ? blockerTodoId && needsYouIds?.has(blockerTodoId) && (!rawTargetStatus || rawTargetStatus === "open")
+          ? "needs_you"
+          : rawTargetStatus || undefined
+        : undefined;
     const todoIds = [...idSet];
 
     seenKeys.add(key);
@@ -154,6 +165,7 @@ export function parseSharedBlockers(
       label,
       ...(url ? { url } : {}),
       ...(kind === "todo" && blockerTodoId ? { todo_id: blockerTodoId } : {}),
+      ...(targetStatus ? { target_status: targetStatus } : {}),
       todo_ids: todoIds,
       count: visibleTodoIds ? todoIds.length : Math.max(rawCount, todoIds.length),
     });

@@ -110,8 +110,8 @@ func (k Kernel) Bus(m BusMethod) {
 	reg.open(op)
 	m.made(op)
 	if owner, taken := reg.methods[m.name]; taken {
-		defect.Raise(op, strconv.Quote(m.name)+" is registered twice, by "+strconv.Quote(owner.module.name)+" and "+
-			strconv.Quote(k.module.name))
+		defect.Raise(op, strconv.Quote(m.name)+" is registered twice, by "+strconv.Quote(owner.module.moduleName)+" and "+
+			strconv.Quote(k.module.moduleName))
 	}
 	reg.methods[m.name] = registeredMethod{module: k.module, method: m}
 }

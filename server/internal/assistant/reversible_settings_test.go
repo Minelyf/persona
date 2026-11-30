@@ -682,6 +682,7 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 		{key: "assistant.load_all_tools", value: `true`},
 		{key: "assistant.agent_tasks", value: `true`},
 		{key: "assistant.task_lessons", value: `true`},
+		{key: "assistant.memory_dreaming", value: `true`},
 		{key: "assistant.close_ended_terminals", value: `true`},
 		{key: "assistant.inbox_signals", value: `true`},
 		{key: "assistant.auto_supervision_messages", value: `false`},

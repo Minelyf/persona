@@ -101,7 +101,7 @@ func (s *Service) confirmSkillImport(ctx context.Context, machine, self, tool, s
 	now := time.Now().UTC()
 	r, err := s.ask(ctx, proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self,
 		Kind: proto.IxPermission, ToolName: tool, Summary: summary, ToolInput: shown, SessionTitle: "Persona",
-		CreatedAt: now, ExpiresAt: expires})
+		DecisionClass: proto.DecisionIrreversible, CreatedAt: now, ExpiresAt: expires})
 	if err != nil {
 		return false, "", err
 	}

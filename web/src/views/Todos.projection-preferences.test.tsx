@@ -21,6 +21,8 @@ const { navigate, useRoute } = await import("../lib/router");
 const { getState, patchAssistant, refreshTodos, reset } = await import("../lib/store");
 const { useNavPages } = await import("./SidebarParts");
 const { TodosView } = await import("./Todos");
+const { DecisionQueuePanel } = await import("../features/todos/dialogs/lazy-dialogs");
+await DecisionQueuePanel.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

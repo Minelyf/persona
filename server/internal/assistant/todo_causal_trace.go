@@ -284,8 +284,10 @@ func (s *Service) appendTodoBlockerTraceEvents(ctx context.Context, events []tod
 }
 
 func (s *Service) appendTodoRecoveryTraceEvents(ctx context.Context, events []todoCausalTraceEvent, todoID string) []todoCausalTraceEvent {
-	st := s.todoRecoveryStore()
-	if st == nil {
+	st, ok := s.store().(interface {
+		GetTodoRecoveryState(context.Context, string) (db.TodoRecoveryState, bool, error)
+	})
+	if !ok {
 		return events
 	}
 	rec, found, err := st.GetTodoRecoveryState(ctx, todoID)

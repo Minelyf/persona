@@ -48,6 +48,16 @@
       "id": "line8#0",
       "seq": 8,
       "ts": "2026-01-01T12:00:09.8Z",
+      "role": "assistant",
+      "kind": "text",
+      "text": "API Error: You've hit your usage limit. Try again at 5:00 PM.",
+      "is_error": true,
+      "source_fingerprint": "a7384be884764b00018a3bc2b4c5f004"
+    },
+    {
+      "id": "line8#1",
+      "seq": 8,
+      "ts": "2026-01-01T12:00:09.8Z",
       "role": "system",
       "kind": "turn_duration",
       "turn_duration": {

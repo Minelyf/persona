@@ -77,15 +77,15 @@ var KeptRoutes = []string{
 
 // Headers the hub sets on a relayed request: who asked, as its auth found it. Any the client sent are dropped.
 const (
-	HeaderHub        = "X-Persona-Hub"
-	HeaderDevice     = "X-Persona-Device"      // the device token's id ("" for the master token)
-	HeaderDeviceName = "X-Persona-Device-Name" // its name
-	HeaderRole       = wire.HeaderRole         // full | answer | extension | … (the Go SDK has it too)
-	HeaderPaired     = "X-Persona-Paired"      // "1": a pairing token, not one of the user's own signed-in apps
-	HeaderExtension  = "X-Persona-Extension"   // an extension token's extension
-	HeaderScopes     = "X-Persona-Scopes"      // its scopes, comma-separated
-	HeaderOwner      = "X-Persona-Owner"       // "1": the master token over loopback (installing runs code here)
-	HeaderAdmin      = "X-Persona-Admin"       // "1": a signed-in admin session (the admin UI's routes)
+	HeaderHub            = "X-Persona-Hub"
+	HeaderDevice         = "X-Persona-Device"          // the device token's id ("" for the master token)
+	HeaderDeviceName     = "X-Persona-Device-Name"     // its name
+	HeaderRole           = wire.HeaderRole             // full | answer | extension | … (the Go SDK has it too)
+	HeaderPaired         = "X-Persona-Paired"          // "1": a pairing token, not one of the user's own signed-in apps
+	HeaderExtension      = "X-Persona-Extension"       // an extension token's extension
+	HeaderScopes         = "X-Persona-Scopes"          // its scopes, comma-separated
+	HeaderOwner          = "X-Persona-Owner"           // "1": the master token over loopback (installing runs code here)
+	HeaderAdmin          = "X-Persona-Admin"           // "1": a signed-in admin session (the admin UI's routes)
 	HeaderRemote         = "X-Persona-Remote"          // the caller's address
 	HeaderLoopbackOrigin = "X-Persona-Loopback-Origin" // loopback http://<host>:<port> origin, set only by the hub for local plaintext requests
 	HeaderLang           = wire.HeaderLang             // the language the hub would answer it in

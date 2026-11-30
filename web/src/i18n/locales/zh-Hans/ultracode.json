@@ -18,6 +18,10 @@
   "quota_week": "每周 {percent}",
   "quota_warn": "额度即将耗尽，开启 ultracode 会加快额度消耗",
   "send_waits": "此消息将在本轮结束、ultracode 切换生效后自动发送",
+  "plan_label_default": "ultracode 默认",
+  "plan_default": "沿用启动默认值。点击请求开启 ultracode",
+  "plan_label_on": "ultracode 已开启",
+  "plan_label_off": "ultracode 已关闭",
   "plan_on": "开启 ultracode 启动：每个任务都将以多 Agent 工作流运行，会消耗较多额度。点击切换为不开启",
   "plan_off": "不开启 ultracode 启动。点击切换为开启：每个任务都将以多 Agent 工作流运行，会消耗较多额度",
   "plan_blocked": "不开启 ultracode 启动：{reason}"

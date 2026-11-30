@@ -68,6 +68,7 @@ import { launcherTitle, namedLauncher, namesFromProviders, providerIdNote, provi
 import { WorkSessionForm } from "./WorkSessionForm";
 import { NewAgentModel, useModelList } from "./NewAgentModel";
 import { ExecutionCheck } from "./execution/ExecutionCheck";
+import { executionPools, type ExecutionPoolView } from "../lib/execution-pools";
 import { ProjectDocumentContext, ProjectDocumentSource, projectDocumentText, type ProjectDocumentSnapshot } from "./NewAgentProjectDocument";
 
 // The terminal engines a document's start goes to as its first message, as any first message does: Orca's terminals too
@@ -188,6 +189,24 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     setProviderMode(next);
   };
   const [host, setHost] = useState(""); // the engine host to open in (#2576); "": the machine's default
+  const [nodePools, setNodePools] = useState<ExecutionPoolView[]>([]);
+  const [selectedPool, setSelectedPool] = useState("");
+  useEffect(() => {
+    if (!open) {
+      setSelectedPool("");
+      return;
+    }
+    let live = true;
+    executionPools()
+      .then((v) => {
+        if (!live) return;
+        setNodePools((v?.pools ?? []).filter((p) => (p.kind || "node") === "node"));
+      })
+      .catch(() => {
+        if (live) setNodePools([]);
+      });
+    return () => { live = false; };
+  }, [open]);
   const [dirs, setDirs] = useState<Dirs | null>(null);
   // the listed folder's subfolders kept: those starting with this ("": all), for a typed path naming no folder yet
   const [dirsPrefix, setDirsPrefix] = useState("");
@@ -984,7 +1003,17 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       // The launch owns its previews; removing or unmounting the editable draft cannot revoke them.
       const sent = snapshot.attachments.map((a) => ({ ...a, url: a.url ? URL.createObjectURL(a.file) : undefined }));
       rememberSetup({ ...setup, at: setupTime() });
-      const id = launchAgent({ machineId: mid, cwd: dir, workspaceId: desktopStart ? undefined : workspaceId, desktopProjectId: projectForDirectory(dir), ...target, ...launchDisplay, text: snapshot.text, attachments: sent });
+      const id = launchAgent({
+        machineId: mid,
+        cwd: dir,
+        workspaceId: desktopStart ? undefined : workspaceId,
+        desktopProjectId: projectForDirectory(dir),
+        ...target,
+        ...(selectedPool ? { pool: selectedPool, stickyMachine: mid || undefined, launcher: "" } : {}),
+        ...launchDisplay,
+        text: snapshot.text,
+        attachments: sent,
+      });
       if (onStarted) whenStarted(id, onStarted);
       const ids = new Set(snapshot.attachments.map((a) => a.id));
       releaseAttachments(attachmentsRef.current.filter((a) => ids.has(a.id)));
@@ -1422,6 +1451,25 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
               <p className={cx("mt-1.5 text-submeta", providerMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
                 {providerMode === BYPASS_MODE ? BYPASS_WARNING : t("newagent.provider_mode_hint")}
               </p>
+            </Field>
+          )}
+
+          {nodePools.length > 0 && (
+            <Field label={t("execution.pool_new_agent_label")}>
+              <select
+                aria-label={t("execution.pool_new_agent_label")}
+                data-testid="new-agent-execution-pool"
+                value={selectedPool}
+                onChange={(e) => setSelectedPool(e.target.value)}
+                className="h-9 w-full rounded-control bg-field px-3 text-meta text-ink shadow-inset-field outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+              >
+                <option value="">{t("execution.pool_new_agent_manual")}</option>
+                {nodePools.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name || p.id} ({p.ready_machines.length > 0 ? t("execution.pool_short_ready", { count: p.ready_machines.length }) : t("execution.pool_short_auto")})
+                  </option>
+                ))}
+              </select>
             </Field>
           )}
 

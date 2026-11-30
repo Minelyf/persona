@@ -40,8 +40,9 @@
   "flow_tab_overview": "流向总览",
   "flow_tab_rules": "转发规则与关联工作",
   "flow_tab_sources": "全部订阅源列表",
-  "graph_paused": "暂停",
-  "graph_filter_issues": "异常 {count}",
+  "graph_paused": "暂停或异常",
+  "graph_filter_issues": "暂停或异常 {count}",
+  "graph_hint_v2": "浅灰色连线表示当前暂停或异常的来源，点击即可查看原因及修复方法。",
   "graph_filter_empty": "当前筛选下没有匹配的来源。",
   "graph_filter_reset": "查看全部来源"
 }

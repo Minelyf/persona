@@ -10,6 +10,7 @@ type TodoBlockerID string
 type TodoActiveBlockerKind string
 
 const (
+	TodoActiveBlockerKindManualWait    TodoActiveBlockerKind = "manual_wait"
 	TodoActiveBlockerKindTodoDone      TodoActiveBlockerKind = "todo_done"
 	TodoActiveBlockerKindTodoStage     TodoActiveBlockerKind = "todo_stage"
 	TodoActiveBlockerKindExternalPR    TodoActiveBlockerKind = "external_pr"
@@ -21,7 +22,7 @@ const (
 // Valid reports whether k identifies a recognized blocker condition.
 func (k TodoActiveBlockerKind) Valid() bool {
 	switch k {
-	case TodoActiveBlockerKindTodoDone, TodoActiveBlockerKindTodoStage, TodoActiveBlockerKindExternalPR,
+	case TodoActiveBlockerKindManualWait, TodoActiveBlockerKindTodoDone, TodoActiveBlockerKindTodoStage, TodoActiveBlockerKindExternalPR,
 		TodoActiveBlockerKindWriteConflict, TodoActiveBlockerKindMergeTrain, TodoActiveBlockerKindOwnerDecision:
 		return true
 	}

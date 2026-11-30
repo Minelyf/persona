@@ -995,7 +995,8 @@ describe("Composite extension (connector + channel + sectioned config + lifecycl
     delayReconcile = true;
     await act(async () => finishPut());
 
-    expect(delivery.textContent).toContain(t("settings-integrations.routing_saved"));
+    expect(delivery.textContent).toContain(t("settings-configuration.saved"));
+    expect(delivery.textContent).not.toContain(t("settings-integrations.routing_saved"));
     expect(option(topic).getAttribute("aria-checked")).toBe("true");
     await act(async () => finishOldRead());
     expect(option(topic).getAttribute("aria-checked")).toBe("true");
@@ -1812,7 +1813,8 @@ describe("integration detail parity", () => {
     currentConnectors = [{ id: "plain", name: "Plain", status: "ok", capabilities: ["read"] }];
     currentExt = { ...currentExt, id: "plain", contributes: { connectors: ["plain"] }, form: undefined };
     await act(async () => root.render(<IntegrationDetail target={{ kind, id: "plain", manager: "assistant" }} />));
-    expect(section("connection")).not.toBeNull();
+    if (kind === "extension") expect(section("connection")).not.toBeNull();
+    expect(host.querySelector("[data-integration-hero]")).not.toBeNull();
     expect(section("inbox")).toBeNull();
   });
 
@@ -2211,25 +2213,82 @@ describe("extension auth-to-connector sync and host-auth contract (#17803)", () 
     expect(connSection().textContent).toContain("player1");
   });
 
-  it("keeps hub_side_note visible for hub-configured connectors when no top-level interactive auth is present", async () => {
+  it("keeps hub_side_note for manager.json connectors and suppresses it with neutral connection_via for accountless installed extensions", async () => {
+    // Installed extension without manifest auth (both new-hub metadata and older-hub omitted fields):
+    // must NOT show manager.json note, must NOT label via as "Signed in via", and must NOT show connector Sign out in DangerZone.
     currentExt = {
-      id: "hub-managed-ext",
-      name: "Hub Managed Extension",
+      id: "public-catalog-ext",
+      name: "Public Catalog",
       kind: "process",
       source: "installed",
       status: "running",
       version: "1.0.0",
       enabled: true,
-      origin: "market:official/hub-managed-ext",
+      origin: "market:official/public-catalog-ext",
+      contributes: { connectors: ["public_catalog"] },
+    };
+    currentConnectors = [{
+      id: "public_catalog",
+      name: "Public Catalog",
+      status: "ok",
+      via: "public-catalog",
+      enabled: true,
+      capabilities: ["status", "tools"],
+      config_source: "extension",
+      auth_mode: "none",
+    }];
+
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "public-catalog-ext", manager: "assistant" }} />));
+    await flush();
+    expect(section("connection")!.textContent).toContain(t("settings-hubconnector.connection_via"));
+    expect(section("connection")!.textContent).toContain("public-catalog");
+    expect(section("connection")!.textContent).not.toContain(t("settings-hubconnector.signed_in_via"));
+    expect(section("connection")!.textContent).not.toContain(t("settings-hubconnector.hub_side_note"));
+    expect(host.textContent).not.toContain(t("settings-hubconnector.sign_out"));
+
+    // Older hub omitting config_source/auth_mode still suppresses manager.json note and signed_in_via for installed accountless extension.
+    act(() => root.render(null));
+    currentConnectors = [{
+      id: "public_catalog",
+      name: "Public Catalog",
+      status: "ok",
+      via: "public-catalog",
+      enabled: true,
+      capabilities: ["status", "tools"],
+    }];
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "public-catalog-ext", manager: "assistant" }} />));
+    await flush();
+    expect(section("connection")!.textContent).toContain(t("settings-hubconnector.connection_via"));
+    expect(section("connection")!.textContent).not.toContain(t("settings-hubconnector.signed_in_via"));
+    expect(section("connection")!.textContent).not.toContain(t("settings-hubconnector.hub_side_note"));
+
+    // Read-only hub.json extension with account auth keeps hub_side_note and signed_in_via.
+    act(() => root.render(null));
+    currentExt = {
+      id: "hub-managed-ext",
+      name: "Hub Managed Extension",
+      kind: "process",
+      source: "hub.json",
+      read_only: true,
+      status: "running",
+      version: "1.0.0",
+      enabled: true,
       contributes: { connectors: ["hub_managed_conn"] },
     };
-    currentConnectors = [
-      { id: "hub_managed_conn", name: "Hub Managed", status: "not_signed_in", enabled: true, capabilities: ["read"] },
-    ];
-
+    currentConnectors = [{
+      id: "hub_managed_conn",
+      name: "Hub Managed",
+      status: "not_signed_in",
+      via: "manager.json",
+      enabled: true,
+      capabilities: ["read"],
+      config_source: "hub_config",
+      auth_mode: "account",
+    }];
     await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "hub-managed-ext", manager: "assistant" }} />));
     await flush();
     expect(section("connection")!.textContent).toContain(t("settings-hubconnector.hub_side_note"));
+    expect(section("connection")!.textContent).toContain(t("settings-hubconnector.signed_in_via"));
 
     // Standalone built-in hub-configured connector also keeps hub_side_note.
     act(() => root.render(null));
@@ -2238,6 +2297,7 @@ describe("extension auth-to-connector sync and host-auth contract (#17803)", () 
     ));
     await flush();
     expect(section("connection")!.textContent).toContain(t("settings-hubconnector.hub_side_note"));
+    expect(host.querySelector("[data-integration-hero]")?.textContent).toContain("manager.json");
   });
 });
 
@@ -2657,19 +2717,131 @@ describe("L1-L4 declarative detail shell (Phase 3 PR 1, #18077)", () => {
     await act(async () => extCloseBtn.click());
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // Built-in detail (Mail) inherits onClose automatically through IntegrationDetailCloseProvider.
-    onClose.mockClear();
-    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "mail", manager: "assistant" }} onClose={onClose} />));
+    if (installedMailbox) {
+      await preloadMailbox("Settings");
+      // Built-in detail (Mail) inherits onClose automatically through IntegrationDetailCloseProvider.
+      onClose.mockClear();
+      await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "mail", manager: "assistant" }} onClose={onClose} />));
+      await flush();
+
+      const mailCloseBtn = host.querySelector<HTMLButtonElement>("[data-integration-detail-close] button")!;
+      expect(mailCloseBtn).not.toBeNull();
+      await act(async () => mailCloseBtn.click());
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      // Omitting onClose hides the Close button.
+      await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "mail", manager: "assistant" }} />));
+      await flush();
+      expect(host.querySelector("[data-integration-detail-close]")).toBeNull();
+    }
+  });
+
+  it("cleans up generic built-in connector detail (no duplicate status row, isolated DangerZone, hidden empty work & 404 policy) and merges DetailShell refresh/close into Hero", async () => {
+    currentConnectors = [
+      {
+        id: "larkcli",
+        name: "Lark sync",
+        status: "ok",
+        account: "Alice",
+        via: "Studio Mac",
+        enabled: true,
+        inbox: true,
+        archive: true,
+        capabilities: ["login", "inbox", "archive"],
+      },
+    ];
+    const fetchBase = fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/assistant/external-source-policies")) return Promise.resolve(notFound());
+      if (url.includes("/assistant/external-source-bindings/summary")) {
+        return Promise.resolve(ok({ bindings: [], total_count: 0, omitted_done_count: 0, done_only_supported: true }));
+      }
+      return fetchBase(input, init);
+    }));
+
+    const onClose = vi.fn();
+    await act(async () => root.render(
+      <IntegrationDetail target={{ kind: "builtin", id: "larkcli", connectorId: "larkcli", manager: "assistant" }} onClose={onClose} />,
+    ));
     await flush();
 
-    const mailCloseBtn = host.querySelector<HTMLButtonElement>("[data-integration-detail-close] button")!;
-    expect(mailCloseBtn).not.toBeNull();
-    await act(async () => mailCloseBtn.click());
-    expect(onClose).toHaveBeenCalledTimes(1);
+    // DetailShell merges Refresh and Close into Hero with no orphan top bar when onBack is absent.
+    const hero = host.querySelector("[data-integration-hero]")!;
+    expect(host.querySelector("[data-integration-detail-bar]")).toBeNull();
+    expect(hero.querySelector(`button[aria-label="${t("settings-integrations.refresh")}"]`)).not.toBeNull();
+    expect(hero.querySelector("[data-integration-detail-close] button")).not.toBeNull();
+    expect(hero.textContent).toContain("Studio Mac");
 
-    // Omitting onClose hides the Close button.
-    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "mail", manager: "assistant" }} />));
+    // Connection section does not duplicate the status row and omits logout/delete danger buttons.
+    const connSec = section("connection")!;
+    expect(connSec.textContent).not.toContain(t("settings-hubconnector.status"));
+    expect(connSec.textContent).not.toContain(t("settings-hubconnector.sign_out"));
+    expect(connSec.textContent).not.toContain(t("settings-hubconnector.delete_data"));
+
+    // Inbox section keeps sync toggles cleanly separated from delete archive, hides empty connected work, and self-hides 404 policy card.
+    const inboxSec = section("inbox")!;
+    expect(inboxSec.textContent).not.toContain(t("settings-hubconnector.delete_archive"));
+    expect(inboxSec.querySelector("[data-policy-summary-row]")).toBeNull();
+    expect(inboxSec.querySelector('[data-settings-group="connector-policy"]')).toBeNull();
+    expect(inboxSec.querySelector("[data-connected-work-group]")).toBeNull();
+
+    // DangerZone holds logout + delete actions behind confirmation Dialogs.
+    const danger = section("management")!.querySelector("[data-integration-danger]")!;
+    expect(danger.textContent).toContain(t("settings-hubconnector.sign_out"));
+    expect(danger.textContent).toContain(t("settings-hubconnector.delete_data"));
+    expect(danger.textContent).toContain(t("settings-hubconnector.delete_archive"));
+    const deleteDataBtn = [...danger.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("settings-hubconnector.delete"))!;
+    act(() => deleteDataBtn.click());
     await flush();
-    expect(host.querySelector("[data-integration-detail-close]")).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(t("settings-hubconnector.delete_data_message", { name: "Lark sync" }));
+  });
+
+  it("mirrors form-level save errors in the sticky saveBar, hides always-empty runtime row in L4, and trims redundant channel heading/defaults", async () => {
+    const fetchBase = fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/-/config") && init?.method === "PUT") {
+        return Promise.resolve({
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ code: "invalid_config", message: "Server rejected combined configuration" }),
+          headers: new Headers(),
+        });
+      }
+      return fetchBase(input, init);
+    }));
+
+    currentExt = {
+      ...structuredClone(COMPOSITE_EXTENSION),
+      form: { fields: COMPOSITE_EXTENSION.form!.fields!.filter((f) => f.section !== "channel") },
+    };
+    currentChannels.larkx_chat = { ...COMPOSITE_CHANNEL, thread_mode: "per_group_and_topic", thread_idle_hours: 0 };
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "larkx", manager: "assistant" }} />));
+    await flush();
+
+    // Single-card channel section drops duplicate ChannelBindingBlock sub-heading, redundant examples, and "Default ..." footer at default.
+    const chSec = section("channel")!;
+    const chHeadings = [...chSec.querySelectorAll("h2")].map((h) => h.textContent);
+    expect(chHeadings).toEqual([t("settings-integrations.section_channel")]);
+    expect(chSec.textContent).not.toContain(t("settings-integrations.thread_idle_examples_value"));
+    expect(chSec.textContent).not.toContain(t("settings-configuration.default_value", { value: t("settings-integrations.thread_idle_never") }));
+
+    // L4 About & permissions omits the always-empty runtime_unavailable row in embedded v2 mode.
+    const aboutToggle = section("management")!.querySelector<HTMLButtonElement>('[data-disclosure-row="about"] > button')!;
+    await act(async () => aboutToggle.click());
+    await flush();
+    expect(section("management")!.textContent).not.toContain(t("settings-extensions.runtime_unavailable"));
+
+    // Editing a field and submitting a failing save mirrors form-level error inside the sticky saveBar.
+    const aliasInput = section("extension-settings")!.querySelector<HTMLInputElement>("#extension-field-display_alias")!;
+    act(() => setInputValue(aliasInput, "Broken Alias"));
+    await flush();
+    const saveBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("common.save"))!;
+    await act(async () => saveBtn.click());
+    await flush();
+
+    const saveBarAlert = host.querySelector('[data-integration-detail] [role="alert"]');
+    expect(saveBarAlert?.textContent).toContain("Server rejected combined configuration");
   });
 });

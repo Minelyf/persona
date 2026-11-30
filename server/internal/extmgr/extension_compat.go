@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -186,31 +187,80 @@ func uiPlacesOut(r *http.Request, us []UIPlace) any {
 	return us
 }
 
-// legacyDetail is ExtensionDetail as the old paths have always answered it: its ui with the old keys.
-type legacyDetail struct {
+type extensionDetailResponse struct {
 	ExtensionDetail
+	SetupGuide *wire.SetupGuideSpec      `json:"setup_guide,omitempty"`
+	Secrets    []extensionSecretResponse `json:"secrets,omitempty"`
+}
+
+type extensionSecretResponse struct {
+	ExtensionSecretView
+	Section string `json:"section,omitempty"`
+}
+
+// legacyDetail uses the old keys for its ui.
+type legacyDetail struct {
+	extensionDetailResponse
 	UI []legacyUIPlace `json:"ui,omitempty"`
 }
 
 // detailOut is d for r: the old keys under an old path. Entry-list editors require an explicit capability opt-in;
 // raw configuration stays intact, but older clients cannot turn object entries into destructive string-list controls.
 func detailOut(r *http.Request, d ExtensionDetail) any {
-	if r.URL.Query().Get("entry_lists") != "1" {
-		if d.Form != nil {
-			form := *d.Form
-			form.Fields = slices.DeleteFunc(slices.Clone(d.Form.Fields), func(f extension.Field) bool { return f.EntryList() })
-			d.Form = &form
-		}
-		d.Secrets = slices.DeleteFunc(slices.Clone(d.Secrets), func(s ExtensionSecretView) bool { return s.List != "" })
+	entryLists := r.URL.Query().Get("entry_lists") == "1"
+	if !entryLists && d.Form != nil {
+		form := *d.Form
+		form.Fields = slices.DeleteFunc(slices.Clone(d.Form.Fields), func(f extension.Field) bool { return f.EntryList() })
+		d.Form = &form
+	}
+	out := extensionDetailResponse{ExtensionDetail: d, Secrets: detailSecrets(d, entryLists)}
+	if d.manifest != nil {
+		out.SetupGuide = d.manifest.SetupGuide.Spec()
 	}
 	if !legacyExtensionRequest(r) {
-		return d
+		return out
 	}
-	l := legacyDetail{ExtensionDetail: d}
+	l := legacyDetail{extensionDetailResponse: out}
 	if len(d.UI) > 0 {
 		l.UI = legacyUIPlaces(d.UI)
 	}
 	return l
+}
+
+func detailSecrets(d ExtensionDetail, entryLists bool) []extensionSecretResponse {
+	if len(d.Secrets) == 0 {
+		return nil
+	}
+	fixedSections := map[string]string{}
+	if d.manifest != nil {
+		for _, spec := range d.manifest.Secrets {
+			if section := spec.Section.String(); section != "" {
+				fixedSections[spec.Name] = section
+			}
+		}
+	}
+	entrySections := map[string]string{}
+	if entryLists && d.Form != nil {
+		for _, field := range d.Form.Fields {
+			if field.EntryList() && field.Secret != nil {
+				if section := field.Secret.Section.String(); section != "" {
+					entrySections[field.Name] = section
+				}
+			}
+		}
+	}
+	secrets := make([]extensionSecretResponse, 0, len(d.Secrets))
+	for _, secret := range d.Secrets {
+		section := fixedSections[secret.Name]
+		if secret.List != "" {
+			if !entryLists {
+				continue
+			}
+			section = entrySections[secret.List]
+		}
+		secrets = append(secrets, extensionSecretResponse{ExtensionSecretView: secret, Section: section})
+	}
+	return secrets
 }
 
 // legacyMarketView is MarketView as the old paths have always answered it.

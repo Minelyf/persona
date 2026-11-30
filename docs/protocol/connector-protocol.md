@@ -56,7 +56,7 @@ Manifest fields:
 
 | Method | Parameters → result | Notes |
 | --- | --- | --- |
-| `status` | `{}` → `{state, account?, via?, error?, guide?, guide_url?, missing_scopes?, last_sync?, last_event?}` | Memory-only, no network; hub polls every 30 seconds. `guide_url` is an optional page the App may open for a fix (for example an Open Platform permission page); `missing_scopes` names permissions when the connector can identify them. State ok / `not_configured` / `not_signed_in` / `no_permission` / `rate_limited` / error |
+| `status` | `{}` → `{state, account?, via?, error?, guide?, guide_url?, missing_scopes?, last_sync?, last_event?}` | Memory-only, no network; hub polls every 30 seconds (every 3 seconds while `starting`). `guide_url` is an optional page the App may open for a fix (for example an Open Platform permission page); `missing_scopes` names permissions when the connector can identify them. State `ok` / `starting` / `not_configured` / `not_signed_in` / `no_permission` / `rate_limited` / `error`; `error` carries a neutral progress or wait sentence for `starting` or `rate_limited` |
 | `catalog.list` | `{}` → `{sources: [...]}` | Optional `catalog`: source/tool metadata and recipes; validated without executing tools ("Source catalog" below) |
 | `catalog.call` | `{source, tool, args?}` → `{text}` | Current catalog only; non-read-only or missing tools answer `not_read_only`; args is an object, default `{}` |
 | `tools.list` | `{}` → `{tools: [{name, description, input_schema}]}` | Read-only tools, names prefixed `<id>_` |
@@ -145,7 +145,7 @@ An extension whose writes require confirmation (including `confirm_always` actio
 - **Dual gate (hub decides)**: an extension can never skip confirmation on its own. The hub negotiates guarded auto-confirm on `actions.describe` **only** when:
   1. `connector_gate` did not explicitly `deny` or `confirm` the call (and top-level `args` have no repeated or case-folded duplicate keys);
   2. the calling conversation is not `ConfirmEach` (e.g. a space or health conversation);
-  3. the caller is an authenticated, non-guest, non-work-machine owner assistant conversation; and
+  3. the caller is an authenticated, non-guest owner assistant conversation; and
   4. `manager.json`'s `connector_auto_confirm` (`docs/operations/config.md`) has an enabled policy matching the hub-verified extension installation (exact extension id, source, optional version range and marketplace key), exact connector id and exact action name. All actions are off by default.
 - **Negotiation (`actions.describe`)**: when eligible, the hub sends `approval_protocol: "guarded-auto-confirm-v1"` on `actions.describe` (`tools.call` never sets and ignores it). The program still returns `action` and `summary` as usual. If its own guard checks pass, it may also return `auto_confirm: {token, expires_at}` (`ConnectorAutoConfirm`): an opaque single-use token (trimmed printable ASCII, 1–512 bytes) bound inside the program to the exact `(action, raw args JSON)` and a short RFC 3339 `expires_at` within the policy's `max_ttl_seconds` (default 120 s, hard max 300 s).
 - **Fallback to card**: if `auto_confirm` is absent, malformed, expired, exceeds the policy's TTL limit, or was returned without negotiation, the hub ignores it and shows the normal phone confirmation card using the same `action` and `summary`.
@@ -325,7 +325,7 @@ Without Go implementation to compare, `conformance.CheckProgram(t, manifest, run
 | Method | Decode type | Additional requirements |
 | --- | --- | --- |
 | initialize | `plugin.InitializeResult` | ID / version match; connector contributions field-identical to manifest except capability order |
-| status | `connector.Status` | Known state; ok has no error; other states except `not_configured` require error / guide. `guide_url`, when present, is an HTTPS fix page and carries no secret |
+| status | `connector.Status` | Known state; ok has no error; other states except `not_configured` and `starting` require error / guide. `guide_url`, when present, is an HTTPS fix page and carries no secret |
 | `tools.list`, `actions.list` | `serve.ToolsResult` | Unique <id>_-prefixed names, descriptions, `type: object` `input_schema`; tools / actions names distinct |
 | `tools.call` | `serve.CallResult` | Each read tool with empty args returns result or explanatory rejection |
 | `actions.describe` | `serve.DescribeResult` | Each write with empty args rejects or returns summary / `action.visible` |

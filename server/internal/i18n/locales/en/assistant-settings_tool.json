@@ -203,10 +203,9 @@
   "limit_fallbacks_saved": "Backup launchers saved: {value}. They apply from the next usage limit.",
   "title_machine_fallbacks": "Backup computers when offline",
   "change_machine_fallbacks": "Backup computers when the primary computer goes offline: {before} → {after}",
-  "bad_machine_fallbacks": "Give a list of at most 8 non-work computer IDs, first choice first; an empty list turns it off.",
+  "bad_machine_fallbacks": "Give a list of at most 8 computer IDs, first choice first; an empty list turns it off.",
   "machine_fallbacks_unchanged": "The backup computers are unchanged.",
   "machine_fallbacks_saved": "Backup computers saved: {value}. They apply when a computer stays offline past the threshold.",
-  "machine_fallback_work_machine": "A work computer cannot be used as an assistant backup computer.",
   "machine_fallback_unknown_machine": "Unknown computer ID: {machine}.",
   "title_machine_fallback_minutes": "Offline minutes before computer failover",
   "change_machine_fallback_minutes": "Offline minutes before computer failover: {before} → {after} minutes",
@@ -214,5 +213,7 @@
   "machine_fallback_minutes_unchanged": "The offline failover threshold is unchanged.",
   "machine_fallback_minutes_saved": "Offline failover threshold saved as {value} minutes.",
   "title_memory_extension_standing_bytes": "Memory extension's always-on memory size",
-  "change_memory_extension_standing_bytes": "Memory extension's always-on memory size: {before} KB → {after} KB. Applies from the next message; a larger size adds up to that much text to every main-chat message."
+  "change_memory_extension_standing_bytes": "Memory extension's always-on memory size: {before} KB → {after} KB. Applies from the next message; a larger size adds up to that much text to every main-chat message.",
+  "title_memory_dreaming": "Consolidate preferences into memory",
+  "change_memory_dreaming": "“Consolidate preferences into memory”: {before} → {after}"
 }

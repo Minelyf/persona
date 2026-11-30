@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { HubTimeoutError, setPairedToken } from "../../lib/api";
+import { ApiError, HubTimeoutError, setPairedToken } from "../../lib/api";
 import type { ChannelDetail, ChannelTestResult } from "../../lib/channels";
 import type { ScopedAssistantClient } from "../../lib/scoped-assistant-api";
 import { useChannelController, type ChannelController } from "./integrations/ChannelSection";
@@ -374,7 +374,7 @@ describe("useChannelController", () => {
   });
 
   it("keeps the typed routing draft when a lost response cannot be confirmed", async () => {
-    const plugin = makeDetail("alpha", { source: "plugin", thread_mode: "channel_default", thread_idle_hours: 24 });
+    const plugin = makeDetail("alpha", { source: "plugin", thread_mode: "per_topic", thread_idle_hours: 24 });
     await act(async () => root.render(<Harness channelId="alpha" manager="m-1" />));
     await act(async () => hub.asked.shift()!.answer(plugin));
     const routing = latest.routing!;
@@ -399,5 +399,111 @@ describe("useChannelController", () => {
     await act(async () => retry.answer({ ...plugin, thread_idle_hours: 48 }));
     expect(routing.form.snapshot().doc?.values.thread_idle_hours).toBe(48);
     expect(routing.form.snapshot().fields.thread_idle_hours?.draft).toBeUndefined();
+  });
+
+  it("passes true server revision as expected_revision, omits it on older hubs, and recovers from 409 settings_moved on reload", async () => {
+    const rev1 = "rev-server-001";
+    const rev2 = "rev-server-002";
+    const rev3 = "rev-server-003";
+    const plugin = makeDetail("alpha", {
+      source: "plugin",
+      thread_mode: "per_group_and_topic",
+      thread_idle_hours: 24,
+      revision: rev1,
+      target: { kind: "main" },
+      target_override: { mode: "groups_and_topics" },
+    });
+    await act(async () => root.render(<Harness channelId="alpha" manager="m-1" />));
+    await act(async () => hub.asked.shift()!.answer(plugin));
+    const routing = latest.routing!;
+    await act(async () => routing.start());
+
+    // Document revision passes the server revision directly (no synthetic client concatenation).
+    expect(routing.form.snapshot().doc?.revision).toBe(rev1);
+    expect(latest.detail?.target).toEqual({ kind: "main" });
+    expect(latest.detail?.target_override).toEqual({ mode: "groups_and_topics" });
+
+    // Saving a routing edit includes expected_revision.
+    act(() => {
+      routing.form.setDraft("thread_idle_hours", "72");
+      routing.form.saveDraft("thread_idle_hours");
+    });
+    const stalePut = hub.asked.shift()!;
+    expect(stalePut).toMatchObject({
+      kind: "put",
+      id: "alpha",
+      manager: "m-1",
+      body: { thread_idle_hours: 72, expected_revision: rev1 },
+    });
+
+    // Server rejects stale revision with HTTP 409 settings_moved -> form blocks with configuration_conflict and keeps draft.
+    await act(async () => stalePut.reject(new ApiError(409, "Settings moved", { code: "settings_moved", error: "Settings moved" }, true)));
+    expect(routing.form.snapshot()).toMatchObject({
+      blocked: { code: "configuration_conflict" },
+      fields: { thread_idle_hours: { draft: "72" } },
+    });
+
+    // One-click reload fetches latest detail + rev2, unblocks form, and retry sends rev2.
+    act(() => { void routing.reload(); });
+    const reloadGet = hub.asked.shift()!;
+    expect(reloadGet).toMatchObject({ kind: "get", id: "alpha", manager: "m-1" });
+    const updatedRemote = { ...plugin, thread_idle_hours: 48, revision: rev2 };
+    await act(async () => reloadGet.answer(updatedRemote));
+    await settle();
+    expect(routing.form.snapshot().blocked).toBeNull();
+    expect(routing.form.snapshot().doc?.revision).toBe(rev2);
+    expect(routing.form.snapshot().fields.thread_idle_hours?.draft).toBe("72");
+
+    act(() => routing.form.saveDraft("thread_idle_hours"));
+    const retryPut = hub.asked.shift()!;
+    expect(retryPut.body).toEqual({ thread_idle_hours: 72, expected_revision: rev2 });
+    await act(async () => retryPut.answer({ ...updatedRemote, thread_idle_hours: 72, revision: rev3 }));
+    await settle();
+    expect(routing.form.snapshot().doc?.revision).toBe(rev3);
+    expect(routing.form.snapshot().doc?.values.thread_idle_hours).toBe(72);
+    expect(routing.form.snapshot().fields.thread_idle_hours?.draft).toBeUndefined();
+
+    // Direct channel change (e.g. enabled switch) also sends expected_revision and surfaces conflict on 409 settings_moved.
+    let changePromise!: Promise<void>;
+    await act(async () => {
+      changePromise = latest.change("enabled", { enabled: false });
+    });
+    const enabledPut = hub.asked.shift()!;
+    expect(enabledPut.body).toEqual({ enabled: false, expected_revision: rev3 });
+    await act(async () => {
+      enabledPut.reject(new ApiError(409, "Settings moved", { code: "settings_moved", error: "Settings moved" }, true));
+      await changePromise;
+    });
+    await settle();
+    expect(latest.conflict).toBe(t("settings-channels.settings_moved"));
+
+    // Refreshing clears the conflict and updates revision.
+    let loadPromise!: Promise<void>;
+    await act(async () => {
+      loadPromise = latest.load();
+    });
+    await act(async () => {
+      hub.asked.shift()!.answer({ ...updatedRemote, enabled: false, revision: "rev-server-004" });
+      await loadPromise;
+    });
+    await settle();
+    expect(latest.conflict).toBe("");
+    expect(latest.detail?.revision).toBe("rev-server-004");
+
+    // Older hub omitting revision (or returning empty string) omits expected_revision completely.
+    await act(async () => root.render(<Harness channelId="legacy" manager="m-1" />));
+    await act(async () => hub.asked.shift()!.answer(makeDetail("legacy", { revision: "" })));
+    await settle();
+    let legacyChange!: Promise<void>;
+    await act(async () => {
+      legacyChange = latest.change("enabled", { enabled: false });
+    });
+    const legacyPut = hub.asked.shift()!;
+    expect(legacyPut.body).toEqual({ enabled: false });
+    expect("expected_revision" in (legacyPut.body as Record<string, unknown>)).toBe(false);
+    await act(async () => {
+      legacyPut.answer(makeDetail("legacy", { enabled: false }));
+      await legacyChange;
+    });
   });
 });

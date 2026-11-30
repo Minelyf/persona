@@ -14,6 +14,8 @@ interface State { value: AgentsDisplay | null; saving: boolean; error?: unknown;
 let state: State = { value: null, saving: false };
 let revision = 0;
 let reading: Promise<void> | undefined;
+const ACTIVITY_REFRESH_INTERVAL = 60_000;
+let lastReadAt = -Infinity;
 const listeners = new Set<() => void>();
 const snapshot = () => state;
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
@@ -40,11 +42,13 @@ function forgetLegacy() {
   } catch { /* a later read may retry */ }
 }
 
-/** Called on hello and each Agents list refresh. Stale reads cannot undo a save or a new credential. */
-export function refreshAgentsDisplay(): Promise<void> {
+/** Explicit calls read immediately; automatic session activity shares one read per minute. Stale reads cannot undo a save or a new credential. */
+export function refreshAgentsDisplay(fromActivity = false): Promise<void> {
   credentialOwner();
+  if (fromActivity && Date.now() - lastReadAt < ACTIVITY_REFRESH_INTERVAL) return Promise.resolve();
   if (state.saving) return Promise.resolve();
   if (reading) return reading;
+  lastReadAt = Date.now();
   const mine = revision;
   const work = (async () => {
     try {
@@ -84,6 +88,7 @@ export async function saveAgentsDisplay(input: boolean | DisplayChange): Promise
 export function resetAgentsDisplay() {
   revision++;
   reading = undefined;
+  lastReadAt = -Infinity;
   set({ value: null, saving: false });
 }
 onCredentialChange(resetAgentsDisplay);

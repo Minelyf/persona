@@ -437,7 +437,7 @@ func TestBackgroundBreakerTripsOnRepeatedNoOpAllStoppedAndResetsOnProgress(t *te
 // Unrelated terminal panes and unrelated headless task agents denied on the same machine during an active round must
 // NOT trip the background supervisor's breaker.
 func TestBackgroundBreakerTripsOnMCPToolsDiscoveryDowngrade(t *testing.T) {
-	s, d, _, _ := privacyService(t)
+	s, d, f, _ := privacyService(t)
 	ctx := context.Background()
 	at := time.Now().Add(-time.Hour).UTC()
 	setSettings(t, s, func(v *Settings) {
@@ -469,9 +469,13 @@ func TestBackgroundBreakerTripsOnMCPToolsDiscoveryDowngrade(t *testing.T) {
 		}
 	}
 
-	// If the actual verified round fork hits mcp.tools discovery denial (e.g. its machine loses personal trust), the
-	// breaker trips with lastDeniedTool == "mcp.tools".
-	d.machines["server"].trust = "work"
+	// If the actual verified round fork hits mcp.tools discovery denial (e.g. machine placement is cleared),
+	// the breaker trips with lastDeniedTool == "mcp.tools".
+	f.setHello(func(h *Hello) { h.Assistant.MachineID = "" })
+	setSettings(t, s, func(v *Settings) {
+		v.MachineID = ""
+		v.BackgroundSupervisorMachineID = ""
+	})
 	downgraded := privacyTools(t, s, "server", verifiedFork, true)
 	if !slices.Contains(downgraded, "report_to_supervisor") {
 		t.Fatalf("expected denied caller to receive agent tools, got %v", downgraded)

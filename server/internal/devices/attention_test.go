@@ -115,9 +115,9 @@ func emptySummary(a *link.Attention) bool {
 	return a != nil && a.Rev != "" && a.NeedsYou == 0 && a.More == 0 && a.WebURL == "" && a.Items != nil && len(a.Items) == 0
 }
 
-// A computer waiting to be confirmed gets nothing of the assistant's, a work computer no personal data: both get an
-// empty summary. The first gets the summary once confirmed.
-func TestSummaryWithheldFromUnconfirmedAndWorkComputers(t *testing.T) {
+// A computer waiting to be confirmed gets nothing of the assistant's (an empty summary) until confirmed; a computer
+// whose legacy config has trust="work" gets the summary like any other confirmed computer.
+func TestSummaryWithheldFromUnconfirmedAndAllowedForLegacyWork(t *testing.T) {
 	d := newTestDevices(t)
 	d.SetAttention(summary("ix-1"))
 	cfg := devicewire.Config{HubID: "hub-test", HubName: "test", Machines: []json.RawMessage{linkEntry("Laptop")}, Pending: []string{"lap"}}
@@ -134,13 +134,15 @@ func TestSummaryWithheldFromUnconfirmedAndWorkComputers(t *testing.T) {
 	d = newTestDevices(t)
 	d.SetAttention(summary("ix-1"))
 	work, _ := json.Marshal(MachineConfig{ID: "lap", Name: "Laptop", Kind: kindLink, Trust: "work"})
-	c, l := attentionLinkWith(t, d, devicewire.Config{HubID: "hub-test", HubName: "test", Machines: []json.RawMessage{work}},
+	c, _ = attentionLinkWith(t, d, devicewire.Config{HubID: "hub-test", HubName: "test", Machines: []json.RawMessage{work}},
 		link.FeatureAttention)
-	if a := c.next(t, "attention").Attention; !emptySummary(a) {
-		t.Fatalf("work computer %+v", a)
+	if a := c.next(t, "attention").Attention; len(a.Items) != 1 || a.Items[0].InteractionID != "ix-1" {
+		t.Fatalf("legacy work computer %+v", a)
 	}
 	d.SetAttention(summary("ix-2"))
-	noAttentionBefore(t, c, l) // still the same empty one
+	if a := c.next(t, "attention").Attention; len(a.Items) != 1 || a.Items[0].InteractionID != "ix-2" {
+		t.Fatalf("legacy work computer update %+v", a)
+	}
 }
 
 // A computer that had the summary and may no longer have it (here: it is waiting to be confirmed again, which
@@ -424,14 +426,12 @@ func TestConnectorSenderHoldsUpNoProbe(t *testing.T) {
 	}
 }
 
-// A computer known to be a work computer gets the empty summary even while the hub cannot say which computers wait to
-// be confirmed: the freeze holds back news, never a take-back. Active mode: a path learnt joins the laptop to a work
-// entry (learnUID), with its link up throughout. Passive mode: the connector's computer becomes a work one while the
-// hub keeps reading its info.
-func TestSummaryTakenBackFromAWorkComputerWhileTheHubCannotSay(t *testing.T) {
+// Joining a legacy trust="work" alias while the hub cannot say which computers wait to be confirmed does not take back
+// the computer's summary; the freeze still holds back news until pending state is known again.
+func TestLegacyWorkAliasDoesNotTakeBackSummaryWhileFrozen(t *testing.T) {
 	d := newTestDevices(t)
 	d.SetAttention(summary("ix-1"))
-	alias, _ := json.Marshal(MachineConfig{ID: "alias", Name: "Laptop at work", Kind: "ssh", Trust: "work"})
+	alias, _ := json.Marshal(MachineConfig{ID: "alias", Name: "Laptop alias", Kind: "ssh", Trust: "work"})
 	cfg := devicewire.Config{HubID: "hub-test", HubName: "test", Machines: []json.RawMessage{linkEntry("Laptop"), alias}}
 	c, l := attentionLinkWith(t, d, cfg, link.FeatureAttention)
 	if a := c.next(t, "attention").Attention; a.Items[0].InteractionID != "ix-1" {
@@ -446,36 +446,8 @@ func TestSummaryTakenBackFromAWorkComputerWhileTheHubCannotSay(t *testing.T) {
 	d.fleet.uids["cfg:lap"] = "same-computer"
 	d.fleet.mu.Unlock()
 	d.learnUID(&nodePath{key: "cfg:alias"}, "same-computer")
-	if !d.IsWork("lap") {
-		t.Fatal("the laptop is not a work computer: this tests nothing")
-	}
-	if a := c.next(t, "attention").Attention; !emptySummary(a) {
-		t.Fatalf("a work computer while the hub cannot say %+v", a)
-	}
+	noAttentionBefore(t, c, l)
 	if l.ctx.Err() != nil {
 		t.Fatal("the link dropped: this tests nothing")
-	}
-
-	ac := newAttConnector(t)
-	ac.set(func(ac *attConnector) { ac.features = []string{link.FeatureAttention} })
-	m := serviceMachineAt(t, ac.srv, ac.fp, "jc_test")
-	a := summary("ix-1")
-	m.d.attention.Store(&a)
-	probe(m)
-	m.d.mu.Lock()
-	m.d.cfg.PendingUnknown = true
-	m.d.mu.Unlock()
-	m.d.SetAttention(summary("ix-2")) // news the freeze holds back
-	sendWoken(context.Background(), m)
-	if n, _ := ac.state(); n != 1 {
-		t.Fatalf("posted %d times while frozen", n)
-	}
-	m.cfg.Trust = "work" // what its entry says now (a new entry rebuilds the machine, which reads the same)
-	probe(m)             // the hub keeps coming in
-	ac.mu.Lock()
-	last := ac.posts[len(ac.posts)-1]
-	ac.mu.Unlock()
-	if n, held := ac.state(); n != 2 || !emptySummary(&last) || held != last.Rev {
-		t.Fatalf("passive work computer while the hub cannot say: %d posts, last %+v, holds %q", n, last, held)
 	}
 }

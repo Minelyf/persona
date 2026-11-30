@@ -166,7 +166,7 @@ func voiceMarketHub(t *testing.T, cfgs ...ExtensionConfig) (h *Manager, phone st
 func setUpBuiltinVoice(t *testing.T, h *Manager, on bool) {
 	t.Helper()
 	mux, tok, base := h.routes(), h.cfg.Token, "/api/v1/extensions/voice/-/"
-	if code, out := call(t, mux, "PUT", base+"config", tok, `{"config": {"url": "wss://live.example.com/v1/live", "owner": "form owner"}}`); code != 200 {
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"url": "wss://live.example.com/v1/live", "owner": "form owner"}}`); code != 200 {
 		t.Fatalf("config %d %v", code, out)
 	}
 	if code, out := call(t, mux, "PUT", base+"secrets/key", tok, `{"value": "sk-test-voice"}`); code != 200 {
@@ -505,7 +505,7 @@ func TestVoiceProviderKeyFollowsTheAddress(t *testing.T) {
 			if err := reg.SetSecret(ctx, voiceExtensionID, voiceSecretKey, "sk-test-voice", "test"); err != nil {
 				t.Fatal(err)
 			}
-			code, out := call(t, h.routes(), "PUT", "/api/v1/extensions/voice/-/config", h.cfg.Token, `{"config": {"url": "wss://b.example.com/v1/live"}}`)
+			code, out := putTestExtensionConfig(t, h.routes(), "/api/v1/extensions/voice/-/config", h.cfg.Token, `{"config": {"url": "wss://b.example.com/v1/live"}}`)
 			if code != 200 {
 				t.Fatalf("config %d %v", code, out)
 			}

@@ -53,5 +53,7 @@
   "speed": "Speed",
   "speed_standard": "Standard",
   "speed_ultrafast": "Ultrafast",
-  "no_levels": "No thinking effort to choose for this model"
+  "no_levels": "No thinking effort to choose for this model",
+  "choose_route": "Engine & channel",
+  "back_to_models": "By model"
 }

@@ -414,7 +414,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 			result, err = s.chooseOption(ctx, a.Str("id"), "", opt)
 		}
 		ask.Chosen = opt
-		ask.OptionTaken = result.taken && err == nil // this successful click, not an ambiguous legacy choice
+		ask.OptionTaken = result.taken && err == nil && !result.supervisorHandled // this successful click, not an ambiguous legacy choice
 		if opt == ask.Recommend {
 			ask.Chosen = "" // the recommended one: taken as OK takes it
 		}
@@ -435,6 +435,12 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 	if result.undelivered != nil {
 		why := clip(oneLine(i18n.Localize(result.undelivered, l)), 120)
 		return "success", i18n.T(l, "assistant-reports.accept_decided_not_sent", i18n.Args{"error": why})
+	}
+	if result.supervisorHandled {
+		if cur, ok := s.askCopy(a.Str("id")); ok {
+			ask = cur
+		}
+		return "success", acceptedNote(l, &ask)
 	}
 	if result.taken {
 		return "success", acceptedNote(l, &ask) // "verified", "got it", or the recommendation taken (conclusion.go)

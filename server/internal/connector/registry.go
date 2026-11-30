@@ -514,6 +514,22 @@ func result(text string, err error) proto.ToolResult {
 	return proto.TextResult(err.Error(), true)
 }
 
+// Connector configuration sources reported on Info.ConfigSource (GET /api/v1/connectors).
+const (
+	// ConfigSourceHubConfig is a hub-side connector configured in manager.json.
+	ConfigSourceHubConfig = "hub_config"
+	// ConfigSourceExtension is a connector managed through an extension's own settings UI.
+	ConfigSourceExtension = "extension"
+)
+
+// Connector authentication modes reported on Info.AuthMode (GET /api/v1/connectors).
+const (
+	// AuthModeAccount indicates the connector has an account/sign-in authentication model.
+	AuthModeAccount = "account"
+	// AuthModeNone indicates the connector runs without account sign-in (for example public/read-only tools).
+	AuthModeNone = "none"
+)
+
 // Info is one connector as GET /api/v1/connectors lists it.
 type Info struct {
 	ID            string     `json:"id"`
@@ -536,6 +552,10 @@ type Info struct {
 	Inbox   *bool `json:"inbox,omitempty"`
 	// Options are its own settings (Options), as it gives them.
 	Options json.RawMessage `json:"options,omitempty"`
+	// ConfigSource reports where this connector is configured ("hub_config" or "extension"). Omitted by older hubs.
+	ConfigSource string `json:"config_source,omitempty"`
+	// AuthMode reports whether this connector uses account sign-in ("account") or runs accountless ("none"). Omitted by older hubs.
+	AuthMode string `json:"auth_mode,omitempty"`
 }
 
 // MachineOnline tells every connector that depends on a computer that machine id just connected.
@@ -552,8 +572,10 @@ func (r *Registry) Infos(ctx context.Context) []Info {
 	out := []Info{}
 	for _, c := range r.All() {
 		st := StatusOf(ctx, c)
+		configSource, authMode := connectorMetadata(c, st)
 		info := Info{ID: c.ID(), Name: DisplayName(ctx, c), Status: st.State, Account: st.Account, Via: st.Via, Error: st.Error, Guide: st.Guide, GuideURL: st.GuideURL, MissingScopes: st.MissingScopes,
-			LastSync: when(st.LastSync), LastEvent: when(st.LastEvent), Capabilities: Capabilities(c), Enabled: r.Enabled(c.ID())}
+			LastSync: when(st.LastSync), LastEvent: when(st.LastEvent), Capabilities: Capabilities(c), Enabled: r.Enabled(c.ID()),
+			ConfigSource: configSource, AuthMode: authMode}
 		if hosts := c.Manifest().Hosts; len(hosts) > 0 {
 			info.Hosts = hosts
 		}
@@ -569,6 +591,30 @@ func (r *Registry) Infos(ctx context.Context) []Info {
 		out = append(out, info)
 	}
 	return out
+}
+
+// connectorMetadata derives baseline config_source and auth_mode for GET /api/v1/connectors.
+// Callers with extension registry metadata (extmgr) refine these using the extension manifest.
+func connectorMetadata(c Connector, st Status) (configSource, authMode string) {
+	if ic, ok := c.(IdentifiedConnector); ok {
+		if ident, has := ic.ExtensionIdentity(); has {
+			if ident.Source == "hub.json" {
+				configSource = ConfigSourceHubConfig
+			} else {
+				configSource = ConfigSourceExtension
+			}
+			if c.Manifest().Has(CapLogin) || strings.TrimSpace(st.Account) != "" || st.State == StateNotSignedIn {
+				authMode = AuthModeAccount
+			} else {
+				authMode = AuthModeNone
+			}
+			return configSource, authMode
+		}
+	}
+	if c.ID() == "imessage" {
+		return ConfigSourceExtension, AuthModeNone
+	}
+	return ConfigSourceHubConfig, AuthModeAccount
 }
 
 func when(t time.Time) *time.Time {

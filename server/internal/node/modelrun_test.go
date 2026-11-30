@@ -261,7 +261,7 @@ done
 printf '{"event":"init","conversation_id":"c-1","init":{"model":"gemini-4-hydrogen-low"}}\n'
 printf '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"agy-pong\\n","num_turns":1,"usage":{"input_tokens":250,"output_tokens":15,"cache_read_tokens":1000}}}\n'
 `)
-	// Seed a real oauth token and safe modelProvider in the user's real agy data root, plus a hook in global config.
+	// Seed a real oauth token and a machine modelProvider (which must not be taken) in the user's real agy data root, plus a hook in global config.
 	realAgy := filepath.Join(home, ".gemini", "antigravity-cli")
 	if err := os.MkdirAll(realAgy, 0o700); err != nil {
 		t.Fatal(err)
@@ -309,7 +309,6 @@ printf '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","
 		`"toolPermission":"strict"`,
 		`"allowNonWorkspaceAccess":false`,
 		`"disableSlashCommands":true`,
-		`"modelProvider":"gemini"`,
 		`"command(*)"`,
 		`"read_file(*)"`,
 		`"write_file(*)"`,
@@ -324,6 +323,10 @@ printf '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","
 	}
 	if strings.Contains(settings, "always-proceed") {
 		t.Errorf("settings.json leaked user always-proceed: %q", settings)
+	}
+	// The provider comes from the launcher, never from the machine's settings.json (which says gemini here).
+	if strings.Contains(settings, "modelProvider") {
+		t.Errorf("settings.json took the machine's modelProvider: %q", settings)
 	}
 	if !strings.Contains(read("stdin"), `"content":"ping agy"`) {
 		t.Errorf("stdin: %q", read("stdin"))

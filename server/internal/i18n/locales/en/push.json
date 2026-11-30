@@ -2,7 +2,7 @@
   "elicitation_title": "An MCP request needs you",
   "elicitation_server_title": "MCP server {server} needs you",
   "elicitation_body": "Open Persona to respond",
-  "question_title": "Claude has a question",
+  "question_title": "Has a question",
   "plan_title": "Plan awaiting approval",
   "permission_title": "Needs your permission",
   "screen_title": "Terminal needs you",

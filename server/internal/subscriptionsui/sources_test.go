@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/subscriptions"
@@ -460,5 +461,50 @@ func TestSubscriptionMutes(t *testing.T) {
 	}
 	if item(draw(t, f, env(i18n.En, true), state{P: pageSource, ID: "sub_outlook"}), "h.mutes") != nil {
 		t.Error("a Muted row without the Inbox to ask")
+	}
+}
+
+func TestBuiltinStartingIsNeutralNotAttention(t *testing.T) {
+	f, b := newFake(), newBuiltins()
+	b.list = append(b.list, Builtin{
+		ID: "starting_src", Name: "Starting Source", Icon: "chat", Extension: "starting_src", Status: "starting",
+	})
+	for _, tc := range []struct {
+		lang i18n.Lang
+		want string
+	}{
+		{i18n.En, "Starting"},
+		{i18n.ZhHans, "正在启动"},
+	} {
+		v := draw(t, f, sourcesEnv(tc.lang, true, b), state{})
+		if section(v, "attention") != nil && item(wire.View{Sections: []wire.Section{*section(v, "attention")}}, "b.starting_src") != nil {
+			t.Errorf("%s: starting builtin should not be in Needs attention", tc.lang)
+		}
+		builtinSec := section(v, "builtin")
+		if builtinSec == nil {
+			t.Fatalf("%s: missing builtin section", tc.lang)
+		}
+		row := item(wire.View{Sections: []wire.Section{*builtinSec}}, "b.starting_src")
+		if row == nil || row.Badge == nil || row.Badge.Tone != "neutral" || row.Badge.Text != tc.want {
+			t.Errorf("%s: starting builtin row = %+v, want neutral badge %q", tc.lang, row, tc.want)
+		}
+		detail := draw(t, f, sourcesEnv(tc.lang, true, b), state{P: pageBuiltin, C: "starting_src"})
+		if section(detail, "trouble") != nil {
+			t.Errorf("%s: starting builtin page should not have trouble section", tc.lang)
+		}
+		if conn := item(detail, "st.conn"); conn == nil || conn.Value != tc.want {
+			t.Errorf("%s: st.conn = %+v, want %q", tc.lang, conn, tc.want)
+		}
+	}
+
+	b.list[len(b.list)-1].Read = &Read{At: now, Error: "timeout"}
+	v := draw(t, f, sourcesEnv(i18n.En, true, b), state{})
+	att := section(v, "attention")
+	if att == nil {
+		t.Fatal("starting builtin with prior read error should move to Needs attention")
+	}
+	attRow := item(wire.View{Sections: []wire.Section{*att}}, "b.starting_src")
+	if attRow == nil || attRow.Badge == nil || attRow.Badge.Tone != "caution" || attRow.Badge.Text == "Starting" {
+		t.Errorf("attention row for starting builtin with read error = %+v, want caution badge", attRow)
 	}
 }

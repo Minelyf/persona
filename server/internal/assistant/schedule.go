@@ -1814,8 +1814,9 @@ func (s *Service) Run(ctx context.Context) {
 	go s.instructionsLoop(ctx)   // the CLAUDE.md on the assistant's machine (start.go)
 	go s.searchLoop(ctx)         // the chat search index (search_index.go)
 	go s.historyLoop(ctx)        // durable assistant history, on by default
-	go s.undeliveredLoop(ctx)    // the owner's messages that could not go in (undelivered.go)
-	go s.captureLoop(ctx)        // sorting and filing quick captures (capture_sort.go)
+	go s.machineHandoffsLoop(ctx)
+	go s.undeliveredLoop(ctx) // the owner's messages that could not go in (undelivered.go)
+	go s.captureLoop(ctx)     // sorting and filing quick captures (capture_sort.go)
 	go s.healthTellLoop(ctx)
 	go s.failureNoticeLoop(ctx) // retrying scheduled failure/recovery notices (schedule_failure_notices.go)
 	s.scheduleLoop(ctx)
@@ -3119,7 +3120,7 @@ func (s *Service) waitTurnEndOnReady(ctx context.Context, machine, sid string, o
 		if !ok {
 			continue // not read: no sight of idle (and the debounce does not count it)
 		}
-		if c.Assistant && turnErrorTransient(c) && s.triageSwitches(ctx).transientOn() {
+		if c.Status != proto.StatusOffline && c.Assistant && turnErrorTransient(c) && s.triageSwitches(ctx).transientOn() {
 			if e, exists := s.workEntry([2]string{machine, sid}); !exists || e.WakeAt != nil && e.Work.On == proto.WaitTransient && e.Work.RetiredAt == nil {
 				// Recovery continues this conversation. Never let the schedule
 				// watcher replay the task prompt while a model retry is pending.

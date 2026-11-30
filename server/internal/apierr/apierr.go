@@ -111,6 +111,10 @@ func Body(status int, code string, err error) map[string]any {
 	switch code {
 	case "search_changed":
 		body["retryable"] = true
+	case proto.CodeStaleRoute:
+		body["retryable"], body["delivered"] = true, "none"
+	case proto.CodeDuplicateOp, proto.CodeStaleInteraction:
+		body["retryable"], body["delivered"] = false, "none"
 	case "conversation_deleted", "conversation_protected", "conversation_busy":
 		body["retryable"], body["delivered"] = false, "none"
 	case "invalid_token", "forbidden", "bad_request", "not_found", "method_not_allowed", "gone":

@@ -149,7 +149,7 @@ func TestTodosV2TopologySplit(t *testing.T) {
 			CanonicalURL: prURL,
 			Role:         repository.LinkRoleDelivery,
 		})
-		blk, err := s.AddTodoBlocker(ctx, src.ID, todoBlockerKindExternalPR, "https://github.com/example/persona/pull/99", "")
+		blk, err := s.AddTodoBlocker(ctx, src.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/99", "")
 		if err != nil || blk == nil {
 			t.Fatalf("AddTodoBlocker: %v, row=%v", err, blk)
 		}
@@ -203,7 +203,7 @@ func TestTodosV2TopologySplit(t *testing.T) {
 
 		// Moved blocker should be active on child 0 and cancelled on source.
 		c0Blockers, _ := st.ListTodoBlockersByTodo(ctx, c0.ID)
-		if len(c0Blockers) != 1 || c0Blockers[0].Kind != todoBlockerKindExternalPR || c0Blockers[0].State != db.TodoBlockerStateActive {
+		if len(c0Blockers) != 1 || c0Blockers[0].Kind != todoBlockerKindPRMerged || c0Blockers[0].State != db.TodoBlockerStateActive {
 			t.Fatalf("expected moved external_pr blocker on c0, got %+v", c0Blockers)
 		}
 		srcBlockers, _ := st.ListTodoBlockersByTodo(ctx, src.ID)
@@ -221,10 +221,10 @@ func TestTodosV2TopologySplit(t *testing.T) {
 			t.Fatalf("source delivery link role mutated: %+v", srcSet)
 		}
 
-		// Source notes should include provenance snippet listing created child IDs.
+		// Each split child records its source.
 		srcAfter, _ := s.todoNow(src.ID)
-		if !strings.Contains(srcAfter.Notes, c0.ID) || !strings.Contains(srcAfter.Notes, c1.ID) {
-			t.Fatalf("expected audit note with child IDs on source, got %q", srcAfter.Notes)
+		if srcAfter.Notes != src.Notes || c0.SplitFrom != src.ID || c1.SplitFrom != src.ID {
+			t.Fatalf("split provenance or source notes changed unexpectedly: %q, %q, %q", srcAfter.Notes, c0.SplitFrom, c1.SplitFrom)
 		}
 	})
 
@@ -290,7 +290,7 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 		s.todos.mu.Lock()
 		s.todos.todos[downstream.ID].After = []string{source.ID}
 		s.todos.mu.Unlock()
-		if err := writeAfterBlockers(ctx, s.todoBlockerDB(), downstream, []string{source.ID}, "", nil, time.Now()); err != nil {
+		if err := bindLegacyAfter(ctx, st, downstream.ID, []string{source.ID}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -302,13 +302,13 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 		st.seedRepoLink(source.ID, repository.TaskLink{Kind: "pull_request", Number: "201", CanonicalURL: sourcePR, Role: repository.LinkRoleDelivery})
 
 		// Blockers on source: one external PR (transfer), one self-blocker on target (skip), one duplicate of target's blocker (dedup).
-		if _, err := s.AddTodoBlocker(ctx, target.ID, todoBlockerKindExternalPR, "https://github.com/example/persona/pull/300", ""); err != nil {
+		if _, err := s.AddTodoBlocker(ctx, target.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/300", ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindExternalPR, "https://github.com/example/persona/pull/300", ""); err != nil {
+		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/300", ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindExternalPR, "https://github.com/example/persona/pull/301", ""); err != nil {
+		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, "https://github.com/example/persona/pull/301", ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.AddTodoBlocker(ctx, source.ID, todoBlockerKindTodoDone, target.ID, "{}"); err != nil {
@@ -359,8 +359,8 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 
 		// Verify target has provenance notes and 2 repo links.
 		targetAfter, _ := s.todoNow(target.ID)
-		if !strings.Contains(targetAfter.Notes, source.ID) || !strings.Contains(targetAfter.Notes, "Source details") {
-			t.Fatalf("expected provenance note on target, got %q", targetAfter.Notes)
+		if targetAfter.Notes != target.Notes {
+			t.Fatalf("expected original target notes, got %q", targetAfter.Notes)
 		}
 		targetSet, _ := st.TodoRepositories(ctx, target.ID)
 		if len(targetSet.Repositories) != 1 || len(targetSet.Repositories[0].Links) != 2 {
@@ -369,7 +369,7 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 
 		// Verify source is cancelled with merge reason and has no active blockers.
 		sourceAfter, _ := s.todoNow(source.ID)
-		if sourceAfter.DoneAt == nil || !sourceAfter.Cancelled() || sourceAfter.DoneReason != "merged into "+target.ID {
+		if sourceAfter.DoneAt == nil || !sourceAfter.Cancelled() || sourceAfter.MergedInto != target.ID {
 			t.Fatalf("expected source cancelled with reason 'merged into %s', got done_at=%v done_by=%q reason=%q",
 				target.ID, sourceAfter.DoneAt, sourceAfter.DoneBy, sourceAfter.DoneReason)
 		}
@@ -420,7 +420,7 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 
 		// Merging parent (source) into child (target) would create a cycle.
 		w := doTopologyHTTP(s, "", http.MethodPost, "/api/v1/todos/"+child.ID+"/merge", `{"source_id":"`+parent.ID+`"}`)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cycle") {
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "descendant") {
 			t.Fatalf("expected 409 cycle refusal, got %d: %s", w.Code, w.Body.String())
 		}
 	})

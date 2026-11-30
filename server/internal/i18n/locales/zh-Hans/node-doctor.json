@@ -156,6 +156,7 @@
   "sandbox_status_item": "{where}：{status}（{at}）",
   "sandbox_status_item_why": "{where}：{status}（{at}）：{why}",
   "sandbox_with_recent": "{detail}｜最近：{items}",
+  "session_routes_found": "多路由会话：{count} 个（首个：{first}）",
   "socket_missing": "不存在",
   "socket_stale_hint": "可能是旧 node 退出后留下的文件；重启这台电脑上的 node",
   "summary": "共 {total} 项：{ok} 正常，{warn} 注意，{fail} 有问题",

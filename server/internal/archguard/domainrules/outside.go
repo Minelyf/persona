@@ -9,15 +9,19 @@ import (
 // outsideChecks is one pass of the rules on code that uses a core, the kit or an adapter.
 type outsideChecks struct {
 	findings
-	p   *Pkg
-	idx Index
-	err error // the first file that could not be read while resolving a contract's, db's or prompts' type
+	p           *Pkg
+	idx         Index
+	err         error // the first file that could not be read while resolving a contract's, db's or prompts' type
+	prodVars    map[string]ref
+	testVars    map[string]ref
+	extTestVars map[string]ref
 }
 
 // Outside is the rules on p's parsed files as users of cores, the kit and adapters (out-*), p's own rules as an
 // adapter (adapter-*), and its imports as a part that takes no core (path-no-core). Files Full or the prefilter did
-// not parse are left alone: they use no domain package. An adapter's rules read the declarations of the contract,
-// db and prompts types it names, parsing the files that declare them (typeNamed).
+// not parse are left alone: they use no domain package, unless a sibling file binds a package variable to one. An
+// adapter's rules read the declarations of the contract, db and prompts types it names, parsing the files that
+// declare them (typeNamed).
 func Outside(p *Pkg, idx Index) ([]Finding, error) {
 	c := &outsideChecks{p: p, idx: idx}
 	c.pathNoCore()
@@ -25,6 +29,31 @@ func Outside(p *Pkg, idx Index) ([]Finding, error) {
 		c.adapterImports()
 		if p.decls != nil {
 			c.adapterDecls()
+		}
+	}
+	c.prodVars = c.packageVarBindings(false, false)
+	c.testVars = c.packageVarBindings(true, false)
+	c.extTestVars = c.packageVarBindings(true, true)
+	if len(c.prodVars) > 0 || len(c.testVars) > 0 || len(c.extTestVars) > 0 {
+		parsedMore := false
+		for _, f := range p.Files {
+			if f.ast != nil {
+				continue
+			}
+			need := (!f.Test && len(c.prodVars) > 0) ||
+				(f.Test && !f.External && len(c.testVars) > 0) ||
+				(f.External && len(c.extTestVars) > 0)
+			if need {
+				if err := f.parse(); err != nil {
+					return nil, err
+				}
+				parsedMore = true
+			}
+		}
+		if parsedMore {
+			c.prodVars = c.packageVarBindings(false, false)
+			c.testVars = c.packageVarBindings(true, false)
+			c.extTestVars = c.packageVarBindings(true, true)
 		}
 	}
 	for _, f := range p.Files {
@@ -95,10 +124,24 @@ func (c *outsideChecks) file(f *File) {
 			adapters[name] = true
 		}
 	}
+	baseVars := c.prodVars
+	if f.External {
+		baseVars = c.extTestVars
+	} else if f.Test {
+		baseVars = c.testVars
+	}
 	var stack []ast.Node
+	envStack := []map[string]ref{cloneRefMap(baseVars)}
 	ast.Inspect(f.ast, func(n ast.Node) bool {
 		if n == nil {
+			popped := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
+			switch popped.(type) {
+			case *ast.FuncDecl, *ast.FuncLit, *ast.BlockStmt,
+				*ast.IfStmt, *ast.ForStmt, *ast.RangeStmt,
+				*ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.CaseClause, *ast.CommClause:
+				envStack = envStack[:len(envStack)-1]
+			}
 			return true
 		}
 		parent := ast.Node(nil)
@@ -107,6 +150,24 @@ func (c *outsideChecks) file(f *File) {
 		}
 		stack = append(stack, n)
 		switch x := n.(type) {
+		case *ast.FuncDecl:
+			env := cloneRefMap(envStack[len(envStack)-1])
+			shadowFuncParams(env, x.Recv, x.Type)
+			envStack = append(envStack, env)
+			c.visitorImpl(f, x, refs, adapter || testkit || inCore && !f.Test)
+		case *ast.FuncLit:
+			env := cloneRefMap(envStack[len(envStack)-1])
+			shadowFuncParams(env, nil, x.Type)
+			envStack = append(envStack, env)
+		case *ast.BlockStmt, *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt,
+			*ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.CaseClause, *ast.CommClause:
+			envStack = append(envStack, cloneRefMap(envStack[len(envStack)-1]))
+		case *ast.AssignStmt:
+			c.updateVarBindingsAssign(refs, envStack, x)
+		case *ast.ValueSpec:
+			if len(envStack) > 1 { // package-level vars are already in pkgVars
+				c.updateVarBindingsSpec(refs, envStack[len(envStack)-1], x)
+			}
 		case *ast.TypeSpec:
 			if x.Assign != 0 {
 				if r, t, ok := c.domainType(refs, x.Type); ok {
@@ -146,35 +207,264 @@ func (c *outsideChecks) file(f *File) {
 			if x.Sel.Name == "Wire" && !(isIdent && isImport) && !adapter && !testkit && !(c.kitDir() && f.Test) {
 				c.at(f, x, "out-wire-ref", c.p.Rel, f.Rel+" reads "+exprString(x.X)+".Wire")
 			}
-			if !isIdent {
+			if isIdent {
+				if id.Name == reflectName && reflectName != "" && x.Sel.Name != "DeepEqual" && firstKey != "" {
+					c.at(f, x, "out-unsafe", firstKey, f.Rel+" uses reflect."+x.Sel.Name)
+				}
+				if r, ok := refs[id.Name]; ok {
+					c.checkDomainSelector(f, x, r, id.Name, true, adapter, testkit, inCore)
+					break
+				}
+			}
+			env := envStack[len(envStack)-1]
+			if r, label, ok := c.pkgVarRoot(refs, env, x.X); ok {
+				c.checkDomainSelector(f, x, r, label, false, adapter, testkit, inCore)
 				break
 			}
-			if id.Name == reflectName && reflectName != "" && x.Sel.Name != "DeepEqual" && firstKey != "" {
-				c.at(f, x, "out-unsafe", firstKey, f.Rel+" uses reflect."+x.Sel.Name)
+			if r, label, ok := c.typeMethodExprRoot(refs, x.X, x.Sel.Name); ok {
+				c.checkDomainSelector(f, x, r, label, false, adapter, testkit, inCore)
 			}
-			r, ok := refs[id.Name]
-			if !ok {
-				break
-			}
-			rel := r.pkg.Rel
-			switch {
-			case core(c.idx.layer(r.imp.Path)) && (wordPrefix(x.Sel.Name, "Parse") || wordPrefix(x.Sel.Name, "Restore")) &&
-				!adapter && !testkit && !f.Test && c.declares(r.pkg, x.Sel.Name):
-				c.at(f, x, "out-parse-call", rel, f.Rel+" calls "+id.Name+"."+x.Sel.Name)
-			case rel == "internal/domainkit/instant" && x.Sel.Name == "ReadClock" &&
-				!under(c.p.Rel, "internal/domainkit/clock") && !(c.kitDir() && f.Test):
-				c.at(f, x, "out-clock-read", rel, f.Rel+" reads the clock")
-			case rel == "internal/domainkit/slot" && x.Sel.Name == "NewSlot" && !adapter && !testkit && !(c.kitDir() && f.Test):
-				c.at(f, x, "out-slot-mint", rel, f.Rel+" mints a Slot")
-			case rel == "internal/domainkit/fail" && (x.Sel.Name == "NewCode" || x.Sel.Name == "NewPart") &&
-				!inCore && !testkit:
-				c.at(f, x, "out-code-mint", rel, f.Rel+" makes a failure code")
-			}
-		case *ast.FuncDecl:
-			c.visitorImpl(f, x, refs, adapter || testkit || inCore && !f.Test)
 		}
 		return true
 	})
+}
+
+func (c *outsideChecks) checkDomainSelector(f *File, x *ast.SelectorExpr, r ref, label string, direct, adapter, testkit, inCore bool) {
+	rel := r.pkg.Rel
+	switch {
+	case core(c.idx.layer(r.imp.Path)) && (wordPrefix(x.Sel.Name, "Parse") || wordPrefix(x.Sel.Name, "Restore")) &&
+		!adapter && !testkit && !f.Test && (!direct || c.declares(r.pkg, x.Sel.Name)):
+		c.at(f, x, "out-parse-call", rel, f.Rel+" calls "+label+"."+x.Sel.Name)
+	case rel == "internal/domainkit/instant" && x.Sel.Name == "ReadClock" &&
+		!under(c.p.Rel, "internal/domainkit/clock") && !(c.kitDir() && f.Test):
+		c.at(f, x, "out-clock-read", rel, f.Rel+" reads the clock")
+	case rel == "internal/domainkit/slot" && x.Sel.Name == "NewSlot" && !adapter && !testkit && !(c.kitDir() && f.Test):
+		c.at(f, x, "out-slot-mint", rel, f.Rel+" mints a Slot")
+	case rel == "internal/domainkit/fail" && (x.Sel.Name == "NewCode" || x.Sel.Name == "NewPart") &&
+		!inCore && !testkit:
+		c.at(f, x, "out-code-mint", rel, f.Rel+" makes a failure code")
+	}
+}
+
+func cloneRefMap(src map[string]ref) map[string]ref {
+	out := make(map[string]ref, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func shadowFuncParams(env map[string]ref, recv *ast.FieldList, ft *ast.FuncType) {
+	drop := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, field := range fl.List {
+			for _, n := range field.Names {
+				delete(env, n.Name)
+			}
+		}
+	}
+	drop(recv)
+	if ft != nil {
+		drop(ft.Params)
+		drop(ft.Results)
+	}
+}
+
+// packageVarBindings finds package-level variables in c.p initialized from a foreign core or kit package variable
+// (var p = core.Var), including chained package-level aliases across files of the same package scope, so calls on p
+// in any file of that scope are checked against the same out-* rules.
+func (c *outsideChecks) packageVarBindings(includeTest, external bool) map[string]ref {
+	out := map[string]ref{}
+	for range 4 {
+		before := len(out)
+		for _, f := range c.p.Files {
+			if f.ast == nil {
+				continue
+			}
+			if external {
+				if !f.External {
+					continue
+				}
+			} else if f.External || (f.Test && !includeTest) {
+				continue
+			}
+			refs := c.refs(f)
+			for _, decl := range f.ast.Decls {
+				gd, ok := decl.(*ast.GenDecl)
+				if !ok || gd.Tok != token.VAR {
+					continue
+				}
+				for _, spec := range gd.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					c.updateVarBindingsSpec(refs, out, vs)
+				}
+			}
+		}
+		if len(out) == before {
+			break
+		}
+	}
+	return out
+}
+
+func (c *outsideChecks) updateVarBindingsSpec(refs map[string]ref, env map[string]ref, vs *ast.ValueSpec) {
+	if len(vs.Values) != len(vs.Names) {
+		for _, n := range vs.Names {
+			delete(env, n.Name)
+		}
+		return
+	}
+	resolved := make([]ref, len(vs.Values))
+	okFlags := make([]bool, len(vs.Values))
+	for i, val := range vs.Values {
+		r, _, ok := c.pkgVarRoot(refs, env, val)
+		resolved[i], okFlags[i] = r, ok
+	}
+	for i, n := range vs.Names {
+		if n.Name == "_" {
+			continue
+		}
+		if okFlags[i] {
+			env[n.Name] = resolved[i]
+		} else {
+			delete(env, n.Name)
+		}
+	}
+}
+
+func (c *outsideChecks) updateVarBindingsAssign(refs map[string]ref, envStack []map[string]ref, as *ast.AssignStmt) {
+	cur := envStack[len(envStack)-1]
+	if (as.Tok == token.DEFINE || as.Tok == token.ASSIGN) && len(as.Lhs) == len(as.Rhs) {
+		resolved := make([]ref, len(as.Rhs))
+		okFlags := make([]bool, len(as.Rhs))
+		for i, rhs := range as.Rhs {
+			r, _, ok := c.pkgVarRoot(refs, cur, rhs)
+			resolved[i], okFlags[i] = r, ok
+		}
+		for i, lhs := range as.Lhs {
+			id, ok := lhs.(*ast.Ident)
+			if !ok || id.Name == "_" {
+				continue
+			}
+			if okFlags[i] {
+				cur[id.Name] = resolved[i]
+			} else {
+				delete(cur, id.Name)
+				if as.Tok == token.ASSIGN {
+					for j := len(envStack) - 2; j >= 0; j-- {
+						delete(envStack[j], id.Name)
+					}
+				}
+			}
+		}
+		return
+	}
+	for _, lhs := range as.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			delete(cur, id.Name)
+			if as.Tok != token.DEFINE {
+				for j := len(envStack) - 2; j >= 0; j-- {
+					delete(envStack[j], id.Name)
+				}
+			}
+		}
+	}
+}
+
+// pkgVarRoot says whether e resolves to a foreign core/kit package variable (core.Var, &core.Var, core.Var.Sub,
+// or a local/package variable bound to one).
+func (c *outsideChecks) pkgVarRoot(refs map[string]ref, env map[string]ref, e ast.Expr) (ref, string, bool) {
+	e = ast.Unparen(e)
+	switch x := e.(type) {
+	case *ast.StarExpr:
+		return c.pkgVarRoot(refs, env, x.X)
+	case *ast.IndexExpr:
+		return c.pkgVarRoot(refs, env, x.X)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return c.pkgVarRoot(refs, env, x.X)
+		}
+	case *ast.Ident:
+		if r, ok := env[x.Name]; ok {
+			return r, x.Name, true
+		}
+	case *ast.SelectorExpr:
+		if id, ok := ast.Unparen(x.X).(*ast.Ident); ok {
+			if r, ok := refs[id.Name]; ok && c.declaresPkgVar(r.pkg, x.Sel.Name) {
+				return r, id.Name + "." + x.Sel.Name, true
+			}
+		}
+		if r, label, ok := c.pkgVarRoot(refs, env, x.X); ok {
+			return r, label + "." + x.Sel.Name, true
+		}
+	}
+	return ref{}, "", false
+}
+
+// typeMethodExprRoot says whether e is a foreign core type (core.Parser or (*core.Parser)) declaring methodName, so
+// method expressions like core.Parser.ParseNote(v) are caught by out-parse-call.
+func (c *outsideChecks) typeMethodExprRoot(refs map[string]ref, e ast.Expr, methodName string) (ref, string, bool) {
+	e = ast.Unparen(e)
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = ast.Unparen(star.X)
+	}
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return ref{}, "", false
+	}
+	id, ok := ast.Unparen(sel.X).(*ast.Ident)
+	if !ok {
+		return ref{}, "", false
+	}
+	r, ok := refs[id.Name]
+	if !ok || !c.declaresTypeMethod(r.pkg, sel.Sel.Name, methodName) {
+		return ref{}, "", false
+	}
+	return r, id.Name + "." + sel.Sel.Name, true
+}
+
+// declaresPkgVar says whether p declares a package-level variable named name.
+func (c *outsideChecks) declaresPkgVar(p *Pkg, name string) bool {
+	if p == nil || p.decls == nil {
+		return false
+	}
+	for _, v := range p.decls.values {
+		if v.tok == token.VAR && v.name.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// declaresTypeMethod says whether p declares a type typeName with a method (or interface method) named methodName.
+func (c *outsideChecks) declaresTypeMethod(p *Pkg, typeName, methodName string) bool {
+	if p == nil || p.decls == nil {
+		return false
+	}
+	td := p.decls.types[typeName]
+	if td == nil {
+		return false
+	}
+	for _, fd := range p.decls.methods[typeName] {
+		if fd.decl.Name.Name == methodName {
+			return true
+		}
+	}
+	if td.iface != nil && td.iface.Methods != nil {
+		for _, fl := range td.iface.Methods.List {
+			for _, n := range fl.Names {
+				if n.Name == methodName {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // identName is an identifier's name, "" for none.
@@ -693,9 +983,9 @@ func (c *outsideChecks) exportedType(t *typeDecl) {
 }
 
 // sinks are the interfaces an adapter writes an answer to, by import path and name: what goes into one is not read by
-// the rule and is a review's to check. They and another module's contracts are the only types of another package an
-// adapter takes that the rule does not read as a way back to its caller (docs/server/architecture.md "Data objects and
-// adapters" lists what it does not read).
+// the rule and is a review's to check. They and contracts in another module that go.mod does not replace locally are
+// the only types of another package an adapter takes that the rule does not read as a way back to its caller
+// (docs/server/architecture.md "Data objects and adapters" lists what it does not read).
 var sinks = map[string]bool{"io.Writer": true, "net/http.ResponseWriter": true}
 
 // A typeIn is a type expression and the file it is written in, whose imports and own package name what it names. via
@@ -838,8 +1128,8 @@ func (c *outsideChecks) handedBack(f *File, p ast.Expr, tps map[string]bool) []t
 // interface's included) and of a func type, and what can be called on what they return, through the type's exported
 // and embedded fields, the elements of its pointers, slices, maps and channels, and the types of the same packages it
 // holds. Its data, written into, is plain data like any the adapter returns. An interface the rule cannot read,
-// embedded or one of knownInterfaces, is itself what goes back. Another module's contract, which the rule does not
-// read, gives nothing.
+// embedded or one of knownInterfaces, is itself what goes back. A contract in another module that go.mod does not
+// replace locally, which the rule does not read, gives nothing.
 func (c *outsideChecks) calls(t typeIn, seen map[string]bool) []typeIn {
 	in := func(e ast.Expr) typeIn { return typeIn{e: e, f: t.f, via: t.via} }
 	// called is what a method or func of the type takes, and what the adapter can call on what it returns: the
@@ -870,6 +1160,9 @@ func (c *outsideChecks) calls(t typeIn, seen map[string]bool) []typeIn {
 	case *ast.FuncType:
 		return called(x, t.via)
 	case *ast.InterfaceType:
+		if x.Methods == nil || len(x.Methods.List) == 0 {
+			return []typeIn{{via: t.via}}
+		}
 		var out []typeIn
 		for _, m := range x.Methods.List {
 			if ft, ok := m.Type.(*ast.FuncType); ok {
@@ -881,6 +1174,8 @@ func (c *outsideChecks) calls(t typeIn, seen map[string]bool) []typeIn {
 					via = t.via + "." + via // a field's or a result's method
 				}
 				out = append(out, called(ft, via)...)
+			} else if _, ok := m.Type.(*ast.InterfaceType); ok {
+				out = append(out, c.calls(in(m.Type), seen)...)
 			} else {
 				out = append(out, c.callsOf(in(m.Type), seen, true)...)
 			}
@@ -900,20 +1195,23 @@ func (c *outsideChecks) calls(t typeIn, seen map[string]bool) []typeIn {
 	return c.callsOf(t, seen, false)
 }
 
-// callsOf is calls on a named type: its declaration's when the rules read the package it is in and it is a
-// contract's, db's or prompts' type; itself when it is an interface the rule cannot read (embedded in an interface,
-// or one of knownInterfaces); nothing otherwise.
+// callsOf is calls on a named type: its declaration's when the rules read the package it is in (a contract, db,
+// prompts, or any other in-tree or locally replaced package); itself when it is an interface the rule cannot read
+// (embedded in an interface, or one of knownInterfaces); nothing otherwise.
 func (c *outsideChecks) callsOf(t typeIn, seen map[string]bool, embedded bool) []typeIn {
 	td, path, name, read := c.declared(t)
+	if path == "" && name == "any" {
+		return []typeIn{{via: t.via}}
+	}
 	if name == "" || basic[name] {
 		return nil
 	}
 	switch {
 	case !read && c.dataPkg(path):
-		return nil // another module's contract: not read
+		return nil // another module's contract without a local go.mod replace: not read
 	case td == nil && c.dataPkg(path):
 		return []typeIn{t} // a type the tree does not declare: itself, which handsOutOnly refuses
-	case td != nil && c.dataPkg(path):
+	case td != nil:
 		if seen[path+"."+name] {
 			return nil
 		}
@@ -925,10 +1223,10 @@ func (c *outsideChecks) callsOf(t typeIn, seen map[string]bool, embedded bool) [
 	return nil
 }
 
-// knownInterface says whether a type expression names one of knownInterfaces, the standard library's interfaces.
+// knownInterface says whether a type expression names one of knownInterfaces, resolved by full import path.
 func (c *outsideChecks) knownInterface(t typeIn) bool {
 	pkg, name := baseType(t.e)
-	return pkg != "" && knownInterfaces[pkg+"."+name]
+	return isKnownInterface(c.idx.imports(t.f), pkg, name)
 }
 
 // fieldNames is a struct field's names, an embedded field's being its type's.
@@ -1041,16 +1339,16 @@ func (c *outsideChecks) handedOutType(t typeIn, seen map[string]bool) (bool, str
 // dataSafe says whether an adapter may hand out a contract's, db's or prompts' type, read from its declaration: what
 // a value of it can be called with, an interface's methods and a func type, through its exported and embedded fields
 // and the types of the same packages it holds (callsSafe), takes and returns only what an adapter may hand out. Its
-// data is plain data; its methods, a type's own code, are not the adapter's. Another module's contract, which the
-// rule does not read, passes; a type the tree does not declare does not. why names the method or func that refuses
-// it.
+// data is plain data; its methods, a type's own code, are not the adapter's. A contract in another module that go.mod
+// does not replace locally passes; a type a readable package does not declare does not. why names the method or func
+// that refuses it.
 func (c *outsideChecks) dataSafe(t typeIn, seen map[string]bool) (bool, string) {
 	td, path, name, read := c.declared(t)
 	switch {
 	case !read:
 		return true, ""
 	case td == nil:
-		return false, ", which the server's tree does not declare"
+		return false, ", which " + c.idx.rel(path) + " does not declare"
 	case seen[path+"."+name]:
 		return true, ""
 	}
@@ -1081,6 +1379,9 @@ func (c *outsideChecks) callsSafe(t typeIn, label string, seen map[string]bool) 
 	case *ast.FuncType:
 		return c.takesAndReturns(x, t.f, label, seen)
 	case *ast.InterfaceType:
+		if x.Methods == nil || len(x.Methods.List) == 0 {
+			return false, anyWhy(label, "interface{}")
+		}
 		for _, m := range x.Methods.List {
 			if ft, ok := m.Type.(*ast.FuncType); ok {
 				if !exported(m.Names[0].Name) {
@@ -1089,7 +1390,11 @@ func (c *outsideChecks) callsSafe(t typeIn, label string, seen map[string]bool) 
 				if ok, why := c.takesAndReturns(ft, t.f, m.Names[0].Name, seen); !ok {
 					return false, why
 				}
-			} else if ok, why := c.namedSafe(in(m.Type), seen, true); !ok {
+			} else if _, ok := m.Type.(*ast.InterfaceType); ok {
+				if ok, why := c.callsSafe(in(m.Type), label, seen); !ok {
+					return false, why
+				}
+			} else if ok, why := c.namedSafe(in(m.Type), label, seen, true); !ok {
 				return false, why
 			}
 		}
@@ -1106,22 +1411,36 @@ func (c *outsideChecks) callsSafe(t typeIn, label string, seen map[string]bool) 
 		}
 		return true, ""
 	}
-	return c.namedSafe(t, seen, false)
+	return c.namedSafe(t, label, seen, false)
 }
 
-// namedSafe is callsSafe on a named type: dataSafe for a contract's, db's or prompts' type, refused for an interface
-// the rule cannot read (embedded in an interface, or one of knownInterfaces), and passed for other types, which are
-// data.
-func (c *outsideChecks) namedSafe(t typeIn, seen map[string]bool, embedded bool) (bool, string) {
+func anyWhy(label, kind string) string {
+	if label == "" {
+		return ", which holds " + kind
+	}
+	return ", whose " + label + " holds " + kind
+}
+
+// namedSafe is callsSafe on a named type: dataSafe for a contract's, db's or prompts' type or any other readable
+// in-tree or locally replaced package's type, refused for any or an interface the rule cannot read (embedded in an
+// interface, or one of knownInterfaces), and passed for other external types, which are data.
+func (c *outsideChecks) namedSafe(t typeIn, label string, seen map[string]bool, embedded bool) (bool, string) {
 	pkg, name := baseType(t.e)
 	switch {
+	case pkg == "" && name == "any":
+		return false, anyWhy(label, "any")
 	case name == "" || pkg == "" && basic[name]:
 		return true, ""
 	case pkg == "":
 		return c.dataSafe(t, seen)
 	}
-	if imp, ok := c.idx.imports(t.f)[pkg]; ok && c.dataPkg(imp.Path) {
-		return c.dataSafe(t, seen)
+	if imp, ok := c.idx.imports(t.f)[pkg]; ok {
+		if c.dataPkg(imp.Path) {
+			return c.dataSafe(t, seen)
+		}
+		if td, _, _, read := c.declared(t); read && td != nil {
+			return c.dataSafe(t, seen)
+		}
 	}
 	if embedded || c.knownInterface(t) {
 		return false, ", which holds " + exprString(t.e) + ", an interface the rule does not read"

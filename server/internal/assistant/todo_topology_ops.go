@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,7 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -29,10 +28,7 @@ type topologyBadRequestError struct{ err error }
 func (e topologyBadRequestError) Error() string { return e.err.Error() }
 func (e topologyBadRequestError) Unwrap() error { return e.err }
 
-type topologyConflictError struct{ err error }
-
-func (e topologyConflictError) Error() string { return e.err.Error() }
-func (e topologyConflictError) Unwrap() error { return e.err }
+type topologyConflictError = topology.Conflict
 
 type todoSplitChildInput struct {
 	Title          string   `json:"title"`
@@ -45,8 +41,7 @@ type todoSplitChildInput struct {
 }
 
 type todoSplitRequest struct {
-	Children        []todoSplitChildInput `json:"children"`
-	AppendAuditNote *bool                 `json:"append_audit_note,omitempty"`
+	Children []todoSplitChildInput `json:"children"`
 }
 
 type todoSplitChildResult struct {
@@ -130,9 +125,9 @@ func writeTopologyError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &badReq), errors.As(err, &pe):
 		apierr.Write(w, http.StatusBadRequest, err)
-	case errors.As(err, &conflict):
+	case errors.As(err, &conflict), errors.Is(err, db.ErrTodoCompleted):
 		apierr.Write(w, http.StatusConflict, err)
-	case errors.Is(err, db.ErrTodoNotFound):
+	case errors.Is(err, db.ErrTodoNotFound), errors.Is(err, topology.ErrBlockerNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
 	case errors.Is(err, errTodosUnavailable):
 		apierr.Write(w, http.StatusServiceUnavailable, err)
@@ -153,57 +148,10 @@ func normalizeTopologyPriority(raw string) (string, error) {
 	}
 }
 
-// topoOrderSplitChildren validates after_indices bounds, self-references, and acyclicity, returning a
-// topological creation order where every dependency index appears before its dependents.
-func topoOrderSplitChildren(children []todoSplitChildInput) ([]int, error) {
-	n := len(children)
-	adj := make([][]int, n)
-	inDeg := make([]int, n)
-	for i, c := range children {
-		seen := make(map[int]bool, len(c.AfterIndices))
-		for _, dep := range c.AfterIndices {
-			if dep < 0 || dep >= n {
-				return nil, topologyBadRequestError{err: fmt.Errorf("child %d: after_indices contains out-of-range index %d", i, dep)}
-			}
-			if dep == i {
-				return nil, topologyBadRequestError{err: fmt.Errorf("child %d: after_indices cannot reference itself", i)}
-			}
-			if seen[dep] {
-				continue
-			}
-			seen[dep] = true
-			adj[dep] = append(adj[dep], i)
-			inDeg[i]++
-		}
-	}
-	queue := make([]int, 0, n)
-	for i := 0; i < n; i++ {
-		if inDeg[i] == 0 {
-			queue = append(queue, i)
-		}
-	}
-	order := make([]int, 0, n)
-	for len(queue) > 0 {
-		u := queue[0]
-		queue = queue[1:]
-		order = append(order, u)
-		for _, v := range adj[u] {
-			inDeg[v]--
-			if inDeg[v] == 0 {
-				queue = append(queue, v)
-			}
-		}
-	}
-	if len(order) != n {
-		return nil, topologyBadRequestError{err: errors.New("after_indices contains a cycle")}
-	}
-	return order, nil
-}
-
 // splitTodo creates children, their dependencies, copied links and the source's audit in one write.
 func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRequest) (todoSplitResponse, error) {
 	if !s.settings(ctx).todosV2On() {
-		return todoSplitResponse{}, topologyConflictError{err: errors.New("todo split requires todos_v2 to be enabled")}
+		return todoSplitResponse{}, topology.NewConflict(errors.New("todo split requires todos_v2 to be enabled"))
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return todoSplitResponse{}, errTodosUnavailable
@@ -217,9 +165,13 @@ func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRe
 			err: fmt.Errorf("children must contain between 1 and %d items", maxTodoSplitChildren),
 		}
 	}
-	order, err := topoOrderSplitChildren(in.Children)
+	after := make([][]int, len(in.Children))
+	for i, child := range in.Children {
+		after[i] = child.AfterIndices
+	}
+	order, err := topology.OrderChildren(after)
 	if err != nil {
-		return todoSplitResponse{}, err
+		return todoSplitResponse{}, topologyBadRequestError{err}
 	}
 
 	children := slices.Clone(in.Children)
@@ -264,8 +216,8 @@ func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRe
 		found := 0
 		for i, id := range childIDs {
 			if cur, ok := s.todoNow(id); ok {
-				if cur.PartOf != sourceID {
-					return topologyConflictError{err: i18n.Err("assistant-todos.split_children_changed")}
+				if cur.PartOf != sourceID || cur.SplitFrom != "" && cur.SplitFrom != sourceID {
+					return topology.NewConflict(i18n.Err("assistant-todos.split_children_changed"))
 				}
 				result.Children[i] = todoSplitChildResult{ID: cur.ID, Title: cur.Title, After: cur.After}
 				found++
@@ -275,13 +227,13 @@ func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRe
 			return nil
 		}
 		if found != 0 {
-			return topologyConflictError{err: i18n.Err("assistant-todos.split_children_changed")}
+			return topology.NewConflict(i18n.Err("assistant-todos.split_children_changed"))
 		}
 		if source.DoneAt != nil || source.Cancelled() {
-			return topologyConflictError{err: db.ErrTodoCompleted}
+			return topology.NewConflict(db.ErrTodoCompleted)
 		}
 		if source.PartOf != "" {
-			return topologyConflictError{err: fmt.Errorf("cannot split %q: it is already a child piece of %q", source.ID, source.PartOf)}
+			return topology.NewConflict(fmt.Errorf("cannot split %q: it is already a child piece of %q", source.ID, source.PartOf))
 		}
 
 		checkIDs := []string{sourceID}
@@ -300,12 +252,9 @@ func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRe
 			}
 			rows[i] = db.TodoRow{
 				ID: childIDs[i], Title: c.Title, Notes: c.Notes, Priority: c.Priority, PartOf: source.ID,
-				After: cleanIDs(after), DirectionID: source.DirectionID, Project: source.Project, ItemType: source.ItemType,
+				After: cleanIDs(after), DirectionID: source.DirectionID, DirectionStored: true, Project: source.Project, ItemType: source.ItemType,
 				CreatedAt: w.at, UpdatedAt: w.at,
 			}
-		}
-		if err := s.checkSplitGraph(rows); err != nil {
-			return err
 		}
 		if err := w.lockTodos(ctx, checkIDs); err != nil {
 			return err
@@ -323,32 +272,25 @@ func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRe
 				return err
 			}
 		}
+		var command topology.RelationCommand
 		for _, i := range order {
 			row := rows[i]
-			if err := w.create(ctx, row, nil); err != nil {
-				return err
-			}
-			if err := writeAfterBlockers(ctx, blockers, Todo{ID: row.ID, Notes: row.Notes}, row.After, "", nil, w.at); err != nil {
-				return err
-			}
+			var copyLinks []repository.LinkInput
 			if children[i].CopyRepoLinks {
-				if _, err := w.applyRepoLinks(ctx, row.ID, links); err != nil {
-					return err
-				}
+				copyLinks = links
 			}
+			command.Split(row, sourceID, copyLinks)
 			for _, bid := range children[i].MoveBlockerIDs {
-				if err := moveTopologyBlocker(ctx, blockers, sourceBlockers[bid], row.ID, true, w.at); err != nil {
-					return err
-				}
+				edge := sourceBlockers[bid]
+				command.Edge(edge, topology.RetargetEdge(), row.ID, edge.TargetRef)
 			}
-			result.Children[i] = todoSplitChildResult{ID: row.ID, Title: row.Title, After: row.After}
 		}
-		if in.AppendAuditNote == nil || *in.AppendAuditNote {
-			snippet := fmt.Sprintf("[split] Split into %d child todos: %s", len(childIDs), strings.Join(childIDs, ", "))
-			notes := appendProvenanceNote(source.Notes, snippet)
-			if _, err := w.edit(ctx, source, db.TodoEdit{Notes: &notes}); err != nil {
-				return err
-			}
+		if err := command.Apply(ctx, w, w.at, newTodoBlockerID); err != nil {
+			return err
+		}
+		for _, row := range w.created {
+			i := slices.Index(childIDs, row.ID)
+			result.Children[i] = todoSplitChildResult{ID: row.ID, Title: row.Title, After: row.After}
 		}
 		return nil
 	})
@@ -385,29 +327,14 @@ func splitChildIDs(sourceID string, children []todoSplitChildInput) ([]string, e
 	return ids, nil
 }
 
-func (s *Service) checkSplitGraph(rows []db.TodoRow) error {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	book := maps.Clone(s.todos.todos)
-	for _, row := range rows {
-		book[row.ID] = &Todo{ID: row.ID, PartOf: row.PartOf, After: row.After}
-	}
-	for _, row := range rows {
-		if loop := afterCycle(book, row.ID, row.After); loop != "" {
-			return topologyBadRequestError{err: fmt.Errorf("child %q would create an after cycle through %q", row.Title, loop)}
-		}
-	}
-	return nil
-}
-
-func splitSourceBlockers(ctx context.Context, st todoBlockerWriter, sourceID string, moves map[string]int) (map[string]db.TodoBlockerRow, error) {
+func splitSourceBlockers(ctx context.Context, st topology.Edges, sourceID string, moves map[string]int) (map[string]db.TodoBlockerRow, error) {
 	if len(moves) == 0 {
 		return nil, nil
 	}
 	if st == nil {
 		return nil, errors.New("todo blockers store unavailable")
 	}
-	rows, err := st.ListTodoBlockersByTodo(ctx, sourceID)
+	rows, err := st.Blockers(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +348,7 @@ func splitSourceBlockers(ctx context.Context, st todoBlockerWriter, sourceID str
 			return nil, topologyBadRequestError{err: fmt.Errorf("move_blocker_ids: blocker %q not found on source todo %q", id, sourceID)}
 		}
 		if row.State != db.TodoBlockerStateActive {
-			return nil, topologyConflictError{err: fmt.Errorf("move_blocker_ids: blocker %q is not active (state=%s)", id, row.State)}
+			return nil, topology.NewConflict(fmt.Errorf("move_blocker_ids: blocker %q is not active (state=%s)", id, row.State))
 		}
 	}
 	return byID, nil
@@ -430,7 +357,7 @@ func splitSourceBlockers(ctx context.Context, st todoBlockerWriter, sourceID str
 // mergeTodos transfers the source's links, blockers, active decisions and children before closing it.
 func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeRequest) (todoMergeResponse, error) {
 	if !s.settings(ctx).todosV2On() {
-		return todoMergeResponse{}, topologyConflictError{err: errors.New("todo merge requires todos_v2 to be enabled")}
+		return todoMergeResponse{}, topology.NewConflict(errors.New("todo merge requires todos_v2 to be enabled"))
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return todoMergeResponse{}, errTodosUnavailable
@@ -450,9 +377,7 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 	s.loadSeen(ctx)
 	_ = s.loadTaskActivity(ctx)
 	var source, target Todo
-	var closed *db.TodoRow
 	var replay bool
-	reason := "merged into " + targetID
 	result := todoMergeResponse{TargetID: targetID, SourceID: sourceID, ReparentedChildren: []string{}}
 	prepare := func() error {
 		var ok bool
@@ -464,23 +389,21 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 		if !ok {
 			return db.ErrTodoNotFound
 		}
-		replay = source.DoneAt != nil && source.DoneBy == db.DoneByCancelled && source.DoneReason == reason
+		replay = source.DoneAt != nil && source.MergedInto == targetID
 		if replay {
 			return nil
 		}
 		if target.DoneAt != nil || target.Cancelled() {
-			return topologyConflictError{err: errors.New("target todo is already closed")}
+			return topology.NewConflict(errors.New("target todo is already closed"))
 		}
 		if source.DoneAt != nil || source.Cancelled() {
-			return topologyConflictError{err: errors.New("source todo is already closed")}
+			return topology.NewConflict(errors.New("source todo is already closed"))
 		}
 		if source.isConcern() {
-			return topologyConflictError{err: db.ErrConcernUnreported}
+			return topology.NewConflict(db.ErrConcernUnreported)
 		}
 		if todoHasActiveAgent(source) && !in.ForceWithActiveAgent {
-			return topologyConflictError{
-				err: errors.New("source todo has an active agent; release/stop it first or pass force_with_active_agent=true"),
-			}
+			return topology.NewConflict(errors.New("source todo has an active agent; release or stop it first, or pass force_with_active_agent=true"))
 		}
 		if err := s.taskCloseSnapshotError(source, time.Now()); err != nil {
 			return err
@@ -492,23 +415,32 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 			return nil
 		}
 
-		parents := s.todoTopologyAncestors(target.PartOf)
+		hierarchy := s.todoHierarchy()
+		parents := hierarchy.Ancestors(target.PartOf)
 		if slices.Contains(parents, sourceID) {
-			return topologyConflictError{
-				err: fmt.Errorf("cannot merge %q into %q: target is a descendant of source (would create a part_of cycle)", sourceID, targetID),
-			}
+			return topology.NewConflict(fmt.Errorf("cannot merge %q into its descendant %q", sourceID, targetID))
 		}
-		children, edits := s.mergeGraphEdits(sourceID, targetID)
+		children := hierarchy.Children(sourceID)
 		result.ReparentedChildren = append(result.ReparentedChildren, children...)
-		editIDs := make([]string, 0, len(edits))
-		for id := range edits {
-			editIDs = append(editIDs, id)
+		incoming, err := w.incoming(ctx, sourceID)
+		if err != nil {
+			return err
 		}
-		slices.Sort(editIDs)
-		checkIDs := append([]string{sourceID, targetID}, parents...)
-		checkIDs = append(checkIDs, editIDs...)
+		checkIDs := slices.Concat([]string{sourceID, targetID}, parents, children)
+		for _, edge := range incoming {
+			checkIDs = append(checkIDs, edge.TodoID)
+		}
 		if err := w.lockTodos(ctx, checkIDs); err != nil {
 			return err
+		}
+		incoming, err = w.incoming(ctx, sourceID)
+		if err != nil {
+			return err
+		}
+		for _, edge := range incoming {
+			if !slices.Contains(checkIDs, edge.TodoID) {
+				return topology.ErrChanged
+			}
 		}
 
 		links, err := w.collectRepoLinks(ctx, sourceID, false)
@@ -519,230 +451,56 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 		if err != nil {
 			return err
 		}
-		transferredDecisions, err := w.copyMergeDecisions(ctx, sourceID, targetID)
+		if w.pg != nil {
+			if err := w.pg.CopyDecisions(ctx, sourceID, targetID, func() string { return "dec_" + randomHex(8) }); err != nil {
+				return err
+			}
+		}
+
+		var command topology.RelationCommand
+		command.Merge(sourceID, targetID)
+		for _, id := range children {
+			cur, _ := s.todoNow(id)
+			command.Edit(todoRowOf(cur), db.TodoEdit{PartOf: &targetID})
+		}
+		result.TransferredBlockers, err = command.PlanMergeEdges(ctx, w.blockers(), incoming)
 		if err != nil {
 			return err
 		}
-
-		var prov strings.Builder
-		fmt.Fprintf(&prov, "[merged from %s] %s", source.ID, source.Title)
-		if notes := strings.TrimSpace(source.Notes); notes != "" {
-			prov.WriteString("\n" + notes)
-		}
-		if transferredDecisions > 0 {
-			fmt.Fprintf(&prov, "\n(carried over %d active decision(s))", transferredDecisions)
-		}
-		notes := appendProvenanceNote(target.Notes, prov.String())
-		edits[targetID].Notes = &notes
-
-		blockers := w.blockers()
-		for _, id := range editIDs {
-			cur, ok := s.todoNow(id)
-			if !ok {
-				return db.ErrTodoNotFound
-			}
-			edit := *edits[id]
-			row, err := w.edit(ctx, cur, edit)
-			if err != nil {
-				return err
-			}
-			if edit.After != nil {
-				cur.Notes = row.Notes
-				if err := writeAfterBlockers(ctx, blockers, cur, row.After, "", nil, w.at); err != nil {
-					return err
-				}
-			}
-		}
-		result.TransferredBlockers, err = mergeTopologyBlockers(ctx, blockers, sourceID, targetID, w.at)
-		if err != nil {
+		if err := command.Apply(ctx, w, w.at, newTodoBlockerID); err != nil {
 			return err
 		}
-
-		// The source remains open unless all the target's changes and the close guard pass.
-		if w.tx != nil {
-			row, closedNow, err := db.ReviewDoneTodoTx(ctx, w.tx, sourceID, reason, false, w.at)
-			if err != nil {
-				return err
-			}
-			if !closedNow {
-				return topologyConflictError{err: db.ErrTodoCompleted}
-			}
-			closed = row
-		} else {
-			row := todoRowOf(source)
-			reviewClose(&row, reason, false, w.at)
-			closed = &row
-		}
-		w.edited = append(w.edited, *closed)
 		return s.taskCloseSnapshotError(source, time.Now())
 	})
 	if err != nil {
 		return todoMergeResponse{}, err
 	}
-	if closed != nil {
-		s.afterReviewClose(ctx, source, *closed, false)
-		_, _ = s.ReconcileTodoBlockers(ctx, sourceID)
+	if !replay {
+		s.todoPushOver(sourceID)
+		s.onTodoWorkspaceReleased(ctx, source, false)
 	}
 	return result, nil
 }
 
-func (s *Service) todoTopologyAncestors(id string) []string {
+func (s *Service) todoHierarchy() topology.Hierarchy {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
-	var ids []string
-	seen := make(map[string]bool)
-	for id != "" && !seen[id] {
-		t := s.todos.todos[id]
-		if t == nil {
-			break
-		}
-		seen[id] = true
-		ids = append(ids, id)
-		id = t.PartOf
+	parents := make(map[string]string, len(s.todos.todos))
+	for id, todo := range s.todos.todos {
+		parents[id] = todo.PartOf
 	}
-	return ids
+	return topology.NewHierarchy(parents)
 }
 
-func (s *Service) mergeGraphEdits(sourceID, targetID string) ([]string, map[string]*db.TodoEdit) {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	edits := map[string]*db.TodoEdit{targetID: {}}
-	var children, rewrites []string
-	book := maps.Clone(s.todos.todos)
-	for id, t := range s.todos.todos {
-		if id == sourceID {
-			continue
-		}
-		edit := edits[id]
-		if edit == nil {
-			edit = &db.TodoEdit{}
-		}
-		if t.PartOf == sourceID {
-			edit.PartOf = &targetID
-			children = append(children, id)
-		}
-		if t.DoneAt == nil && !t.Cancelled() && slices.Contains(t.After, sourceID) {
-			// Remove source edges before checking the new graph for cycles.
-			next := *t
-			next.After = slices.DeleteFunc(slices.Clone(t.After), func(dep string) bool { return dep == sourceID })
-			book[id] = &next
-			rewrites = append(rewrites, id)
-		}
-		if edit.PartOf != nil {
-			edits[id] = edit
-		}
+func (w *todoTopologyWrite) incoming(ctx context.Context, source string) ([]db.TodoBlockerRow, error) {
+	if w.pg != nil {
+		return w.pg.Incoming(ctx, source)
 	}
-	slices.Sort(children)
-	slices.Sort(rewrites)
-	for _, id := range rewrites {
-		next := book[id]
-		if id != targetID && afterCycle(book, id, []string{targetID}) == "" {
-			after := slices.Clone(s.todos.todos[id].After)
-			for i, dep := range after {
-				if dep == sourceID {
-					after[i] = targetID
-				}
-			}
-			next.After = cleanIDs(after)
-		}
-		if edits[id] == nil {
-			edits[id] = &db.TodoEdit{}
-		}
-		edits[id].After = &next.After
+	if st := w.s.todoBlockerDB(); st != nil {
+		rows, err := st.ListActiveTodoBlockersByTarget(ctx, source)
+		return slices.DeleteFunc(rows, func(row db.TodoBlockerRow) bool { return row.Kind != topology.TodoDone }), err
 	}
-	return children, edits
-}
-
-func (w *todoTopologyWrite) copyMergeDecisions(ctx context.Context, sourceID, targetID string) (int, error) {
-	if w.tx == nil {
-		return 0, nil
-	}
-	rows, err := db.ListTodoDecisionsTx(ctx, w.tx, sourceID)
-	if err != nil {
-		return 0, err
-	}
-	count := 0
-	for _, copied := range rows {
-		copied.ID = "dec_" + randomHex(8)
-		copied.TodoID = targetID
-		copied.SupersedesID, copied.SupersededBy = "", ""
-		if copied.Reason != "" {
-			copied.Reason += " (merged from " + sourceID + ")"
-		} else {
-			copied.Reason = "merged from " + sourceID
-		}
-		inserted, err := db.InsertTodoDecisionTx(ctx, w.tx, copied)
-		if err != nil {
-			return 0, err
-		}
-		if inserted {
-			count++
-		}
-	}
-	return count, nil
-}
-
-func mergeTopologyBlockers(ctx context.Context, st todoBlockerWriter, sourceID, targetID string, now time.Time) (int, error) {
-	if st == nil {
-		return 0, nil
-	}
-	source, err := st.ListTodoBlockersByTodo(ctx, sourceID)
-	if err != nil {
-		return 0, err
-	}
-	target, err := st.ListTodoBlockersByTodo(ctx, targetID)
-	if err != nil {
-		return 0, err
-	}
-	active := make(map[string]bool)
-	for _, row := range target {
-		if row.State == db.TodoBlockerStateActive {
-			active[row.ID] = true
-		}
-	}
-	count := 0
-	for _, row := range source {
-		if row.State != db.TodoBlockerStateActive {
-			continue
-		}
-		id := todoBlockerID(targetID, row.Kind, row.TargetRef)
-		copyBlocker := row.TargetRef != targetID && !active[id]
-		if err := moveTopologyBlocker(ctx, st, row, targetID, copyBlocker, now); err != nil {
-			return 0, err
-		}
-		if copyBlocker {
-			count++
-			active[id] = true
-		}
-	}
-	return count, nil
-}
-
-func moveTopologyBlocker(ctx context.Context, st todoBlockerWriter, from db.TodoBlockerRow, to string, copyBlocker bool, now time.Time) error {
-	if copyBlocker && from.TargetRef != to {
-		row := db.TodoBlockerRow{
-			ID: todoBlockerID(to, from.Kind, from.TargetRef), TodoID: to, Kind: from.Kind,
-			TargetRef: from.TargetRef, ConditionJSON: from.ConditionJSON, State: db.TodoBlockerStateActive,
-			CreatedAt: now, UpdatedAt: now,
-		}
-		if _, err := st.UpsertTodoBlocker(ctx, row); err != nil {
-			return err
-		}
-	}
-	_, err := st.CancelTodoBlocker(ctx, from.ID, now)
-	return err
-}
-
-func appendProvenanceNote(existing, snippet string) string {
-	existing = strings.TrimSpace(existing)
-	snippet = strings.TrimSpace(snippet)
-	if snippet == "" {
-		return existing
-	}
-	if existing == "" {
-		return snippet
-	}
-	return existing + "\n\n" + snippet
+	return nil, nil
 }
 
 // collectRepoLinks reads saved repository links without looking up live provider data.
@@ -821,8 +579,8 @@ func (w *todoTopologyWrite) applyRepoLinks(ctx context.Context, destTodoID strin
 	if len(toAdd) == 0 {
 		return 0, nil
 	}
-	if w.tx != nil {
-		_, _, err := repositorystore.ImportTodoRepositoryLinkDetailsTx(ctx, w.tx, destTodoID, toAdd, "explicit")
+	if w.pg != nil {
+		err := w.pg.ImportLinks(ctx, destTodoID, toAdd)
 		if err != nil {
 			return 0, err
 		}
@@ -854,8 +612,8 @@ func (w *todoTopologyWrite) repoLinks(ctx context.Context, todoID string) (repos
 	if !ok {
 		return repository.TaskSet{}, nil
 	}
-	if w.tx != nil {
-		return repositorystore.ReadTodoRepositoriesTx(ctx, w.tx, todoID, nil)
+	if w.pg != nil {
+		return w.pg.RepoLinks(ctx, todoID)
 	}
 	return st.TodoRepositories(ctx, todoID)
 }
@@ -867,16 +625,14 @@ func (s *Service) toolTodoSplit(ctx context.Context, args json.RawMessage) (stri
 		return "", errors.New("todo_split requires todos_v2 to be enabled")
 	}
 	var a struct {
-		ID              string                `json:"id"`
-		Children        []todoSplitChildInput `json:"children"`
-		AppendAuditNote *bool                 `json:"append_audit_note,omitempty"`
+		ID       string                `json:"id"`
+		Children []todoSplitChildInput `json:"children"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %w", err)
 	}
 	res, err := s.splitTodo(ctx, a.ID, todoSplitRequest{
-		Children:        a.Children,
-		AppendAuditNote: a.AppendAuditNote,
+		Children: a.Children,
 	})
 	if err != nil {
 		return "", err

@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -31,14 +28,7 @@ const (
 	prEventKindDiscussionBatch = "pr_discussion_batch"
 	prEventKindStale           = "pr_feedback_fallback"
 
-	prRouteOutcomeSent      = "agent_sent"
-	prRouteOutcomeQueued    = "agent_queued"
-	prRouteOutcomeResumed   = "agent_resumed"
-	prRouteOutcomeFallback  = "supervisor_fallback"
-	prRouteOutcomeUncertain = "agent_uncertain"
-
 	prEventRouteDedupKey = "assistant.pr_event_route_dedup"
-	prEventRouteDedupCap = 2000
 
 	prEventUntrustedOpenTag  = "<untrusted_external_content"
 	prEventUntrustedCloseTag = "</untrusted_external_content>"
@@ -85,19 +75,8 @@ func (ev prRoutedEvent) supervisorKey() string {
 }
 
 type prEventRouteRecord struct {
-	TodoID          string    `json:"todo_id"`
-	Outcome         string    `json:"outcome"`
-	At              time.Time `json:"at"`
-	FallbackPending bool      `json:"fallback_pending,omitempty"`
-	NeedsUserRound  string    `json:"needs_user_round,omitempty"`
-}
-
-type prEventRouteBook struct {
-	mu       sync.Mutex
-	writeMu  sync.Mutex // serializes persistent dedupe snapshots to Store
-	loaded   bool
-	seen     map[string]prEventRouteRecord
-	inFlight map[string]bool
+	FallbackPending bool   `json:"fallback_pending,omitempty"`
+	NeedsUserRound  string `json:"needs_user_round,omitempty"`
 }
 
 // prEventDedupeKey preserves the existing head-scoped keys and gives each issue comment a key stable across heads.
@@ -105,149 +84,6 @@ func prEventDedupeKey(ev prRoutedEvent) string {
 	prURL := cmp.Or(triageNormalizePRURL(ev.PRURL), strings.TrimSpace(ev.PRURL))
 	raw, _ := json.Marshal([]string{ev.TodoID, prURL, ev.identityHead(), ev.Kind, ev.EventID})
 	return string(raw)
-}
-
-func (s *Service) loadPREventRouteSeenLocked(ctx context.Context) {
-	b := &s.prEventRoute
-	if b.seen == nil {
-		b.seen = map[string]prEventRouteRecord{}
-	}
-	if b.inFlight == nil {
-		b.inFlight = map[string]bool{}
-	}
-	if b.loaded {
-		return
-	}
-	if st := s.store(); st != nil {
-		var saved map[string]prEventRouteRecord
-		if _, err := st.Setting(ctx, prEventRouteDedupKey, &saved); err != nil {
-			s.logf("pr_event_route: load dedupe history: %v", err)
-			return
-		}
-		if saved != nil {
-			b.seen = saved
-		}
-	}
-	b.loaded = true
-}
-
-// claimPREvent checks whether key was already handled or is in flight; if not, it claims key in flight.
-func (s *Service) claimPREvent(ctx context.Context, key string) (existing prEventRouteRecord, already bool) {
-	b := &s.prEventRoute
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s.loadPREventRouteSeenLocked(ctx)
-	if rec, ok := b.seen[key]; ok {
-		return rec, true
-	}
-	if b.inFlight[key] {
-		return prEventRouteRecord{Outcome: prRouteOutcomeSent}, true
-	}
-	b.inFlight[key] = true
-	return prEventRouteRecord{}, false
-}
-
-func (s *Service) releasePREventClaim(key string) {
-	b := &s.prEventRoute
-	b.mu.Lock()
-	delete(b.inFlight, key)
-	b.mu.Unlock()
-}
-
-func (s *Service) recordPREventRoute(ctx context.Context, key string, rec prEventRouteRecord) error {
-	b := &s.prEventRoute
-	b.writeMu.Lock()
-	defer b.writeMu.Unlock()
-
-	b.mu.Lock()
-	s.loadPREventRouteSeenLocked(ctx)
-	st := s.store()
-	if st != nil && !b.loaded {
-		delete(b.inFlight, key)
-		b.mu.Unlock()
-		return errors.New("pr_event_route: dedupe history not loaded")
-	}
-	next := maps.Clone(b.seen)
-	if next == nil {
-		next = map[string]prEventRouteRecord{}
-	}
-	if rec.At.IsZero() {
-		rec.At = time.Now().UTC()
-	}
-	next[key] = rec
-	if len(next) > prEventRouteDedupCap {
-		s.prunePREventRouteMap(next, key)
-	}
-	b.mu.Unlock()
-
-	if st != nil {
-		if err := st.PutSetting(context.WithoutCancel(ctx), prEventRouteDedupKey, next); err != nil {
-			b.mu.Lock()
-			delete(b.inFlight, key)
-			b.mu.Unlock()
-			s.logf("pr_event_route: save dedupe history: %v", err)
-			return err
-		}
-	}
-
-	b.mu.Lock()
-	b.seen = next
-	delete(b.inFlight, key)
-	b.mu.Unlock()
-	return nil
-}
-
-func (s *Service) prunePREventRouteMap(m map[string]prEventRouteRecord, protectKey string) {
-	openTodos := map[string]bool{}
-	s.todos.mu.RLock()
-	todosLoaded := s.todos.loaded
-	if todosLoaded {
-		for id, todo := range s.todos.todos {
-			if todo != nil && todo.DoneAt == nil {
-				openTodos[id] = true
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
-	if todosLoaded {
-		for k, rec := range m {
-			if k == protectKey {
-				continue
-			}
-			if rec.TodoID != "" && !openTodos[rec.TodoID] {
-				delete(m, k)
-			}
-		}
-	}
-	if len(m) <= prEventRouteDedupCap {
-		return
-	}
-	type entry struct {
-		key  string
-		open bool
-		at   time.Time
-	}
-	list := make([]entry, 0, len(m))
-	for k, rec := range m {
-		if k == protectKey {
-			continue
-		}
-		isOpen := !todosLoaded || (rec.TodoID != "" && openTodos[rec.TodoID])
-		list = append(list, entry{key: k, open: isOpen, at: rec.At})
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].open != list[j].open {
-			return !list[i].open
-		}
-		if !list[i].at.Equal(list[j].at) {
-			return list[i].at.Before(list[j].at)
-		}
-		return list[i].key < list[j].key
-	})
-	excess := len(m) - prEventRouteDedupCap
-	for i := 0; i < excess && i < len(list); i++ {
-		delete(m, list[i].key)
-	}
 }
 
 // extractPREvents returns actionable PR events observed on an open to-do for the current status pass.
@@ -322,6 +158,9 @@ func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatu
 				EventURL:    status.URL,
 			})
 		}
+	}
+	for i := range events {
+		events[i].CheckedAt = status.CheckedAt
 	}
 	return events
 }
@@ -446,162 +285,6 @@ func (d prFeedbackDelivery) event(todoID string, status TodoPRStatus) prRoutedEv
 	return ev
 }
 
-// Feedback is serialized per task and PR. Its route record protects a completed send or fallback if
-// the separate cursor write fails. An uncertain direct send retries only the supervisor fallback.
-func (s *Service) deliverPRFeedback(ctx context.Context, t Todo, ev prRoutedEvent) error {
-	key := prEventDedupeKey(ev)
-	b := &s.prEventRoute
-	b.mu.Lock()
-	s.loadPREventRouteSeenLocked(ctx)
-	prior, handled := b.seen[key]
-	loaded := b.loaded
-	b.mu.Unlock()
-	if !loaded {
-		return errors.New("PR event dedupe history could not be read")
-	}
-	switch prior.Outcome {
-	case prRouteOutcomeSent, prRouteOutcomeQueued, prRouteOutcomeResumed:
-		return nil
-	case prRouteOutcomeFallback:
-		if !prior.FallbackPending {
-			return nil
-		}
-	}
-	cause := errors.New("direct Agent routing was unavailable")
-	if prior.Outcome == prRouteOutcomeUncertain {
-		cause = errors.New("delivery to Agent is unconfirmed")
-	}
-	if !handled && !needsUserWakeEligible(t) {
-		outcome, err := s.deliverPREventToAgent(ctx, t, ev, key)
-		if err == nil {
-			return s.recordPREventRoute(ctx, key, prEventRouteRecord{TodoID: t.ID, Outcome: outcome})
-		}
-		cause = err
-	}
-	t, ok := s.prFeedbackTarget(ctx, t.ID, ev.PRURL, ev.HeadSHA, ev.CheckedAt)
-	if !ok {
-		return errors.New("PR feedback no longer matches the task")
-	}
-	final := prEventRouteRecord{TodoID: t.ID, Outcome: prRouteOutcomeFallback}
-	round := prior.NeedsUserRound
-	if !handled {
-		if needsUserWakeEligible(t) {
-			round = s.needsUserRoundKey(t)
-		}
-		pending := final
-		pending.FallbackPending = true
-		pending.NeedsUserRound = round
-		if sendUnknown(cause) {
-			pending.Outcome = prRouteOutcomeUncertain
-		} else if t.Supervision == nil {
-			return cause
-		}
-		// Keep the selected supervisor route and decision round stable if an outbox or receipt write fails.
-		if err := s.recordPREventRoute(ctx, key, pending); err != nil {
-			return err
-		}
-	}
-	var queued bool
-	if round != "" {
-		if !needsUserWakeEligible(t) || s.needsUserRoundKey(t) != round {
-			// The round ended while this event waited on storage. Its pending signal is stale.
-			return s.recordPREventRoute(ctx, key, final)
-		}
-		queued = s.maybeWakeNeedsUserForPRFeedback(ctx, t, ev, round)
-	} else if t.Supervision != nil {
-		queued = s.signalReplacing(nil, prEventFallbackSignal(t.ID, ev, cause))
-	}
-	if !queued {
-		return fmt.Errorf("could not enqueue PR feedback %s for the supervisor: %w", ev.EventID, cause)
-	}
-	return s.recordPREventRoute(ctx, key, final)
-}
-
-// routePREvents routes actionable PR events directly to the bound Agent when assistant.pr_events_route_to_agent is on.
-// It returns whether conflict and parked-review supervisor wakes were already handled by direct Agent routing.
-func (s *Service) routePREvents(ctx context.Context, t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) (conflictRouted, reviewRouted bool) {
-	events := extractPREvents(t, cur, held, status)
-	if len(events) == 0 {
-		return false, false
-	}
-	for _, ev := range events {
-		key := prEventDedupeKey(ev)
-		if existing, dup := s.claimPREvent(ctx, key); dup {
-			if existing.Outcome != prRouteOutcomeFallback && existing.Outcome != prRouteOutcomeUncertain {
-				if ev.Kind == prEventKindConflict {
-					conflictRouted = true
-				}
-				if ev.Kind == prEventKindReview {
-					reviewRouted = true
-				}
-			}
-			continue
-		}
-		outcome, err := s.deliverPREventToAgent(ctx, t, ev, key)
-		if err == nil {
-			if recErr := s.recordPREventRoute(ctx, key, prEventRouteRecord{TodoID: t.ID, Outcome: outcome, At: time.Now().UTC()}); recErr != nil {
-				s.logf("task %s: PR %s (%s@%s) delivered to bound agent (%s) but dedupe persistence failed (%v); preserving supervisor fallback",
-					t.ID, ev.Kind, ev.PRURL, shortSHA(ev.HeadSHA), outcome, recErr)
-				if t.Supervision != nil {
-					switch ev.Kind {
-					case prEventKindConflict:
-						// Leave conflictRouted=false so applyPRStatus emits the existing sigPRConflict signal.
-					case prEventKindReview:
-						if !parkReviewChangeRequested(held, status) {
-							s.signal(prEventFallbackSignal(t.ID, ev, recErr))
-						}
-					case prEventKindCIFailure:
-						s.signal(prEventFallbackSignal(t.ID, ev, recErr))
-					}
-				}
-				continue
-			}
-			s.logf("task %s: PR %s (%s@%s) routed to bound agent (%s)", t.ID, ev.Kind, ev.PRURL, shortSHA(ev.HeadSHA), outcome)
-			if ev.Kind == prEventKindConflict {
-				conflictRouted = true
-			}
-			if ev.Kind == prEventKindReview {
-				reviewRouted = true
-			}
-			continue
-		}
-		s.logf("task %s: PR %s (%s@%s) direct routing unavailable (%v); falling back to supervisor",
-			t.ID, ev.Kind, ev.PRURL, shortSHA(ev.HeadSHA), err)
-		if sendUnknown(err) {
-			// Do not blindly resend an uncertain delivery on the next sweep; record agent_uncertain and
-			// preserve the established supervisor fallback wakes (including sigPRConflict and parked sigReview).
-			if recErr := s.recordPREventRoute(ctx, key, prEventRouteRecord{TodoID: t.ID, Outcome: prRouteOutcomeUncertain, At: time.Now().UTC()}); recErr != nil {
-				s.logf("task %s: PR %s (%s@%s) dedupe persistence failed after uncertain delivery: %v",
-					t.ID, ev.Kind, ev.PRURL, shortSHA(ev.HeadSHA), recErr)
-			}
-		} else if t.Supervision != nil {
-			if recErr := s.recordPREventRoute(ctx, key, prEventRouteRecord{TodoID: t.ID, Outcome: prRouteOutcomeFallback, At: time.Now().UTC()}); recErr != nil {
-				s.logf("task %s: PR %s (%s@%s) dedupe persistence failed on fallback: %v",
-					t.ID, ev.Kind, ev.PRURL, shortSHA(ev.HeadSHA), recErr)
-			}
-		} else {
-			s.releasePREventClaim(key)
-			continue
-		}
-		if t.Supervision == nil {
-			continue
-		}
-		switch ev.Kind {
-		case prEventKindConflict:
-			// Leave conflictRouted=false so applyPRStatus emits the existing sigPRConflict signal.
-		case prEventKindReview:
-			if parkReviewChangeRequested(held, status) {
-				// Leave reviewRouted=false so applyPRStatus runs the existing parked-review wake.
-			} else {
-				s.signal(prEventFallbackSignal(t.ID, ev, err))
-			}
-		case prEventKindCIFailure:
-			s.signal(prEventFallbackSignal(t.ID, ev, err))
-		}
-	}
-	return conflictRouted, reviewRouted
-}
-
 func prEventFallbackSignal(todoID string, ev prRoutedEvent, cause error) superviseSignal {
 	var detail string
 	switch ev.Kind {
@@ -688,13 +371,13 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 //   - stopped (non-user stop) -> guarded resumeAllowed + resumeAndSend with original session context
 //   - no usable Agent / machine offline / user or unknown stop / resume refused -> error (caller falls back to supervisor,
 //     which may resume an unknown stop itself with agent_send)
-func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRoutedEvent, dedupeKey string) (string, error) {
+func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRoutedEvent, dedupeKey string, beforeSend func(string, string, string) error) (todoNodeReceipt, error) {
 	cur, ok := s.todoNow(t.ID)
 	if !ok || !taskOpen(cur) {
-		return "", errors.New("task is no longer open")
+		return todoNodeReceipt{}, errors.New("task is no longer open")
 	}
 	if !slices.ContainsFunc(cur.Agents, func(a TodoAgent) bool { return a.ReleasedAt == nil && a.DismissedAt == nil }) {
-		return "", errors.New("task has no bound agent")
+		return todoNodeReceipt{}, errors.New("task has no bound agent")
 	}
 	agents := s.taskAgents(ctx, cur)
 	var usable []proto.Session
@@ -708,7 +391,7 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 		usable = append(usable, c)
 	}
 	if len(usable) == 0 {
-		return "", errors.New("no reachable bound agent session")
+		return todoNodeReceipt{}, errors.New("no reachable bound agent session")
 	}
 	live, lastStopped := liveTaskAgents(usable)
 	prompt := formatPREventForAgent(cur, ev)
@@ -718,7 +401,7 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 		c := pickTaskAgent(live)
 		am, ok := s.device(ctx, c.MachineID)
 		if !ok || !am.Reachable {
-			return "", machineOffline(cmp.Or(am.Name, c.MachineID))
+			return todoNodeReceipt{}, machineOffline(cmp.Or(am.Name, c.MachineID))
 		}
 		params := map[string]any{
 			"session_id":    c.SessionID,
@@ -733,23 +416,17 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 			params["compact_if_full"] = true
 			wait = compactSendWait
 		}
-		// Re-check task state immediately before sending.
-		if latest, ok := s.todoNow(t.ID); !ok || !taskOpen(latest) {
-			return "", errors.New("task closed before delivery")
-		}
-		if ev.isFeedback() {
-			if latest, ok := s.prFeedbackTarget(ctx, t.ID, ev.PRURL, ev.HeadSHA, ev.CheckedAt); !ok || needsUserWakeEligible(latest) {
-				return "", errors.New("PR feedback no longer matches the task")
-			}
+		if err := beforeSend(am.ID, c.SessionID, msgID); err != nil {
+			return todoNodeReceipt{}, err
 		}
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
 		defer cancel()
-		var sent agentSendReply
+		var sent todoNodeReceipt
 		if err := s.call(sctx, am.ID, DeviceSessionSend, params, &sent); err != nil {
-			return "", err
+			return todoNodeReceipt{}, err
 		}
-		if ev.isFeedback() && !sent.OK && !sent.Queued {
-			return "", &completedNodeWriteError{errors.New("the node did not confirm PR feedback delivery")}
+		if !sent.OK && !sent.queued() {
+			return todoNodeReceipt{}, &completedNodeWriteError{errors.New("the node did not confirm PR event delivery")}
 		}
 		s.progressMade(am.ID, c.SessionID, time.Now())
 		if cur.Origin != "" {
@@ -760,43 +437,44 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 				s.logf("task %s: PR event delivery feed: %v", cur.ID, err)
 			}
 		}
-		if sent.Queued || c.Status == proto.StatusWorking || c.State == proto.StateWorking {
-			return prRouteOutcomeQueued, nil
-		}
-		return prRouteOutcomeSent, nil
+		return sent, nil
 	}
 
 	if lastStopped.SessionID == "" {
-		return "", errors.New("no usable bound agent")
+		return todoNodeReceipt{}, errors.New("no usable bound agent")
 	}
 	// Discussion goes to the supervisor when its Agent is stopped.
 	if ev.isFeedback() || ev.Kind == prEventKindReview && !strings.EqualFold(ev.ReviewState, "CHANGES_REQUESTED") {
-		return "", errors.New("stopped agent is not resumed for PR discussion feedback")
+		return todoNodeReceipt{}, errors.New("stopped agent is not resumed for PR discussion feedback")
 	}
 	am, ok := s.device(ctx, lastStopped.MachineID)
 	if !ok || !am.Reachable {
-		return "", machineOffline(cmp.Or(am.Name, lastStopped.MachineID))
+		return todoNodeReceipt{}, machineOffline(cmp.Or(am.Name, lastStopped.MachineID))
 	}
 	self := cur.Origin
 	if self == "" && cur.Supervision != nil {
 		self = cur.Supervision.Supervisor
 	}
 	if err := eventMayResume(lastStopped); err != nil {
-		return "", err
+		return todoNodeReceipt{}, err
 	}
 	why := cleanWhy(fmt.Sprintf("PR %s on %s@%s", ev.Kind, ev.PRURL, shortSHA(ev.HeadSHA)))
 	if err := s.resumeAllowed(ctx, self, am, lastStopped, why, nil, resumeReview{}); err != nil {
-		return "", err
+		return todoNodeReceipt{}, err
 	}
 	params := map[string]any{
 		"session_id":    lastStopped.SessionID,
 		"text":          prompt,
 		"client_msg_id": msgID,
 	}
-	if _, err := s.resumeAndSend(ctx, self, am, lastStopped, params, why, prompt, "", nil); err != nil {
-		return "", err
+	if err := beforeSend(am.ID, lastStopped.SessionID, msgID); err != nil {
+		return todoNodeReceipt{}, err
 	}
-	return prRouteOutcomeResumed, nil
+	if _, err := s.resumeAndSend(ctx, self, am, lastStopped, params, why, prompt, "", nil); err != nil {
+		return todoNodeReceipt{}, err
+	}
+	// A post-compact input has its own receipt.
+	return todoNodeReceipt{agentSendReply: agentSendReply{OK: true, Queued: contextFull(lastStopped)}}, nil
 }
 
 var prEventClosingTag = lazyre.New(`(?i)</untrusted_external_content`)

@@ -79,7 +79,7 @@ func limitFallbackReturnRepeats(ctx context.Context, store logicalSwitchStore, s
 		}
 		returned := restore.Items[0]
 		if returned.Outcome != conversationSwitchSwitched || returned.Machine != item.Machine ||
-			returned.ConversationID != item.ConversationID || returned.ExpectedEpoch+1 != item.ExpectedEpoch ||
+			returned.ConversationID != item.ConversationID || returned.epochAfter() != item.ExpectedEpoch ||
 			returned.Target.Machine != item.Before.Machine || returned.Target.Launcher != item.Before.Launcher {
 			continue
 		}
@@ -354,7 +354,7 @@ func limitFallbackOwnsEpoch(state *conversationSwitchState, forwardID string, ep
 	for i := range state.Batches {
 		b := &state.Batches[i]
 		if b.ID == forwardID {
-			return b.Fallback != nil && len(b.Items) == 1 && b.Items[0].Outcome == conversationSwitchSwitched && epoch == b.Items[0].ExpectedEpoch+1
+			return b.Fallback != nil && len(b.Items) == 1 && b.Items[0].Outcome == conversationSwitchSwitched && epoch == b.Items[0].epochAfter()
 		}
 	}
 	return false

@@ -56,8 +56,6 @@ const mainTitle = "Persona"
 
 var errRenameMain = i18n.Err("assistant-start.rename_main")
 
-var errWorkAssistant = i18n.Err("assistant-start.work_machine")
-
 // claudeMD is the assistant directory's CLAUDE.md (prompts/assistant/claude_md.md) for its machine here. Its machine
 // list identifies the local computer and the computers available for Agent work. The ssh_host aliases are only
 // meaningful from the hub machine.
@@ -162,9 +160,6 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	key := machine + "\x00" + dir
 	s.prepareLocks.acquire(key)
 	defer s.prepareLocks.release(key)
-	if s.isWorkMachine(machine) {
-		return "", false, errWorkAssistant
-	}
 	if tmpl == trackTemplateSpace && !s.trackSpaceNode(machine) {
 		// An older node would write the instructions without the track's SPACE.md and folders.
 		return "", false, i18n.Err("assistant-health.node_no_track_spaces", i18n.Args{"machine": s.machineName(machine)})
@@ -353,7 +348,7 @@ func (s *Service) refreshInstructions(ctx context.Context) {
 		return // a mesh member: the center's assistant is the one in use (docs/mesh.md)
 	}
 	machine := s.settings(ctx).MachineID
-	if machine == "" || s.isWorkMachine(machine) {
+	if machine == "" {
 		return
 	}
 	d, ok := s.device(ctx, machine)
@@ -672,9 +667,6 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 			return proto.Session{}, s.missingAssistantMachine(ctx)
 		}
 	}
-	if s.isWorkMachine(machine) {
-		return proto.Session{}, errWorkAssistant
-	}
 	// MCP discovery and the first assistant.context can arrive before assistant.send returns its session ID.
 	// Keep the manager's authorization and in-flight start space until origin and space are recorded.
 	finishStart := s.beginAssistantStartSpace(machine, p.Space, p.NewSessionID)
@@ -838,6 +830,10 @@ func (s *Service) saveHandoff(ctx context.Context, h mainHandoff) error {
 func (s *Service) startMain(ctx context.Context, p StartParams) (proto.Session, error) {
 	s.main.mu.Lock()
 	defer s.main.mu.Unlock()
+	return s.startMainLocked(ctx, p)
+}
+
+func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Session, error) {
 	handoff, err := s.readHandoff(ctx)
 	if err != nil {
 		return proto.Session{}, err // an unreadable carried choice is not permission to fall back
@@ -1550,7 +1546,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	if s.isGuest(ctx, p.MachineID, p.SessionID) {
 		// A guest conversation keeps what it started on: no launcher, model or mode picked for a message (the node
 		// refuses a change too, node/assistant_guest.go).
-		for _, k := range []string{"launcher", "model", "effort", "model_fingerprint", "permission_mode"} {
+		for _, k := range []string{"launcher", "model", "effort", "model_fingerprint", "proc_fingerprint", "permission_mode"} {
 			delete(params, k)
 		}
 		return params, own, nil

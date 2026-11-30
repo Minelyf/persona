@@ -45,18 +45,19 @@ func (h *Manager) machineIDFor(typed string) string {
 // attaches its plugins.
 func (h *Manager) fixMachineSettings(ctx context.Context, reg *extension.Registry) {
 	for _, p := range reg.List() {
-		if p.Schema == nil || len(p.Record.Config) == 0 {
+		if p.Schema == nil {
 			continue
 		}
+		saved, revision := reg.ConfigSnapshot(p)
 		var cfg map[string]any
-		if json.Unmarshal(p.Record.Config, &cfg) != nil {
+		if json.Unmarshal(saved, &cfg) != nil {
 			continue
 		}
 		if !h.fixMachineFields(p.Schema.Fields, cfg) {
 			continue
 		}
 		raw, _ := json.Marshal(cfg)
-		if err := reg.SetConfig(ctx, p.Record.ID, raw, "hub"); err != nil {
+		if _, err := reg.SaveConfig(ctx, p.Record.ID, raw, "hub", false, revision); err != nil {
 			h.logf("plugin %s: machine settings: %v", p.Record.ID, err)
 			continue
 		}

@@ -285,7 +285,7 @@ export function consumeBoardDirectionGroups({
       const td = byId.get(id);
       if (!td) continue;
       const section = sectionByTodo.get(id);
-      if (!includeDone && (section === "done" || section === "cancelled")) continue;
+      if (!includeDone && (section === "done" || section === "cancelled" || section === "shelved")) continue;
       if (matchesFilter && !matchesFilter(td)) continue;
       members.push(td);
     }
@@ -296,17 +296,32 @@ export function consumeBoardDirectionGroups({
       ? (group.label?.trim() || ungroupedLabel)
       : (group.label?.trim() || resolveFallbackName?.(group.direction_id)?.trim() || group.direction_id);
 
+    let working = group.counts.in_progress;
+    let needsYou = group.counts.needs_you;
+    let review = group.counts.pending_review;
+    if (matchesFilter) {
+      working = 0;
+      needsYou = 0;
+      review = 0;
+      for (const td of members) {
+        const sec = sectionByTodo.get(td.id);
+        if (sec === "waiting") needsYou += 1;
+        else if (sec === "working") working += 1;
+        else if (sec === "just_done") review += 1;
+      }
+    }
+
     const d: Direction = {
       id: isUngrouped ? "__ungrouped__" : group.direction_id,
       name: title,
       ...(isUngrouped ? { secretary: true } : {}),
       counts: {
-        working: group.counts.in_progress,
-        needs_you: group.counts.needs_you,
+        working,
+        needs_you: needsYou,
         stuck: 0,
-        review: group.counts.pending_review,
+        review,
       },
-      running: group.counts.in_progress > 0,
+      running: working > 0,
     };
 
     out.push({ d, todos: members, title });

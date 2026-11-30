@@ -20,7 +20,7 @@ import (
 // ConfigMost is the largest configuration value kept.
 const ConfigMost = 64 << 10
 
-// Allowed configuration property section hints for grouping settings in clients.
+// Allowed section hints for grouping configuration fields and secrets in clients.
 const (
 	SectionConnection = "connection"
 	SectionChannel    = "channel"
@@ -98,6 +98,26 @@ var (
 	systems      = []string{"darwin", "linux", "windows"}
 	hostnameLike = lazyre.New(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 )
+
+type settingsSection struct {
+	value string
+}
+
+func (s *settingsSection) UnmarshalJSON(raw []byte) error {
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return errors.New("section: a string")
+	}
+	if *value != "" && !slices.Contains(sections, *value) {
+		return fmt.Errorf("section %q: connection, channel, inbox or advanced", *value)
+	}
+	s.value = *value
+	return nil
+}
+
+func (s settingsSection) MarshalJSON() ([]byte, error) { return json.Marshal(s.value) }
+
+func (s settingsSection) String() string { return s.value }
 
 // ParseSchema reads a configuration schema, refusing anything outside the subset; nil, nil when raw is empty.
 func ParseSchema(raw json.RawMessage) (*Schema, error) {
@@ -251,9 +271,9 @@ func parseFieldMode(name string, raw json.RawMessage, at string, depth int, entr
 	var errs []error
 	errs = append(errs, str("title", &f.Title), str("description", &f.Description), str("format", &f.Format), str("pattern", &f.Pattern), str("x-confirm", &f.Confirm))
 	if raw, ok := m["section"]; ok {
-		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &f.Section) != nil {
-			errs = append(errs, errors.New("section: a string"))
-		}
+		var section settingsSection
+		errs = append(errs, json.Unmarshal(raw, &section))
+		f.Section = section.String()
 	}
 	var err error
 	if f.MinLength, err = count("minLength"); err != nil {
@@ -304,9 +324,6 @@ func parseFieldMode(name string, raw json.RawMessage, at string, depth int, entr
 	}
 	if f.Format != "" && !slices.Contains(formats, f.Format) {
 		return fail("format %q: uri, email, hostname, machine or launcher", f.Format)
-	}
-	if f.Section != "" && !slices.Contains(sections, f.Section) {
-		return fail("section %q: connection, channel, inbox or advanced", f.Section)
 	}
 	if raw, ok := m["x-os"]; ok {
 		if f.Format != "machine" {

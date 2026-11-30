@@ -40,9 +40,9 @@ func TestVolcMeetingTranscriptionChoiceBusWire(t *testing.T) {
 	}
 
 	for _, raw := range []json.RawMessage{json.RawMessage(`{"meetings":true}`), json.RawMessage(`{"meetings":false}`)} {
-		rest, changed, err := h.volcConfigWrite(t.Context(), p, raw)
-		if err != nil || changed || string(rest) != "{}" {
-			t.Fatalf("save %s: settings = %s, changed = %v, error = %v", raw, rest, changed, err)
+		rest, meetings := volcConfigDraft(raw)
+		if err := h.setVolcMeetings(t.Context(), p, meetings); err != nil || string(rest) != "{}" {
+			t.Fatalf("save %s: settings = %s, error = %v", raw, rest, err)
 		}
 	}
 	if on, known := h.volcMeetings(t.Context()); on || !known {

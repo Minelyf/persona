@@ -14,7 +14,7 @@ import (
 
 // A source's own triage rules (#1644) for persona_settings: a plugin whose settings declare triage_rules (a string at
 // the top of its schema) sends them as its inbox things' rules, which replace inbox.rules for its items. The entry
-// reads and writes that setting the way Settings › Extensions does (the registry's SetConfig: held to the schema, the
+// reads and writes that setting the way Settings › Extensions does (the registry's SaveConfig: held to the schema, the
 // plugin restarts). The hub's own connectors (GitHub, iMessage) carry no rules yet.
 
 // triageRulesField is the plugin setting that holds a source's triage rules (docs/extensions/extensions.md "Conventional settings").
@@ -59,8 +59,12 @@ func (h *Manager) extensionTriageRules(id string) string {
 	if p == nil {
 		return ""
 	}
+	return configTriageRules(h.extensions.reg.Config(p))
+}
+
+func configTriageRules(raw json.RawMessage) string {
 	var cfg map[string]json.RawMessage
-	_ = json.Unmarshal(h.extensions.reg.Config(p), &cfg)
+	_ = json.Unmarshal(raw, &cfg)
 	var rules string
 	_ = json.Unmarshal(cfg[triageRulesField], &rules)
 	return strings.TrimSpace(rules)
@@ -73,37 +77,37 @@ func (h *Manager) setExtensionTriageRules(id, title string, v json.RawMessage) (
 		return nil, errors.New("value must be a string")
 	}
 	text = strings.TrimSpace(text)
-	p := h.extensions.reg.Get(id)
+	p := h.extensions.reg.Snapshot(id)
 	if p == nil {
 		return nil, fmt.Errorf("no plugin %s", id)
 	}
 	if p.ReadOnly() {
 		return nil, fmt.Errorf("%s is set in manager.json: change it there (or in the admin page)", id)
 	}
-	before := h.extensionTriageRules(id)
+	before := configTriageRules(h.extensions.reg.Config(p))
 	l := h.userLang()
 	if text == before {
 		return &selfChange{summary: ss(l, "no_change", i18n.Args{"title": title})}, nil
 	}
 	return &selfChange{summary: changeSummary(l, title, before, text),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
-			p := h.extensions.reg.Get(id)
+			reg := h.extensions.reg
+			p := reg.Snapshot(id)
 			if p == nil {
 				return "", fmt.Errorf("no plugin %s", id)
 			}
-			cfg := map[string]json.RawMessage{}
-			if len(p.Record.Config) > 0 {
-				if err := json.Unmarshal(p.Record.Config, &cfg); err != nil {
-					return "", err
-				}
+			saved, revision := reg.ConfigSnapshot(p)
+			if configTriageRules(p.Schema.Effective(saved)) != before {
+				return "", extension.ErrSettingsMoved
 			}
+			cfg := savedSettings(saved)
 			if text == "" {
 				delete(cfg, triageRulesField)
 			} else {
 				cfg[triageRulesField], _ = json.Marshal(text)
 			}
 			raw, _ := json.Marshal(cfg)
-			if err := h.extensions.reg.SetConfig(ctx, id, raw, "assistant"); err != nil {
+			if _, err := reg.SaveConfig(ctx, id, raw, "assistant", true, revision); err != nil {
 				return "", err
 			}
 			return title + " updated; " + id + " restarts with it and sends it with its next inbox items.", nil

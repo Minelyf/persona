@@ -42,6 +42,9 @@ export struct SettingsPage {
   private machineRevision: number = 0;
   private pairingOwnerScope: string = '';
   private mounted: boolean = false;
+  private connectorStartTimer: number = -1;
+  private connectorStartTicks: number = 0;
+  private connectorStartTarget: string = '';
   @Local appearanceRevision: number = 0;
   @Event onOpen: (page: string) => void = () => {};
   @Event onDetail: (page: string, row: ResourceRow) => void = () => {};
@@ -160,6 +163,7 @@ export struct SettingsPage {
     if (['session_permissions', 'session_effort', 'session_model'].includes(page) && owner.target() !== sessionTarget) return;
     this.permissionMode = Wire.text(owner.selected.data(), 'permission_mode'); this.effortMode = Wire.text(owner.selected.data(), 'effort');
     this.sessionModel = Wire.text(owner.selected.data(), 'model');
+    this.syncConnectorStartPoll();
   }
   private openDetail(page: string, item?: ManagementRow): void {
     if (!this.mounted || !this.active) return;
@@ -167,16 +171,16 @@ export struct SettingsPage {
     row.group = this.model.profile.id; row.manager = this.model.profile.manager; row.detail = item?.detail || ''; row.raw = JSON.stringify(item?.raw || Wire.payload([], [])); this.onDetail(page, row);
   }
 
-  aboutToDisappear(): void { this.mounted = false; this.appearanceRevision++; this.machineRevision++; if (this.page === 'appearance') this.look.bind(undefined); }
+  aboutToDisappear(): void { this.mounted = false; this.appearanceRevision++; this.machineRevision++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); }
   @Monitor('management.extensionDetailMissing') extensionRemoved(): void { if (this.mounted && this.active && this.page === 'extension_detail' && this.management.extensionDetailMissing) this.onBack(); }
-  @Monitor('active') machineVisibilityChanged(): void { this.appearanceRevision++; if (!this.active) { this.machineRevision++; if (this.page === 'appearance') this.look.bind(undefined); } else if (this.mounted) { this.loadSettingsPage(); this.loadLook(); } }
-  @Monitor('model.connected') settingsConnectionChanged(): void { if (this.mounted && this.active) { if (this.model.connected) this.loadSettingsPage(); this.loadLook(); } }
-  @Monitor('model.profile', 'model.forgottenEpoch', 'model.connected') scheduleOwnerChanged(): void { this.appearanceRevision++; this.syncCatalogRows(); this.syncManagementRows(); this.management.scheduleReceiptChat(this.model); this.loadLook(); }
-  @Monitor('page') settingsPageChanged(): void { this.appearanceRevision++; if (this.mounted && this.active && ['session_model', 'session_effort', 'session_permissions'].includes(this.page)) this.loadSettingsPage(); }
+  @Monitor('active') machineVisibilityChanged(): void { this.appearanceRevision++; if (!this.active) { this.machineRevision++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); } else if (this.mounted) { this.loadSettingsPage(); this.loadLook(); this.syncConnectorStartPoll(); } }
+  @Monitor('model.connected') settingsConnectionChanged(): void { if (this.mounted && this.active) { if (this.model.connected) this.loadSettingsPage(); this.loadLook(); } this.syncConnectorStartPoll(); }
+  @Monitor('model.profile', 'model.forgottenEpoch', 'model.connected') scheduleOwnerChanged(): void { this.appearanceRevision++; this.syncCatalogRows(); this.syncManagementRows(); this.management.scheduleReceiptChat(this.model); this.loadLook(); this.syncConnectorStartPoll(); }
+  @Monitor('page') settingsPageChanged(): void { this.appearanceRevision++; if (this.mounted && this.active && ['session_model', 'session_effort', 'session_permissions'].includes(this.page)) this.loadSettingsPage(); this.syncConnectorStartPoll(); }
   @Monitor('management.catalogRows') catalogRowsChanged(): void { this.syncCatalogRows(); }
 
   @Monitor('management.rows', 'management.scheduleRuns', 'management.channelDetail', 'management.selectedId', 'page', 'model.profile', 'machineOwner')
-  managementRowsChanged(): void { this.syncManagementRows(); }
+  managementRowsChanged(): void { this.syncManagementRows(); this.syncConnectorStartPoll(); }
 
   @Monitor('management.extensionConfigFields', 'management.extensionSecretFields', 'management.authFields', 'management.connectorFields', 'management.channelFields', 'management.selectedId', 'page', 'model.profile')
   inputRowsChanged(): void { this.syncInputRows(); }
@@ -1146,18 +1150,61 @@ export struct SettingsPage {
     if (!this.model.larkModuleAllowed() && ['feishu', 'feishu_bot', 'feishu-bot', 'lark_bot'].includes(normalized)) return false;
     return true;
   }
+  private connectorStarting(raw: Record<string, Object>): boolean {
+    return Wire.text(raw, 'status') === 'starting';
+  }
+  private connectorStatusText(status: string): string {
+    return status === 'starting' ? tr('connector_status_starting') : status;
+  }
+  private stopConnectorStartPoll(): void {
+    if (this.connectorStartTimer !== -1) {
+      clearInterval(this.connectorStartTimer);
+      this.connectorStartTimer = -1;
+    }
+    this.connectorStartTicks = 0;
+    this.connectorStartTarget = '';
+  }
+  private syncConnectorStartPoll(): void {
+    const raw = this.selectedConnector()?.raw;
+    const shouldPoll = this.mounted && this.active && this.page === 'connector_detail' && this.model.connected &&
+      this.connectorAllowed(this.management.selectedId) && !!raw && this.connectorStarting(raw) &&
+      Wire.bool(raw, 'enabled', true);
+    if (!shouldPoll) {
+      this.stopConnectorStartPoll();
+      return;
+    }
+    const target = this.model.scope() + '|' + this.model.profile.manager + '|' + this.management.selectedId;
+    if (this.connectorStartTimer !== -1 && this.connectorStartTarget === target) return;
+    this.stopConnectorStartPoll();
+    this.connectorStartTarget = target;
+    this.connectorStartTimer = setInterval(() => {
+      if (!this.mounted || !this.active || this.page !== 'connector_detail' || !this.model.connected ||
+        !this.model.isAppInForeground()) return;
+      if (this.management.loading || this.management.saving) return;
+      if (++this.connectorStartTicks > 60) {
+        this.stopConnectorStartPoll();
+        return;
+      }
+      void this.management.refreshConnectorDetail(this.model);
+    }, 3000);
+  }
   @Builder connectorDetailPage() {
     List() {
       if (!this.connectorAllowed(this.management.selectedId)) {
         ListItem() { Text(tr('read_only')).fontColor($r('sys.color.font_secondary')).padding(Tokens.inset) }
       } else {
-      if (Wire.text(this.selectedConnector()?.raw || {}, 'status')) ListItem() { Text(Wire.text(this.selectedConnector()?.raw || {}, 'status')).padding(Tokens.inset) }
+      if (Wire.text(this.selectedConnector()?.raw || {}, 'status')) ListItem() { Text(this.connectorStatusText(Wire.text(this.selectedConnector()?.raw || {}, 'status'))).padding(Tokens.inset) }
       if (this.selectedConnector() && Wire.text(this.selectedConnector()?.raw || {}, 'account'))
         ListItem() { ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('account'), secondaryText: Wire.text(this.selectedConnector()?.raw || {}, 'account') }) }) }
       if (this.selectedConnector() && Wire.text(this.selectedConnector()?.raw || {}, 'via'))
         ListItem() { ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('via'), secondaryText: Wire.text(this.selectedConnector()?.raw || {}, 'via') }) }) }
       if (this.selectedConnector() && Wire.text(this.selectedConnector()?.raw || {}, 'error'))
-        ListItem() { Text(Wire.text(this.selectedConnector()?.raw || {}, 'error')).fontColor($r('app.color.persona_danger')).padding(Tokens.inset) }
+        ListItem() {
+          Text(Wire.text(this.selectedConnector()?.raw || {}, 'error'))
+            .fontColor(['starting', 'rate_limited'].includes(Wire.text(this.selectedConnector()?.raw || {}, 'status'))
+              ? $r('sys.color.font_secondary') : $r('app.color.persona_danger'))
+            .padding(Tokens.inset)
+        }
       if (this.selectedConnector() && Wire.has(this.selectedConnector()?.raw || {}, 'enabled')) ListItem() {
         Row() {
           ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('enabled') }) }).layoutWeight(1)
@@ -1179,12 +1226,12 @@ export struct SettingsPage {
             .onChange((value: boolean) => this.management.setConnectorSetting(this.model, this.selectedConnector() as ManagementRow, 'archive', value))
         }
       }
-      if (this.selectedConnector() && Wire.strings(this.selectedConnector()?.raw || {}, 'guide').length > 0) {
+      if (this.selectedConnector() && !['ok', 'starting'].includes(Wire.text(this.selectedConnector()?.raw || {}, 'status')) && Wire.strings(this.selectedConnector()?.raw || {}, 'guide').length > 0) {
         ForEach(Wire.strings(this.selectedConnector()?.raw || {}, 'guide'), (line: string) => {
           ListItem() { Text(line).padding(Tokens.inset) }
         }, (line: string) => line)
       }
-      if (this.selectedConnector() && Wire.strings(this.selectedConnector()?.raw || {}, 'capabilities').includes('login')) {
+      if (this.selectedConnector() && !this.connectorStarting(this.selectedConnector()?.raw || {}) && Wire.strings(this.selectedConnector()?.raw || {}, 'capabilities').includes('login')) {
         if (Wire.text(this.management.connectorPrompt, 'url')) ListItem() { Text(Wire.text(this.management.connectorPrompt, 'url')).copyOption(CopyOptions.LocalDevice).padding(Tokens.inset) }
         if (Wire.text(this.management.connectorPrompt, 'user_code')) ListItem() { Text(Wire.text(this.management.connectorPrompt, 'user_code')).copyOption(CopyOptions.LocalDevice).padding(Tokens.inset) }
         if (Wire.text(this.management.connectorPrompt, 'hint')) ListItem() { Text(Wire.text(this.management.connectorPrompt, 'hint')).padding(Tokens.inset) }

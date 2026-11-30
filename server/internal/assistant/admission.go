@@ -143,6 +143,47 @@ func (lim admissionLimits) withLauncher(cfg AdmissionSettings, launcher string) 
 	return lim
 }
 
+// withPoolLimit applies an execution pool's max_concurrent_tasks cap as a synthetic launcher group when no explicit
+// admission launcher_group already governs this start, letting pool saturation reuse claimIfAllowed and TaskQueue.
+func (s *Service) withPoolLimit(ctx context.Context, lim admissionLimits, poolID, launcher string) admissionLimits {
+	if lim.grouped || strings.TrimSpace(poolID) == "" {
+		return lim
+	}
+	ep, ok := s.lookupEffectivePool(ctx, poolID)
+	if !ok || ep.config.Kind != proto.ExecutionPoolNode || ep.config.MaxConcurrentTasks <= 0 {
+		return lim
+	}
+	var launchers []string
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name != "" && !strings.Contains(name, " ") {
+			for _, existing := range launchers {
+				if existing == name {
+					return
+				}
+			}
+			launchers = append(launchers, name)
+		}
+	}
+	for _, c := range poolCandidates(ep.config) {
+		add(c.Launcher)
+		if c.Launcher == "" {
+			add(c.Spec.Runtime)
+		}
+	}
+	add(launcher)
+	if len(launchers) == 0 {
+		return lim
+	}
+	lim.grouped = true
+	lim.group = LauncherGroup{
+		Name:      "pool:" + ep.config.ID.String(),
+		Launchers: launchers,
+		Cap:       ep.config.MaxConcurrentTasks,
+	}
+	return lim
+}
+
 // admissionBook keeps the setting cache and the in-flight claims that make check-then-start atomic: a start counts
 // against its machine, direction and launcher group from the moment it passes until its agent is linked into the todo
 // (or the start fails), so neither concurrent admits nor the 10-second metrics gap can let two starts take the last slot.
@@ -523,10 +564,6 @@ func (s *Service) rerouteTarget(ctx context.Context, t *PlanTask) (Device, bool)
 		return Device{}, false
 	}
 	return s.recommendMachine(ctx, t.Machine, func(alt Device) bool {
-		if t.Role == roleLeader && s.isWorkMachine(alt.ID) {
-			placementOf(ctx).hit(alt.ID, "leader_work_machine", nil)
-			return false
-		}
 		// A reroute must land where the task's launcher can actually run, or fitTaskLauncher later turns a detour into a
 		// hard failure on a machine the plan never named.
 		if !s.launcherOn(ctx, alt.ID, s.startLauncher(ctx, t.Launcher)) {
@@ -627,14 +664,22 @@ func (s *Service) admissionRefused(ctx context.Context, machineID, direction str
 // phone confirmation card so the user is never asked to approve a start that will be refused. launcher is the one the
 // start runs (startLauncher already applied).
 func (s *Service) checkAgentStart(ctx context.Context, machineID, launcher string) error {
-	_, err := s.placeStart(ctx, &PlanTask{Machine: machineID, Launcher: launcher}, placementPreflight)
+	return s.checkAgentStartInPool(ctx, machineID, launcher, "")
+}
+
+func (s *Service) checkAgentStartInPool(ctx context.Context, machineID, launcher, pool string) error {
+	_, err := s.placeStart(ctx, &PlanTask{Machine: machineID, Launcher: launcher, Pool: pool}, placementPreflight)
 	return err
 }
 
 // admitAgentStart re-checks the (possibly rerouted) target and atomically reserves its machine slot. The release runs
 // when the tool call ends, after the start attempt. A full launcher group refuses it at once: a tool call cannot wait in the admission queue.
 func (s *Service) admitAgentStart(ctx context.Context, machineID, launcher string) (func(), error) {
-	return s.placeStart(ctx, &PlanTask{Machine: machineID, Launcher: launcher}, placementReserve)
+	return s.admitAgentStartInPool(ctx, machineID, launcher, "")
+}
+
+func (s *Service) admitAgentStartInPool(ctx context.Context, machineID, launcher, pool string) (func(), error) {
+	return s.placeStart(ctx, &PlanTask{Machine: machineID, Launcher: launcher, Pool: pool}, placementReserve)
 }
 
 // claimIfAllowed evaluates every line against the current claims and, only when they all pass, reserves one slot on

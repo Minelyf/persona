@@ -1147,14 +1147,19 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 	e := treeEnv(t)
 	now := time.Now().UTC()
 
+	// New to-dos store even an unassigned direction. These fixtures predate that ownership, so they still exercise
+	// the legacy supervisor, origin, ancestor and unanimous-subtree inference rules.
+
 	// 1. Undirected umbrella parent with unanimous children under conv_lead_a (plus an undirected sibling).
-	umbrellaA := e.task("Umbrella goal A", nil)
+	umbrellaA := e.task("Umbrella goal A", func(td *Todo) {
+		td.directionStored = false
+	})
 	umbrellaAChild1 := e.task("Umbrella A child 1", func(td *Todo) {
 		td.PartOf = umbrellaA
 		td.DirectionID = "conv_lead_a"
 	})
 	umbrellaAChild2 := e.task("Umbrella A child 2 (undirected sibling)", func(td *Todo) {
-		td.PartOf = umbrellaA
+		td.PartOf, td.directionStored = umbrellaA, false
 	})
 
 	// 2. Directed parent with undirected child (part_of ancestor inheritance).
@@ -1162,18 +1167,22 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 		td.DirectionID = "conv_lead_b"
 	})
 	inheritedChildB := e.task("Undirected child of B", func(td *Todo) {
-		td.PartOf = directedParentB
+		td.PartOf, td.directionStored = directedParentB, false
 	})
 
 	// 3. Undirected umbrella parent with conflicting children (conv_lead_a vs conv_lead_b) -> stays in secretary.
-	conflictUmbrella := e.task("Conflicting umbrella", nil)
+	conflictUmbrella := e.task("Conflicting umbrella", func(td *Todo) {
+		td.directionStored = false
+	})
 	conflictChildA := e.task("Conflict child A", func(td *Todo) {
 		td.PartOf = conflictUmbrella
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a"}
+		td.directionStored = false
 	})
 	conflictChildB := e.task("Conflict child B", func(td *Todo) {
 		td.PartOf = conflictUmbrella
 		td.Supervision = &Supervision{Supervisor: "conv_lead_b"}
+		td.directionStored = false
 	})
 
 	// 4. Explicit direction_id pointing to an ended/unknown (non-leader) direction stays in secretary even when
@@ -1186,6 +1195,7 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 	endedExplicitChild := e.task("Child of ended explicit", func(td *Todo) {
 		td.PartOf = endedExplicit
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a"}
+		td.directionStored = false
 	})
 
 	// 5. Worker task under a closed task-leader agent keeps existing taskOwner behavior (resolving to conv_lead_b),
@@ -1195,16 +1205,23 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 		td.DoneAt = &now
 		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-lead-old", Source: sourceLeader}}
 	})
-	workerUmbrella := e.task("Umbrella above orphan worker", nil)
+	workerUmbrella := e.task("Umbrella above orphan worker", func(td *Todo) {
+		td.directionStored = false
+	})
 	orphanWorker := e.task("Orphan worker of closed leader", func(td *Todo) {
 		td.PartOf = workerUmbrella
 		td.Supervision = &Supervision{Supervisor: leaderRef("mac", "s-lead-old")}
 		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-w2", Source: sourceWorker, Via: closedLead}}
+		td.directionStored = false
 	})
 
 	// 6. Cycle in part_of stays safe and lands in secretary.
-	cycleA := e.task("Cycle A", nil)
-	cycleB := e.task("Cycle B", func(td *Todo) { td.PartOf = cycleA })
+	cycleA := e.task("Cycle A", func(td *Todo) {
+		td.directionStored = false
+	})
+	cycleB := e.task("Cycle B", func(td *Todo) {
+		td.PartOf, td.directionStored = cycleA, false
+	})
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[cycleA].PartOf = cycleB
 	e.s.todos.mu.Unlock()

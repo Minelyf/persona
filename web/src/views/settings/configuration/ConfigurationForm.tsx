@@ -65,6 +65,7 @@ export function ConfigurationFormView({
   fieldExtra,
   afterFields,
   embedded = false,
+  hideDefaultWhenAtDefault = false,
   onReload = () => ctl.reload(),
 }: {
   ctl: ConfigurationController;
@@ -72,6 +73,8 @@ export function ConfigurationFormView({
   fieldExtra?: (field: ConfigurationField, ctl: ConfigurationController, s: FormState) => ReactNode;
   afterFields?: ReactNode;
   embedded?: boolean;
+  /** Suppress the redundant "Default <value>" footer line while the field already equals its default. */
+  hideDefaultWhenAtDefault?: boolean;
   onReload?: () => void;
 }) {
   const s = useSyncExternalStore(ctl.subscribe, ctl.snapshot);
@@ -138,6 +141,7 @@ export function ConfigurationFormView({
                 field={f}
                 badge={fieldBadge?.id === f.id ? fieldBadge.content : undefined}
                 extra={fieldExtra?.(f, ctl, s)}
+                hideDefaultWhenAtDefault={hideDefaultWhenAtDefault}
               />
             ))}
             {i === doc.groups.length - 1 ? afterFields : null}
@@ -204,7 +208,14 @@ function valueText(field: KnownField, v: FieldValue): string {
   }
 }
 
-function FieldRow({ ctl, s, field, badge, extra }: { ctl: ConfigurationController; s: FormState; field: ConfigurationField; badge?: ReactNode; extra?: ReactNode }) {
+function FieldRow({ ctl, s, field, badge, extra, hideDefaultWhenAtDefault = false }: {
+  ctl: ConfigurationController;
+  s: FormState;
+  field: ConfigurationField;
+  badge?: ReactNode;
+  extra?: ReactNode;
+  hideDefaultWhenAtDefault?: boolean;
+}) {
   const titleId = useId();
   const descId = useId();
   const countId = useId();
@@ -269,13 +280,26 @@ function FieldRow({ ctl, s, field, badge, extra }: { ctl: ConfigurationControlle
           {field.details.map((d, i) => <Detail key={i} term={d.title}>{d.description}</Detail>)}
         </dl>
       ) : null}
-      {known && <FieldFooter ctl={ctl} field={known} can={can} resettable={resettable} dirty={typedDirty || selectionDirty} count={count} countId={countId} busy={s.busy === field.id} saved={fs.saved} />}
+      {known && (
+        <FieldFooter
+          ctl={ctl}
+          field={known}
+          can={can}
+          resettable={resettable}
+          dirty={typedDirty || selectionDirty}
+          count={count}
+          countId={countId}
+          busy={s.busy === field.id}
+          saved={fs.saved}
+          showDefault={!hideDefaultWhenAtDefault || resettable}
+        />
+      )}
     </div>
   );
 }
 
 /** One footer row for a field: its default and count, the save state, and Reset / Cancel / Save. */
-function FieldFooter({ ctl, field, can, resettable, dirty, count, countId, busy, saved }: {
+function FieldFooter({ ctl, field, can, resettable, dirty, count, countId, busy, saved, showDefault = true }: {
   ctl: ConfigurationController;
   field: KnownField;
   can: boolean;
@@ -285,12 +309,16 @@ function FieldFooter({ ctl, field, can, resettable, dirty, count, countId, busy,
   countId: string;
   busy: boolean;
   saved?: FieldState["saved"];
+  showDefault?: boolean;
 }) {
+  if (!showDefault && count === undefined && !busy && !saved && !resettable && !dirty) return null;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="min-w-0 text-submeta leading-snug text-ink-3">
-        {t("settings-configuration.default")} <span className="text-ink-2">{valueText(field, field.default)}</span>
-      </span>
+      {showDefault && (
+        <span className="min-w-0 text-submeta leading-snug text-ink-3">
+          {t("settings-configuration.default")} <span className="text-ink-2">{valueText(field, field.default)}</span>
+        </span>
+      )}
       {count !== undefined && <span id={countId} className="text-submeta text-ink-3 tabular-nums">{count}</span>}
       {/* Reserve the small buttons' height even when there is only text on this line. */}
       <span className={typeof saved === "string" ? "ml-auto flex min-h-7 max-w-full flex-wrap items-center justify-end gap-1.5" : "ml-auto flex min-h-7 shrink-0 items-center gap-1.5"}>

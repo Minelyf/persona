@@ -152,7 +152,7 @@ describe("another manager's extension page", () => {
     expect(onOpen).toHaveBeenLastCalledWith("example-wechat@m-1");
   });
 
-  it("names the default on trust reads and stamps its external source bindings with the default owner", async () => {
+  it("names the default on all scoped reads and stamps its external source bindings with the default owner", async () => {
     setRoster(ROSTER);
     await import("../../features/external-sources/ExternalSourceSettings");
     act(() => root.render(<Extensions open="example-wechat" onOpen={() => {}} onChannel={() => {}} onConnector={() => {}} />));
@@ -162,9 +162,9 @@ describe("another manager's extension page", () => {
     await act(async () => { await vi.dynamicImportSettled(); });
     const sw = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="加入收件箱"]')!;
     expect(sw.getAttribute("aria-checked")).toBe("false");
-    expect(calls.some((c) => c.url.includes("/external-source-bindings/summary") && c.header === null)).toBe(true);
-    expect(calls.some((c) => c.url.includes("/assistant/external-source-policies") && c.header === null)).toBe(true);
-    expect(calls.some((c) => c.url.endsWith("/assistant/leaders") && c.header === null)).toBe(true);
+    expect(calls.some((c) => c.url.includes("/external-source-bindings/summary") && c.header === "assistant")).toBe(true);
+    expect(calls.some((c) => c.url.includes("/assistant/external-source-policies") && c.header === "assistant")).toBe(true);
+    expect(calls.some((c) => c.url.endsWith("/assistant/leaders") && c.header === "assistant")).toBe(true);
     expect(calls.filter((c) => c.url.endsWith("/assistant/extension-trust")).map((c) => c.header)).toEqual(["assistant"]);
     const detail = calls.find((c) => /example-wechat\/-\/\?entry_lists=1$/.test(c.url));
     expect(detail?.header).toBe("assistant");

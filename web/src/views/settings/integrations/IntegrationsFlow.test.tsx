@@ -64,9 +64,15 @@ import { initI18n, t } from "../../../i18n";
 import { resetManagerChoice, setRosterDefault } from "../../../lib/manager-choice";
 import { loadRoster, resetRoster } from "../../../lib/managers";
 import { filterSourcesGraph, type SourcesGraph } from "../../../lib/sources-graph";
-import type { BindingMatch, ExternalPolicy, ExternalRef } from "../../../features/external-sources/api";
+import {
+  readExternalPoliciesBatch,
+  resetExternalPolicyBatchSupport,
+  type BindingMatch,
+  type ExternalPolicy,
+  type ExternalRef,
+} from "../../../features/external-sources/api";
 import { refKey } from "../../../features/external-sources/draft";
-import { formatPolicySummary, PolicySummaryRow } from "../../../features/external-sources/PolicySummaryRow";
+import { formatPolicySummary, PolicySummaryGroup, PolicySummaryRow } from "../../../features/external-sources/PolicySummaryRow";
 import { SourcesUI } from "../../subscriptions/SourcesUI";
 import { IntegrationsFlow } from "./IntegrationsFlow";
 
@@ -146,6 +152,7 @@ beforeEach(async () => {
   await initI18n("en");
   resetManagerChoice();
   resetRoster();
+  resetExternalPolicyBatchSupport();
   setRosterDefault("assistant");
   state.features = ["connectors", "lark", "module.mail", "source_subscriptions", "inbox_sources", "inbox_sources_graph"];
   state.askCalls = [];
@@ -172,6 +179,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   resetManagerChoice();
   resetRoster();
+  resetExternalPolicyBatchSupport();
   await initI18n("zh-Hans");
 });
 
@@ -381,7 +389,8 @@ describe("IntegrationsFlow secondary tabs, graph filters, explicit assistant sco
     // Legend & quick filter chips rendered in wide view
     await wait(() => expect(host.textContent).toContain("PR Reviews"));
     expect(host.querySelector("[data-sources-graph-legend]")).not.toBeNull();
-    expect(host.querySelector('[data-graph-filter="idle"]')?.textContent).toContain("Issues 1");
+    expect(host.querySelector("[data-sources-graph-legend]")?.textContent).toContain("Paused or failing");
+    expect(host.querySelector('[data-graph-filter="idle"]')?.textContent).toContain("Paused or failing 1");
 
     // Quick filter switches graph to issues only, then back to all
     await act(async () => host.querySelector<HTMLButtonElement>('[data-graph-filter="idle"]')!.click());
@@ -515,5 +524,348 @@ describe("IntegrationsFlow secondary tabs, graph filters, explicit assistant sco
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  it("self-hides PolicySummaryGroup on 404 without leaving a 0px ghost card, supports controlled flow tab, and hides 0-count idle filter chip", async () => {
+    const allReadingGraph: SourcesGraph = {
+      ...SAMPLE_GRAPH,
+      sources: [SAMPLE_GRAPH.sources[0]],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (address: string) => {
+      const path = new URL(address, "https://app.example.test").pathname.replace(/^\/api\/v1/, "");
+      if (path === "/managers") return ok({ default: "assistant", managers: [{ id: "assistant", name: "Home", online: true }] });
+      if (path === "/subscriptions/-/graph") return ok(allReadingGraph);
+      if (path === "/mail/accounts") return ok({ accounts: [] });
+      if (path === "/assistant") return ok({ inbox_todo_forward: false });
+      if (path === "/assistant/external-source-bindings/summary") {
+        return ok({ bindings: [], total_count: 0, omitted_done_count: 0, done_only_supported: true });
+      }
+      if (path === "/assistant/external-source-policies") return ok({ error: "not found" }, 404);
+      return ok({});
+    }));
+
+    // Standalone PolicySummaryGroup hides its entire <Group> when every policy endpoint returns 404.
+    await render(
+      <PolicySummaryGroup
+        anchor="ghost-check"
+        title="Default policy"
+        manager="assistant"
+        items={[{ externalRef: { provider: "github" }, label: "GitHub" }]}
+      />,
+    );
+    await wait(() => expect(host.querySelector('[data-settings-group="ghost-check"]')).toBeNull());
+
+    // When hasOtherRows is true, the card stays mounted even if the policy endpoint returns 404.
+    await render(
+      <PolicySummaryGroup
+        anchor="keep-other-rows"
+        title="Policy and subscriptions"
+        manager="assistant"
+        items={[{ externalRef: { provider: "github" }, label: "GitHub" }]}
+        hasOtherRows
+        extraRows={<div data-extra-row>Active subscription</div>}
+      />,
+    );
+    await wait(() => {
+      expect(host.querySelector('[data-settings-group="keep-other-rows"]')).not.toBeNull();
+      expect(host.querySelector("[data-extra-row]")).not.toBeNull();
+      expect(host.querySelector("[data-policy-summary-row]")).toBeNull();
+    });
+
+    // Controlled IntegrationsFlow honors tab="rules", hides 404 channel-defaults group completely, and notifies onTabChange.
+    const onTabChange = vi.fn();
+    await render(
+      <IntegrationsFlow
+        manager="assistant"
+        reloadKey={0}
+        tab="rules"
+        onTabChange={onTabChange}
+        onOpenSource={vi.fn()}
+      />,
+    );
+    await wait(() => {
+      expect(host.querySelector('[data-flow-panel="rules"]')).not.toBeNull();
+      expect(host.querySelector('[data-flow-tab="rules"]')?.getAttribute("aria-selected")).toBe("true");
+      expect(host.querySelector('[data-settings-group="channel-defaults"]')).toBeNull();
+    });
+
+    // Clicking Overview notifies parent onTabChange("overview"); when rendered on overview with 0 paused sources, idle filter chip is hidden.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-flow-tab="overview"]')!.click());
+    expect(onTabChange).toHaveBeenCalledWith("overview");
+
+    await render(
+      <IntegrationsFlow
+        manager="assistant"
+        reloadKey={0}
+        tab="overview"
+        onTabChange={onTabChange}
+        onOpenSource={vi.fn()}
+      />,
+    );
+    await wait(() => expect(host.querySelector('[data-sources-graph-legend]')).not.toBeNull());
+    expect(host.querySelector('[data-graph-filter="idle"]')).toBeNull();
+  });
+});
+
+describe("batched external-source policy reads and old-hub fallback", () => {
+  it("chunks >100 refs into 100-item POST /assistant/external-source-policies/batch calls with explicit manager header", async () => {
+    const batchChunks: { manager: string | null; count: number }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (address: string, options: RequestInit = {}) => {
+      const url = new URL(address, "https://app.example.test");
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      const manager = new Headers(options.headers).get("X-Persona-Manager");
+      if (path === "/managers") {
+        return ok({
+          default: "assistant",
+          managers: [
+            { id: "assistant", name: "Home", online: true },
+            { id: "work-assistant", name: "Work", online: true },
+          ],
+        });
+      }
+      if (path === "/assistant/external-source-policies/batch" && options.method === "POST") {
+        const body = JSON.parse(String(options.body ?? "{}")) as { external_refs: ExternalRef[] };
+        batchChunks.push({ manager, count: body.external_refs.length });
+        return ok({
+          policies: body.external_refs.map((ref) => ({
+            external_ref: ref,
+            policy: ref.channel === "acct-0" ? { mode: "realtime" } : {},
+          })),
+        });
+      }
+      return ok({});
+    }));
+
+    await loadRoster();
+    const refs: ExternalRef[] = [
+      ...Array.from({ length: 105 }, (_, i) => ({ provider: "mail", channel: `acct-${i}` })),
+      { provider: "mail", channel: "acct-0" }, // duplicate should be deduplicated
+    ];
+    const result = await readExternalPoliciesBatch("work-assistant", refs);
+
+    expect(batchChunks).toEqual([
+      { manager: "work-assistant", count: 100 },
+      { manager: "work-assistant", count: 5 },
+    ]);
+    expect(result.policies).toHaveLength(105);
+    expect(result.policies[0]?.policy).toEqual({ mode: "realtime" });
+  });
+
+  it.each([404, 405, 501])("silently falls back to per-ref GET on HTTP %i and remembers degradation for the session", async (status) => {
+    let batchCalls = 0;
+    let singleCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (address: string) => {
+      const url = new URL(address, "https://app.example.test");
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      if (path === "/managers") {
+        return ok({ default: "assistant", managers: [{ id: "assistant", name: "Home", online: true }] });
+      }
+      if (path === "/assistant/external-source-policies/batch") {
+        batchCalls += 1;
+        return new Response(status === 404 ? "404 page not found" : "", { status });
+      }
+      if (path === "/assistant/external-source-policies") {
+        singleCalls += 1;
+        const ref = JSON.parse(url.searchParams.get("external_ref") ?? "null") as ExternalRef;
+        return ok({ external_ref: ref, policy: ref.provider === "github" ? { mode: "realtime" } : {} });
+      }
+      return ok({});
+    }));
+
+    await loadRoster();
+    const refs: ExternalRef[] = [{ provider: "github" }, { provider: "lark" }];
+    const first = await readExternalPoliciesBatch("assistant", refs);
+    expect(batchCalls).toBe(1);
+    expect(singleCalls).toBe(2);
+    expect(first.policies.map((p) => p.policy.mode)).toEqual(["realtime", undefined]);
+
+    // Second call skips /batch completely because degradation is remembered for this session.
+    const second = await readExternalPoliciesBatch("assistant", refs);
+    expect(batchCalls).toBe(1);
+    expect(singleCalls).toBe(4);
+    expect(second.policies).toHaveLength(2);
+  });
+
+  it("eliminates N+1 policy GET requests in IntegrationsFlow Rules tab via a single batch POST", async () => {
+    let batchCalls = 0;
+    let singleGetCalls = 0;
+    const batchManagers: (string | null)[] = [];
+    const policies = new Map<string, ExternalPolicy>([
+      [refKey({ provider: "github" }), { mode: "realtime", action_role: "owner" }],
+      [refKey({ provider: "lark" }), { mode: "digest", digest_interval_minutes: 30 }],
+      [refKey({ provider: "subscription" }), {}],
+    ]);
+
+    vi.stubGlobal("fetch", vi.fn(async (address: string, options: RequestInit = {}) => {
+      const url = new URL(address, "https://app.example.test");
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      const manager = new Headers(options.headers).get("X-Persona-Manager");
+      if (path === "/managers") {
+        return ok({
+          default: "assistant",
+          managers: [
+            { id: "assistant", name: "Home", online: true },
+            { id: "work-assistant", name: "Work", online: true },
+          ],
+        });
+      }
+      if (path === "/mail/accounts") return ok({ accounts: [] });
+      if (path === "/assistant") return ok({ inbox_todo_forward: false });
+      if (path === "/assistant/external-source-bindings/summary") {
+        return ok({ bindings: [], total_count: 0, omitted_done_count: 0, done_only_supported: true });
+      }
+      if (path === "/assistant/external-source-policies/batch" && options.method === "POST") {
+        batchCalls += 1;
+        batchManagers.push(manager);
+        const body = JSON.parse(String(options.body ?? "{}")) as { external_refs: ExternalRef[] };
+        return ok({
+          policies: body.external_refs.map((ref) => ({
+            external_ref: ref,
+            policy: policies.get(refKey(ref)) ?? {},
+          })),
+        });
+      }
+      if (path === "/assistant/external-source-policies" && (options.method ?? "GET") === "GET") {
+        singleGetCalls += 1;
+        const ref = JSON.parse(url.searchParams.get("external_ref") ?? "null") as ExternalRef;
+        return ok({ external_ref: ref, policy: policies.get(refKey(ref)) ?? {} });
+      }
+      return ok({});
+    }));
+
+    await loadRoster();
+    await render(<IntegrationsFlow manager="work-assistant" reloadKey={0} tab="rules" />);
+
+    await wait(() => {
+      expect(host.querySelector(`[data-policy-summary='${refKey({ provider: "github" })}']`)?.textContent)
+        .toBe("Send immediately · Handle updates");
+      expect(host.querySelector(`[data-policy-summary='${refKey({ provider: "lark" })}']`)?.textContent)
+        .toBe("Send a digest (every 30 min)");
+      expect(host.querySelector(`[data-policy-summary='${refKey({ provider: "subscription" })}']`)?.textContent)
+        .toBe("Follows Persona default");
+    });
+
+    expect(batchCalls).toBe(1);
+    expect(singleGetCalls).toBe(0);
+    expect(batchManagers).toEqual(["work-assistant"]);
+  });
+});
+
+describe("server-paginated connected work summary and old-hub fallback", () => {
+  it("fetches initial page with limit/offset, loads next page with dedupe and error retry, supports collapse/re-expand without refetching, and isolates assistant scopes", async () => {
+    const allWork: BindingMatch[] = Array.from({ length: 12 }, (_, i) => ({
+      external_ref: { provider: "github", container: { kind: "repository", id: "example/web" }, item: { kind: "pull_request", id: String(100 + i) } },
+      target_kind: "todo",
+      target_id: `work-${i + 1}`,
+      target_title: `Paginated Task ${i + 1}`,
+      source: "explicit",
+      binding_id: `bind-${i + 1}`,
+    }));
+    const pageRequests: { manager: string | null; limit: string | null; offset: string | null; doneOnly: string | null }[] = [];
+    let failSecondPage = true;
+
+    vi.stubGlobal("fetch", vi.fn(async (address: string, options: RequestInit = {}) => {
+      const url = new URL(address, "https://app.example.test");
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      const manager = new Headers(options.headers).get("X-Persona-Manager");
+      if (path === "/managers") {
+        return ok({
+          default: "assistant",
+          managers: [
+            { id: "assistant", name: "Home", online: true },
+            { id: "work-assistant", name: "Work", online: true },
+          ],
+        });
+      }
+      if (path === "/mail/accounts") return ok({ accounts: [] });
+      if (path === "/assistant") return ok({ inbox_todo_forward: false });
+      if (path === "/assistant/external-source-policies/batch") {
+        const body = JSON.parse(String(options.body ?? "{}")) as { external_refs: ExternalRef[] };
+        return ok({ policies: body.external_refs.map((ref) => ({ external_ref: ref, policy: {} })) });
+      }
+      if (path === "/assistant/external-source-bindings/summary") {
+        const limitParam = url.searchParams.get("limit");
+        const offsetParam = url.searchParams.get("offset");
+        const doneOnly = url.searchParams.get("done_only");
+        pageRequests.push({ manager, limit: limitParam, offset: offsetParam, doneOnly });
+        if (manager === "assistant") {
+          return ok({
+            bindings: [
+              {
+                external_ref: { provider: "lark", container: { kind: "chat", id: "chat/Home" } },
+                target_kind: "todo",
+                target_id: "home-1",
+                target_title: "Home Only Task",
+                source: "explicit",
+                binding_id: "home-bind-1",
+              },
+            ],
+            total_count: 1,
+            page: { limit: 5, offset: 0, total: 1, has_more: false },
+          });
+        }
+        const limit = Number(limitParam ?? 50);
+        const offset = Number(offsetParam ?? 0);
+        if (offset > 0 && failSecondPage) {
+          failSecondPage = false;
+          return ok({ code: "unavailable", error: "Temporarily unavailable" }, 503);
+        }
+        const slice = allWork.slice(offset, offset + limit);
+        // Include an overlapping item from page 1 on page 2 to verify cross-page deduplication.
+        const withOverlap = offset > 0 ? [allWork[offset - 1]!, ...slice] : slice;
+        return ok({
+          bindings: withOverlap,
+          total_count: withOverlap.length,
+          omitted_done_count: 0,
+          done_only_supported: true,
+          page: {
+            limit,
+            offset,
+            total: allWork.length,
+            has_more: offset + slice.length < allWork.length,
+          },
+        });
+      }
+      return ok({});
+    }));
+
+    await loadRoster();
+    await render(<IntegrationsFlow manager="work-assistant" reloadKey={0} tab="rules" />);
+
+    // Initial request asks for first page (limit=5, offset=0); active badge & header count reflect true page.total (12).
+    await wait(() => {
+      expect(host.querySelectorAll('[data-flow-section="connected-work"] ul li')).toHaveLength(5);
+      expect(host.querySelector("[data-flow-active-count]")?.textContent).toBe("12");
+      expect(host.querySelector("[data-connected-work-count]")?.textContent).toContain("12");
+    });
+    expect(pageRequests).toEqual([{ manager: "work-assistant", limit: "5", offset: "0", doneOnly: null }]);
+
+    // First click on "Show 7 more" hits simulated 503; existing 5 rows remain visible and Retry recovers.
+    await clickButton("Show 7 more", host);
+    await wait(() => expect(findButton("Retry", host.querySelector('[data-flow-section="connected-work"]')!)).toBeTruthy());
+    expect(host.querySelectorAll('[data-flow-section="connected-work"] ul li')).toHaveLength(5);
+
+    await clickButton("Retry", host.querySelector('[data-flow-section="connected-work"]')!);
+    await wait(() => {
+      expect(host.querySelectorAll('[data-flow-section="connected-work"] ul li')).toHaveLength(12);
+    });
+    expect(pageRequests.at(-1)).toEqual({ manager: "work-assistant", limit: "10", offset: "5", doneOnly: null });
+    expect(findButton("Show 7 more", host)).toBeUndefined();
+
+    // Collapse back to 5 rows, then expand again using cached pages without extra server requests.
+    const callsBeforeCollapse = pageRequests.length;
+    await clickButton("Show fewer", host);
+    expect(host.querySelectorAll('[data-flow-section="connected-work"] ul li')).toHaveLength(5);
+    await clickButton("Show 7 more", host);
+    expect(host.querySelectorAll('[data-flow-section="connected-work"] ul li')).toHaveLength(12);
+    expect(pageRequests).toHaveLength(callsBeforeCollapse);
+
+    // Switching to another assistant drops work-assistant's extra pages cleanly with zero cross-assistant leak.
+    await render(<IntegrationsFlow manager="assistant" reloadKey={0} tab="rules" />);
+    await wait(() => {
+      expect(host.textContent).toContain("Home Only Task");
+      expect(host.textContent).not.toContain("Paginated Task 12");
+      expect(host.querySelectorAll('[data-flow-section="connected-work"] ul li')).toHaveLength(1);
+    });
   });
 });

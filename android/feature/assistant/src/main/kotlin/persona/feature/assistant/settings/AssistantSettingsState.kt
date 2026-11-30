@@ -409,6 +409,17 @@ internal class AssistantSettingsState(
         ) { it.memoryExtensionStandingBytes == bytes }
     }
 
+    /** Consolidate durable preferences from the idle main chat into memory (#18472): confirmed by hub echo. */
+    suspend fun setMemoryDreaming(on: Boolean) {
+        val config = state.value.config ?: return
+        val current = config.memoryDreaming ?: return
+        if (state.value.busy || current == on) return
+        confirmConfigUpdate(
+            AssistantConfigUpdate(memoryDreaming = on),
+            SettingsText(R.string.assistant_settings_memory_dreaming_unconfirmed),
+        ) { it.memoryDreaming == on }
+    }
+
     private suspend fun confirmConfigUpdate(
         update: AssistantConfigUpdate,
         unconfirmed: SettingsText,

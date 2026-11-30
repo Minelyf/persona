@@ -43,7 +43,7 @@ func logicalPair(t *testing.T, engine string, source ...string) (*Service, *fake
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "operation", json.RawMessage(`{"summary":"fake source summary","recent":[{"role":"user","text":"same conversation"}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", logicalFixtureTarget(engine), 6); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", logicalFixtureTarget(engine), db.SegmentRoute{}, 6); err != nil {
 		t.Fatal(err)
 	}
 	c, err := d.LogicalConversation(ctx, "server", "side-chat")
@@ -697,7 +697,7 @@ func TestLogicalRootTransportSurvivesItsPhysicalMachine(t *testing.T) {
 	if err := d.BeginConversationSwitch(ctx, "removed-source", "retained-chat", db.ConversationSwitch{OperationID: "switch", ExpectedEpoch: 1, SourceSegment: "retained-first", Request: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "removed-source", "retained-chat", "switch", conversationlog.Segment{ID: "retained-second", MachineID: "server", SessionID: "active-retained", Engine: "codex"}, 7); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "removed-source", "retained-chat", "switch", conversationlog.Segment{ID: "retained-second", MachineID: "server", SessionID: "active-retained", Engine: "codex"}, db.SegmentRoute{}, 7); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "removed-source", "retained-chat", "switch", 1); err != nil {
@@ -744,7 +744,7 @@ func TestLogicalForwardRollbackRestoresALaterSourceSegment(t *testing.T) {
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "second-switch", json.RawMessage(`{"summary":"second summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "second-switch", conversationlog.Segment{ID: "three", MachineID: "server", SessionID: "third-chat", Engine: "pi", Launcher: "pi"}, 3); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "second-switch", conversationlog.Segment{ID: "three", MachineID: "server", SessionID: "third-chat", Engine: "pi", Launcher: "pi"}, db.SegmentRoute{}, 3); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "server", "side-chat", "second-switch", 2); err != nil {
@@ -1494,7 +1494,7 @@ func TestLogicalProviderScopeUsesTheActualExecutionMachine(t *testing.T) {
 	if err := d.BeginConversationSwitch(ctx, "former-machine", "stable-chat", db.ConversationSwitch{OperationID: "switch", ExpectedEpoch: 1, SourceSegment: "scoped-source", Request: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "former-machine", "stable-chat", "switch", conversationlog.Segment{ID: "scoped-target", MachineID: "server", SessionID: "physical-scoped", Engine: "codex", Launcher: "target-only"}, 2); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "former-machine", "stable-chat", "switch", conversationlog.Segment{ID: "scoped-target", MachineID: "server", SessionID: "physical-scoped", Engine: "codex", Launcher: "target-only"}, db.SegmentRoute{}, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "former-machine", "stable-chat", "switch", 1); err != nil {

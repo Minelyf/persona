@@ -701,3 +701,46 @@ func TestProviderRecoveryEligibleRejectsUnrecoverableAndUserErrors(t *testing.T)
 		})
 	}
 }
+
+func TestWaitTurnEndDoesNotHangOnOfflineTransientSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub().withMachine()
+		s := New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t)})
+		s.work.switches = &TriageSwitches{}
+		s.turnPoll = time.Second
+		if !s.triageSwitches(context.Background()).transientOn() {
+			t.Fatal("expected transientOn() enabled in test")
+		}
+		f.items = []proto.Item{{ID: "prompt-1", Role: "user", Kind: proto.KindText, Text: "Run task"}}
+		f.setSessions("server", proto.Session{
+			SessionID: "s1", MachineID: "server", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var ended, ran bool
+		done := make(chan struct{})
+		go func() {
+			ended, ran = s.waitTurnEnd(ctx, "server", "s1")
+			close(done)
+		}()
+		synctest.Wait()
+		<-time.After(2 * s.turnPoll)
+		synctest.Wait()
+
+		f.setSessions("server", proto.Session{
+			SessionID: "s1", MachineID: "server", Status: proto.StatusOffline, State: proto.StateIdle,
+			Assistant: true, TurnError: "503 Service Unavailable", TurnErrorKind: proto.TurnErrorTransient,
+		})
+		<-time.After(3 * s.turnPoll)
+		synctest.Wait()
+
+		select {
+		case <-done:
+		default:
+			t.Fatal("waitTurnEnd hung on StatusOffline + TurnErrorTransient session")
+		}
+		if !ended || !ran {
+			t.Fatalf("waitTurnEnd = (%v, %v), want (true, true)", ended, ran)
+		}
+	})
+}

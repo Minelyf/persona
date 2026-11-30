@@ -15,6 +15,7 @@ func TestTodoCriteriaMigrationAndRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
+	d.UseTodoState(testTodoState)
 	// Recreate a pre-criteria row, then exercise the real additive migration.
 	if _, err := d.pool.Exec(ctx, `ALTER TABLE todo_supervision DROP COLUMN criteria;
 		DELETE FROM schema_migrations WHERE part = 'manager' AND version = 488;

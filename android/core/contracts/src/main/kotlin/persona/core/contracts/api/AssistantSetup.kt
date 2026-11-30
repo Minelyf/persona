@@ -104,6 +104,11 @@ data class AssistantConfig(
      * 8192 (8 KB) or 16384 (16 KB); null from a hub before it.
      */
     @SerialName("memory_extension_standing_bytes") val memoryExtensionStandingBytes: StandingMemoryBytes? = null,
+    /**
+     * Consolidate durable preferences and explicit corrections from the idle main chat into dreaming.md (#18472):
+     * off by default (or follows manager.json); null from a hub before it.
+     */
+    @SerialName("memory_dreaming") val memoryDreaming: Boolean? = null,
 ) {
     /** Whether the main conversation folds its background rounds: on unless turned off, also on a hub that omits it. */
     val backgroundFolded: Boolean get() = mainBackgroundFolded ?: true
@@ -169,6 +174,8 @@ data class AssistantConfigUpdate(
     @SerialName("auto_supervision_mode") val autoSupervisionMode: AutoSupervisionMode? = null,
     /** Standing memory budget in bytes (4096 / 8192 / 16384, #17862). */
     @SerialName("memory_extension_standing_bytes") val memoryExtensionStandingBytes: StandingMemoryBytes? = null,
+    /** Consolidate durable preferences into memory (#18472). */
+    @SerialName("memory_dreaming") val memoryDreaming: Boolean? = null,
 ) {
     companion object {
         const val CLEAR_MAIN = "-"

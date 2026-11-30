@@ -2,28 +2,19 @@ package assistant
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/closeout"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The owner can keep instructing an Agent after Persona handed it a task. The runtime only knows the turn that was
-// running when the Agent stops, so an instruction that starts no new turn can disappear from a completion judgment.
-// Keep the latest instruction per linked session and whether a later Persona assignment has superseded it, then require
-// an instruction that still needs a report to be followed by a settled work report before a bare supervisor acceptance.
-
-const (
-	ownerInstructionExcerptMax = 200
-	ownerReportTurns           = 6
-)
+// Keep the latest verified owner message per linked session and whether a later Persona assignment covered it.
+// The supervisor reviews outstanding instructions alongside the task's other evidence.
+const ownerInstructionExcerptMax = 200
 
 // ownerInstruction is the short, verified excerpt of an owner's message to one Agent session.
 type ownerInstruction struct {
-	At          time.Time `json:"at"`     // display and transcript matching only; never ordered against an assignment
+	At          time.Time `json:"at"`     // display only; never ordered against an assignment
 	Source      string    `json:"source"` // app or terminal
 	ClientMsgID string    `json:"client_msg_id,omitempty"`
 	Excerpt     string    `json:"excerpt"`
@@ -174,83 +165,20 @@ func (s *Service) notePersonaAssignment(ctx context.Context, machine, session st
 	}
 }
 
-// ownerInstructionBlock refuses a bare acceptance while any current linked session has an owner instruction that a
-// later Persona assignment has not superseded and that has no later settled work report. A clean closeout after the
-// instruction is the report from that round. An instruction folded into new completion criteria advances the
-// assignment, so the existing per-criterion guard evaluates it instead.
-func (s *Service) ownerInstructionBlock(ctx context.Context, t Todo) (matched, why string) {
-	if cur, ok := s.todoNow(t.ID); ok {
-		t = cur
+// unconfirmedOwnerInstructions counts linked sessions with an instruction outside the last assignment.
+func (v *Supervision) unconfirmedOwnerInstructions(agents []TodoAgent) int {
+	if v == nil {
+		return 0
 	}
-	if t.Supervision == nil {
-		return "", ""
-	}
-	for _, a := range t.Agents {
+	count := 0
+	for _, a := range agents {
 		if a.ReleasedAt != nil || a.DismissedAt != nil {
 			continue
 		}
-		work := t.Supervision.ownerSessionWork(a.MachineID, a.SessionID)
-		if work == nil || work.Instruction == nil || !work.Instruction.NeedsReport {
-			continue
-		}
-		instruction := *work.Instruction
-		reason := s.ownerInstructionReport(ctx, a.MachineID, a.SessionID, instruction)
-		if reason == "" {
-			continue
-		}
-		return "owner_instruction_newer", fmt.Sprintf(
-			"owner instruction %q (%s, %s) remains unresolved after Persona's last assignment: %s",
-			instruction.Excerpt, instruction.Source, instruction.At.UTC().Format(time.RFC3339), reason)
-	}
-	return "", ""
-}
-
-// ownerInstructionReport returns why the instruction is unresolved, or "" after a later settled report.
-func (s *Service) ownerInstructionReport(ctx context.Context, machine, session string, instruction ownerInstruction) string {
-	var page struct {
-		Items []proto.Item `json:"items"`
-	}
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{
-		"session_id": session, "turns": ownerReportTurns, "lazy_images": true,
-	}, &page); err != nil {
-		return "its transcript could not be read to verify a later work report"
-	}
-	instructionSeq := 0
-	if instruction.ClientMsgID != "" {
-		for _, it := range page.Items {
-			if it.Role == "user" && it.ClientMsgID == instruction.ClientMsgID {
-				instructionSeq = it.Seq
-			}
+		work := v.ownerSessionWork(a.MachineID, a.SessionID)
+		if work != nil && work.Instruction != nil && work.Instruction.NeedsReport {
+			count++
 		}
 	}
-	for i := len(page.Items) - 1; i >= 0; i-- {
-		it := page.Items[i]
-		if it.Role != "assistant" || it.Kind != proto.KindText || strings.TrimSpace(it.Text) == "" {
-			continue
-		}
-		if instructionSeq > 0 {
-			if it.Seq <= instructionSeq {
-				continue
-			}
-		} else if it.TS.IsZero() || it.TS.Before(instruction.At) {
-			continue
-		}
-		c, _, ok := closeout.Parse(it.Text)
-		if !ok {
-			return "the latest reply after the instruction has no work report"
-		}
-		switch {
-		case c.Status != proto.CloseoutDone:
-			return fmt.Sprintf("the latest work report is %q, not done", c.Status)
-		case strings.TrimSpace(c.Waiting) != "":
-			return fmt.Sprintf("the later work report still has Waiting: %s", clip(oneLine(c.Waiting), 160))
-		case strings.TrimSpace(c.Missing) != "":
-			return fmt.Sprintf("the later work report still has Missing: %s", clip(oneLine(c.Missing), 160))
-		default:
-			return ""
-		}
-	}
-	return "no assistant reply or work report followed the instruction"
+	return count
 }

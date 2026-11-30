@@ -83,8 +83,6 @@
 "GET /api/v1/kb/{kind}/{id}"
 "GET /api/v1/recordings"
 "GET /api/v1/recordings/{id}/live"
-"GET /api/v1/recordings/{id}/photos"
-"GET /api/v1/recordings/{id}/photos/{n}"
 "GET /api/v1/sessions/archived"
 "GET /api/v1/task-plans"
 "GET /api/v1/task-plans/{id}"

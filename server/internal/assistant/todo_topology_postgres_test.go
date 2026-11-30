@@ -2,12 +2,12 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,7 +60,7 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 	if _, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindExternalPR, pr, "{}")
+	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	if err != nil || blocker == nil {
 		t.Fatalf("create blocker: row=%+v err=%v", blocker, err)
 	}
@@ -101,8 +102,14 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 		t.Fatalf("unexpected child count after retry: rows=%+v err=%v", rows, err)
 	}
 	parent, err := st.GetTodo(ctx, source.ID)
-	if err != nil || strings.Count(parent.Notes, "[split]") != 1 {
-		t.Fatalf("split audit was not applied once: parent=%+v err=%v", parent, err)
+	if err != nil || parent.Notes != source.Notes {
+		t.Fatalf("split changed source notes: parent=%+v err=%v", parent, err)
+	}
+	for _, child := range first.Children {
+		row, err := st.GetTodo(ctx, child.ID)
+		if err != nil || row.SplitFrom != source.ID || row.PartOf != source.ID {
+			t.Fatalf("split child lost its provenance: %+v, %v", row, err)
+		}
 	}
 	links, err := st.TodoRepositories(ctx, first.Children[0].ID)
 	if err != nil || len(links.Repositories) != 1 || len(links.Repositories[0].Links) != 1 ||
@@ -126,7 +133,7 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 	if _, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit"); err != nil {
 		t.Fatal(err)
 	}
-	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindExternalPR, pr, "{}")
+	blocker, err := e.s.AddTodoBlocker(ctx, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	if err != nil || blocker == nil {
 		t.Fatalf("create blocker: row=%+v err=%v", blocker, err)
 	}
@@ -139,7 +146,6 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 
 	check := func(wantParent string, merged bool) {
 		t.Helper()
-		var durableNote string
 		for _, expected := range []struct {
 			todo   Todo
 			parent string
@@ -153,17 +159,21 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 			if !ok || (live.DoneAt != nil) != wantClosed || live.PartOf != expected.parent || live.Notes != durable.Notes {
 				t.Fatalf("stored and live topology differ for %s: live=%+v durable=%+v", expected.todo.ID, live, durable)
 			}
-			if expected.todo.ID == target.ID {
-				durableNote = durable.Notes
+			if durable.Notes != expected.todo.Notes {
+				t.Fatalf("merge changed notes: %q", durable.Notes)
+			}
+			if expected.todo.ID == source.ID && merged {
+				state, err := st.ReadTodoState(ctx, source.ID)
+				if err != nil || state.State.Lifecycle != "closed" || state.State.CloseReason != "merged_into" ||
+					durable.MergedInto != target.ID || live.MergedInto != target.ID || len(state.SupervisionReview) != 0 {
+					t.Fatalf("merge did not close with structured provenance: %+v, %+v, %v", durable, state, err)
+				}
 			}
 		}
 		wantCopies := 0
 		wantOwner := source.ID
 		if merged {
 			wantCopies, wantOwner = 1, target.ID
-		}
-		if strings.Count(durableNote, "[merged from ") != wantCopies {
-			t.Fatalf("unexpected provenance notes: %q", durableNote)
 		}
 		if rows, err := st.ListTodoDecisions(ctx, target.ID, false); err != nil || len(rows) != wantCopies {
 			t.Fatalf("unexpected target decisions: %+v, %v", rows, err)
@@ -267,4 +277,155 @@ func TestTodoTopologyPostgresReorganizeRollback(t *testing.T) {
 		}
 	}
 	checkLeader(leader)
+}
+
+func TestTodoTopologyPostgresAfterEditUsesCanonicalEdges(t *testing.T) {
+	e, st := topologyPostgres(t)
+	ctx := t.Context()
+	goal := e.create("Release")
+	build := createRequestAndPiece(t, e.s, "", "Build", "", goal.ID, nil)
+	publish := createRequestAndPiece(t, e.s, "", "Publish", "", goal.ID, []string{build.ID})
+	rows, err := st.ListTodoBlockersByTodo(ctx, publish.ID)
+	if err != nil || len(rows) != 1 || !rows[0].LegacyAfter || rows[0].TargetRef != build.ID {
+		t.Fatalf("missing canonical After binding: %+v, %v", rows, err)
+	}
+	before := rows[0]
+	repeated, err := e.s.AddTodoBlocker(ctx, publish.ID, todoBlockerKindTodoDone, build.ID, "")
+	if err != nil || repeated == nil || repeated.ID != before.ID {
+		t.Fatalf("explicit and legacy inputs produced different waits: %+v, %v", repeated, err)
+	}
+	e.must(http.MethodPatch, "/api/v1/todos/"+publish.ID, `{"after":[]}`)
+	stalePlan := PlanTask{TodoID: publish.ID, After: []string{build.ID}}
+	if err := e.s.checkTodoStartReadiness(ctx, stalePlan); err != nil {
+		t.Fatalf("a stale plan revived an explicitly removed dependency: %v", err)
+	}
+	e.must(http.MethodPatch, "/api/v1/todos/"+publish.ID, fmt.Sprintf(`{"after":[%q]}`, build.ID))
+	rows, err = st.ListTodoBlockersByTodo(ctx, publish.ID)
+	if err != nil || len(rows) != 2 || rows[0].State != db.TodoBlockerStateCancelled || rows[0].ID != before.ID ||
+		rows[1].State != db.TodoBlockerStateActive || rows[1].ID == before.ID {
+		t.Fatalf("editing After reused an old wait: %+v, %v", rows, err)
+	}
+	setBlockersTodosV2Flag(t, e.s, false, true)
+	durable, err := st.GetTodo(ctx, publish.ID)
+	if err != nil || !slices.Equal(durable.After, []string{build.ID}) || !slices.Equal(e.get(publish.ID).After, durable.After) {
+		t.Fatalf("v1 After does not match the canonical binding: %+v, %v", durable, err)
+	}
+}
+
+func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) {
+	e, st := topologyPostgres(t)
+	ctx := t.Context()
+	const first, second = "lead0001", "lead0002"
+	setSettings(t, e.s, func(v *Settings) { v.Leaders = []string{first, second} })
+	e.sessions("server", proto.Session{SessionID: "conv1", Assistant: true},
+		proto.Session{SessionID: first, Assistant: true}, proto.Session{SessionID: second, Assistant: true})
+	task, err := e.s.createTodo(ctx, "Prepare the release", "", first, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireDirection := func(want string) {
+		t.Helper()
+		row, err := st.GetTodo(ctx, task.ID)
+		if err != nil || !row.DirectionStored || row.DirectionID != want {
+			t.Fatalf("persisted direction = %+v, want %q, %v", row, want, err)
+		}
+	}
+	requireDirection(first)
+	if err := e.s.superviseTodo(ctx, task.ID, first, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.s.supervise.routingMu.Lock()
+	_, blocked, err := e.s.transferTaskLocked(ctx, task, second, first)
+	e.s.supervise.routingMu.Unlock()
+	if err != nil || blocked != "" {
+		t.Fatalf("transfer refused: %q, %v", blocked, err)
+	}
+	requireDirection(second)
+	parent, err := e.s.createTodo(ctx, "Legacy view parent", "", first, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.reorganizeTodos(ctx, todoReorganizeRequest{IDs: []string{task.ID}, PartOf: &parent.ID}); err != nil {
+		t.Fatal(err)
+	}
+	requireDirection(second)
+	setBlockersTodosV2Flag(t, e.s, false, true)
+	requireDirection(second)
+	e.must(http.MethodPatch, "/api/v1/todos/"+task.ID, `{"direction_id":""}`)
+	requireDirection("")
+	setBlockersTodosV2Flag(t, e.s, true, false)
+	restarted := newServiceOn(t, e.f, st)
+	row, ok, err := restarted.viewedTodo(ctx, task.ID)
+	if err != nil || !ok || row.PartOf != parent.ID || row.EffectiveDirectionID != "" {
+		t.Fatalf("reloaded explicit unassigned direction was inferred from hierarchy: %v, %v, %+v", ok, err, row)
+	}
+}
+
+func TestTodoTopologyPostgresManualWaitConfirmation(t *testing.T) {
+	e, st := topologyPostgres(t)
+	ctx := t.Context()
+	task := e.create("Confirm the result")
+	body := e.must(http.MethodPost, "/api/v1/todos/"+task.ID+"/blockers", `{"kind":"manual_wait","target_ref":"Release confirmation"}`)
+	var result addTodoBlockerResponse
+	if err := json.Unmarshal(body.Body.Bytes(), &result); err != nil || result.Blocker.ID == "" {
+		t.Fatalf("add manual wait: %+v, %v", result, err)
+	}
+	path := "/api/v1/todos/" + task.ID + "/blockers/" + result.Blocker.ID + "/satisfy"
+	if w := e.doAs("read", http.MethodPost, path, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("read-only confirmation = %d, want 403", w.Code)
+	}
+	e.must(http.MethodPost, path, "")
+	e.must(http.MethodPost, path, "")
+	rows, err := st.ListTodoBlockersByTodo(ctx, task.ID)
+	if err != nil || len(rows) != 1 || rows[0].State != db.TodoBlockerStateSatisfied ||
+		rows[0].ObservedAt == nil || rows[0].ObservedAt.Before(rows[0].CreatedAt) || rows[0].EdgeEpoch != 1 {
+		t.Fatalf("manual wait confirmation did not settle once: %+v, %v", rows, err)
+	}
+}
+
+func TestTodoTopologyPostgresCriticalPathIgnoresHierarchy(t *testing.T) {
+	e, _ := topologyPostgres(t)
+	ctx := t.Context()
+	parent := e.create("Release")
+	old := createRequestAndPiece(t, e.s, "conv1", "Older decision", "", "", nil)
+	step := createRequestAndPiece(t, e.s, "conv1", "Release step", "", parent.ID, nil)
+	now := time.Now().UTC()
+	e.s.todos.mu.Lock()
+	for i, task := range []Todo{old, step} {
+		at := now.Add(time.Duration(i-2) * time.Hour)
+		e.s.todos.todos[task.ID].Supervision = &Supervision{Supervisor: "conv1", State: reviewNeedsUser,
+			UpdatedAt: at, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Reason: "Choose a release date"}}}
+	}
+	e.s.todos.mu.Unlock()
+
+	ranks := func() map[string]int {
+		t.Helper()
+		var list todosList
+		w := e.must(http.MethodGet, "/api/v1/todos", "")
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		ranks := make(map[string]int)
+		for _, item := range list.Todos {
+			if item.View != nil && item.View.Section == assistantwire.TodoListSectionNeedsYou {
+				ranks[item.ID] = item.View.Rank
+			}
+		}
+		if _, ok := ranks[old.ID]; !ok {
+			t.Fatalf("missing first decision in Needs you: %+v", ranks)
+		}
+		if _, ok := ranks[step.ID]; !ok {
+			t.Fatalf("missing release decision in Needs you: %+v", ranks)
+		}
+		return ranks
+	}
+	if rank := ranks(); rank[old.ID] >= rank[step.ID] {
+		t.Fatalf("hierarchy changed decision order: %+v", rank)
+	}
+	if _, err := e.s.AddTodoBlocker(ctx, parent.ID, todoBlockerKindTodoDone, step.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rank := ranks(); rank[step.ID] >= rank[old.ID] {
+		t.Fatalf("an active execution dependency did not change decision order: %+v", rank)
+	}
 }

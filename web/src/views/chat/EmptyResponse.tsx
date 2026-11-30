@@ -29,11 +29,16 @@ export default function EmptyResponse({ user, onRetry }: {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
-      <span role="status">{t(failed ? "chat-empty-response.recover_failed" : "chat-empty-response.no_response")}</span>
-      {onRetry && <Button size="sm" tone="quiet" className="touch-hit" busy={busy} onClick={() => void retry()}>
-        {t("chat-lines.retry")}
-      </Button>}
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+        <span role="status">{t(failed ? "chat-empty-response.recover_failed" : "chat-empty-response.no_response")}</span>
+        {onRetry && <Button size="sm" tone="quiet" className="touch-hit" busy={busy} onClick={() => void retry()}>
+          {t("chat-lines.retry")}
+        </Button>}
+      </div>
+      {onRetry && !failed && (
+        <p className="text-xs text-ink-3">{t("chat-empty-response.no_response_hint")}</p>
+      )}
     </div>
   );
 }

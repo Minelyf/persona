@@ -292,11 +292,11 @@ type userCheckCloseFailure struct {
 	fail bool
 }
 
-func (d *userCheckCloseFailure) ReviewTodo(ctx context.Context, id, reason string, accepted bool, at time.Time, ledger *db.TodoSupervisionRow, notice *db.FeedRow, guard func() error) (*db.TodoRow, bool, error) {
+func (d *userCheckCloseFailure) ReviewTodo(ctx context.Context, id, reason string, accepted bool, at time.Time, ledger *db.TodoSupervisionRow, notice *db.FeedRow, expected db.TodoReviewGuard, guard func() error) (*db.TodoRow, bool, error) {
 	if d.fail {
 		return nil, false, errors.New("completion store unavailable")
 	}
-	return d.DB.ReviewTodo(ctx, id, reason, accepted, at, ledger, notice, guard)
+	return d.DB.ReviewTodo(ctx, id, reason, accepted, at, ledger, notice, expected, guard)
 }
 
 func TestUserCheckFailedCompletionLeavesPassRetryable(t *testing.T) {

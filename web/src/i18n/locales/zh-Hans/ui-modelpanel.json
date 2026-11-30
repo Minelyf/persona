@@ -53,5 +53,7 @@
   "speed": "速度",
   "speed_standard": "标准",
   "speed_ultrafast": "超快",
-  "no_levels": "该模型没有可选的思考强度"
+  "no_levels": "该模型没有可选的思考强度",
+  "choose_route": "指定引擎与渠道",
+  "back_to_models": "按模型选"
 }

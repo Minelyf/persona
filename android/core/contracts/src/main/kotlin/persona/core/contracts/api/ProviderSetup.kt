@@ -153,7 +153,7 @@ data class HubLauncher(
     // A managed one's device scope ("Device scope and on-demand delivery"); all absent from an older hub.
     /** all | selected | none */
     @SerialName("share") val share: String? = null,
-    /** With selected: the computers it runs on; with all: the work computers added to it. */
+    /** With selected: the computers it runs on; with all: only work-trust ids older hubs still need; empty with none. */
     @SerialName("scope_machines") val scopeMachines: List<String> = emptyList(),
     /** on_demand | push */
     @SerialName("delivery") val delivery: String? = null,
@@ -161,7 +161,7 @@ data class HubLauncher(
     @SerialName("own_service") val ownService: String? = null,
     /** The computers with a key of their own (the keys never come back). */
     @SerialName("key_machines") val keyMachines: List<String> = emptyList(),
-    /** Saved before scopes existed: every computer, work ones too, each with a copy, until a scope field is saved. */
+    /** Saved before scopes existed: every computer, each with a copy, until a scope field is saved. */
     @SerialName("legacy_scope") val legacyScope: Boolean = false,
     /** A direct API connection's "Send through": the computer whose node sends its requests; none: the hub itself. */
     @SerialName("via_machine") val viaMachine: String? = null,

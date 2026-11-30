@@ -45,11 +45,10 @@ func (d *Devices) spreadAttention() {
 }
 
 // attentionFor is what computer id gets: the latest summary with webURL, its Rev a hash of everything else in it; nil
-// when there is nothing to send. A computer that may not have it (waiting to be confirmed, a work computer: the summary
-// names every agent's work) gets an empty summary instead: told nothing, and what it had is taken back. A work
-// computer is known to be one whatever the hub can say of the confirmations; otherwise, while the hub cannot say which
-// computers wait to be confirmed, nothing new goes: what a computer has stays, and one that has nothing gets nothing
-// (an empty summary now and the full one back later would ring every item again).
+// when there is nothing to send. A computer waiting to be confirmed (the summary names every agent's work) gets an
+// empty summary instead: told nothing, and what it had is taken back. While the hub cannot say which computers wait to
+// be confirmed, nothing new goes: what a computer has stays, and one that has nothing gets nothing (an empty summary
+// now and the full one back later would ring every item again).
 func (d *Devices) attentionFor(id, webURL string) *link.Attention {
 	a := d.attention.Load()
 	if a == nil {
@@ -70,13 +69,9 @@ func (d *Devices) attentionFor(id, webURL string) *link.Attention {
 	return &out
 }
 
-// summaryEligible is whether computer id gets the "Needs you" summary as it is: not a work computer, nor one waiting
-// to be confirmed. known is false while the hub cannot say which computers wait (a work computer is known anyway). The
-// presence of a computer counts by the same rule (presence.go).
+// summaryEligible is whether computer id gets the "Needs you" summary as it is: not waiting to be confirmed. known is
+// false while the hub cannot say which computers wait. The presence of a computer counts by the same rule (presence.go).
 func (d *Devices) summaryEligible(id string) (eligible, known bool) {
-	if d.IsWork(id) {
-		return false, true
-	}
 	pending, err := d.PendingMachineIDs(context.Background())
 	if err != nil {
 		return false, false

@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -55,7 +56,12 @@ type remoteThread struct {
 	// failure / failureKind: the latest turn failed, as turn/completed said it (status failed, its error, #2185);
 	// cleared when a turn starts. Session.TurnError / TurnErrorKind, before the rollout has it.
 	failure, failureKind string
-	joined               bool
+	// personaTurn / startingPersonaTurn / externalTurn distinguish turns Persona started (turn/start) from turns
+	// started outside Persona (e.g. a desktop app or direct terminal client on the same app-server, #12604).
+	personaTurn         string
+	startingPersonaTurn bool
+	externalTurn        bool
+	joined              bool
 	// provisional marks an in-flight coldResume pre-registration: incoming requests and notifications for the thread
 	// are accepted, while codexOwner does not advertise ownership until thread/resume succeeds.
 	provisional bool
@@ -796,6 +802,7 @@ dispatch:
 	// Preserve events that arrived during metadata RPCs; metadata never overwrites a joined thread's current turn.
 	for raw, t := range next {
 		if old, ok := c.threads[raw]; ok {
+			t.personaTurn, t.startingPersonaTurn, t.externalTurn = old.personaTurn, old.startingPersonaTurn, old.externalTurn
 			if old.revision != seenRevision[raw] || old.provisional {
 				t.joined, t.turn, t.partial, t.files, t.status, t.revision, t.buffer, t.lastDelta = old.joined, old.turn, old.partial, old.files, old.status, old.revision, old.buffer, old.lastDelta
 				t.failure, t.failureKind, t.ended = old.failure, old.failureKind, old.ended
@@ -807,7 +814,6 @@ dispatch:
 			if old.status == proto.StatusBlocked && t.turn != "" && t.turn == old.turn {
 				t.status = proto.StatusBlocked
 			}
-			next[raw] = t
 		} else if t.provisional || t.joined || t.ready != nil {
 			// A provisional pre-registration rolled back while this refresh was in flight: keep only the
 			// server-confirmed loaded thread as non-provisional and unjoined.
@@ -815,8 +821,16 @@ dispatch:
 			t.joined = false
 			t.pinnedSeq = 0
 			t.ready = nil
-			next[raw] = t
 		}
+		if t.status == proto.StatusWorking || t.status == proto.StatusBlocked {
+			if !t.startingPersonaTurn && (t.personaTurn == "" || (t.turn != "" && t.turn != t.personaTurn)) {
+				t.externalTurn = true
+			}
+		} else {
+			t.externalTurn = false
+			t.personaTurn = ""
+		}
+		next[raw] = t
 	}
 	// A local start after this snapshot owns the first turn and its settings. A cold resume also
 	// stays in the registry when an older loaded list omits it or the resume is still provisional.
@@ -899,7 +913,7 @@ func (n *Node) codexOwner(id string) (*codexRemote, remoteThread, error) {
 			continue
 		}
 		if owner != nil {
-			return nil, remoteThread{}, errors.New("仅查看：多个 app-server 声称运行这个会话，不能确定发送目标")
+			return nil, remoteThread{}, errCodexMultipleOwners
 		}
 		owner, thread = c, t
 	}
@@ -1099,6 +1113,14 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 			t.turn = turn.ID
 		}
 	}
+	if t.status == proto.StatusWorking || t.status == proto.StatusBlocked {
+		if !t.startingPersonaTurn && (t.personaTurn == "" || (t.turn != "" && t.turn != t.personaTurn)) {
+			t.externalTurn = true
+		}
+	} else {
+		t.externalTurn = false
+		t.personaTurn = ""
+	}
 	t.revision++
 	c.threads[src.thread] = t
 	c.mu.Unlock()
@@ -1116,8 +1138,14 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 
 func (c *codexRemote) join(ctx context.Context, id string, remember bool) error {
 	defer c.joins.lock(id)()
-	owner, t, err := c.n.codexOwner(id)
+	owner, t, err := c.n.codexOwnerCtx(ctx, id)
 	if err != nil || owner != c {
+		if err != nil {
+			var re *rpc.Error
+			if errors.As(err, &re) {
+				return re
+			}
+		}
 		return refusal("codex_read_only", "无法确定原 app-server，未接入", nil)
 	}
 	if t.parent != "" && remember {
@@ -1196,9 +1224,9 @@ func (c *codexRemote) join(ctx context.Context, id string, remember bool) error 
 
 func (n *Node) attachCodex(ctx context.Context, id string) error {
 	defer n.typing.lock(id)()
-	c, _, err := n.codexOwner(id)
+	c, _, err := n.codexOwnerCtx(ctx, id)
 	if err != nil {
-		return refusal("codex_read_only", err.Error(), nil)
+		return codexOwnerRefusal(err, "仅查看")
 	}
 	return c.join(ctx, id, true)
 }
@@ -1208,14 +1236,14 @@ func (n *Node) sendCodex(ctx context.Context, id, text string, images []proto.Im
 	if err != nil {
 		return err
 	}
-	c, t, err := n.codexOwner(id)
+	c, t, err := n.codexOwnerCtx(ctx, id)
 	if errors.Is(err, errCodexNoOwner) {
 		if src, ok := n.codexSource(id); ok && codexDesktopChat(src) {
 			return n.sendCodexDesktop(ctx, src, text, images)
 		}
 	}
 	if err != nil {
-		return refusal("codex_read_only", firstNonEmpty(err.Error(), "仅查看"), nil)
+		return codexOwnerRefusal(err, "仅查看")
 	}
 	if err = c.join(ctx, id, true); err != nil {
 		if conflict := codexWriterConflict(err); conflict != nil {
@@ -1247,9 +1275,9 @@ func (n *Node) sendCodex(ctx context.Context, id, text string, images []proto.Im
 		input = append(input, map[string]any{"type": "localImage", "path": p})
 	}
 	previous := c
-	c, t, err = n.codexOwner(id)
+	c, t, err = n.codexOwnerCtx(ctx, id)
 	if err != nil {
-		return refusal("codex_read_only", err.Error(), nil)
+		return codexOwnerRefusal(err, "仅查看")
 	}
 	if len(selected) > 0 && c != previous {
 		return skillSelectionError(assistantskills.ErrReference)
@@ -1310,11 +1338,25 @@ func (n *Node) sendCodex(ctx context.Context, id, text string, images []proto.Im
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
+	if method == "turn/start" {
+		c.mu.Lock()
+		cur := c.threads[t.id]
+		cur.startingPersonaTurn = true
+		c.threads[t.id] = cur
+		c.mu.Unlock()
+	}
 	err = c.wire.call(ctx, method, params, &reply)
 	var re *codexError
 	if errors.As(err, &re) && (pModel != "" || pEffort != "") {
 		// Codex refused a turn that carried the choice: drop it, so it does not fail every message after this one.
 		n.dropCodexPending(id, c.generation, t.id)
+	}
+	if err != nil && method == "turn/start" {
+		c.mu.Lock()
+		cur := c.threads[t.id]
+		cur.startingPersonaTurn = false
+		c.threads[t.id] = cur
+		c.mu.Unlock()
 	}
 	if conflict := codexWriterConflict(err); conflict != nil {
 		return conflict
@@ -1331,12 +1373,21 @@ func (n *Node) sendCodex(ctx context.Context, id, text string, images []proto.Im
 	if pModel != "" || pEffort != "" {
 		n.codexTurnSettingsTaken(id, c, t.id, pModel, pEffort)
 	}
-	if reply.Turn.ID != "" {
+	if method == "turn/start" || reply.Turn.ID != "" {
 		c.mu.Lock()
 		t = c.threads[t.id]
-		t.turn = reply.Turn.ID
-		t.status = proto.StatusWorking
-		t.revision++
+		if method == "turn/start" {
+			t.startingPersonaTurn = false
+			t.externalTurn = false
+			if reply.Turn.ID != "" {
+				t.personaTurn = reply.Turn.ID
+			}
+		}
+		if reply.Turn.ID != "" {
+			t.turn = reply.Turn.ID
+			t.status = proto.StatusWorking
+			t.revision++
+		}
 		c.threads[t.id] = t
 		c.mu.Unlock()
 	}
@@ -1375,14 +1426,14 @@ func (c *codexRemote) activeTurn(ctx context.Context, thread string) string {
 
 func (n *Node) interruptCodex(ctx context.Context, id string) error {
 	defer n.typing.lock(id)()
-	c, t, err := n.codexOwner(id)
+	c, t, err := n.codexOwnerCtx(ctx, id)
 	if errors.Is(err, errCodexNoOwner) {
 		if src, ok := n.codexSource(id); ok && codexDesktopChat(src) {
 			return n.interruptCodexDesktop(ctx, src)
 		}
 	}
 	if err != nil {
-		return refusal("codex_read_only", err.Error(), nil)
+		return codexOwnerRefusal(err, "仅查看")
 	}
 	if t.turn == "" && t.parent == "" {
 		t.turn = c.activeTurn(ctx, t.id) // a turn already running when Persona joined (codex_daemon.go)
@@ -1396,7 +1447,7 @@ func (n *Node) interruptCodex(ctx context.Context, id string) error {
 // interruptCodexActiveTurn interrupts a running app-server turn without acquiring n.typing.lock, for callers like
 // quitAgent that already hold it; returns true when turn/interrupt was sent (#12389).
 func (n *Node) interruptCodexActiveTurn(ctx context.Context, id string) bool {
-	c, t, err := n.codexOwner(id)
+	c, t, err := n.codexOwnerCtx(ctx, id)
 	if err != nil {
 		return false
 	}
@@ -1493,10 +1544,20 @@ func (c *codexRemote) message(m codexMessage) {
 	switch m.Method {
 	case "thread/status/changed":
 		t.status = ev.Status.sessionStatus()
+		if t.status == proto.StatusWorking || t.status == proto.StatusBlocked {
+			if !t.startingPersonaTurn && (t.personaTurn == "" || (t.turn != "" && t.turn != t.personaTurn)) {
+				t.externalTurn = true
+			}
+		} else {
+			t.externalTurn = false
+			t.personaTurn = ""
+			t.startingPersonaTurn = false
+		}
 		refresh = true
 	case "thread/closed":
 		t.ended = firstNonEmpty(t.turn, t.ended)
 		t.status, t.turn, t.partial, t.buffer = proto.StatusDone, "", "", nil
+		t.externalTurn, t.personaTurn, t.startingPersonaTurn = false, "", false
 		emit, refresh = true, true
 	case "thread/name/updated":
 		if ev.ThreadName != nil && *ev.ThreadName != "" {
@@ -1513,6 +1574,14 @@ func (c *codexRemote) message(m codexMessage) {
 	case "turn/started":
 		t.turn = ev.Turn.ID
 		t.status = proto.StatusWorking
+		if t.startingPersonaTurn || (ev.Turn.ID != "" && ev.Turn.ID == t.personaTurn) {
+			t.externalTurn = false
+			if ev.Turn.ID != "" {
+				t.personaTurn = ev.Turn.ID
+			}
+		} else {
+			t.externalTurn = true
+		}
 		t.failure, t.failureKind = "", ""
 		t.partial = ""
 		t.buffer = nil
@@ -1524,6 +1593,9 @@ func (c *codexRemote) message(m codexMessage) {
 			t.turn = ""
 			t.ended = ev.Turn.ID
 			t.status = proto.StatusDone
+			t.externalTurn = false
+			t.personaTurn = ""
+			t.startingPersonaTurn = false
 			t.failure, t.failureKind = "", ""
 			if ev.Turn.Status == "failed" { // interrupted is the user's Esc, no failure
 				if t.failure, t.failureKind = transcript.CodexTurnError(ev.Turn.Error); t.failure == "" {

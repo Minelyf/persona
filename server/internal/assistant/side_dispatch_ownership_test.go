@@ -377,8 +377,8 @@ func TestMainChatShowsSideTaskWithOriginAndCannotReviewIt(t *testing.T) {
 }
 
 // TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice verifies that when a side conversation is archived
-// or gone, its open tasks move to main chat's follow-up exactly once, keep their origin attribution, and notify the
-// owner explaining why.
+// or gone, its open tasks move to main chat's follow-up exactly once, keep their origin attribution, and say why in main
+// chat's feed. Supervision housekeeping does not wake the owner's phone: the handover pushes nothing (#18420).
 func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.T) {
 	for _, mode := range []string{"archived", "gone"} {
 		t.Run(mode, func(t *testing.T) {
@@ -419,17 +419,18 @@ func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.
 				t.Fatalf("task was not handed over to main: supervision=%+v", cur.Supervision)
 			}
 
-			// Notice in main chat feed and push explaining why, once.
-			waitFor(t, "handover push notice", func() bool {
+			// A notice in main chat's feed explaining why, once, and no push about it.
+			handoverPushes := func() int {
 				f.mu.Lock()
 				defer f.mu.Unlock()
+				n := 0
 				for _, p := range f.pushes {
-					if p.SessionID == "conv1" && strings.Contains(p.Body, todo.Title) {
-						return true
+					if strings.Contains(p.Title, todo.Title) || strings.Contains(p.Body, todo.Title) {
+						n++
 					}
 				}
-				return false
-			})
+				return n
+			}
 			countMainNotices := func() int {
 				items, _, _ := s.feed(ctx, "conv1", time.Time{})
 				n := 0
@@ -440,6 +441,7 @@ func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.
 				}
 				return n
 			}
+			waitFor(t, "handover notice in main's feed", func() bool { return countMainNotices() > 0 })
 			if n := countMainNotices(); n != 1 {
 				t.Fatalf("main feed handover notices = %d, want 1", n)
 			}
@@ -462,6 +464,9 @@ func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.
 			}
 			if n := reviewsTold(f, "conv1", todo.ID); n != 1 {
 				t.Fatalf("repeated watches sent %d review signals, want 1", n)
+			}
+			if n := handoverPushes(); n != 0 {
+				t.Fatalf("the handover pushed %d notification(s) to the phone, want none (#18420)", n)
 			}
 
 			// After handover, side1 can no longer review; main can accept and close.

@@ -81,6 +81,6 @@ describe("the main chat on another launcher (#4659)", () => {
     const [text, tone, action] = shown.toasts[0] as [string, string, { run: () => void }];
     expect([text, tone]).toEqual([note, "info"]);
     action.run();
-    expect(shown.navigate).toEqual(["/settings?tab=models"]);
+    expect(shown.navigate).toEqual(["/settings?tab=models#settings-model-config"]);
   });
 });

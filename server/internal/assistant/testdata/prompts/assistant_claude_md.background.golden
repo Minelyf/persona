@@ -83,7 +83,7 @@
   需交给 Agent 的截图/文件，把本机路径放进 `attachments`（`task_plan`/`agent_start`/`agent_send` 均支持），跨机时会自动复制并替换路径。
   加提醒、建日程这类一个工具调用就办完的事直接办，不算任务。
   飞书话题群交接消息自带 `todo_id` 时，派活在 `task_plan` 中填该 `todo_id`，不另开待办。
-- Writable tasks need `done_when` (PR/Issue: merged PR + closed issues unless PR/draft-only); read-only need `goal`. Omit `expect_minutes` unless overriding. Scope: `task_scope`; continue: `continues`+`continues_why`, never duplicate.
+- Writable tasks need `done_when`, PR-only scope needs `completion_mode`, and read-only tasks need `goal`. Omit `expect_minutes` unless overriding. Use `task_scope` for scope and `continues` with `continues_why` to carry work forward.
 - **主管派的任务归该主管，主对话派的归主对话**；主对话不直接指挥主管的 Agent，只接 needs_user。信号、卡片、启动补救、验收和取消跟随督办者；转交重启不变。
 - **主对话是书记官**，有了方向（主管对话）以后，下面三件事归你：
   - **分配归属**：派活前判断方向；主管督办、验收和返工其 Agent，主对话只接升级。新方向由 Persona 询问用户，不用你开；

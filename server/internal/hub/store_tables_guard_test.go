@@ -60,14 +60,19 @@ func setTables(t *testing.T, part string) []string {
 	return out
 }
 
-// dbFuncs are internal/db's functions and *DB's methods by name, each with the string literals in its body, the
-// names it calls and the names it reads; and the package's constants as "const." and their name, each with the
-// string literals of its value and the names it reads. So SQL kept in a constant (insertMetricSQL) counts for the
-// functions that use it.
+// dbFuncs are internal/db's functions by name and its methods as "DB." and their name, each with the string literals
+// in its body, the functions and the methods it calls and the names it reads; and the package's constants as "const."
+// and their name, each with the string literals of its value and the names it reads. So SQL kept in a constant
+// (insertMetricSQL) counts for the functions that use it.
+//
+// A call through a selector (d.x(), edit.x()) is a method, of whichever type; a call of a bare name is a function, or
+// a callback the function was handed. The two are followed apart: pushGradingWrite's write(tx) is its parameter, not
+// todoStateEdit.write, which reaches the to-do tables.
 type dbFunc struct {
-	strs  []string
-	calls []string
-	names []string
+	strs    []string
+	calls   []string // bare names called
+	methods []string // names called through a selector
+	names   []string
 }
 
 func dbFuncs(t *testing.T) map[string]dbFunc {
@@ -93,7 +98,7 @@ func dbFuncs(t *testing.T) map[string]dbFunc {
 				case *ast.Ident:
 					fn.calls = append(fn.calls, c.Name)
 				case *ast.SelectorExpr:
-					fn.calls = append(fn.calls, c.Sel.Name)
+					fn.methods = append(fn.methods, c.Sel.Name)
 				}
 			}
 			return true
@@ -164,8 +169,10 @@ func tablesTouched(funcs map[string]dbFunc, m string, all []string) []string {
 			}
 		}
 		for _, c := range fn.calls {
-			walk("DB." + c)
 			walk(c)
+		}
+		for _, c := range fn.methods {
+			walk("DB." + c)
 		}
 		for _, n := range fn.names {
 			walk("const." + n)
@@ -261,6 +268,23 @@ func TestCreateTableREParsesDigitTableNames(t *testing.T) {
 	}
 	if touched := tablesTouched(funcs, "ManagerQueryA2ATasks", all); !slices.Equal(touched, []string{"a2a_tasks"}) {
 		t.Fatalf("ManagerQueryA2ATasks touched %v, want [a2a_tasks]", touched)
+	}
+}
+
+// A callback parameter that shares a method's name is not that method (pushGradingWrite's write and
+// todoStateEdit.write, #18566); a call through a selector still is.
+func TestTablesTouchedTellsACallbackFromAMethod(t *testing.T) {
+	funcs := map[string]dbFunc{
+		"DB.write":                 {strs: []string{"UPDATE a2a_tasks SET state = $2 WHERE id = $1"}},
+		"DB.HubCallsItsCallback":   {calls: []string{"write"}},
+		"DB.ManagerCallsTheMethod": {methods: []string{"write"}},
+	}
+	all := []string{"a2a_tasks"}
+	if touched := tablesTouched(funcs, "HubCallsItsCallback", all); len(touched) != 0 {
+		t.Fatalf("HubCallsItsCallback touched %v through a callback named like a method, want none", touched)
+	}
+	if touched := tablesTouched(funcs, "ManagerCallsTheMethod", all); !slices.Equal(touched, all) {
+		t.Fatalf("ManagerCallsTheMethod touched %v, want %v", touched, all)
 	}
 }
 

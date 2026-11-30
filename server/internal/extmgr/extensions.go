@@ -109,6 +109,9 @@ type ExtensionView struct {
 	// MarketSignature: how an extension installed from a market was verified (extension_market_keys.go).
 	// State: official | signed | key_removed | unsigned | market_invalid.
 	MarketSignature *MarketSignatureView `json:"market_signature,omitempty"`
+
+	// manifest carries the immutable declaration used for this view into detailOut.
+	manifest *extension.Manifest
 }
 
 // ExtensionAttached is how an attached extension is connected (docs/extensions/extensions.md "Attached extensions").
@@ -465,6 +468,7 @@ func (ps *extensions) summaryView(ctx context.Context, p *extension.Extension) E
 
 func (ps *extensions) view(ctx context.Context, p *extension.Extension) ExtensionView {
 	v := ps.summaryView(ctx, p)
+	v.manifest = p.Full
 	if ps.h != nil {
 		ps.h.extensionUpgrades().decorate(ctx, &v, p)
 		ps.h.decorateMarketMetadata(ctx, &v, p)
@@ -682,6 +686,7 @@ func (ps *extensions) changed(c extension.Change) {
 		rollbackFrom = c.Old
 	}
 	p, hp := ps.applyRuntime(ctx, c.ID, rollbackFrom)
+	ps.notifyAssistantGateChange(ctx, c, p, hp)
 	if ps.voiceID != "" && c.ID != ps.voiceID {
 		next := string(ps.voiceGatewaySpec(ctx))
 		ps.mu.Lock()

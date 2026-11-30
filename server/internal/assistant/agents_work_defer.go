@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -55,7 +54,10 @@ func legacyDeferredWorkLabel(label string) bool {
 // an answer to the agent or changes another turn's work.
 func (s *Service) deferWorkCard(ctx context.Context, ix proto.Interaction, line string) error {
 	key := [2]string{ix.MachineID, ix.SessionID}
-	unlock := s.lockWorkWrite(key)
+	unlock, err := s.lockWorkWrite(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	s.work.mu.Lock()
 	e, ok := s.work.entries[key]
@@ -111,18 +113,26 @@ func (s *Service) deferWorkCard(ctx context.Context, ix proto.Interaction, line 
 
 // lockWorkWrite orders persistence for one session without blocking snapshots or
 // the work of other sessions on a database round trip.
-func (s *Service) lockWorkWrite(key [2]string) func() {
+func (s *Service) lockWorkWrite(ctx context.Context, key [2]string) (func(), error) {
 	s.work.mu.Lock()
 	s.work.init()
 	if s.work.writes == nil {
-		s.work.writes = map[[2]string]*sync.Mutex{}
+		s.work.writes = map[[2]string]chanMutex{}
 	}
 	m := s.work.writes[key]
 	if m == nil {
-		m = &sync.Mutex{}
+		m = newChanMutex()
 		s.work.writes[key] = m
 	}
 	s.work.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case m <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			m.Unlock()
+			return nil, err
+		}
+		return m.Unlock, nil
+	}
 }

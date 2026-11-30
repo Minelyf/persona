@@ -435,7 +435,8 @@ func ExtensionCommand(ctx context.Context, args []string, stdin io.Reader, stdou
 				cfg[k], _ = json.Marshal(v)
 			}
 		}
-		if err := c.do(ctx, "PUT", "/api/v1/extensions/"+url.PathEscape(id)+"/-/config", map[string]any{"config": cfg}, &d); err != nil {
+		body := map[string]any{"config": cfg, "expected_revision": d.Revision}
+		if err := c.do(ctx, "PUT", "/api/v1/extensions/"+url.PathEscape(id)+"/-/config", body, &d); err != nil {
 			return err
 		}
 		fmt.Fprintln(stdout, idStatus(l, d))

@@ -368,7 +368,8 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 	shown, _ := json.Marshal(map[string]string{"setting": s.title, "action": a.Action})
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machineID, SessionID: sessionID, Kind: proto.IxPermission,
 		ToolName: "persona_settings", Summary: change.summary, ToolInput: shown, Fields: change.fields, SessionTitle: "Persona",
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(15 * time.Minute).UTC()}
+		DecisionClass: proto.SettingDecisionClass(s.key, a.Action, len(change.fields) > 0),
+		CreatedAt:     time.Now().UTC(), ExpiresAt: time.Now().Add(15 * time.Minute).UTC()}
 	proposal := change.summary
 	outcome, err := h.waitPrepared(ctx, ix, approval.Operation{
 		Replacement: machineID + "\x00" + sessionID + "\x00setting\x00" + s.key,

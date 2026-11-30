@@ -99,8 +99,8 @@ func (s *Service) a2aItems(ctx context.Context, ref a2aRef) ([]proto.Item, error
 }
 
 type a2aTurnView struct {
-	echo, current, closed, interrupted bool
-	reply                              string
+	echo, current, closed, interrupted, failed bool
+	reply                                      string
 }
 
 // a2aTurn binds only the exchange after the exact input. A completed older
@@ -129,6 +129,11 @@ func a2aReadTurn(items []proto.Item, current bool) a2aTurnView {
 	out := a2aTurnView{echo: true, current: current, closed: closed}
 	for _, item := range items {
 		if item.Role == "assistant" && item.Kind == proto.KindText && !item.Narration && item.Text != "" {
+			if item.IsError {
+				out.failed = true
+				continue
+			}
+			out.failed = false
 			out.reply = a2aCleanText(item.Text)
 		}
 		if closed && item.ID == end.Key && item.Kind == proto.KindNotice && item.Text == userStoppedNotice {
@@ -767,7 +772,7 @@ func (s *Service) a2aObserve(ctx context.Context, st a2aStore, t *a2aTask) error
 	turn := a2aTurn(items, a2aDeliveryID(t.ID, message.Seq))
 	var state, text string
 	switch {
-	case (!turn.echo || !turn.closed && (!turn.current || turn.reply == "")) &&
+	case (!turn.echo || !turn.closed && (!turn.current || turn.reply == "" || turn.failed)) &&
 		a2aIdle(sess) && time.Since(message.Attempted) > a2aConfirmFor:
 		state, text = a2aFailed, "Persona could not find the receiving session's finished task turn."
 	case !turn.echo:
@@ -776,6 +781,8 @@ func (s *Service) a2aObserve(ctx context.Context, st a2aStore, t *a2aTask) error
 		state, text = a2aFailed, "This task reached its event limit."
 	case turn.interrupted:
 		state, text = a2aFailed, "The receiving session was interrupted."
+	case turn.failed && turn.closed && (!turn.current || a2aIdle(sess)):
+		state, text = a2aFailed, "The receiving session reported an execution failure."
 	case turn.closed && !turn.current && turn.reply != "":
 		state, text = a2aFinalReply(t.ID, turn.reply)
 	case !turn.current:

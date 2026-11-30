@@ -82,6 +82,12 @@ export function machineStartBlocked(s: { features: string[]; machines: Pick<Mach
   return hubHas(s.features, ULTRACODE_FEATURE) ? startBlocked(s.machines.find((m) => m.id === machine)?.claude_version) : "";
 }
 
+/** Named Codex launches cannot use Claude Code's switch. An unresolved launcher may still resolve to Claude Code. */
+export function planOffersUltracode(task: Pick<PlanTask, "launcher" | "dispatch">): boolean {
+  const launcher = task.dispatch?.launcher || task.launcher;
+  return launcher !== "codex" && launcher !== "codex-app";
+}
+
 // ── what this page asked for ─────────────────────────────
 
 /** A switch this page asked for: the node answers by pushing the session, sometimes after the request returns, and a

@@ -38,6 +38,7 @@ type run struct {
 	webHost      string    // the tenant's document site, learned from the first document URL read
 	partial      bool
 	p2pLoaded    bool
+	reads        int // documents and minutes whose content this run fetched (consider, readMinute)
 
 	res                map[string]*resourceState
 	errs               []larksyncwire.ResourceError

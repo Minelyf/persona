@@ -3,7 +3,7 @@
 // events can be another later (an entry with an end), and nothing here needs to change for it. iOS / Mac:
 // apple/Shared/TodoCalendar.swift, the same rules.
 import { formatDate } from "../i18n";
-import { isOverdue, todoDueDay, todoStatus, type SessionLookup, type Todo, type TodoRepoGateLook, type TodoStatus, type TodoTone } from "./todos";
+import { isCancelled, isOverdue, todoDueDay, todoStatus, type SessionLookup, type Todo, type TodoRepoGateLook, type TodoStatus, type TodoTone } from "./todos";
 import { todoLook, waitOf } from "./todo-wait-reason";
 
 export type CalendarMode = "day" | "week" | "month";
@@ -75,16 +75,21 @@ export function calendarEntries(
 ): CalendarEntry[] {
   const out: CalendarEntry[] = [];
   for (const t of todos) {
-    if (!opts.showDone && t.done_at) continue;
+    if (!opts.showDone && (t.done_at || isCancelled(t))) continue;
     const e = todoEntry(t, opts.lookup, opts.now, opts.repoGateLook);
     if (e && e.start >= opts.from && e.start < opts.to) out.push(e);
   }
   return out;
 }
 
-/** Open to-dos without a due date: not on the calendar, counted under it. */
-export function undatedCount(todos: readonly Todo[]): number {
-  return todos.filter((t) => !t.done_at && !(t.due_at && !Number.isNaN(Date.parse(t.due_at))) && todoDueDay(t) === undefined).length;
+/** Open to-dos without a due date (excluding done, cancelled, and shelved/someday): not on the calendar, counted under it. */
+export function undatedCount(todos: readonly Todo[], now = Date.now()): number {
+  return todos.filter((t) => {
+    if (t.done_at || isCancelled(t)) return false;
+    if (t.view?.section === "someday") return false;
+    if (t.someday_until && Date.parse(t.someday_until) > now) return false;
+    return !(t.due_at && !Number.isNaN(Date.parse(t.due_at))) && todoDueDay(t) === undefined;
+  }).length;
 }
 
 // ---- days ----

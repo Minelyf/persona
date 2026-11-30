@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { agentId, agentName, providerAgent } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
 import type { AssistantSetup } from "./assistant-models";
-import { ALL_EFFORTS, defaultModel, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
+import { ALL_EFFORTS, defaultModel, effortOfModel, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
 import { launcherSupervisionPolicy } from "./launcher-supervision";
 import { validModelId } from "./model-id";
 import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
@@ -77,7 +77,7 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
       // a launcher that fixes its own --model takes no model with a pick: what it runs by default, only
       if (e.list?.locked) models = models.filter((m) => m.id === defaultModel(e.list?.models ?? [])?.id);
       // no list to read (a direct API the computer can't ask, an older hub): the model it is configured with
-      if (!models.length && configured) models = [{ id: configured, name: modelLabel(configured), efforts: kind === "claude" ? ALL_EFFORTS : [] }];
+      if (!models.length && configured && validModelId(configured)) models = [{ id: configured, name: modelLabel(configured), efforts: kind === "claude" ? ALL_EFFORTS : [] }];
       p.models = models;
     }
     // the provider it runs on stays as it is, whatever its kind: it is what the panel says the chat runs
@@ -104,12 +104,15 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
 
   const own = providers.find((p) => p.id === setup.provider);
   const row = own?.models ? currentModelRow(listOf(setup.provider).list?.models ?? [], setup.model) : undefined;
-  const model = row?.id ?? setup.model ?? explicitLauncherModel(launchers.find((l) => l.name === setup.provider)?.model);
+  const launcherModel = explicitLauncherModel(launchers.find((l) => l.name === setup.provider)?.model);
+  const model = row?.id ?? setup.model ?? (launcherModel && validModelId(launcherModel) ? launcherModel : undefined);
   if (o.speeds?.length && model && own?.models) own.models = own.models.map((m) => (m.id === model ? { ...m, speeds: o.speeds } : m));
   const startSpeeds = o.starting ? own?.models?.find((m) => m.id === model)?.speeds : undefined;
   const speed = o.starting ? startSpeeds && (startSpeeds.some(({ id }) => id === setup.speed) ? setup.speed : "standard") : setup.speed;
   const state: PanelState = {
-    current: model ? cleanSetup({ provider: setup.provider, model, effort: setup.effort, speed }) : null,
+    // a running effort-suffixed id is its row at the level it carries, so the effort picker starts there and a new level
+    // picks the row's id with that level (the hub sends the level's id)
+    current: model ? cleanSetup({ provider: setup.provider, model, effort: effortOfModel(row, setup.model) ?? setup.effort, speed }) : null,
     recommended: own && !own.unavailable ? [setup.provider] : [],
   };
   return { providers, state };
@@ -119,8 +122,8 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
  *  default ("default", or the sole default row of a locked launcher), and the effort when the setup has one.
  *  null: nothing to keep (an ID the hub would refuse, or the setup the chat already keeps as `current`). */
 export function assistantPickOf(config: PanelConfig, list: LauncherModels | null | undefined, current: PanelConfig | null): ModelPick | null {
+  if (!validModelId(config.model)) return null;
   const row = list?.models.find((m) => m.id === config.model);
-  if (!row && !validModelId(config.model)) return null;
   if (current && current.provider === config.provider && current.model === config.model && (current.effort || "") === (config.effort || "")) return null;
   const pick: ModelPick = { launcher: config.provider };
   const launcherDefault = config.model === "default" || Boolean(list?.locked && row?.default);

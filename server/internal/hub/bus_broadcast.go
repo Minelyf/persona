@@ -51,8 +51,9 @@ var managerMessageTypes = map[string]bool{
 	"extension_upgrade": true, "plugin_upgrade": true, "subscription": true,
 	"text_lookup_changed": true,
 	// its devices
-	"file_transfer": true,
-	"held_start":    true,
+	"file_transfer":          true,
+	"held_start":             true,
+	"persona_session_filter": true, // the Persona-only session filter changed (devices persona_session_filter.go)
 }
 
 // hubMessageTypes are the messages the hub sends the apps from its own state (cards, machines, sessions and their

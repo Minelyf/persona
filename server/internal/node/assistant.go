@@ -103,6 +103,7 @@ type assistantProc struct {
 	readyOnce    sync.Once
 	shellReadyAt time.Time // guarded by mu; shell init completed, before invoking the launcher
 	stopReason   string    // guarded by mu; a node-initiated startup/control failure
+	unreadErr    error     // guarded by mu; stdout scanner error that forced stopUnreadAssistant
 
 	wmu    sync.Mutex   // one writer on stdin at a time (messages and control requests)
 	reqSeq atomic.Int64 // control request ids
@@ -115,15 +116,19 @@ type assistantProc struct {
 	effort      string
 	model       modelExecution
 	fingerprint string
+	// procKey is processKey of what it was started with: a send with the same one and another model or effort goes in
+	// live (assistant_live_switch.go).
+	procKey string
 	// turnRecovery belongs to the turn currently answering on this process. A newer request may cancel the
 	// conversation-map entry, but must not rewrite this older turn's retry budget before its result arrives.
 	turnRecovery *assistantTurnRecovery
 	// instructions is the digest of the CLAUDE.md / AGENTS.md in cwd when it started (instructionsDigest): the agent
 	// reads them only at start, so once the hub rewrites them (new prompts, assistant.prepare) the next idle message
 	// resumes the conversation in a fresh process (instructionsStale).
-	instructions string
-	canBypass    bool // started with --permission-mode bypassPermissions: only then can it switch there (needsRestartFor)
-	busy         bool
+	instructions    string
+	canBypass       bool // started with --permission-mode bypassPermissions: only then can it switch there (needsRestartFor)
+	busy            bool
+	turnInterrupted bool // user-initiated Codex turn/interrupt for the active turn; cleared on turn start/completion
 	// finalMessage: message_delta reported end_turn. The process may still be busy until result, but a message
 	// arriving in that gap is after the answer, not an interjection.
 	finalMessage  bool
@@ -1062,6 +1067,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !p.instructionsStale() && !categoriesStale {
 		execution = pinExternalExecution(p, launcher, execution)
 	}
+	if p != nil && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !p.instructionsStale() && !categoriesStale && !n.toolSearchStale(p) {
+		n.liveSwitch(ctx, p, launcher, execution) // L0: only the model or effort changed, into the running process
+	}
 	executionChanged := p != nil && (p.launcher != launcher || p.fingerprint != n.executionFingerprint(launcher, execution) || n.tuiEffortStale(p, execution))
 	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || p.instructionsStale() || otherTools || n.toolSearchStale(p) || categoriesStale) {
 		p.mu.Lock()
@@ -1270,6 +1278,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		p.mu.Lock()
 		wasBusy := p.busy
 		p.busy = true
+		p.turnInterrupted = false
 		p.turnError = ""
 		p.turnErrorKind = ""
 		p.lastActive = time.Now()
@@ -1280,6 +1289,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			p.model.FromRecovery = fromRecovery
 		}
 		p.mu.Unlock()
+		n.clearAssistantExitError(id)
 		if err := p.cx.deliver(ctx, live, text, images, selected...); err != nil {
 			p.mu.Lock()
 			p.busy = p.cx.turn() != ""
@@ -1356,6 +1366,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		p.mu.Lock()
 		wasBusy := p.busy
 		p.busy = true
+		p.turnInterrupted = false
 		p.turnError = ""
 		p.turnErrorKind = ""
 		p.compacted = false // a new turn: compact again when it is idle and long
@@ -1368,6 +1379,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			p.model.FromRecovery = fromRecovery
 		}
 		p.mu.Unlock()
+		n.clearAssistantExitError(id)
 		var timeout *assistantControlTimeoutError
 		retryControl := errors.As(controlErr, &timeout)
 		werr := controlErr
@@ -1695,6 +1707,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 					first, p.requested = !p.requested, true
 				}
 				p.mu.Unlock()
+				n.clearAssistantExitError(p.id)
 				if first { // what a start costs: the history read from the prompt cache, or written again
 					n.logger.Printf("assistant %s: first request since start: %d tokens in context, %d read from the cache, %d written",
 						p.id[:8], u.Input+u.CacheRead+u.CacheCreate, u.CacheRead, u.CacheCreate)
@@ -1773,6 +1786,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			p.lastActive = time.Now()
 			p.partial.Reset()
 			p.mu.Unlock()
+			n.clearAssistantExitError(p.id)
 			if contextTokens > 0 {
 				n.recordIdleCompactionContext(p.id, contextTokens)
 			}
@@ -1806,6 +1820,11 @@ func stopUnreadAssistant(logger *log.Logger, p *assistantProc, name string, err 
 		return
 	}
 	logger.Printf("assistant %s: stdout read: %v", name, err)
+	p.mu.Lock()
+	if p.unreadErr == nil {
+		p.unreadErr = err
+	}
+	p.mu.Unlock()
 	p.stop()
 }
 

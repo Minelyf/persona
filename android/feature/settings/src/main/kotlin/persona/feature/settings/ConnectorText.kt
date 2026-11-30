@@ -39,6 +39,7 @@ object ConnectorText {
 
     fun state(res: Resources, c: HubConnector): String = res.getString(when (c.status) {
         "ok" -> R.string.settings_src_state_connected
+        "starting" -> R.string.settings_src_state_starting
         "not_configured" -> R.string.settings_src_state_not_configured
         "not_signed_in" -> R.string.settings_src_state_signed_out
         "no_permission" -> R.string.settings_src_state_no_permission
@@ -71,6 +72,24 @@ object ConnectorText {
 
     /** Signed in as far as the hub knows (a rate limit is still signed in). */
     fun isSignedIn(c: HubConnector): Boolean = c.status == "ok" || c.status == "rate_limited"
+
+    /** True when `c.error` is a calm startup/wait notice rather than a failure alert. */
+    fun isCalmNotice(c: HubConnector): Boolean = c.status == "starting" || c.status == "rate_limited"
+
+    fun noticeStatus(c: HubConnector): Status = if (isCalmNotice(c)) Status.Unknown else Status.NeedsYou
+
+    fun startPollIntervalMs(c: HubConnector?): Long? {
+        if (c == null || c.enabled == false) return null
+        if (c.capabilities?.isEmpty() == true) return 1_000L
+        if (c.status == "starting") return 3_000L
+        return null
+    }
+
+    fun startPollMaxTicks(c: HubConnector?): Int = when (startPollIntervalMs(c)) {
+        1_000L -> 15
+        3_000L -> 60
+        else -> 0
+    }
 }
 
 /** Signing in to a connector: the step on screen ([bind]), and who signed in once it finished (said once). */

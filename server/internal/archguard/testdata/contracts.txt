@@ -20,6 +20,7 @@ internal/linkwire
 internal/mailwire
 internal/modapi
 internal/nodeproto
+internal/noderunner/runnerproto
 internal/proto
 internal/recordingwire
 internal/relayproto

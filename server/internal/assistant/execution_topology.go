@@ -1,0 +1,254 @@
+package assistant
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// Execution topology (docs/assistant/execution-pools.md): organizes physical machines into network zones/groups
+// and defines project placement rules that pin projects/repositories to fixed zones or machines. At dispatch time,
+// project placement intersects cleanly with an execution pool's supply chain without forcing users to duplicate
+// pools per project.
+
+const (
+	execTopologyKey      = "execution.topology"       // proto.ExecutionTopologyConfig
+	execTopologyStateKey = "execution.topology.state" // execTopologyState
+	maxTopologyZones     = 32
+	maxProjectRoutes     = 128
+	topoLabelLimit       = 64
+	topoDescLimit        = 240
+)
+
+type execTopologyState struct {
+	Revision int64     `json:"revision"`
+	Updated  time.Time `json:"updated,omitempty"`
+}
+
+func (s *Service) readExecutionTopology(ctx context.Context) (proto.ExecutionTopologyConfig, execTopologyState, error) {
+	var cfg proto.ExecutionTopologyConfig
+	var stState execTopologyState
+	st := s.store()
+	if st == nil {
+		return cfg, stState, nil
+	}
+	if _, err := memoSetting(ctx, st, execTopologyKey, &cfg); err != nil {
+		return cfg, stState, err
+	}
+	if _, err := memoSetting(ctx, st, execTopologyStateKey, &stState); err != nil {
+		return cfg, stState, err
+	}
+	return cfg, stState, nil
+}
+
+func (s *Service) executionTopologyView(ctx context.Context) (proto.ExecutionTopologyView, error) {
+	cfg, stState, err := s.readExecutionTopology(ctx)
+	if err != nil {
+		return proto.ExecutionTopologyView{}, err
+	}
+	zones := cfg.Zones
+	if zones == nil {
+		zones = []proto.TopologyZone{}
+	}
+	routes := cfg.ProjectRoutes
+	if routes == nil {
+		routes = []proto.ProjectRoute{}
+	}
+	return proto.ExecutionTopologyView{
+		Revision:      stState.Revision,
+		Zones:         zones,
+		ProjectRoutes: routes,
+	}, nil
+}
+
+func normalizeAndCheckTopology(in proto.ExecutionTopologyConfig) (proto.ExecutionTopologyConfig, error) {
+	var out proto.ExecutionTopologyConfig
+	if len(in.Zones) > maxTopologyZones {
+		return out, i18n.Err("assistant-execution.err_pool_field", i18n.Args{"pool": "topology", "field": "zones"})
+	}
+	if len(in.ProjectRoutes) > maxProjectRoutes {
+		return out, i18n.Err("assistant-execution.err_pool_field", i18n.Args{"pool": "topology", "field": "project_routes"})
+	}
+
+	seenZone := map[proto.TopologyZoneID]bool{}
+	for _, z := range in.Zones {
+		id := proto.TopologyZoneID(strings.TrimSpace(z.ID.String()))
+		if !execPoolIDPattern.MatchString(id.String()) || seenZone[id] {
+			return out, i18n.Err("assistant-execution.err_pool_id", i18n.Args{"id": id.String()})
+		}
+		name := strings.TrimSpace(z.Name)
+		if name == "" {
+			name = id.String()
+		}
+		if len([]rune(name)) > topoLabelLimit {
+			return out, i18n.Err("assistant-execution.err_pool_field", i18n.Args{"pool": id.String(), "field": "name"})
+		}
+		desc := strings.TrimSpace(z.Description)
+		if len([]rune(desc)) > topoDescLimit {
+			return out, i18n.Err("assistant-execution.err_pool_field", i18n.Args{"pool": id.String(), "field": "description"})
+		}
+		seenZone[id] = true
+		out.Zones = append(out.Zones, proto.TopologyZone{
+			ID:          id,
+			Name:        name,
+			Description: desc,
+			Machines:    cleanUniqueStrings(z.Machines),
+		})
+	}
+	slices.SortFunc(out.Zones, func(a, b proto.TopologyZone) int { return cmp.Compare(a.ID, b.ID) })
+
+	seenRoute := map[proto.ProjectRouteID]bool{}
+	for _, r := range in.ProjectRoutes {
+		id := proto.ProjectRouteID(strings.TrimSpace(r.ID.String()))
+		if !execPoolIDPattern.MatchString(id.String()) || seenRoute[id] {
+			return out, i18n.Err("assistant-execution.err_pool_id", i18n.Args{"id": id.String()})
+		}
+		name := strings.TrimSpace(r.Name)
+		if name == "" {
+			name = id.String()
+		}
+		if len([]rune(name)) > topoLabelLimit {
+			return out, i18n.Err("assistant-execution.err_pool_field", i18n.Args{"pool": id.String(), "field": "name"})
+		}
+		zone := proto.TopologyZoneID(strings.TrimSpace(r.Zone.String()))
+		if zone != "" && !seenZone[zone] {
+			return out, i18n.Err("assistant-execution.err_pool_field", i18n.Args{"pool": id.String(), "field": "zone"})
+		}
+		seenRoute[id] = true
+		out.ProjectRoutes = append(out.ProjectRoutes, proto.ProjectRoute{
+			ID:          id,
+			Name:        name,
+			Match:       strings.TrimSpace(r.Match),
+			Zone:        zone,
+			Machines:    cleanUniqueStrings(r.Machines),
+			DefaultPool: proto.ExecutionPoolID(strings.TrimSpace(r.DefaultPool.String())),
+		})
+	}
+	slices.SortFunc(out.ProjectRoutes, func(a, b proto.ProjectRoute) int { return cmp.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+func (s *Service) saveExecutionTopology(ctx context.Context, in proto.ExecutionTopologyConfig, revision *int64) (proto.ExecutionTopologyView, error) {
+	s.models.mu.Lock()
+	defer s.models.mu.Unlock()
+
+	st := s.store()
+	if st == nil {
+		return proto.ExecutionTopologyView{}, errors.New("settings store is unavailable")
+	}
+	var stState execTopologyState
+	if _, err := st.Setting(ctx, execTopologyStateKey, &stState); err != nil {
+		return proto.ExecutionTopologyView{}, err
+	}
+	if revision != nil && *revision != stState.Revision {
+		return proto.ExecutionTopologyView{}, errPoolRevision
+	}
+	checked, err := normalizeAndCheckTopology(in)
+	if err != nil {
+		return proto.ExecutionTopologyView{}, err
+	}
+	stState.Revision++
+	stState.Updated = time.Now().UTC()
+
+	values := map[string]any{
+		execTopologyKey:      checked,
+		execTopologyStateKey: stState,
+	}
+	if batch, ok := st.(interface {
+		PutSettings(context.Context, map[string]any) error
+	}); ok {
+		if err := batch.PutSettings(ctx, values); err != nil {
+			return proto.ExecutionTopologyView{}, err
+		}
+	} else {
+		for k, v := range values {
+			if err := st.PutSetting(ctx, k, v); err != nil {
+				return proto.ExecutionTopologyView{}, err
+			}
+		}
+	}
+	zones := checked.Zones
+	if zones == nil {
+		zones = []proto.TopologyZone{}
+	}
+	routes := checked.ProjectRoutes
+	if routes == nil {
+		routes = []proto.ProjectRoute{}
+	}
+	return proto.ExecutionTopologyView{
+		Revision:      stState.Revision,
+		Zones:         zones,
+		ProjectRoutes: routes,
+	}, nil
+}
+
+// resolveProjectPlacement finds a project placement rule matching projectOrPath (exact ID/name first, then path/match
+// substring) and expands its bound zone and explicit machines into a deduplicated allowed machine list.
+func (s *Service) resolveProjectPlacement(ctx context.Context, projectOrPath string) (*proto.ProjectRoute, []string) {
+	needle := strings.ToLower(strings.TrimSpace(projectOrPath))
+	if needle == "" {
+		return nil, nil
+	}
+	cfg, _, err := s.readExecutionTopology(ctx)
+	if err != nil || len(cfg.ProjectRoutes) == 0 {
+		return nil, nil
+	}
+	var matched *proto.ProjectRoute
+	for i := range cfg.ProjectRoutes {
+		r := &cfg.ProjectRoutes[i]
+		if strings.ToLower(r.ID.String()) == needle || strings.ToLower(r.Name) == needle {
+			matched = r
+			break
+		}
+	}
+	if matched == nil {
+		for i := range cfg.ProjectRoutes {
+			r := &cfg.ProjectRoutes[i]
+			pattern := strings.ToLower(strings.TrimSpace(cmp.Or(r.Match, r.ID.String())))
+			if pattern != "" && strings.Contains(needle, pattern) {
+				matched = r
+				break
+			}
+		}
+	}
+	if matched == nil {
+		return nil, nil
+	}
+	var allowed []string
+	if matched.Zone != "" {
+		for _, z := range cfg.Zones {
+			if z.ID == matched.Zone {
+				allowed = append(allowed, z.Machines...)
+				break
+			}
+		}
+	}
+	allowed = append(allowed, matched.Machines...)
+	return matched, cleanUniqueStrings(allowed)
+}
+
+func intersectMachineLists(a, b []string) []string {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	bSet := make(map[string]bool, len(b))
+	for _, m := range b {
+		bSet[m] = true
+	}
+	var out []string
+	for _, m := range a {
+		if bSet[m] {
+			out = append(out, m)
+		}
+	}
+	return out
+}

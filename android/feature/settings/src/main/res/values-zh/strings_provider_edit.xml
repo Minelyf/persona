@@ -70,20 +70,18 @@
     <string name="settings_pedit_discard">放弃</string>
     <string name="settings_pedit_keep_editing">继续编辑</string>
     <string name="settings_pscope_title">电脑</string>
-    <string name="settings_pscope_legacy_note">这个供应商是在有电脑范围之前存的：它仍在所有电脑上运行（包括工作电脑），每台都存一份 Key。在这里改动任何一项并保存后，范围就按这里的设置来。</string>
+    <string name="settings_pscope_legacy_note">这个供应商是在有电脑范围之前存的：它仍在所有已确认的电脑上运行，每台都存一份 Key。在这里改动任何一项并保存后，范围就按这里的设置来。</string>
     <string name="settings_pscope_share">在哪些电脑上用</string>
     <string name="settings_pscope_share_all">我的所有电脑</string>
     <string name="settings_pscope_share_selected">指定电脑</string>
     <string name="settings_pscope_share_none">只在 hub</string>
-    <string name="settings_pscope_share_all_hint">你确认过的所有电脑；工作电脑要单独加上才用。</string>
+    <string name="settings_pscope_share_all_hint">你确认过的所有电脑。</string>
     <string name="settings_pscope_share_selected_hint">只用下面勾选的电脑，其他电脑完全看不到它。</string>
     <string name="settings_pscope_share_none_hint">Key 不发给任何电脑，只留在 hub；hub 仍用它直接调 API，比如分诊和翻译。</string>
     <string name="settings_pscope_api_hint">直接 API 由 hub 自己调用；这里的电脑也能拿到 Key。</string>
     <string name="settings_pscope_machines">电脑</string>
     <string name="settings_pscope_no_machines">还没有电脑连到 hub。</string>
     <string name="settings_pscope_pick_machine">至少选一台电脑。</string>
-    <string name="settings_pscope_work">工作电脑</string>
-    <string name="settings_pscope_work_hint">勾选的也能用。</string>
     <string name="settings_pscope_push">每台电脑存一份</string>
     <string name="settings_pscope_push_hint">电脑一连上就取 Key，hub 连不上时也照样能启动。关掉：电脑第一次用到时才取。</string>
     <string name="settings_pscope_use_own">已有登录的电脑也用</string>
@@ -99,7 +97,6 @@
     <string name="settings_pscope_undo">撤销</string>
     <string name="settings_pscope_replace_key">输入新的 Key 替换</string>
     <string name="settings_pscope_summary_none">只留在 hub</string>
-    <string name="settings_pscope_summary_legacy">所有电脑，包括工作电脑</string>
     <string name="settings_pscope_summary_selected_none">还没选电脑</string>
     <string name="settings_pscope_summary_all">所有电脑</string>
     <string name="settings_pscope_summary_list">%1$s</string>
@@ -107,9 +104,6 @@
     <string name="settings_pscope_summary_on_demand">用到时再取</string>
     <string name="settings_pscope_summary_use">已登录的电脑也用</string>
     <string name="settings_pscope_harness_api">直接 API</string>
-    <plurals name="settings_pscope_summary_all_work">
-        <item quantity="other">所有电脑 + %1$d 台工作电脑</item>
-    </plurals>
     <plurals name="settings_pscope_machine_keys_count">
         <item quantity="other">已设 %1$d 台</item>
     </plurals>

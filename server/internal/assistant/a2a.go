@@ -165,7 +165,7 @@ func (s *Service) a2aStore() (a2aStore, error) {
 
 func (s *Service) a2aMachineAllowed(ctx context.Context, cfg assistantwire.A2AConfig, machine string) bool {
 	if machine == "" || cfg.Machines != nil && !slices.Contains(cfg.Machines, machine) ||
-		s.isWorkMachine(machine) || s.machinePending(ctx, machine) {
+		s.machinePending(ctx, machine) {
 		return false
 	}
 	if s.devs != nil {

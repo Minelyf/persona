@@ -72,7 +72,7 @@ func (h *Hub) notifyDoneUnder(owner, kind, machineID, machine, sessionID, title,
 		}
 	}
 	build := func(l i18n.Lang) map[string]any {
-		p := donePayloadIn(l, machineID, machine, sessionID, title, text)
+		p := withInterruption(donePayloadIn(l, machineID, machine, sessionID, title, text), summaryInterruption(policy))
 		if recordingID != "" {
 			p["recording_id"] = recordingID
 		}
@@ -251,7 +251,7 @@ func (h *Hub) notifyInteractionHinted(owner string, ix proto.Interaction, machin
 	if !h.push.claimTodoPushCard(key, ix.ID) {
 		return interceptReasonDedup
 	}
-	build := func(l i18n.Lang) map[string]any { return interactionPayloadIn(l, ix, machine) }
+	build := func(l i18n.Lang) map[string]any { return interactionPayloadAt(l, ix, machine, level) }
 	summary := ix.Summary
 	if ix.Private { // a Just me turn's card: what it asks stays in the app
 		summary = ""

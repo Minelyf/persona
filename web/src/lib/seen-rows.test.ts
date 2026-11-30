@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // @vitest-environment jsdom
-// Rows read from Unread or Just finished stay in place, drawn as Seen, until refreshed (#12585):
+// Rows read from Unread or Just finished stay in place, drawn as Seen, during the current page visit:
 // replays the shared cross-platform contract in spec/fixtures/sort/next/held_set.json and spec/fixtures/sort/held.json,
 // and tests the visit state machine and Unread filter `kept` updates.
 import { readFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { buildAgentGroups, buildSpaces, isHeldSeen, isQuiet, type AgentMutes, ty
 import { api } from "./api";
 import { activityOf, viewOf } from "./format";
 import { agentKey, type AgentPins } from "./pins";
-import { getSeenVisit, getShownThisVisitForTest, heldOrderFor, noteShownUnseen, releaseAllSeen, releaseSeen, resetSeenVisit, seenRowsMode, seenRowsNoticed, setSeenRowsMode, setSeenRowsNoticed } from "./seen-rows";
+import { getSeenVisit, getShownThisVisitForTest, heldOrderFor, noteShownUnseen, releaseAllSeen, releaseSeen, resetSeenVisit } from "./seen-rows";
 import { connect, getSession, markSeen, markSeenLocally, reset, viewSession } from "./store";
 import { byTime } from "./times";
 import type { Machine, Session } from "./types";
@@ -388,13 +388,13 @@ describe("visit state machine and store integration", () => {
     expect(getSeenVisit().seen["m/open"]).toBeUndefined();
     expect(getSeenVisit().open["m/open"]).toBeUndefined();
     expect(getSeenVisit().snapshots["m/open"]).toBeUndefined();
-    expect(heldOrderFor("stay", getSeenVisit()).heldSeen?.["m/open"]).toBeUndefined();
+    expect(heldOrderFor(getSeenVisit()).heldSeen?.["m/open"]).toBeUndefined();
 
     // Subsequent store updates while the chat remains open do not re-hold the cleared row.
     sock.push({ type: "sessions_delta", machine_id: "m", upsert: [session("open", "idle")], remove: [] });
     expect(getSeenVisit().open["m/open"]).toBeUndefined();
     expect(getSeenVisit().seen["m/open"]).toBeUndefined();
-    expect(heldOrderFor("stay", getSeenVisit()).heldSeen?.["m/open"]).toBeUndefined();
+    expect(heldOrderFor(getSeenVisit()).heldSeen?.["m/open"]).toBeUndefined();
     close();
   });
 
@@ -436,23 +436,17 @@ describe("visit state machine and store integration", () => {
     expect(activityOf(getSession("m", "b")!)).toBe("idle");
   });
 
-  it("leave mode holds only the open row and releases it when the chat closes", () => {
-    setSeenRowsMode("leave");
-    expect(seenRowsMode()).toBe("leave");
-    expect(seenRowsNoticed()).toBe(true);
+  it("releases read rows and snapshots at a page boundary while keeping unread candidates", () => {
     online([session("open", "unread"), session("other", "unread")]);
     noteShownUnseen({ "m/open": "unread", "m/other": "unread" });
     const close = open("m", "open");
-    expect(heldOrderFor("leave", getSeenVisit())).toEqual({ heldSeen: { "m/open": "unread" } });
-    expect(getSeenVisit().seen).toEqual({});
+    expect(heldOrderFor(getSeenVisit())).toEqual({ heldSeen: { "m/open": "unread" } });
+    resetSeenVisit(true);
+    expect(heldOrderFor(getSeenVisit())).toEqual({});
+    expect(getSeenVisit().snapshots).toEqual({});
+    expect([...getShownThisVisitForTest().keys()]).toEqual(["m/other"]);
+    expect(activityOf(getSession("m", "open")!)).toBe("idle");
     close();
-    expect(heldOrderFor("leave", getSeenVisit())).toEqual({});
-    // Switching back to stay keeps noticed true.
-    setSeenRowsMode("stay");
-    expect(seenRowsMode()).toBe("stay");
-    expect(seenRowsNoticed()).toBe(true);
-    setSeenRowsNoticed(false);
-    expect(seenRowsNoticed()).toBe(false);
   });
 
   it("refresh starts the next visit with rows still unseen and reset clears everything", () => {

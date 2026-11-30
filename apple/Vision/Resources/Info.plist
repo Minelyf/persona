@@ -42,27 +42,27 @@
 		<true/>
 	</dict>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Persona lets Claude read and add calendar events when you ask, for example to check whether you are free on Friday afternoon or to book a meeting.</string>
+	<string>Persona can read and add calendar events when you ask, for example to check whether you are free on Friday afternoon or to book a meeting.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>Persona adds events to your calendar when you ask Claude to, for example to save a meeting it scheduled for you.</string>
+	<string>Persona adds events to your calendar when you ask it to, for example to save a meeting it scheduled for you.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Persona uses the camera to scan the pairing QR code printed by `personad hub pair`, for example when you first connect to your hub.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Persona lets Claude look up your contacts when you ask, for example to find a colleague's phone number or email before drafting a message.</string>
+	<string>Persona can look up your contacts when you ask, for example to find a colleague's phone number or email before drafting a message.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Persona asks for Optic ID before it types a Mac's remembered password on that Mac's lock screen, when you tap One-Tap Unlock on the Mac's page.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Persona shares your current location with Claude only when you ask, for example to find what time it is where you are or which office you are in.</string>
+	<string>Persona shares your current location only when you ask, for example to find what time it is where you are or which office you are in.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Persona records audio when you start a recording or dictate a message, for example a meeting or a spoken note. Recordings are transcribed on your device and only the text is saved to the knowledge base on your hub; the audio stays on your device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Persona saves images Claude produces to your library when you ask, for example a chart it generated.</string>
+	<string>Persona saves images it produces to your library when you ask, for example a chart it generated.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Persona lets Claude look at recent photos when you ask, for example to read a screenshot you took or describe a whiteboard photo.</string>
+	<string>Persona can look at recent photos when you ask, for example to read a screenshot you took or describe a whiteboard photo.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Persona lets Claude read and create reminders when you ask, for example to add “review the PR” to your Today list.</string>
+	<string>Persona can read and create reminders when you ask, for example to add “review the PR” to your Today list.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Persona turns your voice into text when you hold the mic button, for example to dictate a reply to Claude.</string>
+	<string>Persona turns your voice into text when you hold the mic button, for example to dictate a message for Persona.</string>
 	<key>PersonaAppGroup</key>
 	<string>$(PERSONA_APP_GROUP)</string>
 	<key>PersonaGettingStartedURL</key>

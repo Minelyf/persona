@@ -38,6 +38,7 @@ func (s *Service) probeLauncherHealth(ctx context.Context, machine, launcher str
 		s.logf("launcher health: check %s on %s: %v", launcher, machine, err)
 		return healthResult{}, false
 	}
+	res.FailOnCLIError() // a node from before #18444 passes a check answered with the CLI's quota line
 	return healthResult{ok: res.OK, agent: res.Agent, model: res.Model, millis: res.Millis, err: res.Error, source: healthSourceCheck, observed: &observed}, true
 }
 

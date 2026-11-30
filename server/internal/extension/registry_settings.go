@@ -158,7 +158,7 @@ func (r *Registry) ForgetPackOff(ctx context.Context, member string) error {
 	return nil
 }
 
-// SetConfig replaces a plugin's configuration, held to its schema first.
+// SetConfig replaces a plugin's configuration defined by the host. An edit based on a prior read uses SaveConfig.
 func (r *Registry) SetConfig(ctx context.Context, id string, raw json.RawMessage, actor string) error {
 	_, err := r.SetConfigClearing(ctx, id, raw, actor)
 	return err
@@ -171,18 +171,16 @@ var ErrSecretNotCleared = i18n.Err("extension-status.secret_not_cleared")
 // SetConfigClearing is SetConfig saying which secrets the change deleted. Entry-list removals and address changes
 // commit their secret deletions with the configuration. BoundSecrets retains its legacy fail-closed cleanup.
 func (r *Registry) SetConfigClearing(ctx context.Context, id string, raw json.RawMessage, actor string) (cleared []string, err error) {
-	return r.SaveConfig(ctx, id, raw, actor, false, nil)
+	return r.saveConfig(ctx, id, raw, actor, false, nil)
 }
 
-// SetConfigPreservingEntries saves an older client's full-config draft without letting it add, remove, reorder or
-// rebind entry lists it cannot draw. Other fields still save normally.
-func (r *Registry) SetConfigPreservingEntries(ctx context.Context, id string, raw json.RawMessage, actor string) (cleared []string, err error) {
-	return r.SaveConfig(ctx, id, raw, actor, true, nil)
+// SaveConfig commits a draft at its expected revision and checks it under the operation lock. An empty revision
+// never matches a saved configuration.
+func (r *Registry) SaveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, preserveLists bool, expected string) ([]string, error) {
+	return r.saveConfig(ctx, id, raw, actor, preserveLists, &expected)
 }
 
-// SaveConfig checks the client's revision again under the operation lock that serializes settings commits.
-// A nil expectation keeps the unconditional API, with the existing guards against changes during preparation.
-func (r *Registry) SaveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, preserveLists bool, expected *string) (cleared []string, err error) {
+func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, preserveLists bool, expected *string) (cleared []string, err error) {
 	p, err := r.editableSnapshot(id)
 	if err != nil {
 		return nil, err

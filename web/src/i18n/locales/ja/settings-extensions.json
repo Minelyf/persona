@@ -175,5 +175,7 @@
   "entry_rebind_hint": "変更したアドレスを保存すると、その項目のシークレットは消去されます。",
   "entry_remove_title": "「{entry}」を削除しますか？",
   "entry_remove_body": "保存すると、この項目と保存済みのシークレットが削除されます。",
-  "entry_remove_confirm": "項目を削除"
+  "entry_remove_confirm": "項目を削除",
+  "setup_guide_button": "セットアップガイド",
+  "setup_guide_open_link": "リンクを開く"
 }

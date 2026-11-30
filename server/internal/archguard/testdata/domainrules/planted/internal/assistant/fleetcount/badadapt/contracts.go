@@ -53,3 +53,30 @@ func OpenTitle(w fleetcount.Why, open assistantwire.Opener) { // adapter-exporte
 func PutRowVia(row assistantwire.NeedsYouRow, src assistantwire.RowSource) error {
 	return src.Rows().Put(row)
 }
+
+// ReturnAnyPayload returns a contract struct whose exported field has type any.
+func ReturnAnyPayload(w fleetcount.Why) assistantwire.AnyPayload { // adapter-exported-result
+	return assistantwire.AnyPayload{Payload: WhyWord(w)}
+}
+
+// ReturnExtraBag returns a contract struct whose exported map holds interface{} values.
+func ReturnExtraBag(w fleetcount.Why) assistantwire.ExtraBag { // adapter-exported-result
+	return assistantwire.ExtraBag{Extra: map[string]interface{}{"why": WhyWord(w)}}
+}
+
+// WriteAnyPayload takes a contract struct whose exported any field can carry a pointer or callback.
+func WriteAnyPayload(w fleetcount.Why, p assistantwire.AnyPayload) { // adapter-exported-result
+	if fn, ok := p.Payload.(func(string)); ok {
+		fn(WhyWord(w))
+	}
+}
+
+// WriteExtraBag takes a contract struct whose exported map holds interface{} values.
+func WriteExtraBag(w fleetcount.Why, b assistantwire.ExtraBag) { // adapter-exported-result
+	b.Extra["why"] = WhyWord(w)
+}
+
+// ReturnOpaqueNote returns a contract struct whose exported fields are plain data (its unexported any is unreachable).
+func ReturnOpaqueNote(w fleetcount.Why) assistantwire.OpaqueNote {
+	return assistantwire.OpaqueNote{Label: WhyWord(w)}
+}

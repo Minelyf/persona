@@ -37,6 +37,8 @@ const { getState } = await import("../lib/store");
 const { navigate, useRoute } = await import("../lib/router");
 const { afterBack, onOverlayEntry } = await import("../lib/back-close");
 const { TodosView } = await import("./Todos");
+const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+await HandoverDialog.preload();
 const { t } = await import("../i18n");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -67,7 +69,9 @@ const mount = async (at: string) => {
   await settle();
 };
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-todo="${id}"]`)!;
-const current = () => [...host.querySelectorAll<HTMLElement>("[data-todo][aria-current]")].map((el) => el.dataset.todo);
+const current = () =>
+  [...host.querySelectorAll<HTMLElement>('[data-todo] [data-testid="todo-row-open"][aria-current="true"]')]
+    .map((el) => el.closest<HTMLElement>("[data-todo]")?.dataset.todo);
 // the to-dos whose page asked the hub for its repositories or decisions
 const loaded = () => [...new Set(api.mock.calls.map(([path]) => /^\/todos\/([^/?]+)\/(?:repositories|decisions)/.exec(path)?.[1]).filter(Boolean))];
 const detail = () => host.querySelector("[data-testid=todos-detail-column]")!;

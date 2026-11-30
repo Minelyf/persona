@@ -3,7 +3,7 @@
 // whether it also runs where Claude Code / Codex has a service of its own, and keys for single computers. The logic
 // is lib/provider-scope.ts; ProviderWizard holds the form and sends it.
 import { useState } from "react";
-import { addableWork, choosable, keyMachines, ownServiceOf, scopeProblem, type ScopeForm, type ScopeView, type Share } from "../../lib/provider-scope";
+import { choosable, keyMachines, ownServiceOf, scopeProblem, type ScopeForm, type ScopeView, type Share } from "../../lib/provider-scope";
 import { hubHas, useStore } from "../../lib/store";
 import { Switch } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -27,22 +27,21 @@ export function ProviderScope({ scope, setScope, old, kind, agent, assign = fals
   const [keysOpen, setKeysOpen] = useState(false);
   const name = (id: string) => machines.find((m) => m.id === id)?.name || id;
   const problem = scopeProblem(scope);
-  const toggle = (k: "machines" | "work", id: string) =>
-    setScope((x) => ({ ...x, [k]: x[k].includes(id) ? x[k].filter((y) => y !== id) : [...x[k], id] }));
+  const toggle = (id: string) =>
+    setScope((x) => ({ ...x, machines: x.machines.includes(id) ? x.machines.filter((y) => y !== id) : [...x.machines, id] }));
   // the harnesses whose own sign-in the node can see (launchers.md "A usable service of its own")
   const ownDetected = kind !== "api" && (!agent || agent === "claude" || agent === "codex");
-  const work = scope.share === "all" ? addableWork(machines, scope.work) : [];
   const stored = old?.key_machines ?? [];
   const keyed = [...keyMachines(scope, machines), ...stored].filter((id, i, all) => all.indexOf(id) === i);
   const ownKeys = Object.values(scope.keys).filter((k) => k.trim()).length;
 
-  const list = (k: "machines" | "work", ids: string[], label: string) => (
+  const list = (ids: string[], label: string) => (
     <ul aria-label={label} className="overflow-hidden rounded-card bg-surface shadow-btn">
       {ids.map((id) => (
         <li key={id} className="border-b border-line last:border-b-0">
-          <button type="button" role="checkbox" aria-checked={scope[k].includes(id)} onClick={() => toggle(k, id)}
+          <button type="button" role="checkbox" aria-checked={scope.machines.includes(id)} onClick={() => toggle(id)}
             className="touch-hit flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover">
-            <CheckMark on={scope[k].includes(id)} />
+            <CheckMark on={scope.machines.includes(id)} />
             <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{name(id)}</span>
           </button>
         </li>
@@ -78,15 +77,9 @@ export function ProviderScope({ scope, setScope, old, kind, agent, assign = fals
 
       {scope.share === "selected" && (
         <div className="flex flex-col gap-1">
-          {chosen.length ? list("machines", chosen, t("settings-providerscope.machines")) : <p className="rounded-card bg-inset px-3 py-4 text-center text-[12px] text-ink-3 shadow-hairline">{t("settings-providerscope.no_machines")}</p>}
+          {chosen.length ? list(chosen, t("settings-providerscope.machines")) : <p className="rounded-card bg-inset px-3 py-4 text-center text-[12px] text-ink-3 shadow-hairline">{t("settings-providerscope.no_machines")}</p>}
           {problem && <p role="alert" className="text-[11px] text-red">{problem}</p>}
         </div>
-      )}
-
-      {work.length > 0 && (
-        <Labelled label={t("settings-providerscope.work")} hint={t("settings-providerscope.work_hint")}>
-          {list("work", work, t("settings-providerscope.work"))}
-        </Labelled>
       )}
 
       {scope.share !== "none" && (

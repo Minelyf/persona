@@ -182,7 +182,8 @@
     <string name="agents_copy_workspace_path">Copy workspace path</string>
     <!-- A computer's repositories with nothing going on, one row each (iOS "Idle Repositories", #4338 A8) -->
     <string name="agents_idle_repositories">Idle repositories</string>
-    <string name="agents_card_question">Claude has a question</string>
+    <string name="agents_card_question">Persona has a question</string>
+    <string name="agents_card_question_claude">Claude has a question</string>
     <string name="agents_card_question_by">%1$s has a question</string>
     <string name="agents_card_permission">Waiting for your approval</string>
     <string name="agents_card_permission_by">%1$s is waiting for your approval</string>

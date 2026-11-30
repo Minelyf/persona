@@ -23,6 +23,8 @@ vi.mock("../lib/new-agent", async (orig) => ({ ...(await orig<typeof import("../
 
 const { getState } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
+const { NewTodoDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+await NewTodoDialog.preload();
 const { imageHead, TODO_IMAGE_BYTES } = await import("../lib/todo-image");
 const { MAX_PICTURE_SOURCE } = await import("../lib/image-limits");
 const { imagePayload: readPayload } = await vi.importActual<typeof import("../lib/attachments")>("../lib/attachments");

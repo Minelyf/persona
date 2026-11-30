@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PERSONA_SERVERS } from "./compatibility";
-import { chatLines, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, parseUserText, pickSubject, segments, openRecap, personaToolVerb, supervisionTool, supervisionVisible, toolChip, toolDisplayName, toolLabel, formatDuration } from "./turns";
-import type { Item } from "./types";
+import { chatLines, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, parseUserText, pickSubject, segments, openRecap, personaToolVerb, supervisionTool, supervisionVisible, toolChip, toolDisplayName, toolLabel, formatDuration, withSessionTurnError } from "./turns";
+import type { Item, Session } from "./types";
 
 const u = (seq: number, text: string, extra: Partial<Item> = {}): Item => ({ id: `u${seq}#0`, seq, role: "user", kind: "text", text, ...extra });
 const a = (seq: number, text: string): Item => ({ id: `a${seq}#0`, seq, role: "assistant", kind: "text", text });
@@ -291,11 +291,17 @@ describe("chatLines", () => {
     expect(empty([u(1, "/model opus"), notice(2, "Set model to Opus")])).toBe(false);
     expect(empty([u(1, "/cost"), notice(2, "Total cost: $0.04")])).toBe(false);
 
-    // Model-invoking slash commands, file paths, and ordinary messages still report an empty response.
+    // Model-invoking slash commands, file paths, and ordinary messages still report an empty response, whereas
+    // terminal API error notices become apiError lines and do not masquerade as empty turns.
     const thinking: Item = { id: "t2#0", seq: 2, role: "assistant", kind: "thinking", text: "Reviewing" };
     expect(empty([u(1, "/review")])).toBe(true);
     expect(empty([u(1, "/review"), thinking, a(3, " ")])).toBe(true);
-    expect(empty([u(1, "/review"), notice(2, "API Error: 503 Unavailable")])).toBe(true);
+    const errNoticeLines = chatLines([u(1, "/review"), notice(2, "API Error: 503 Unavailable")]);
+    expect(kinds(errNoticeLines)).toEqual(["segment", "apiError"]);
+    expect(errNoticeLines[0].kind === "segment" && errNoticeLines[0].seg.emptyResponse).toBeUndefined();
+    const retryingLines = chatLines([u(1, "/review"), notice(2, "API 错误：Overloaded（正在重试）")]);
+    expect(kinds(retryingLines)).toEqual(["segment"]);
+    expect(retryingLines[0].kind === "segment" && retryingLines[0].seg.steps.map((s) => s.kind)).toEqual(["notice"]);
     expect(empty([u(1, "/compact/notes.md")])).toBe(true);
     expect(empty([u(1, "/etc/hosts"), notice(2, "Checked")])).toBe(true);
     expect(empty([u(1, "Please run /compact")])).toBe(true);
@@ -675,4 +681,46 @@ it("recognizes Antigravity single-underscore and scoped Persona MCP tool names",
   const call: Item = { id: "c1", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "call_1", tool_name: "mcp_persona_0c671287_notify_user", tool_input: { message: "Ready" } };
   const ok: Item = { id: "r1", seq: 3, role: "user", kind: "tool_result", tool_use_id: "call_1", text: "Notification sent." };
   expect(supervisionVisible([u(1, "Check"), call, ok], new Map([["call_1", ok]]), false)).toBe(true);
+});
+
+describe("withSessionTurnError", () => {
+  const baseSession: Pick<Session, "turn_error" | "turn_error_kind" | "turn_error_code" | "updated_at" | "state_since"> = {};
+
+  it("appends an apiError line and clears emptyResponse on the trailing segment", () => {
+    const base = chatLines([u(1, "Check this")]);
+    expect(base[0].kind === "segment" && base[0].seg.emptyResponse).toBe(true);
+    const out = withSessionTurnError(base, {
+      ...baseSession,
+      turn_error: "Assistant process exited unexpectedly: out of memory",
+      turn_error_kind: "transient",
+    });
+    expect(out.map((l) => l.kind)).toEqual(["segment", "apiError"]);
+    expect(out[0].kind === "segment" && out[0].seg.emptyResponse).toBeUndefined();
+    expect(out[1].kind === "apiError" && out[1].info.transient).toBe(true);
+    expect(out[1].kind === "apiError" && out[1].info.raw).toBe("Assistant process exited unexpectedly: out of memory");
+  });
+
+  it("returns the same array reference on no-op inputs, stopped turns, interrupts, and existing apiError lines", () => {
+    const empty = chatLines([u(1, "Check this")]);
+    expect(withSessionTurnError([], { turn_error: "API Error: 502" })).toEqual([]);
+    expect(withSessionTurnError(empty, undefined)).toBe(empty);
+    expect(withSessionTurnError(empty, { turn_error: "   " })).toBe(empty);
+    expect(withSessionTurnError(empty, { turn_error: "Interrupted", turn_error_kind: "stopped" })).toBe(empty);
+
+    const interrupted = chatLines([u(1, "go"), { id: "n2#0", seq: 2, role: "system", kind: "notice", text: "已中断" }]);
+    expect(withSessionTurnError(interrupted, { turn_error: "API Error: 502" })).toBe(interrupted);
+
+    const errored = chatLines([u(1, "go"), a(2, "API Error: 502 bad gateway")]);
+    expect(withSessionTurnError(errored, { turn_error: "API Error: 502 bad gateway" })).toBe(errored);
+  });
+
+  it("refines transient from turn_error_kind and surfaces no_output text directly", () => {
+    const base = chatLines([u(1, "Check this")]);
+    const userErr = withSessionTurnError(base, { turn_error: "Buffered stdout exceeded scanner limit", turn_error_kind: "user" });
+    expect(userErr[1].kind === "apiError" && userErr[1].info.transient).toBe(false);
+
+    const noOut = withSessionTurnError(base, { turn_error: "This turn had no output", turn_error_kind: "no_output" });
+    expect(noOut[1].kind === "apiError" && noOut[1].info.transient).toBe(true);
+    expect(noOut[1].kind === "apiError" && noOut[1].info.reason).toBe("This turn had no output");
+  });
 });

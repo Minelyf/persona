@@ -780,7 +780,14 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 					continue
 				}
 			}
-			if err := s.historySync(ctx, st, source, c); err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
+			err := s.historySync(ctx, st, source, c)
+			// A concurrent switch can hold the logical row briefly. Observation keeps
+			// its NOWAIT fence; contention is not a durable-history failure and needs
+			// neither an error log nor a one-minute backoff before the normal sweep.
+			if errors.Is(err, db.ErrConversationSwitchBusy) {
+				continue
+			}
+			if err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
 				k := searchKey{source, c.SessionID}
 				now := s.historyNow()
 				s.history.mu.Lock()

@@ -167,7 +167,7 @@ func TestDeliveryApprovalFollowsPRStatus(t *testing.T) {
 	observe("open", true, now.Add(time.Second))
 	checkDeliveryApproval(t, s, task.ID, deliveryPR, readyGate, unblockSupervisor) // its supervisor reads it first (#13191)
 	observe("open", false, now.Add(2*time.Second))
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, "", unblockOther)
+	checkDeliveryApproval(t, s, task.ID, deliveryPR, readyGate, unblockSupervisor)
 
 	const mergeGate = "Approve the merge"
 	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: mergeGate, Unblock: unblockUser, At: now.Add(3 * time.Second)})
@@ -196,27 +196,9 @@ func TestDeliveryApprovalPreservesIndependentDecisionOnMerge(t *testing.T) {
 	checkDeliveryApproval(t, s, task.ID, deliveryMerged, decision["reason"].(string), unblockUser)
 }
 
-func TestDeliveryApprovalReadsLegacyExternalActor(t *testing.T) {
+func TestDeliveryApprovalKeepsRecordedActor(t *testing.T) {
 	s, _, task := newSupervisedService(t)
-	const gate = "等部署集成 Agent 实测"
-	s.setTaskDelivery(context.Background(), task.ID, TodoDelivery{State: deliveryMerged, Gate: gate, Unblock: unblockUser, At: time.Now()})
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, gate, unblockOther)
-}
-
-func TestJudgedDeliveryUsesExplicitExternalWait(t *testing.T) {
-	for _, gate := range []string{"等部署集成 Agent 实测", "等维护者合并", "待评审人回复", "Wait for the deployment agent", "Awaiting maintainer review"} {
-		if got := judgedDelivery(deliveryPR, gate, unblockUser, nil); got.Gate != gate || got.Unblock != unblockOther {
-			t.Errorf("judged external wait %q = %+v", gate, got)
-		}
-	}
-	const reply = `<closeout status="blocked" merged="no" deployed="no">
-artifact: pr https://github.com/example/app/pull/42
-waiting: Waiting for the reviewer to respond
-</closeout>`
-	if got := judgedDelivery(deliveryPR, "", unblockUser, []taskDoneReply{doneReply(reply)}); got.Unblock != unblockOther {
-		t.Errorf("judged closeout = %+v", got)
-	}
-	if got := judgedDelivery(deliveryPR, "Waiting for your approval to contact the reviewer", unblockUser, nil); got.Unblock != unblockUser {
-		t.Errorf("explicit owner approval = %+v", got)
-	}
+	const gate = "Awaiting maintainer review"
+	s.setTaskDelivery(t.Context(), task.ID, TodoDelivery{State: deliveryMerged, Gate: gate, Unblock: unblockUser, At: time.Now()})
+	checkDeliveryApproval(t, s, task.ID, deliveryMerged, gate, unblockSupervisor)
 }

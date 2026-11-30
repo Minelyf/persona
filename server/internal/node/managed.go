@@ -761,11 +761,10 @@ func launchArgv(agent string, args, respArgs []string, respEffort, respModel str
 		if respModel != "" && !hasModelArg {
 			launchArgs = append(launchArgs, "--model", respModel)
 		}
-		for _, kv := range respEnv {
-			if strings.HasPrefix(kv, "GEMINI_API_KEY=") && len(kv) > len("GEMINI_API_KEY=") && !hasSettingsArg {
-				launchArgs = append(launchArgs, "--settings", `{"modelProvider":"gemini"}`)
-				break
-			}
+		// The provider this launcher's channel implies goes to this process only, never to agy's settings.json; a
+		// --settings the arguments carry (a pane's own, or a model run's settings file, which names it) is kept.
+		if provider := agyLauncherProvider(respEnv); provider != "" && !hasSettingsArg {
+			launchArgs = append(launchArgs, "--settings", agyProviderSettings(provider))
 		}
 	}
 	return append(launchArgs, args...)

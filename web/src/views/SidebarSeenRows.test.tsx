@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Web Agents seen-rows UI behavior (#12585): held rows under By status (complete & paged lists), By project, Unread
-// quick filter (including rows that become unread later), Clear seen (N), one-time notice, Settings deep-link, and Leave mode.
+// quick filter (including rows that become unread later), Clear seen (N), and visit boundaries.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,9 @@ import { seedAgentsDisplay } from "../lib/agents-display";
 import { resetAgentListFilters, setAgentListFilters } from "../lib/agent-list-filters";
 import { DEFAULT_DIMENSION_FILTERS } from "../lib/agent-chatlist-filter";
 import { loadPages } from "../lib/lazy-page";
-import { resetSeenVisit, setSeenRowsMode, setSeenRowsNoticed } from "../lib/seen-rows";
+import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
+import { navigate } from "../lib/router";
+import { resetSeenVisit } from "../lib/seen-rows";
 import { stateName } from "../lib/state-labels";
 import { connect, markSeenLocally, refresh, reset, upsertSession, viewSession } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
@@ -72,7 +74,6 @@ const sectionByTitle = (title: string) =>
     return btn?.textContent?.trim() === title;
   });
 const clearSeenBtn = (container: ParentNode = host) => container.querySelector<HTMLButtonElement>('[data-testid="agents-clear-seen"]');
-const noticeEl = () => host.querySelector<HTMLElement>('[data-testid="agents-seen-notice"]');
 const filterChip = (labelPrefix: string) =>
   [...agentsRoot().querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${t("sidebar.quick_filters")}"] [role="radio"]`)]
     .find((b) => b.getAttribute("aria-label")?.startsWith(labelPrefix));
@@ -86,7 +87,7 @@ beforeEach(() => {
   seedAgentsDisplay({ show_botmux: true, configured: true, show_filter: true });
   FakeSocket.all = [];
   vi.stubGlobal("WebSocket", FakeSocket);
-  history.replaceState(null, "", "/");
+  navigate("/", true);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -98,8 +99,7 @@ afterEach(() => {
   host.remove();
   reset();
   resetSeenVisit();
-  setSeenRowsMode("stay");
-  setSeenRowsNoticed(false);
+  resetManagerChoice();
   resetAgentListFilters();
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -119,7 +119,7 @@ const mountLegacy = async (sessions: Session[], machines: Machine[] = [mac]) => 
 };
 
 describe("Web Agents seen rows (complete list)", () => {
-  it("keeps read rows in Unread drawn as Seen, drops counts, offers Clear seen (N), and shows the one-time notice", async () => {
+  it("keeps read rows in Unread drawn as Seen, drops counts, and offers Clear seen (N)", async () => {
     localStorage.setItem("persona.agentGrouping", "state");
     await mountLegacy([
       row("a", "unread", { updated_at: "2026-01-01T00:05:00Z" }),
@@ -131,7 +131,6 @@ describe("Web Agents seen rows (complete list)", () => {
     expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent a");
     expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent b");
     expect(clearSeenBtn()).toBeNull();
-    expect(noticeEl()).toBeNull();
 
     // Open Agent a and then close its chat: it stays in Unread, drawn as Seen.
     const closeA = openChat("mac", "a");
@@ -152,21 +151,12 @@ describe("Web Agents seen rows (complete list)", () => {
     expect(filterChip(unreadTitle)?.getAttribute("aria-label")).toBe(`${unreadTitle} 1`);
     // Clear seen (1) button is shown in the Unread section header.
     expect(clearSeenBtn(unreadSec)?.textContent).toBe(t("seen-rows.clear_seen", { count: 1 }));
-    // One-time notice floats at the list's foot.
-    expect(noticeEl()?.textContent).toContain(t("seen-rows.notice"));
-
-    // Dismissing the notice hides it for good.
-    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="agents-seen-notice-dismiss"]')!.click(); });
-    await flush();
-    expect(noticeEl()).toBeNull();
-
     // Clicking Clear seen (1) moves Agent a out of Unread into Seen.
     await act(async () => { clearSeenBtn(unreadSec)!.click(); });
     await flush();
     expect(sectionByTitle(stateName("done"))?.textContent).not.toContain("Agent a");
     expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent b");
     expect(clearSeenBtn()).toBeNull();
-    expect(noticeEl()).toBeNull();
   });
 
   it("keeps a row read from Just finished in that section with Clear seen (1)", async () => {
@@ -241,22 +231,58 @@ describe("Web Agents seen rows (complete list)", () => {
     expect(sectionByTitle(stateName("done"))?.textContent).not.toContain("Agent a");
   });
 
-  it("in Leave mode holds only the open row and drops it when its chat closes, with no notice or Clear seen", async () => {
+  it("retains a read row until navigation, even in the Unread quick filter", async () => {
+    localStorage.setItem("agents.seenRows", "leave");
     localStorage.setItem("persona.agentGrouping", "state");
-    setSeenRowsMode("leave");
-    setSeenRowsNoticed(false);
+    localStorage.setItem("persona.agentFilter", "unread");
     await mountLegacy([row("a", "unread"), row("b", "unread")]);
 
-    const closeA = openChat("mac", "a");
+    act(() => markSeenLocally("mac", "a"));
     await flush();
     expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent a");
-    expect(clearSeenBtn()).toBeNull();
-    expect(noticeEl()).toBeNull();
+    // Opening a control on the same page does not end the visit.
+    act(() => navigate("/?view=chat"));
+    await flush();
+    expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent a");
 
-    closeA();
+    act(() => navigate({ name: "machines" }));
     await flush();
     expect(sectionByTitle(stateName("done"))?.textContent).not.toContain("Agent a");
     expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent b");
+    expect(clearSeenBtn()).toBeNull();
+  });
+
+  it("ends the visit when switching assistants without navigating", async () => {
+    localStorage.setItem("persona.agentGrouping", "state");
+    await mountLegacy([row("a", "unread"), row("b", "unread")]);
+    act(() => markSeenLocally("mac", "a"));
+    await flush();
+    expect(clearSeenBtn()).not.toBeNull();
+
+    await act(async () => chooseManager("other-assistant"));
+    await flush();
+    expect(clearSeenBtn()).toBeNull();
+    expect(sectionByTitle(stateName("done"))?.textContent).not.toContain("Agent a");
+  });
+
+  it("keeps a newly read row while its session link resolves to the same pane", async () => {
+    localStorage.setItem("persona.agentGrouping", "state");
+    localStorage.setItem("persona.agentFilter", "unread");
+    await mountLegacy([row("a", "unread"), row("b", "unread")]);
+    const link = agentsRoot().querySelector<HTMLAnchorElement>('a[href="/s/mac/a"]')!;
+    act(() => link.click());
+    openChat("mac", "a");
+
+    act(() => navigate({ name: "tab", mid: "mac", sid: "a", space: "workspace", slot: "tab" }, true));
+    await flush();
+    expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent a");
+    expect(clearSeenBtn()?.textContent).toBe(t("seen-rows.clear_seen", { count: 1 }));
+
+    act(() => navigate({ name: "tab", mid: "mac", sid: "b", space: "workspace", slot: "tab" }));
+    await flush();
+    expect(sectionByTitle(stateName("done"))?.textContent).not.toContain("Agent a");
+    expect(sectionByTitle(stateName("done"))?.textContent).toContain("Agent b");
+    expect(clearSeenBtn()).toBeNull();
   });
 
   it("keeps an otherwise idle space active under By project while it holds a read row", async () => {
@@ -327,17 +353,7 @@ describe("Web Agents seen rows (complete list)", () => {
     expect(clearSeenBtn()).toBeNull();
   });
 
-  it("navigates to Settings › Seen Agents when clicking Change in Settings on the notice", async () => {
-    localStorage.setItem("persona.agentGrouping", "state");
-    await mountLegacy([row("a", "unread")]);
-    act(() => markSeenLocally("mac", "a"));
-    await flush();
 
-    const btn = host.querySelector<HTMLButtonElement>('[data-testid="agents-seen-notice-settings"]')!;
-    expect(btn.textContent).toBe(t("seen-rows.change_in_settings"));
-    await act(async () => { btn.click(); });
-    expect(location.pathname + location.hash).toBe("/settings#settings-seen-rows");
-  });
 });
 
 describe("Web Agents seen rows (paged list / BoundedAgentsBlock)", () => {
@@ -396,7 +412,6 @@ describe("Web Agents seen rows (paged list / BoundedAgentsBlock)", () => {
     expect(unreadGroup()?.textContent).toContain("Agent p1");
     expect(unreadGroup()?.querySelector('a[href="/s/mac/p1"] .status-mark')?.getAttribute("data-state")).toBe("idle");
     expect(clearSeenBtn(unreadGroup()!)?.textContent).toBe(t("seen-rows.clear_seen", { count: 1 }));
-    expect(noticeEl()).not.toBeNull();
 
     // Clear seen drops it cleanly.
     await act(async () => { clearSeenBtn(unreadGroup()!)!.click(); });

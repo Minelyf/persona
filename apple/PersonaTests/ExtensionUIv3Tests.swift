@@ -252,6 +252,151 @@ struct ExtensionUIv3Tests {
         #expect(mine.stale && !other.stale)
     }
 
+    @Test func theControllerProtocolKeepsItsActionEntryPoint() async {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/plugins/notes/-/ui/list", json: #"{"view":{"title":"Ready","sections":[]}}"#)
+        let model = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { hub.client }))
+        let controller: any ExtensionViewControlling = model
+        let outcome = await controller.perform(.init(id: "open"), with: [:])
+        #expect(outcome.error == nil && model.view?.title == "Ready")
+    }
+
+    private nonisolated static let spaceTabs = #"{"name":"space","value":"a","items":[{"value":"a","title":"A"},{"value":"b","title":"B"}],"action":{"id":"switch"}}"#
+
+    @Test func aLateRefreshCannotReplaceTheSelectedSpace() async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/plugins/notes/-/ui/list"
+        hub.on("POST", path, json: #"{"view":{"tabs":\#(Self.spaceTabs),"sections":[]}}"#)
+        var client = hub.client
+        let m = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { client }))
+        await m.load()
+        let refreshGate = ResponseGate()
+        client.transport = { req in
+            let body = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
+            if body["action"] == nil { return await refreshGate.answer() }
+            return Data(#"{"view":{"title":"B","tabs":{"name":"space","value":"b","items":[],"action":{"id":"switch"}},"sections":[]}}"#.utf8)
+        }
+        let refresh = Task { await m.refresh() }
+        await refreshGate.waitUntilRequested()
+        let outcome = await m.pickTab("b")
+        #expect(outcome.error == nil && !outcome.cancelled)
+        #expect(m.values["space"] == "b")
+        await refreshGate.finish(Data(#"{"view":{"title":"A","tabs":\#(Self.spaceTabs),"sections":[]}}"#.utf8))
+        await refresh.value
+        #expect(m.view?.title == "B" && m.values["space"] == "b")
+        #expect(!m.loading && m.running == nil)
+    }
+
+    @Test func aNewTabSupersedesAnOlderActionWithoutLosingItsHighlight() async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/plugins/notes/-/ui/list"
+        hub.on("POST", path, json: #"{"view":{"tabs":\#(Self.spaceTabs),"sections":[]}}"#)
+        var client = hub.client
+        let m = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { client }))
+        await m.load()
+        let old = ResponseGate()
+        client.transport = { req in
+            let body = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
+            if body["values"]?["space"] == .string("b") { return await old.answer() }
+            return Data(#"{"view":{"title":"A","tabs":\#(Self.spaceTabs),"sections":[]}}"#.utf8)
+        }
+        let first = Task { await m.pickTab("b") }
+        await old.waitUntilRequested()
+        _ = await m.pickTab("a")
+        await old.finish(Data(#"{"view":{"title":"B","sections":[]},"open_url":"https://example.com"}"#.utf8))
+        let outcome = await first.value
+        #expect(outcome.cancelled && outcome.url == nil)
+        #expect(m.values["space"] == "a" && m.view?.title == "A" && m.running == nil)
+    }
+
+    @Test func aFailedOrIneffectiveTabCanBeRetried() async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/plugins/notes/-/ui/list"
+        let unchanged = #"{"view":{"tabs":\#(Self.spaceTabs),"sections":[]}}"#
+        hub.on("POST", path, json: unchanged)
+        let m = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { hub.client }))
+        await m.load()
+        _ = await m.pickTab("b")
+        #expect(m.values["space"] == "a")
+        hub.on("POST", path) { _ in throw APIError(status: 500, message: "Unavailable") }
+        let failed = await m.pickTab("b")
+        #expect(failed.error != nil && m.values["space"] == "a")
+        hub.on("POST", path, json: unchanged)
+        _ = await m.pickTab("b")
+        #expect(hub.sent("POST", path).count == 4)
+    }
+
+    @Test func repeatedTabValuesStillHaveIndependentSelectionGenerations() async {
+        let hub = FakeHub()
+        let path = "/api/v1/plugins/notes/-/ui/list"
+        hub.on("POST", path, json: #"{"view":{"tabs":\#(Self.spaceTabs),"sections":[]}}"#)
+        let model = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { hub.client }))
+        await model.load()
+        let old = ResponseGate(), latest = ResponseGate()
+        hub.onAsync("POST", path) { _ in await old.answer() }
+        let oldExecute = model.preparedTab("b")
+        let first = Task { await oldExecute() }
+        await old.waitUntilRequested()
+        let superseded = model.preparedTab("a")
+        let latestExecute = model.preparedTab("b")
+        let skipped = await superseded()
+        #expect(skipped.cancelled)
+        hub.onAsync("POST", path) { _ in await latest.answer() }
+        let last = Task { await latestExecute() }
+        await latest.waitUntilRequested()
+        await old.finish(Data(#"{"toast":"Old selection","open_url":"https://example.com"}"#.utf8))
+        let obsolete = await first.value
+        #expect(obsolete.cancelled && obsolete.url == nil && obsolete.toast == nil)
+        #expect(model.values["space"] == "b" && model.running != nil)
+        await latest.finish(Data(#"{"view":{"title":"B","tabs":{"name":"space","value":"b","items":[],"action":{"id":"switch"}},"sections":[]}}"#.utf8))
+        let accepted = await last.value
+        #expect(!accepted.cancelled && model.values["space"] == "b" && model.view?.title == "B")
+    }
+
+    @Test func aCapturedTabInvalidatesARefreshBeforeItsTaskStarts() async {
+        let hub = FakeHub()
+        let path = "/api/v1/plugins/notes/-/ui/list"
+        hub.on("POST", path, json: #"{"view":{"title":"A","tabs":\#(Self.spaceTabs),"sections":[]}}"#)
+        let model = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { hub.client }))
+        await model.load()
+        let gate = ResponseGate()
+        hub.onAsync("POST", path) { _ in await gate.answer() }
+        let refresh = Task { await model.refresh() }
+        await gate.waitUntilRequested()
+        let execute = model.preparedTab("b")
+        #expect(model.values["space"] == "b")
+        await gate.finish(Data(#"{"view":{"title":"Old refresh","tabs":\#(Self.spaceTabs),"sections":[]}}"#.utf8))
+        await refresh.value
+        #expect(model.view?.title == "A" && model.values["space"] == "b")
+        hub.onAsync("POST", path) { _ in throw APIError(status: 500, message: "Unavailable") }
+        let failed = await execute()
+        #expect(failed.error != nil && model.values["space"] == "a")
+    }
+
+    @Test func aFallbackReadCannotUndoNewerTabNavigation() async {
+        let hub = FakeHub()
+        let path = "/api/v1/plugins/notes/-/ui/list"
+        hub.on("POST", path, json: #"{"view":{"title":"A","tabs":\#(Self.spaceTabs),"sections":[]}}"#)
+        let model = ExtensionViewModel(plugin: "notes", ui: "list", deps: .init(api: { hub.client }))
+        await model.load()
+        let gate = ResponseGate()
+        hub.onAsync("POST", path) { request in
+            let body = try JSON.decoder.decode(JSONValue.self, from: request.body ?? Data())
+            if body["action"] != nil { return Data("{}".utf8) }
+            return await gate.answer()
+        }
+        let first = Task { await model.pickTab("b") }
+        await gate.waitUntilRequested()
+        hub.onAsync("POST", path) { _ in
+            Data(#"{"view":{"title":"A","tabs":\#(Self.spaceTabs),"sections":[]}}"#.utf8)
+        }
+        _ = await model.pickTab("a")
+        await gate.finish(Data(#"{"view":{"title":"Old fallback","tabs":{"name":"space","value":"b","items":[],"action":{"id":"switch"}},"sections":[]}}"#.utf8))
+        let obsolete = await first.value
+        #expect(obsolete.cancelled && model.values["space"] == "a" && model.view?.title == "A")
+        #expect(model.running == nil)
+    }
+
     private actor ResponseGate {
         private var result: Data?
         private var requested = false

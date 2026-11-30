@@ -1,5 +1,6 @@
 {
   "state_ok": "已连接",
+  "state_starting": "正在启动",
   "state_not_configured": "未配置",
   "state_not_signed_in": "未登录",
   "state_no_permission": "没有权限",

@@ -277,9 +277,6 @@ func (st *todoStage) refreshRuntimeDelivery(at time.Time, mode assistantwire.Com
 	if prev := st.Delivery; prev == nil || prev.State != d.State || prev.Gate != d.Gate || prev.Unblock != d.Unblock {
 		st.Delivery = &d
 	}
-	if stage := deliveryStage(d.State); stageIndex(stage) > stageIndex(st.Stage) {
-		st.Stage = stage
-	}
 }
 
 func prNeedsWork(p TodoPRStatus) bool {
@@ -397,10 +394,20 @@ func (s *Service) updateTaskRuntime(ctx context.Context, id string, update func(
 }
 
 func (s *Service) keepTodoStageLocked(ctx context.Context, id string, st todoStage) error {
+	return s.keepTodoStageWithClaimLocked(ctx, id, st, nil)
+}
+
+func (s *Service) keepTodoStageWithClaimLocked(ctx context.Context, id string, st todoStage, claim *prStatusClaim) error {
 	next := maps.Clone(s.reports.stages)
 	next[id] = st
 	if store := s.store(); store != nil {
-		if err := store.PutSetting(ctx, reportStagesKey, next); err != nil {
+		var err error
+		if claim == nil {
+			err = store.PutSetting(ctx, reportStagesKey, next)
+		} else {
+			err = putPRStatusClaim(ctx, store, *claim, next)
+		}
+		if err != nil {
 			return fmt.Errorf("save task stage: %w", err)
 		}
 	}

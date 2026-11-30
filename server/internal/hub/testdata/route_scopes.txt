@@ -78,7 +78,10 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/connectors/sent/chat-rules/{id}
 -                    DELETE /api/v1/connectors/{id}/archive
 -                    DELETE /api/v1/connectors/{id}/data
+agents.control       DELETE /api/v1/entities/links/{id}
+agents.control       DELETE /api/v1/entities/resources/{id}
 -                    DELETE /api/v1/execution/channels/{name}
+-                    DELETE /api/v1/execution/pools/{id}
 -                    DELETE /api/v1/extensions/-/operations/{op}
 -                    DELETE /api/v1/extensions/{id}/-/auth/loopback/{token}
 -                    DELETE /api/v1/extensions/{id}/-/dev
@@ -259,8 +262,13 @@ decisions.raise      GET /api/v1/decisions/{id}
 -                    GET /api/v1/devices/{id}/prefs
 -                    GET /api/v1/devices/{id}/sessions
 -                    GET /api/v1/endpoints
+agents.read          GET /api/v1/entities/links
+agents.read          GET /api/v1/entities/resources
 -                    GET /api/v1/execution/catalog
 -                    GET /api/v1/execution/channels
+assistant.start_defaults GET /api/v1/execution/pools
+assistant.start_defaults GET /api/v1/execution/pools/{id}
+machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions
 -                    GET /api/v1/extensions/-/audit
 -                    GET /api/v1/extensions/-/catalog/{mid}/{id}/icon
@@ -501,6 +509,7 @@ agents.read          GET /api/v1/workspaces
 -                    GET {link.StreamPath}
 -                    GET {peerPath}
 -                    PATCH /api/v1/agent-shares/{share_id}
+-                    PATCH /api/v1/assistant/extension-trust/{id}
 -                    PATCH /api/v1/assistant/memory/{name}
 inbox.write          PATCH /api/v1/inbox/policies/{id}
 -                    PATCH /api/v1/looks/uploads/{id}
@@ -567,6 +576,7 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/directions/{id}/start
 -                    POST /api/v1/assistant/entries/{id}/wrong
 -                    POST /api/v1/assistant/external-source-bindings
+-                    POST /api/v1/assistant/external-source-policies/batch
 -                    POST /api/v1/assistant/feed/{id}/dismiss
 -                    POST /api/v1/assistant/feed/{id}/undo-dismiss
 -                    POST /api/v1/assistant/feishu/notices/action
@@ -579,6 +589,7 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/health/tell
 -                    POST /api/v1/assistant/health/water/reminder
 -                    POST /api/v1/assistant/health/workouts
+-                    POST /api/v1/assistant/machine-handoffs
 -                    POST /api/v1/assistant/main/clear
 -                    POST /api/v1/assistant/main/new
 -                    POST /api/v1/assistant/origins/backfill
@@ -639,6 +650,8 @@ decisions.raise      POST /api/v1/decisions/{id}/withdraw
 -                    POST /api/v1/error-reports
 -                    POST /api/v1/execution/channels/rollback
 -                    POST /api/v1/execution/channels/{name}/rotate-key
+agents.control       POST /api/v1/execution/pools/resolve
+-                    POST /api/v1/execution/pools/rollback
 -                    POST /api/v1/execution/validate
 -                    POST /api/v1/extensions/-/dev
 -                    POST /api/v1/extensions/-/install
@@ -841,6 +854,7 @@ todos.write          POST /api/v1/todos
 -                    POST /api/v1/todos/{id}/backend-workspace/prepare
 -                    POST /api/v1/todos/{id}/backend-workspace/start
 -                    POST /api/v1/todos/{id}/blockers
+-                    POST /api/v1/todos/{id}/blockers/{blockerId}/satisfy
 -                    POST /api/v1/todos/{id}/decision-dismiss
 -                    POST /api/v1/todos/{id}/decision-undo-dismiss
 todos.write          POST /api/v1/todos/{id}/decisions
@@ -922,7 +936,12 @@ spaces               PUT /api/v1/assistant/tracks/{slug}/space-md
 -                    PUT /api/v1/connectors/{id}/settings
 -                    PUT /api/v1/devices/{id}/prefs
 -                    PUT /api/v1/devices/{id}/widgets
+agents.control       PUT /api/v1/entities/links/{id}
+agents.control       PUT /api/v1/entities/resources/{id}
 -                    PUT /api/v1/execution/channels/{name}
+-                    PUT /api/v1/execution/pools/slots
+-                    PUT /api/v1/execution/pools/{id}
+-                    PUT /api/v1/execution/topology
 -                    PUT /api/v1/extensions/-/upgrades
 -                    PUT /api/v1/extensions/{id}/-/auto-upgrade
 -                    PUT /api/v1/extensions/{id}/-/config

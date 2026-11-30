@@ -37,6 +37,9 @@ const (
 	shownProfileEvents  = 20
 	modelProfileRolling = "rollback" // not an id: POST /api/v1/model-profiles/rollback
 	legacyRollbackID    = "previous" // fallback rollback id for legacy single-slot Previous images
+
+	candidatePolicyPace    = "pace"    // the default: linear weekly/short-window pacing
+	candidatePolicyOrdered = "ordered" // strict declared order until a window reaches its reserve
 )
 
 var (
@@ -102,15 +105,18 @@ func profileValue(v string) *string { return &v }
 // older names the tier still answers to (strong for core, standard for dev): a stored plan task, a start-defaults
 // preset or an older client naming one resolves to this tier.
 type ModelTier struct {
-	Launcher       string          `json:"launcher"`
-	Model          string          `json:"model,omitempty"`
-	Effort         string          `json:"effort,omitempty"`
-	Speed          string          `json:"speed,omitempty"`
-	PermissionMode string          `json:"permission_mode,omitempty"`
-	Host           *string         `json:"host,omitempty"` // tier-wide start host. A profile edit can omit it to keep it or send "" to clear it.
-	Description    string          `json:"description,omitempty"`
-	Candidates     []TierCandidate `json:"candidates,omitempty"`
-	Aliases        []string        `json:"aliases,omitempty"`
+	Launcher       string `json:"launcher"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	Speed          string `json:"speed,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// CandidatePolicy is "ordered" to prefer this tier's candidates strictly in declared order while every
+	// applicable window remains above its reserve. The default pace policy is stored as "".
+	CandidatePolicy string          `json:"candidate_policy,omitempty"`
+	Host            *string         `json:"host,omitempty"` // tier-wide start host. A profile edit can omit it to keep it or send "" to clear it.
+	Description     string          `json:"description,omitempty"`
+	Candidates      []TierCandidate `json:"candidates,omitempty"`
+	Aliases         []string        `json:"aliases,omitempty"`
 	// Runtime and Channel are candidate 0's runtime and channel (docs/assistant/execution-spec.md): given with no
 	// launcher, a save fills the launcher alias that runs them. The launcher is what runs.
 	Runtime string `json:"runtime,omitempty"`
@@ -165,6 +171,9 @@ func (t *ModelTier) setFirst(c TierCandidate) {
 // normalize makes the flat fields candidate 0 and drops a list of one (the flat fields say it all), so a tier with
 // one candidate is stored exactly as before. Aliases are trimmed, in order, without repeats.
 func (t *ModelTier) normalize() {
+	if policy, ok := canonicalCandidatePolicy(t.CandidatePolicy); ok {
+		t.CandidatePolicy = policy
+	}
 	if t.Host != nil {
 		if host := strings.TrimSpace(*t.Host); host != "" {
 			t.Host = &host
@@ -192,10 +201,31 @@ func (t *ModelTier) normalize() {
 	t.Aliases = aliases
 }
 
-// equal: the same candidates, description and aliases.
+// equal: the same candidates, policy, description and aliases.
 func (t ModelTier) equal(o ModelTier) bool {
 	return t.first() == o.first() && t.startHost() == o.startHost() && t.Description == o.Description && slices.Equal(t.Candidates, o.Candidates) &&
-		slices.Equal(t.Aliases, o.Aliases)
+		slices.Equal(t.Aliases, o.Aliases) && t.CandidatePolicy == o.CandidatePolicy
+}
+
+// canonicalCandidatePolicy is the stored spelling: "pace" and "" are the default and stored as "". Ordered is the
+// only opt-in policy.
+func canonicalCandidatePolicy(v string) (string, bool) {
+	switch strings.TrimSpace(v) {
+	case "", candidatePolicyPace:
+		return "", true
+	case candidatePolicyOrdered:
+		return candidatePolicyOrdered, true
+	default:
+		return "", false
+	}
+}
+
+// policy is the behaviour the tier asks for; an absent value is the default pace policy.
+func (t ModelTier) policy() string {
+	if t.CandidatePolicy == candidatePolicyOrdered {
+		return candidatePolicyOrdered
+	}
+	return candidatePolicyPace
 }
 
 func (t ModelTier) startHost() string {

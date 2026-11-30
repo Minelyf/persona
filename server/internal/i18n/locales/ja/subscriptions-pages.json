@@ -52,6 +52,7 @@
   "builtin.status.not_configured": "未設定",
   "builtin.status.not_signed_in": "未サインイン",
   "builtin.status.ok": "接続済み",
+  "builtin.status.starting": "起動中",
   "builtin.status.rate_limited": "速度制限中",
   "builtin.status_error": "今は接続できません",
   "builtin.status_footer": "読み込み時刻は hub の前回の起動からのものです。",

@@ -599,8 +599,9 @@ it.each(["list", "lookup"])("does not interrupt from an open Agent header after 
   const before = reads();
   await act(async () => stop.click());
   await settle();
+  if (source === "lookup") await vi.waitFor(() => expect(reads()).toBe(before + 1), { timeout: 5_000 });
+  await settle();
   expect(posted("/sessions/mac/s1/interrupt")).toHaveLength(0);
-  if (source === "lookup") expect(reads()).toBe(before + 1);
 });
 
 it("after the pushes, sending and stopping still go out", async () => {

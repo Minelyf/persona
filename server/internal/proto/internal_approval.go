@@ -10,7 +10,7 @@ import (
 // not an extension-name prefix or a standing authorization. Force remains part of
 // the original input; the supervisor must approve each requested rerun.
 func InternalMaintenanceApproval(ix Interaction) bool {
-	if ix.Kind != IxPermission || ix.ToolName != "enkeep_rerun" || ix.Secret || ix.Private || len(ix.Fields) != 0 || ix.Elicitation != nil || ix.OutwardWrite || ix.OwnerProposal || ix.ApprovalBatchID != "" {
+	if ix.Kind != IxPermission || ix.ToolName != "enkeep_rerun" || ix.Secret || ix.Private || len(ix.Fields) != 0 || ix.Elicitation != nil || ix.OutwardWrite || ix.DecisionClass.Valid() || ix.OwnerProposal || ix.ApprovalBatchID != "" {
 		return false
 	}
 	var input struct {

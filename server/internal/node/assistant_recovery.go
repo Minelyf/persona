@@ -1026,7 +1026,7 @@ func managedConfiguredModels(l proto.ManagedLauncher) map[string]bool {
 }
 
 func (n *Node) cachedLauncherModels(name, agent string) (proto.LauncherModels, bool) {
-	fp := n.executionFingerprint(name, modelExecution{})
+	fp := n.catalogFingerprint(name)
 	candidates := []string{agent}
 	if agent == "" {
 		candidates = []string{"claude", "codex"}

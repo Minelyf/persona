@@ -19,7 +19,7 @@ import (
 // Handing a meeting to an Agent after it (#8852, docs/assistant/meeting-minutes.md "Handing a meeting to an Agent"):
 // POST /api/v1/recordings/{id}/handoff sends the owner's line to an Agent session they picked, after the meeting's
 // name, time and minutes (its transcript too when they ask) in a context block, as their own message to it. The Agent
-// is held to attending's rules (attendeeVerdict): one of this manager's computers, not a work computer, reachable,
+// is held to attending's rules (attendeeVerdict): one of this manager's computers, reachable,
 // listed there, taking messages, not bypassPermissions, not closed; a Persona conversation is not an Agent (the
 // follow-up is its way). A busy Agent takes it as it takes any message of the owner's. Each try is kept in
 // meeting.json's handoffs (sent, or failed and why) for the meeting's page to show and retry.
@@ -38,7 +38,7 @@ const (
 // A hand-off's problems, kept with a failed one (the page says them in the owner's words).
 const (
 	handoffNotAgent    = "not_agent"   // a Persona conversation: the follow-up is its way
-	handoffNotAllowed  = "not_allowed" // attending's "never" (work computer, bypassPermissions, another manager's…)
+	handoffNotAllowed  = "not_allowed" // attending's "never" (bypassPermissions, another manager's…)
 	handoffUnavailable = "unavailable" // its computer can't be reached, it isn't listed there, takes no messages or is closed
 	handoffSendFailed  = "send_failed" // the computer didn't take the message
 )

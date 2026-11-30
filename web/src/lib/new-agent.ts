@@ -50,6 +50,9 @@ export interface AgentLaunch {
   text: string;
   attachments: LocalAttachment[];
   todoId?: string;
+  /** Optional Execution Pool ID or alias routed by Core (POST /api/v1/sessions {pool}). */
+  pool?: string;
+  stickyMachine?: string;
   phase: "creating" | "uploading" | "sending" | "failed" | "ready";
   session?: Session;
   outgoing?: { text: string; images: { mime: string; data: string }[] };
@@ -76,7 +79,7 @@ export interface AgentLaunch {
 }
 
 /** `open: false` starts it without opening its conversation (Compare runs starts several and opens their page, #8916). */
-export function launchAgent(input: Pick<AgentLaunch, "machineId" | "cwd" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "workSession" | "inlinePrompt" | "model" | "effort" | "serviceTier" | "launcherDefaultEffort" | "permissionMode" | "host" | "ultracode" | "text" | "nameHint" | "attachments" | "todoId">, options: { open?: boolean } = {}) {
+export function launchAgent(input: Pick<AgentLaunch, "machineId" | "cwd" | "workspaceId" | "desktopProjectId" | "launcher" | "agentType" | "displayLauncher" | "displayEngine" | "displayModel" | "workSession" | "inlinePrompt" | "model" | "effort" | "serviceTier" | "launcherDefaultEffort" | "permissionMode" | "host" | "ultracode" | "text" | "nameHint" | "attachments" | "todoId" | "pool" | "stickyMachine">, options: { open?: boolean } = {}) {
   const launch: AgentLaunch = { ...input, id: `local-${uuid()}`, phase: "creating", uploaded: {}, ...launchOpIds() };
   putLaunch(launch);
   if (options.open !== false) navigate({ name: "session", mid: launch.machineId, sid: launch.id });
@@ -110,7 +113,8 @@ export function launchModelForSession(
 ): string | undefined {
   if (!launches || session.model) return undefined;
   for (const launch of Object.values(launches)) {
-    if (launch.machineId !== session.machine_id || launch.session?.session_id !== session.session_id) continue;
+    const launchMid = launch.session?.machine_id || launch.machineId;
+    if (launchMid !== session.machine_id || launch.session?.session_id !== session.session_id) continue;
     const expectedLauncher = launch.launcher || launch.displayLauncher;
     if (expectedLauncher && session.launcher && expectedLauncher !== session.launcher) continue;
     const model = launch.model || launch.displayModel;
@@ -122,7 +126,8 @@ export function launchModelForSession(
 /** `user` (a user message, or an item the hub tied to a message) is the copy of a started conversation's first message. */
 export function acknowledgeLaunch(mid: string, sid: string, user: Seen) {
   for (const launch of Object.values(getState().launches)) {
-    if (launch.phase !== "ready" || launch.machineId !== mid || launch.session?.session_id !== sid || !launch.outgoing) continue;
+    const launchMid = launch.session?.machine_id || launch.machineId;
+    if (launch.phase !== "ready" || launchMid !== mid || launch.session?.session_id !== sid || !launch.outgoing) continue;
     // the conversation's first message: nothing older in it can say the same, so no time to compare
     if (isEcho({ id: launch.messageId, text: parseUserText(launch.outgoing.text).text, images: launch.outgoing.images, at: 0 }, user)) putLaunch({ ...launch, outgoing: undefined });
   }

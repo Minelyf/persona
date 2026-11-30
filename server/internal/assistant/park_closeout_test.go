@@ -448,11 +448,10 @@ func TestAutomaticCloseoutPassivePRAdmission(t *testing.T) {
 	const source = "https://github.com/example/project/pull/42"
 	// i18n-ignore: anonymized Agent closeouts matching the reported external-wait wording.
 	reply := func(status, fields, gate string) string {
-		delivery := ""
 		if gate != "" {
-			delivery = "交付：停在 PR；卡点：" + gate + "；谁来解：其他\n"
+			fields += "\ndelivery: pr\nunblock: other\nmissing: " + gate
 		}
-		return delivery + "<closeout status=\"" + status + "\" merged=\"no\" deployed=\"no\">\n" +
+		return "<closeout status=\"" + status + "\" merged=\"no\" deployed=\"no\">\n" +
 			"artifact: pr " + source + "\n" + fields + "\n</closeout>"
 	}
 	for _, tc := range []struct {
@@ -466,10 +465,11 @@ func TestAutomaticCloseoutPassivePRAdmission(t *testing.T) {
 			strings.ReplaceAll(reply("blocked", "waiting: 等上游评审及验证维护者处理闸门。", ""), `deployed="no"`, `deployed="yes"`), false, nil, true},
 		{"done merge and deployment gate", reply("done", "", "待上游合并及部署 Agent 统一集成，本轮按要求未执行"), false, nil, true},
 		{"done maintainer re-review gate", reply("done", "", "待维护者复评，合并、部署及真实外发仍需另行授权"), false, nil, true},
-		{"not done merge and live verification", reply("not_done", "missing: 上游合并及统一部署实测。", "待上游合并及统一部署实测"), false, nil, true},
-		{"legacy delivery line", "PR " + source + "\n交付：停在 PR；卡点：待上游合并及统一部署实测；谁来解：其他", false, nil, true},
+		{"not done merge and live verification", reply("not_done", "", "待上游合并及统一部署实测"), false, nil, true},
+		{"legacy delivery line", "PR " + source + "\n交付：停在 PR；卡点：待上游合并及统一部署实测；谁来解：其他", false, nil, false},
 		{"markdown PR source", reply("done", "", "待上游合并") + "\n[PR](" + source + "#discussion_r42)", false, nil, true},
 		{"case-normalized PR source", strings.ReplaceAll(reply("done", "", "待上游合并"), source, "https://github.com/EXAMPLE/PROJECT/pull/42"), false, nil, true},
+		{"missing actor", reply("done", "delivery: pr\nmissing: Waiting on the upstream maintainer to merge", ""), false, nil, false},
 		{"no external blocker", reply("done", "", ""), false, nil, false},
 		{"malformed closeout", reply("invalid", "", "待上游合并"), false, nil, false},
 		{"owner gate", reply("done", "", "等用户批准合并"), false, nil, false},
@@ -527,8 +527,8 @@ func TestAutomaticCloseoutPassivePRUsesExistingWake(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			ctx := context.Background()
 			const source = "https://github.com/example/project/pull/42"
-			s, hub, task, c, now := automaticFixture(t, "PR "+source+
-				"\n交付：停在 PR；卡点：待上游合并及统一部署实测；谁来解：其他") // i18n-ignore: Agent delivery data.
+			s, hub, task, c, now := automaticFixture(t, `<closeout status="done" merged="no" deployed="no">`+"\nartifact: pr "+source+
+				"\ndelivery: pr\nunblock: other\nmissing: Waiting on the upstream maintainer to merge\n</closeout>")
 			s.setTaskStage(ctx, task.ID, "review", source)
 			fact := TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", CheckedAt: now}
 			if err := s.applyPRStatus(ctx, todoNow(s, task.ID), fact); err != nil {

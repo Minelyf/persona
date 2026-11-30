@@ -1,6 +1,6 @@
 {
   "name": "agent_supervise",
-  "description": "主对话或方向主管可收编无进行中任务的 Agent。leader 需 done_when 和非工作信任电脑。改范围用 task_scope，移交用 agent_transfer。",
+  "description": "主对话或方向主管可收编无进行中任务的 Agent。leader 需 done_when。改范围用 task_scope，移交用 agent_transfer。",
   "input_schema": {
     "type": "object",
     "required": [

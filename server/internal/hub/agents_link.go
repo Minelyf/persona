@@ -90,6 +90,48 @@ func (h *Hub) managerConnected() {
 	}
 }
 
+// resolveExecutionPool asks the manager to resolve an Execution Pool request for POST /api/v1/sessions {pool}.
+func (h *Hub) resolveExecutionPool(ctx context.Context, owner string, req proto.ExecutionPoolResolveRequest) (proto.ExecutionPoolResolveResult, error) {
+	var res proto.ExecutionPoolResolveResult
+	err := errBusOffline
+	if h.waitManagerOf(ctx, owner) {
+		err = h.asstOf(owner).call(ctx, assistantwire.MethodExecutionPoolResolve, assistantwire.ExecutionPoolResolveParams{
+			Request: req,
+			Lang:    string(h.contextLang(ctx)),
+		}, &res)
+	}
+	var re *rpc.Error
+	switch {
+	case err == nil:
+		return res, nil
+	case errors.As(err, &re) && re.Code == assistantwire.CodeBadRequest:
+		return res, &startRefused{re.Message}
+	case errors.Is(err, errBusOffline):
+		return res, errManagerOffline
+	}
+	return res, err
+}
+
+// attachSessionLinks has the manager keep the links a start asked for (POST /api/v1/sessions parent and links): all of
+// them or none. The session runs either way, so the start's answer carries the error for the caller to attach them again.
+func (h *Hub) attachSessionLinks(ctx context.Context, owner, machineID, sessionID string, links []proto.EntityLinkInput) error {
+	if len(links) == 0 || machineID == "" || sessionID == "" {
+		return nil
+	}
+	err := errBusOffline
+	if h.waitManagerOf(ctx, owner) {
+		var out map[string]any
+		err = h.asstOf(owner).call(ctx, assistantwire.MethodEntitySessionLinks, assistantwire.EntitySessionLinksParams{
+			Session: proto.SessionEntityRef(machineID, sessionID),
+			Links:   links,
+		}, &out)
+	}
+	if err != nil {
+		h.logf("session links %s/%s: %v", machineID, sessionID, err)
+	}
+	return err
+}
+
 // agentStartParams has the manager fill in params, an Agent the app starts on m (POST /api/v1/sessions): what it runs
 // on (Models › Agents, the launcher / model / effort picked for this start over it) and, from nameFrom when it is not
 // "", a local placeholder for its tab. Once the start answers, agents.tab_name_started finishes model naming in the
@@ -146,7 +188,7 @@ func (h *Hub) applyResumeLauncher(ctx context.Context, m *Machine, sid string, p
 		h.logf("resume %s: the manager did not say what it runs on: %v", sid, err)
 		return
 	}
-	for _, k := range []string{"launcher", "model", "effort", "model_fingerprint"} {
+	for _, k := range []string{"launcher", "model", "effort", "model_fingerprint", "proc_fingerprint"} {
 		if v, ok := res.Params[k]; ok {
 			p[k] = v
 		}

@@ -252,6 +252,9 @@ func (s *Service) applyPickFor(ctx context.Context, purpose string, p map[string
 	if e, _ := p["effort"].(string); e == "" && pick.Effort != "" {
 		p["effort"] = pick.Effort
 	}
+	if !proto.IsExternalLauncher(pick.Launcher) {
+		pick = s.withExecTurn(ctx, p, pick)
+	}
 	if pick.Model == "" {
 		delete(p, "model")
 		return s.applyModel(ctx, purpose, p)
@@ -388,7 +391,7 @@ func refusePick(status int, err error) error { return &pickError{status: status,
 func (s *Service) pickModel(ctx context.Context, sid, machine string, in proto.ModelPick, lang i18n.Lang) (modelPick, error) {
 	in.Launcher, in.Model, in.Effort = strings.TrimSpace(in.Launcher), strings.TrimSpace(in.Model), strings.TrimSpace(in.Effort)
 	in.Runtime, in.Channel = strings.TrimSpace(in.Runtime), strings.TrimSpace(in.Channel)
-	if in.Runtime != "" || in.Channel != "" {
+	if in.Launcher != "" || in.Runtime != "" || in.Channel != "" {
 		var err error
 		if in, err = s.projectPick(ctx, sid, machine, in); err != nil {
 			return modelPick{}, refusePick(http.StatusBadRequest, err)
@@ -436,7 +439,11 @@ func (s *Service) pickModel(ctx context.Context, sid, machine string, in proto.M
 		return modelPick{}, refusePick(http.StatusBadRequest, err)
 	}
 	if in.Model != "" && !external {
-		if err := s.pickedModelRefusal(ctx, launcherMachine, in.Launcher, in.Model); err != nil {
+		model := in.Model // the launcher lists the upstream's ids: a spec's canonical model is checked as it goes out
+		if out, ok := s.execDecl(ctx).execTurnOf(proto.ExecutionSpec{Runtime: in.Runtime, Channel: in.Channel, Model: in.Model, Effort: in.Effort}); ok && out.turn.WireModel != "" {
+			model = out.turn.WireModel
+		}
+		if err := s.pickedModelRefusal(ctx, launcherMachine, in.Launcher, model); err != nil {
 			return modelPick{}, refusePick(http.StatusBadRequest, err)
 		}
 	}

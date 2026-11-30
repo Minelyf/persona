@@ -233,7 +233,7 @@ func TestTheLineTellsTheLongestStillOut(t *testing.T) {
 	clk := fakeClock(t) // 19:43:00
 	gone, cancel := context.WithCancel(context.Background())
 	cancel() // a request that would have to wait is put off at once instead
-	g := &gate{host: "upstream", wake: make(chan struct{})}
+	g := &gate{host: "upstream"}
 	var out []turn
 	for range 4 { // one a minute, from 19:43:00
 		next, err := g.admit(gone)
@@ -307,7 +307,7 @@ func TestTheGateCountsRightInAnyOrder(t *testing.T) {
 	}
 	for seed := int64(1); seed <= 3000; seed++ {
 		rnd := rand.New(rand.NewSource(seed))
-		g := &gate{host: "walk", wake: make(chan struct{})}
+		g := &gate{host: "walk"}
 		var out []*request
 		var trace []string
 		check := func() {
@@ -327,6 +327,11 @@ func TestTheGateCountsRightInAnyOrder(t *testing.T) {
 				problem = "who is finding out does not match the requests out"
 			case limit < 0:
 				problem = "a negative cap"
+			default:
+				// Every request here gives up the moment it would wait, so nobody waits between steps.
+				if wake, waiting := wakeState(g); wake || waiting != 0 {
+					problem = "a wake channel kept with no request waiting"
+				}
 			}
 			if problem == "" && len(out) == 0 && (!held || !now().Before(g.pause.Until)) {
 				// Nothing out and no pause running: a request goes out at once. It ends as a dropped connection, which

@@ -52,7 +52,7 @@ func (s *Service) spaceMD(ctx context.Context, slug string, c assistantwire.Spac
 		return assistantwire.SpaceMD{}, "", http.StatusNotFound, fmt.Errorf("track %q has no SPACE.md", slug)
 	}
 	machine := s.settings(ctx).MachineID
-	if machine == "" || s.isWorkMachine(machine) {
+	if machine == "" {
 		return assistantwire.SpaceMD{}, "", http.StatusServiceUnavailable, errSpaceMDNode
 	}
 	if !s.trackSpaceMDNode(machine) {
@@ -175,7 +175,7 @@ func (s *Service) spaceTools(ctx context.Context, machine, session string) []pro
 // offers it only there (spaceTools); a call from anywhere else is refused here as well.
 func (s *Service) toolSpaceStateUpdate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	_, guest, err := s.guestOf(ctx, machine, self)
-	if err != nil || guest || s.isWorkMachine(machine) || len(s.spaceTools(ctx, machine, self)) == 0 {
+	if err != nil || guest || len(s.spaceTools(ctx, machine, self)) == 0 {
 		return "", errors.New(spaceStateTool + " is only for the conversations inside a space")
 	}
 	if why := s.spaceStateRefusal(ctx, machine, self); why != "" {

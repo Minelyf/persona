@@ -99,6 +99,7 @@ internal fun Interaction.cardTitle(res: Resources): String {
         "question" -> when {
             who != null -> res.getString(R.string.agents_card_question_by, who)
             fromOtherAgent -> CoreText.of(CoreText.Key.AskQuestion).resolve(res)
+            agent == "claude" -> res.getString(R.string.agents_card_question_claude)
             else -> res.getString(R.string.agents_card_question)
         }
         // A password card names the computer it runs on (#1137).

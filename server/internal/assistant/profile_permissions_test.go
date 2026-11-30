@@ -239,7 +239,7 @@ func TestDefaultPermissionLogicalUsesExecutionMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	segment := conversationlog.Segment{ID: "two", MachineID: "other", SessionID: "target-chat", Engine: "claude", Launcher: "shared"}
-	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", segment, 6); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", segment, db.SegmentRoute{}, 6); err != nil {
 		t.Fatal(err)
 	}
 	activatePair(t, d)

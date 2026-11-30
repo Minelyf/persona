@@ -297,6 +297,10 @@ extension APIClient {
     private(set) var unsupported = false
     /// The control being used (its spinner), by action id.
     private(set) var running: String?
+    /// Only the newest foreground operation may replace this page or present navigation effects.
+    private(set) var generation = 0
+    @ObservationIgnored private var runningGeneration = 0
+    @ObservationIgnored private var tabSelectionGeneration = 0
     /// The fields' and segmented's values by name (a toggle "true" / "false"); a secret starts empty, whatever the
     /// extension sends.
     var values: [String: String] = [:]
@@ -400,21 +404,26 @@ extension APIClient {
             }
             if stream.supported == true { stream.refresh(); return }
         }
-        guard !loading else { return }
+        guard !loading, running == nil else { return }
+        generation += 1
+        let requestGeneration = generation
         loading = true
         defer { loading = false; completedOperations += 1 }
         do {
             let r = try await call(nil, values: nil)
+            guard generation == requestGeneration, !Task.isCancelled else { return }
             failedStatus = nil
             show(r.view)
             if r.view == nil { error = String(localized: "The extension returned nothing") }
         } catch let e as APIError where Self.isUnsupported(e) || (context.machine != nil && e.status == 404) {
             // A machine's section the hub says is not there (404: no such machine, or not the extension's business)
             // is not drawn at all.
+            guard generation == requestGeneration else { return }
             unsupported = true
             error = nil
             failedStatus = e.status
         } catch {
+            guard generation == requestGeneration else { return }
             self.error = error.localizedDescription
             failedStatus = (error as? APIError)?.status
         }
@@ -466,13 +475,25 @@ extension APIClient {
     /// Uses a button or row (asked first by the page when it has `confirm`). A `push` opens its page without asking the
     /// extension; otherwise a new view replaces this one, and nothing in the answer draws it again.
     func perform(_ action: ExtensionAction, with chosen: [String: String] = [:]) async -> Outcome {
+        await perform(action, with: chosen, navigation: false)
+    }
+
+    /// Keep the public controller protocol entry point unchanged; only native navigation can supersede an HTTP action.
+    private func perform(_ action: ExtensionAction, with chosen: [String: String], navigation: Bool) async -> Outcome {
         if let push = action.push, stream == nil || stream?.supported == false {
+            generation += 1
             if depth < Self.maxDepth { pushed = push }
             return Outcome()
         }
-        guard running == nil else { return Outcome() }
+        guard running == nil || (navigation && (stream == nil || stream?.supported == false)) else { return Outcome(cancelled: true) }
+        generation += 1
+        let requestGeneration = generation
+        runningGeneration = requestGeneration
         running = action.id
-        defer { running = nil; completedOperations += 1 }
+        defer {
+            if runningGeneration == requestGeneration { running = nil }
+            completedOperations += 1
+        }
         if let stream, stream.supported != false {
             do {
                 let sent = (action.submit == true ? submitted : [:]).merging(chosen) { _, c in c }
@@ -493,11 +514,14 @@ extension APIClient {
             let sent = (action.submit == true ? submitted : [:]).merging(chosen) { _, c in c }
                 .merging(action.values ?? [:]) { _, own in own }
             let r = try await call(action.id, values: sent.isEmpty ? nil : sent)
-            return await take(r) { running = nil }
+            guard generation == requestGeneration, !Task.isCancelled else { return Outcome(cancelled: true) }
+            return await take(r, generation: requestGeneration) { running = nil }
         } catch let e as APIError where Self.isUnsupported(e) {
+            guard generation == requestGeneration else { return Outcome(cancelled: true) }
             unsupported = true
             return Outcome()
         } catch {
+            guard generation == requestGeneration else { return Outcome(cancelled: true) }
             return Outcome(error: error.localizedDescription)
         }
     }
@@ -507,11 +531,12 @@ extension APIClient {
     /// `done`: ends the control's busy state (`running`, `loadingMore`) just before the answer is drawn. A view drawn while
     /// it is still busy keeps its new controls disabled after the state clears (#1937); an answer with nothing in it is
     /// drawn again first, still busy, so nothing else starts meanwhile.
-    private func take(_ r: ExtensionActionResult, searched: Bool = false, done: () -> Void = {}) async -> Outcome {
+    private func take(_ r: ExtensionActionResult, searched: Bool = false, generation requestGeneration: Int? = nil, done: () -> Void = {}) async -> Outcome {
         // UI version 5: `items` replace the components with their keys, and nothing else is drawn again.
         let items = r.view == nil ? (r.items ?? []) : []
         let again = r.view == nil && items.isEmpty && r.toast == nil && r.openUrl == nil && r.push == nil && r.pop != true
             ? try? await call(nil, values: nil) : nil
+        if let requestGeneration, generation != requestGeneration || Task.isCancelled { return Outcome(cancelled: true) }
         done()
         if let v = r.view { show(v, keeping: [:], searched: searched) } else if let v = again?.view { show(v, keeping: values) }
         if !items.isEmpty { replace(items) }
@@ -532,16 +557,42 @@ extension APIClient {
         return o
     }
 
-    /// The page's tabs (UI version 4): picked at once, its action sent with `{name: value}` and the search.
-    func pickTab(_ value: String) async -> Outcome {
-        guard let t = view?.tabs, values[t.name] != value else { return Outcome() }
-        let before = values[t.name]
-        values[t.name] = value
-        var sent = [t.name: value]
+    /// Capture a tab on tap, before scheduling its task. Selection identity is separate from page request identity:
+    /// choosing B, A, then B again must not let the first B roll back or navigate for the last B.
+    func preparedTab(_ value: String, displayed: ExtensionDisplayedRevision? = nil) -> @MainActor () async -> Outcome {
+        guard let tabs = view?.tabs, (values[tabs.name] ?? tabs.value) != value else { return { Outcome() } }
+        tabSelectionGeneration += 1
+        let selection = tabSelectionGeneration
+        // Invalidate a background read immediately, including the gap between the tap and its task starting.
+        generation += 1
+        let before = values[tabs.name] ?? tabs.value
+        values[tabs.name] = value
+        var sent = [tabs.name: value]
         if view?.search != nil { sent["q"] = query }
-        let o = await perform(t.action, with: sent)
-        if o.error != nil { values[t.name] = before }
-        return o
+        let chosen = sent
+        let execute: @MainActor () async -> Outcome
+        if let displayed {
+            execute = prepared(tabs.action, with: chosen, displayed: displayed)
+        } else {
+            execute = { [weak self] in
+                guard let self else { return Outcome(cancelled: true) }
+                return await self.perform(tabs.action, with: chosen, navigation: true)
+            }
+        }
+        return { [weak self] in
+            guard let self, self.tabSelectionGeneration == selection else { return Outcome(cancelled: true) }
+            let outcome = await execute()
+            guard self.tabSelectionGeneration == selection else { return Outcome(cancelled: true) }
+            if outcome.error != nil || outcome.cancelled || self.view?.tabs?.value != value {
+                self.values[tabs.name] = self.view?.tabs?.value ?? before
+            }
+            return outcome
+        }
+    }
+
+    /// Callers without a displayed stream revision use the same captured selection and rollback rules.
+    func pickTab(_ value: String) async -> Outcome {
+        await preparedTab(value)()
     }
 
     func searched(_ query: String, outcome: Outcome) {
@@ -559,6 +610,8 @@ extension APIClient {
             return await perform(s.action, with: sent)
         }
         searches += 1
+        generation += 1
+        let requestGeneration = generation
         let mine = searches
         defer { completedOperations += 1 }
         searchedQuery = query
@@ -566,10 +619,10 @@ extension APIClient {
         if let f = view?.filter { sent[f.name] = values[f.name] ?? f.value }
         do {
             let r = try await call(s.action.id, values: sent)
-            guard mine == searches else { return Outcome() }
-            return await take(r, searched: true)
+            guard mine == searches, generation == requestGeneration else { return Outcome(cancelled: true) }
+            return await take(r, searched: true, generation: requestGeneration)
         } catch {
-            return mine == searches ? Outcome(error: error.localizedDescription) : Outcome()
+            return mine == searches && generation == requestGeneration ? Outcome(error: error.localizedDescription) : Outcome(cancelled: true)
         }
     }
 
@@ -598,6 +651,8 @@ extension APIClient {
             if let filter = view?.filter { sent[filter.name] = values[filter.name] ?? filter.value }
             return await perform(m.action, with: sent)
         }
+        generation += 1
+        let requestGeneration = generation
         loadingMore = m.action.id
         defer { loadingMore = nil; completedOperations += 1 }
         do {
@@ -605,8 +660,10 @@ extension APIClient {
             if view?.search != nil { sent["q"] = query }
             if let f = view?.filter { sent[f.name] = values[f.name] ?? f.value }
             let r = try await call(m.action.id, values: sent.isEmpty ? nil : sent)
-            return await take(r) { loadingMore = nil }
+            guard generation == requestGeneration, !Task.isCancelled else { return Outcome(cancelled: true) }
+            return await take(r, generation: requestGeneration) { loadingMore = nil }
         } catch {
+            guard generation == requestGeneration else { return Outcome(cancelled: true) }
             return Outcome(error: error.localizedDescription)
         }
     }
@@ -798,10 +855,11 @@ extension APIClient {
         if stream?.supported == true || stream?.tree != nil { stream?.refresh(); stale = false; return }
         guard !loading, running == nil, loadingMore == nil else { return }
         let version = invalidationVersion
+        let requestGeneration = generation
         loading = true
         defer { loading = false; completedOperations += 1 }
         let result = try? await call(nil, values: nil)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, generation == requestGeneration else { return }
         // Invalidation marks are handled only after the request ends, so changing the SwiftUI task key does not cancel our own network request.
         if version == invalidationVersion { stale = false }
         guard let v = result?.view else {

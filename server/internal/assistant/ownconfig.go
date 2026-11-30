@@ -10,7 +10,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -100,14 +99,6 @@ func readOwnConfig(file string) (ownConfig, error) {
 	return c, c.ProjectReview.validate()
 }
 
-// validatePlacement rejects a configured assistant machine that the hub classifies as work.
-func (c ownConfig) validatePlacement(h Hello) error {
-	if a := c.Assistant; a != nil && a.Machine != nil && slices.Contains(h.Assistant.WorkMachines, *a.Machine) {
-		return i18n.Err("machine-trust.assistant_machine", i18n.Args{"machine": *a.Machine})
-	}
-	return nil
-}
-
 // over is h with c's sections in place of the hello's.
 func (c ownConfig) over(h Hello) Hello {
 	// This approval bypass is manager-file-only: unlike legacy hello sections, a missing assistant section must not
@@ -134,7 +125,7 @@ func (c ownConfig) over(h Hello) Hello {
 		if a.Notes != nil {
 			h.OwnerNotes = strings.TrimSpace(*a.Notes)
 		}
-		if a.Machine != nil && slices.Contains(h.Assistant.Machines, *a.Machine) && !slices.Contains(h.Assistant.WorkMachines, *a.Machine) {
+		if a.Machine != nil && slices.Contains(h.Assistant.Machines, *a.Machine) {
 			h.Assistant.MachineID = *a.Machine
 		}
 		if a.Launcher != nil {
@@ -174,9 +165,7 @@ func (c ownConfig) over(h Hello) Hello {
 		}
 		h.Notify.HookTimeoutMS = (time.Duration(minutes) * time.Minute).Milliseconds()
 	}
-	if slices.Contains(h.Assistant.WorkMachines, h.Assistant.MachineID) {
-		h.Assistant.MachineID = ""
-	}
+	h.Assistant.WorkMachines = nil
 	if h.KB == nil { // no kb section anywhere: the knowledge base with its defaults (the hub always said so)
 		h.KB = &assistantwire.KBSettings{}
 	}

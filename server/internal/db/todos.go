@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,7 +43,7 @@ type TodoRow struct {
 	// for a todo made by hand.
 	Origin string `json:"origin"`
 	PlanID string `json:"plan_id"`
-	// StartError: the task's agent did not start, and why; such a todo is done (#1077). Empty otherwise.
+	// StartError describes a failed launch. The v1 completion columns carry its failure time (#1077).
 	StartError string `json:"start_error"`
 	// DoneBy is who marked it done: "" the user (or a failed start), DoneByAuto the hub's judge (#1092),
 	// DoneByReview an accepted review, or DoneByCancelled a cancellation, with DoneReason.
@@ -92,7 +93,10 @@ type TodoRow struct {
 	Audience string `json:"audience,omitempty"`
 	// DirectionID is the optional organizational direction this to-do belongs to (#14660), decoupled from runtime
 	// supervision (supervision.supervisor) and origin. Empty for ungrouped/legacy to-dos.
-	DirectionID string `json:"direction_id,omitempty"`
+	DirectionID     string `json:"direction_id,omitempty"`
+	DirectionStored bool   `json:"-"`
+	SplitFrom       string `json:"split_from,omitempty"`
+	MergedInto      string `json:"merged_into,omitempty"`
 	// ItemType is the optional explicit 2-type classification ("personal" or "task"), or "" (SQL NULL) when unset (#15758).
 	ItemType string `json:"item_type,omitempty"`
 	// Images are the to-do's pictures, in the order the client supplied them. CreateTodo stores Data atomically with
@@ -222,13 +226,13 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, COALESCE(item_type, '')`
+	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, COALESCE(item_type, ''), split_from, merged_into`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	return []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
 		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.Project, &r.Kind,
-		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.ItemType}
+		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.DirectionStored, &r.ItemType, &r.SplitFrom, &r.MergedInto}
 }
 
 // ListTodos returns all todos ordered by created_at DESC, with image metadata but without image bytes.
@@ -393,10 +397,10 @@ func createTodo(ctx context.Context, executor interface {
 		return err
 	}
 	_, err = executor.Exec(ctx, `INSERT INTO todos (id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by,
-		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, item_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
+		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, item_type, split_from, direction_stored)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, true)`,
 		t.ID, t.Title, t.Notes, t.DoneAt, t.CreatedAt, t.UpdatedAt, t.Origin, t.PlanID, t.StartError, t.DoneBy, t.DoneReason, t.ReopenedAt, t.Quiet,
-		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), nullableItemType(t.ItemType))
+		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), nullableItemType(t.ItemType), t.SplitFrom)
 	if err != nil {
 		return err
 	}
@@ -424,15 +428,15 @@ type TodoEdit struct {
 	// CloseGuard reads the caller's current in-memory close protections while the edit can still be rolled back.
 	// It must not access the database.
 	CloseGuard func() error
-	// RestartWork starts a new work round when Done is false even if the task was already open.
-	RestartWork bool
-	SetDue      bool
-	DueAt       *time.Time
-	DueDate     *time.Time
-	SetRemind   bool
-	RemindAt    *time.Time
-	Priority    *string
-	Project     *string
+	// RestartWorkAt starts a new work round at this time when Done is false, even if the task was already open.
+	RestartWorkAt *time.Time
+	SetDue        bool
+	DueAt         *time.Time
+	DueDate       *time.Time
+	SetRemind     bool
+	RemindAt      *time.Time
+	Priority      *string
+	Project       *string
 	// Origin: the conversation (or agent) the task belongs to now; a task whose supervisor was handed to another
 	// conversation moves with it (assistant/task_leader.go rehome).
 	Origin *string
@@ -454,8 +458,7 @@ type TodoEdit struct {
 }
 
 // Apply makes the edit to cur at the moment at: done stamps done_at (once), not done reopens it (reopened_at, no
-// longer failed); done on a failed start, which the hub closed itself and which waits on the owner, is the owner closing
-// it: no longer failed, done now by them (#3713). A reminder at another moment is to be pushed again. The store and the
+// longer failed); ticking a failed start done records the owner’s completion instead of the v1 failure timestamp (#3713). A reminder at another moment is to be pushed again. The store and the
 // store-less memory both change a todo with it.
 func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 	if e.InboxItem != nil {
@@ -470,18 +473,14 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 	if e.Done != nil {
 		if *e.Done {
 			if cur.DoneAt == nil || cur.StartError != "" {
-				cur.DoneAt = &at
-				cur.StartError = ""
-				cur.DoneBy, cur.DoneReason = "", ""
+				cur.projectCompletion(&at, "", "", "")
 			}
 		} else {
-			if cur.DoneAt != nil || e.RestartWork {
-				cur.ReopenedAt = &at // the same stretch of work must not close it again
+			if cur.DoneAt != nil || e.RestartWorkAt != nil {
+				cur.ReopenedAt = cmp.Or(e.RestartWorkAt, &at) // the same stretch of work must not close it again
 				cur.SeenAt, cur.AutoSeenUndone = nil, false
 			}
-			cur.DoneAt = nil
-			cur.StartError = "" // reopened: no longer failed
-			cur.DoneBy, cur.DoneReason = "", ""
+			cur.projectCompletion(nil, "", "", "")
 			cur.SomedayUntil = nil // reopened: the owner is on it again, not putting it off (#10226)
 		}
 	}
@@ -521,7 +520,7 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 		cur.Audience = *e.Audience
 	}
 	if e.DirectionID != nil {
-		cur.DirectionID = strings.TrimSpace(*e.DirectionID)
+		cur.DirectionID, cur.DirectionStored = strings.TrimSpace(*e.DirectionID), true
 	}
 	if e.ItemType != nil {
 		cur.ItemType = strings.TrimSpace(*e.ItemType)
@@ -547,7 +546,7 @@ func (d *DB) EditTodo(ctx context.Context, id string, e TodoEdit, updatedAt time
 	var row *TodoRow
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {
 		var err error
-		row, err = EditTodoTx(ctx, tx, id, e, updatedAt)
+		row, err = EditTodoTx(ctx, tx, id, e, updatedAt, d.todoState)
 		return err
 	})
 	if err != nil {
@@ -557,7 +556,7 @@ func (d *DB) EditTodo(ctx context.Context, id string, e TodoEdit, updatedAt time
 }
 
 // EditTodoTx makes the ordinary to-do edit in a caller's transaction.
-func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt time.Time) (*TodoRow, error) {
+func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt time.Time, machine TodoStateMachine) (*TodoRow, error) {
 	if e.Audience != nil {
 		if err := ValidateTodoAudience(*e.Audience); err != nil {
 			return nil, err
@@ -575,29 +574,27 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	if cur.Kind == KindConcern && cur.DoneAt == nil && e.Done != nil && *e.Done {
 		return nil, ErrConcernUnreported // only ReportConcern closes it
 	}
-	reopening := e.Done != nil && !*e.Done && (cur.DoneAt != nil || e.RestartWork)
+	reopening := e.Done != nil && !*e.Done && (cur.DoneAt != nil || e.RestartWorkAt != nil)
 	e.Apply(cur, updatedAt)
 	resp, err := responsibleParam(cur.Responsible)
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE todos SET title = $2, notes = $3, done_at = $4, updated_at = $5, start_error = $6,
-		done_by = $7, done_reason = $8, reopened_at = $9, due_at = $10, due_date = $11, remind_at = $12, reminded_at = $13,
-		priority = $14, project = $15, origin = $16, part_of = $17, after_ids = $18, inbox_item = $19,
-		someday_until = $20, require_accepted_after = $21, responsible = $22, audience = $23, direction_id = $24, item_type = $25,
-		seen_at = $26, auto_seen_undone = $27 WHERE id = $1`,
-		cur.ID, cur.Title, cur.Notes, cur.DoneAt, cur.UpdatedAt, cur.StartError, cur.DoneBy, cur.DoneReason, cur.ReopenedAt,
-		cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt, cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
-		cur.SomedayUntil, cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), cur.SeenAt, cur.AutoSeenUndone)
-	if err != nil {
-		return nil, err
-	}
-	if reopening {
-		// The old Pass is stale as soon as reopened_at advances. Reset its ledger in the same commit.
-		if _, err := tx.Exec(ctx, `UPDATE todo_supervision SET state = '', pending_since = NULL, updated_at = $2
-			WHERE todo_id = $1 AND state = 'user_check' AND updated_at <= $2`, id, updatedAt); err != nil {
+	if e.Done != nil {
+		if err := writeTodoDoneEdit(ctx, tx, cur, *e.Done, reopening, machine); err != nil {
 			return nil, err
 		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE todos SET title = $2, notes = $3, updated_at = $4,
+		due_at = $5, due_date = $6, remind_at = $7, reminded_at = $8,
+		priority = $9, project = $10, origin = $11, part_of = $12, after_ids = $13, inbox_item = $14,
+		require_accepted_after = $15, responsible = $16, audience = $17, direction_id = $18, item_type = $19, direction_stored = direction_stored OR $20
+		WHERE id = $1`,
+		cur.ID, cur.Title, cur.Notes, cur.UpdatedAt, cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt,
+		cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
+		cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), e.DirectionID != nil)
+	if err != nil {
+		return nil, err
 	}
 	if cur.DoneAt != nil && e.Done != nil && *e.Done && e.CloseGuard != nil {
 		if err := e.CloseGuard(); err != nil {
@@ -607,47 +604,80 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	return cur, nil
 }
 
-// SeeTodo sets when the owner looked at todo id (#5707, docs/assistant/todo-status-sop.md "Seen"); nil clears it (Undo)
-// and persists auto_seen_undone = true so auto-seen respects Undo in that completion round (#14639).
-// Manual PUT /seen (at != nil) leaves auto_seen_undone untouched.
-// It is not an edit: updated_at stays, so being seen never counts as activity.
-func (d *DB) SeeTodo(ctx context.Context, id string, at *time.Time) (*TodoRow, error) {
-	var r TodoRow
-	err := d.pool.QueryRow(ctx, `UPDATE todos
-		SET seen_at = $2,
-			auto_seen_undone = CASE WHEN $2::timestamptz IS NULL THEN true ELSE auto_seen_undone END
-		WHERE id = $1 RETURNING `+todoColumns, id, at).
-		Scan(todoDest(&r)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrTodoNotFound
-	}
+func writeTodoDoneEdit(ctx context.Context, tx pgx.Tx, row *TodoRow, done, reopening bool, machine TodoStateMachine) error {
+	edit, err := readTodoStateEdit(ctx, tx, row.ID, machine)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &r, nil
+	var change TodoStateRecord
+	resetUserCheck := reopening && edit.row.SupervisionState == "user_check"
+	if done {
+		if !edit.completed() {
+			change.Lifecycle, change.CloseReason = "closed", "user_done"
+		}
+	} else {
+		if edit.record.Lifecycle != "open" {
+			change.Lifecycle = "open"
+		}
+		if edit.record.ExecutionState == "start_failed" {
+			change.ExecutionState = "idle"
+		}
+		if resetUserCheck {
+			change.ExecutionState = "running"
+		}
+	}
+	return edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(row), resetUserCheck: resetUserCheck})
+}
+
+// SeeTodo sets or undoes the owner's acknowledgement. Seen does not change updated_at.
+func (d *DB) SeeTodo(ctx context.Context, id string, at *time.Time) (row *TodoRow, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
+		}
+		cur.SeenAt = at
+		cur.AutoSeenUndone = cur.AutoSeenUndone || at == nil
+		if err := writeTodoSeen(ctx, tx, cur, edit); err != nil {
+			return err
+		}
+		row = cur
+		return nil
+	})
+	return row, err
 }
 
 // AutoSeeTodo marks the specified completion round seen unless the owner undid it.
 // A reopen, a different completion, or Undo makes the conditional write a no-op.
-func (d *DB) AutoSeeTodo(ctx context.Context, id string, doneAt time.Time, reopenedAt *time.Time, at time.Time) (*TodoRow, bool, error) {
-	var row TodoRow
-	var updated bool
-	err := d.Transaction(ctx, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `UPDATE todos SET seen_at = $2
-			WHERE id = $1 AND done_at IS NOT NULL AND NOT auto_seen_undone AND done_at = $3
-				AND reopened_at IS NOT DISTINCT FROM $4 RETURNING `+todoColumns, id, at, doneAt, reopenedAt).
-			Scan(todoDest(&row)...)
-		if errors.Is(err, pgx.ErrNoRows) {
-			_, err = getTodo(ctx, tx, id, false)
+func (d *DB) AutoSeeTodo(ctx context.Context, id string, doneAt time.Time, reopenedAt *time.Time, at time.Time) (row *TodoRow, updated bool, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
 			return err
 		}
-		updated = err == nil
-		return err
+		if cur.AutoSeenUndone || !sameMoment(cur.DoneAt, &doneAt) || !sameMoment(cur.ReopenedAt, reopenedAt) {
+			return nil
+		}
+		cur.SeenAt = &at
+		if err := writeTodoSeen(ctx, tx, cur, edit); err != nil {
+			return err
+		}
+		row = cur
+		return nil
 	})
-	if err != nil || !updated {
-		return nil, false, err
+	return row, row != nil && err == nil, err
+}
+
+func writeTodoSeen(ctx context.Context, tx pgx.Tx, row *TodoRow, edit todoStateEdit) error {
+	var change TodoStateRecord
+	seen := row.DoneAt != nil && row.SeenAt != nil && !row.SeenAt.Before(*row.DoneAt)
+	switch {
+	case edit.record.Lifecycle == "delivered" && seen:
+		change.Lifecycle, change.CloseReason = "closed", "accepted"
+	case edit.record.CloseReason == "accepted" && !seen:
+		change.Lifecycle = "delivered"
 	}
-	return &row, true, nil
+	return edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(row)})
 }
 
 // RestoreTodo records that the owner brought todo id back from Inactive at at (#10226). Like SeeTodo it is not an edit:
@@ -668,21 +698,31 @@ func (d *DB) RestoreTodo(ctx context.Context, id string, at time.Time) (*TodoRow
 // SetTodoSomeday puts todo id off to Someday until until (SomedayNoDate: no date), or with nil takes it out of Someday
 // (#10226). Only an open to-do is put off: ErrTodoCompleted when it is closed, though not for a failed start, which
 // waits on the owner to retry or close it. Taking it out applies to any. Not an edit: updated_at stays.
-func (d *DB) SetTodoSomeday(ctx context.Context, id string, until *time.Time) (*TodoRow, error) {
-	var r TodoRow
-	err := d.pool.QueryRow(ctx, `UPDATE todos SET someday_until = $2
-		WHERE id = $1 AND ($2::timestamptz IS NULL OR done_at IS NULL OR start_error <> '') RETURNING `+todoColumns, id, until).
-		Scan(todoDest(&r)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if _, gerr := d.GetTodo(ctx, id); gerr != nil {
-			return nil, gerr
+func (d *DB) SetTodoSomeday(ctx context.Context, id string, until *time.Time) (row *TodoRow, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
 		}
-		return nil, ErrTodoCompleted
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &r, nil
+		var change TodoStateRecord
+		if until != nil && edit.completed() {
+			return ErrTodoCompleted
+		}
+		active := until != nil && until.After(time.Now())
+		switch {
+		case active && edit.record.Lifecycle == "open":
+			change.Lifecycle = "someday"
+		case !active && edit.record.Lifecycle == "someday":
+			change.Lifecycle = "open"
+		}
+		cur.SomedayUntil = until
+		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
+			return err
+		}
+		row = cur
+		return nil
+	})
+	return row, err
 }
 
 // ClaimTodoReminder marks todo id reminded at now, but only while its reminder is still the one at remindAt, not yet
@@ -713,83 +753,154 @@ func (d *DB) RetitleTodo(ctx context.Context, id, from, to string, at time.Time)
 	return &r, true, nil
 }
 
-// FailTodo ends a todo whose agent did not start: done (unless it already was) with why (#1077). A concern is left as
-// it is and returned unchanged: only the report of its outcome closes it.
-func (d *DB) FailTodo(ctx context.Context, id, startError string, at time.Time) (*TodoRow, error) {
-	var r TodoRow
-	err := d.pool.QueryRow(ctx, `UPDATE todos SET done_at = COALESCE(done_at, $2), start_error = $3, updated_at = $2
-		WHERE id = $1 AND kind <> 'concern'
-		RETURNING `+todoColumns, id, at, startError).
-		Scan(todoDest(&r)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if cur, gerr := d.GetTodo(ctx, id); gerr == nil {
-			return cur, nil // a concern: an agent of it not starting does not close it
+// FailTodo records a launch failure. Concerns keep their own lifecycle and can only close with a report.
+func (d *DB) FailTodo(ctx context.Context, id, startError string, at time.Time, runs ...*TodoRun) (row *TodoRow, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
 		}
-		return nil, ErrTodoNotFound
+		if len(runs) > 0 {
+			if err := edit.checkRun(runs[0]); err != nil {
+				return err
+			}
+		}
+		if edit.completed() {
+			return ErrTodoCompleted
+		}
+		if cur.Kind != KindConcern {
+			cur.ProjectStartFailure(startError, at.Truncate(time.Microsecond))
+			change := TodoStateRecord{ExecutionState: "start_failed"}
+			if edit.record.Lifecycle == "someday" {
+				change.Lifecycle = "open"
+			}
+			if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
+				return err
+			}
+		}
+		row = cur
+		return nil
+	})
+	return row, err
+}
+
+// ProjectStartFailure supplies the v1 timestamp for a failed launch.
+func (r *TodoRow) ProjectStartFailure(reason string, at time.Time) {
+	done := r.DoneAt
+	if done == nil {
+		done = &at
 	}
+	r.projectCompletion(done, "", "", reason)
+	r.UpdatedAt = at
+}
+
+func (r *TodoRow) projectCompletion(at *time.Time, by, reason, startError string) {
+	r.DoneAt, r.DoneBy, r.DoneReason, r.StartError = at, by, reason, startError
+}
+
+// RetryTodo clears the v1 failure and returns the queued run. A nil row means the failure no longer matches.
+func (d *DB) RetryTodo(ctx context.Context, id string, at time.Time, failureAt ...time.Time) (row *TodoRow, run *TodoRun, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
+		}
+		if edit.record.ExecutionState != "start_failed" || len(failureAt) > 0 && !sameMoment(cur.DoneAt, &failureAt[0]) {
+			return nil
+		}
+		var change TodoStateRecord
+		if edit.record.Lifecycle == "someday" {
+			change.Lifecycle = "open"
+		}
+		done := false
+		TodoEdit{Done: &done}.Apply(cur, at)
+		change.ExecutionState = "queued"
+		if err := edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur)}); err != nil {
+			return err
+		}
+		queued := edit.run()
+		run = &queued
+		row = cur
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return row, run, nil
+}
+
+// AutoDoneTodo delivers a task while the judged work still belongs to the open round. A final guard can roll back
+// activity arriving during the write.
+func (d *DB) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error, runs ...*TodoRun) (row *TodoRow, closed bool, err error) {
+	err = d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
+		}
+		if len(runs) > 0 {
+			if err := edit.checkRun(runs[0]); err != nil {
+				return err
+			}
+		}
+		if edit.completed() || cur.StartError != "" || cur.Kind == KindConcern ||
+			cur.ReopenedAt != nil && !cur.ReopenedAt.Before(workSince) {
+			return nil
+		}
+		if err := writeTodoCompletion(ctx, tx, cur, edit, DoneByAuto, reason, at, nil); err != nil {
+			return err
+		}
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
+		row = cur
+		return nil
+	})
+	return row, row != nil && err == nil, err
+}
+
+func writeTodoCompletion(ctx context.Context, tx pgx.Tx, cur *TodoRow, edit todoStateEdit, by, reason string, at time.Time, ledger *TodoSupervisionRow) error {
+	var change TodoStateRecord
+	switch by {
+	case DoneByCancelled:
+		change.Lifecycle = "cancelled"
+	case DoneByReported:
+		change.Lifecycle, change.CloseReason = "closed", "concern_reported"
+	default:
+		change.Lifecycle = "delivered"
+		if cur.SeenAt != nil && !cur.SeenAt.Before(at.Truncate(time.Microsecond)) {
+			change.Lifecycle, change.CloseReason = "closed", "accepted"
+		}
+	}
+	at = at.Truncate(time.Microsecond)
+	cur.projectCompletion(&at, by, reason, "")
+	cur.UpdatedAt = at
+	return edit.write(ctx, tx, change, "", TodoStateProjection{Todo: legacyTodo(cur), Supervision: ledger})
+}
+
+// ProjectMerged records the legacy representation of a merged source.
+func (r *TodoRow) ProjectMerged(target string, at time.Time) {
+	r.projectCompletion(&at, DoneByCancelled, "merged into "+target, "")
+	r.UpdatedAt, r.MergedInto = at, target
+}
+
+// CloseMergedTodoTx records a merged source through the lifecycle machine.
+// The legacy projection files it under closed/cancelled without fabricating a review.
+func CloseMergedTodoTx(ctx context.Context, tx pgx.Tx, source, target string, at time.Time, machine TodoStateMachine) (*TodoRow, error) {
+	row, edit, err := lockTodoStateEdit(ctx, tx, source, machine)
 	if err != nil {
 		return nil, err
 	}
-	return &r, nil
-}
-
-// RetryTodo reopens a todo whose agent did not start, to start it again (#1396): not done, no error, reopened now, and
-// out of Someday (the owner is on it again, #10226).
-// False (and no error) when it is not failed any more: a retry that came first already reopened it.
-func (d *DB) RetryTodo(ctx context.Context, id string, at time.Time) (*TodoRow, bool, error) {
-	var r TodoRow
-	err := d.pool.QueryRow(ctx, `UPDATE todos SET done_at = NULL, start_error = '', done_by = '', done_reason = '',
-		reopened_at = $2, updated_at = $2, someday_until = NULL, seen_at = NULL, auto_seen_undone = false WHERE id = $1 AND done_at IS NOT NULL AND start_error <> ''
-		RETURNING `+todoColumns, id, at).
-		Scan(todoDest(&r)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if _, gerr := d.GetTodo(ctx, id); gerr != nil {
-			return nil, false, gerr
-		}
-		return nil, false, nil
+	if edit.completed() {
+		return nil, ErrTodoCompleted
 	}
-	if err != nil {
-		return nil, false, err
+	row.ProjectMerged(target, at)
+	if err := edit.write(ctx, tx, TodoStateRecord{Lifecycle: "closed", CloseReason: "merged_into"}, "", TodoStateProjection{Todo: legacyTodo(row)}); err != nil {
+		return nil, err
 	}
-	return &r, true, nil
-}
-
-// AutoDoneTodo marks a task done by the hub (DoneByAuto, with why) when it is still open and the user has not
-// reopened it since workSince, the start of the work that was judged; false (and no error) when either changed, or it
-// is a concern (never closed on its own). A final guard can roll back activity arriving during the write.
-func (d *DB) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error) (*TodoRow, bool, error) {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	var r TodoRow
-	err = tx.QueryRow(ctx, `UPDATE todos SET done_at = $2, done_by = $3, done_reason = $4, updated_at = $2
-		WHERE id = $1 AND done_at IS NULL AND (reopened_at IS NULL OR reopened_at < $5) AND kind <> 'concern'
-		RETURNING `+todoColumns, id, at, DoneByAuto, reason, workSince).
-		Scan(todoDest(&r)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM todos WHERE id = $1)`, id).Scan(&exists); err != nil {
-			return nil, false, err
-		}
-		if !exists {
-			return nil, false, ErrTodoNotFound
-		}
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if guard != nil {
-		if err := guard(); err != nil {
-			return nil, false, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, false, err
-	}
-	return &r, true, nil
+	_, err = tx.Exec(ctx, `UPDATE todos SET merged_into = $2 WHERE id = $1`, source, target)
+	return row, err
 }
 
 // DeleteTodo deletes a todo by id. Cascading deletes remove its todo_agents.
@@ -1053,25 +1164,25 @@ func lockTodoAgentMembership(ctx context.Context, tx pgx.Tx, todoID, machineID, 
 // any existing row (such as a dismissed link from an immediate unlink) is NOT overwritten.
 // Returns (inserted bool, releasedTodoIDs []string, err error).
 func (d *DB) AutoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) (bool, []string, error) {
-	return d.autoLinkTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, false, false)
+	return d.autoLinkTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, nil, false, false)
 }
 
 // AutoLinkUnlinkedTodoAgent is AutoLinkTodoAgent for an agent that worked for no todo when the link was decided (the
 // assistant's automatic links): it links nothing when the agent works for another open todo by the time it is
 // written, or was linked to any todo after linkedAt, so a link by hand committed in between is never moved (#2704).
 // A done todo it was on before took part only: that link is released, as a link by hand releases it (#2904).
-func (d *DB) AutoLinkUnlinkedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) (bool, []string, error) {
-	return d.autoLinkTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, true, false)
+func (d *DB) AutoLinkUnlinkedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, run *TodoRun) (bool, []string, error) {
+	return d.autoLinkTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, run, true, false)
 }
 
 // AutoLinkUnlinkedTodoAgentOfDoneTask is the delayed creation-id variant for a card closed after an unknown start.
 // It permits that done target while retaining every automatic-link guard: the membership lock, linkedAt decision time,
 // no release of a newer manual membership, and INSERT ... ON CONFLICT DO NOTHING on the target.
-func (d *DB) AutoLinkUnlinkedTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) (bool, []string, error) {
-	return d.autoLinkTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, true, true)
+func (d *DB) AutoLinkUnlinkedTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, run *TodoRun) (bool, []string, error) {
+	return d.autoLinkTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, run, true, true)
 }
 
-func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, onlyUnlinked, allowDone bool) (bool, []string, error) {
+func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, run *TodoRun, onlyUnlinked, allowDone bool) (bool, []string, error) {
 	conn, err := d.pool.Acquire(ctx)
 	if err != nil {
 		return false, nil, err
@@ -1152,8 +1263,7 @@ func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID
 			return alreadyLinked // Roll back any releases if an unexpected target appeared.
 		}
 		inserted = true
-		_, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, todoID, linkedAt)
-		return err
+		return d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, run, source == "assistant_start")
 	})
 	if errors.Is(err, alreadyLinked) {
 		return false, nil, nil
@@ -1170,19 +1280,19 @@ func (d *DB) LinkTodoAgent(ctx context.Context, todoID, machineID, sessionID, ti
 }
 
 // LinkTodoAgentWithSource links an agent with a specific source ("manual", "space", "spawned") and via.
-func (d *DB) LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error) {
-	return d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, false, linkedAt)
+func (d *DB) LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, runs ...*TodoRun) ([]string, error) {
+	return d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, false, linkedAt, runs...)
 }
 
 // LinkTodoAgentOfDoneTask links an agent to a todo that is already done (see linkTodoAgentWithSource's allowDone):
 // the agent of a task the user finished while it was still starting. Linking by hand stays refused (#2954).
-func (d *DB) LinkTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error) {
-	return d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, true, linkedAt)
+func (d *DB) LinkTodoAgentOfDoneTask(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, runs ...*TodoRun) ([]string, error) {
+	return d.linkTodoAgentWithSource(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, true, linkedAt, runs...)
 }
 
 // linkTodoAgentWithSource links an agent to a todo, refusing a todo that is done (ErrTodoCompleted) unless allowDone:
 // a done todo keeps the agents started for it (tasks_close.go retires them), it just gets no new ones by hand.
-func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone bool, linkedAt time.Time) ([]string, error) {
+func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone bool, linkedAt time.Time, runs ...*TodoRun) ([]string, error) {
 	conn, err := d.pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -1249,8 +1359,11 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 			return err
 		}
 
-		_, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, todoID, linkedAt)
-		return err
+		var expected *TodoRun
+		if len(runs) > 0 {
+			expected = runs[0]
+		}
+		return d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, expected, false)
 	})
 	if err != nil {
 		return nil, err

@@ -34,6 +34,17 @@ export interface AgentModel {
   /** The other spellings the hub folded into this row: they run the same model with the same context window here (Claude
    *  Code's tier aliases on a gateway whose tiers name one model, #10365). Each still picks this row (`listedModel`). */
   aliases?: string[];
+  /** The upstream takes this model's effort as a model id suffix and the hub folded those ids into this one row: the id
+   *  each effort runs as, by effort (they are in `aliases` too). A pick sends this row's id and an effort; the hub sends
+   *  the suffixed id. A session running one of them runs this row at that effort (`effortOfModel`). */
+  effort_models?: Record<string, string>;
+}
+
+/** The effort `model` stands for on `row` when it is one of the row's effort-suffixed ids (`effort_models`), any case. */
+export function effortOfModel(row: Pick<AgentModel, "effort_models"> | undefined, model: string | undefined): string | undefined {
+  const target = model?.trim().toLowerCase();
+  if (!row?.effort_models || !target) return undefined;
+  return Object.entries(row.effort_models).find(([, id]) => id.toLowerCase() === target)?.[0];
 }
 
 export interface LauncherModels {
@@ -56,6 +67,9 @@ export interface LauncherDefault {
   model?: string;
   effort?: string;
   permission_mode?: string;
+  /** The purpose names no model and `model` is its launcher's own default: a session running on that launcher answers
+   *  as its transcript's model, which is what this default runs (`assistantSetup`). */
+  model_source?: string;
   /** Main chat only: cli or agentsdk. */
   runtime?: string;
 }

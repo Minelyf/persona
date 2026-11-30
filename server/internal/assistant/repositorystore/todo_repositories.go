@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -23,6 +24,7 @@ type Store struct {
 
 // New wraps the assistant manager's database without opening another pool.
 func New(database *db.DB) *Store {
+	database.UseTodoState(statestore.Machine{})
 	return &Store{DB: database, Store: externalsourcestore.New(database)}
 }
 

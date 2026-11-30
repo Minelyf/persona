@@ -74,6 +74,9 @@ type askTodo struct {
 	// ByDefault reserves recommendation delivery, including recovery after a lost claim. A failed default clears it
 	// (askDefaultFailed), returning the question to the owner even though DueAt stays set.
 	ByDefault bool `json:"by_default,omitempty"`
+	// CardSource preserves the originating ask_user card's ledger source (e.g. decision_irreversible) so overdue
+	// deadline reminders keep the owner decision class instead of falling back to category-0 cardDecisionDeadline.
+	CardSource string `json:"card_source,omitempty"`
 }
 
 // held: an answer of a's is being sent.
@@ -149,7 +152,7 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 		questions = append(questions, strings.TrimSpace(q.Question))
 	}
 	rec := askTodo{TodoID: id, Interaction: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID,
-		Questions: questions, QuestionDetails: ix.Questions, AskedAt: ix.CreatedAt}
+		Questions: questions, QuestionDetails: ix.Questions, AskedAt: ix.CreatedAt, CardSource: questionOwnerSource(ix)}
 	if d, ok := askDeadlineOf(ix); ok {
 		rec.Deadline, rec.Reversible, rec.Recommends = d.At, d.Reversible, d.Recommends
 	}

@@ -240,15 +240,57 @@ func TestExtensionConfigHTTPChecksRevisionAtCommit(t *testing.T) {
 	checkConflict(loser.code, loser.body)
 	code, out = call(t, mux, http.MethodPut, path+"config", first, change(`{"second":"late"}`))
 	checkConflict(code, out)
+	for _, empty := range []string{`""`, "null"} {
+		code, out = call(t, mux, http.MethodPut, path+"config", first,
+			fmt.Sprintf(`{"config":{"second":"empty revision"},"expected_revision":%s}`, empty))
+		checkConflict(code, out)
+	}
 	code, out = call(t, mux, http.MethodGet, path, first, "")
 	if code != http.StatusOK || out["revision"] != winner["revision"] || !reflect.DeepEqual(out["config"], winner["config"]) {
 		t.Fatalf("current config: %d %v", code, out)
 	}
-	code, out = call(t, mux, http.MethodPut, path+"config", first, `{"config":{"second":"legacy"}}`)
-	config, _ := out["config"].(map[string]any)
-	if code != http.StatusOK || out["revision"] == winner["revision"] || config["second"] != "legacy" {
-		t.Fatalf("unversioned save: %d %v", code, out)
+
+	code, legacy := call(t, mux, http.MethodPut, path+"config?entry_lists=1", first, `{"config":{"first":"kept","second":"legacy"}}`)
+	want := map[string]any{"first": "kept", "second": "legacy"}
+	if code != http.StatusOK || legacy["revision"] == nil || legacy["revision"] == winner["revision"] ||
+		!reflect.DeepEqual(legacy["config"], want) {
+		t.Fatalf("legacy save without a revision: %d %v", code, legacy)
 	}
+	code, out = call(t, mux, http.MethodGet, path, first, "")
+	if code != http.StatusOK || out["revision"] != legacy["revision"] || !reflect.DeepEqual(out["config"], want) {
+		t.Fatalf("saved legacy config: %d %v", code, out)
+	}
+}
+
+func configEditAtRevision(t *testing.T, detail map[string]any, body string) string {
+	t.Helper()
+	revision, _ := detail["revision"].(string)
+	if revision == "" {
+		t.Fatalf("extension detail has no settings revision: %v", detail)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil || fields == nil {
+		t.Fatalf("invalid config request %s: %v", body, err)
+	}
+	fields["expected_revision"], _ = json.Marshal(revision)
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func putTestExtensionConfig(t *testing.T, mux http.Handler, path, token, body string) (int, map[string]any) {
+	t.Helper()
+	prefix, _, ok := strings.Cut(path, "/-/config")
+	if !ok {
+		t.Fatalf("invalid config path %s", path)
+	}
+	code, detail := call(t, mux, http.MethodGet, prefix+"/-/", token, "")
+	if code != http.StatusOK {
+		t.Fatalf("read extension config: %d %v", code, detail)
+	}
+	return call(t, mux, http.MethodPut, path, token, configEditAtRevision(t, detail, body))
 }
 
 // An extension waiting for a required key has no program to check it: the first key goes in unchecked and starts it,

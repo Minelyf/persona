@@ -136,6 +136,7 @@ class AgentsListInfoTest {
         assertEquals("Codex 在等你批准", claude.copy(agent = "codex").cardTitle(res))
         assertEquals("在等你批准", claude.copy(toolName = "mcp__persona__mail_send").cardTitle(res))
         assertEquals("DSH 在问你", claude.copy(kind = "question", agent = "dsh", agentLabelHint = "DSH").cardTitle(res))
+        assertEquals("Persona 在问你", claude.copy(kind = "question").cardTitle(res))
         assertEquals("Claude 在问你", claude.copy(kind = "question", agent = "claude").cardTitle(res))
     }
 

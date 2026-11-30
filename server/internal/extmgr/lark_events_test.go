@@ -169,6 +169,10 @@ func (f *larkEventOpen) serve(w http.ResponseWriter, r *http.Request) {
 		larkEventData(w, map[string]any{"files": []any{}})
 	case p == "/open-apis/wiki/v2/spaces":
 		larkEventData(w, map[string]any{"items": []any{}})
+	case p == "/open-apis/search/v2/doc_wiki/search":
+		larkEventData(w, map[string]any{"res_units": []any{}})
+	case p == "/open-apis/minutes/v1/minutes/search":
+		larkEventData(w, map[string]any{"items": []any{}})
 	case strings.HasPrefix(p, "/open-apis/contact/v3/users/"):
 		id := strings.TrimPrefix(p, "/open-apis/contact/v3/users/")
 		larkEventData(w, map[string]any{"user": map[string]any{"name": f.names[id]}})

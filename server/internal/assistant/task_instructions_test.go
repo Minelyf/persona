@@ -19,20 +19,6 @@ func TestTaskAssignmentAndFrameworkInstructions(t *testing.T) {
 	t.Logf("assignment_bytes=%d framework_bytes=%d", len(prompt), len(instructions))
 }
 
-func TestStructuredDeliveryKeepsDispositionGateAndOwner(t *testing.T) {
-	for _, state := range []string{deliveryLive, deliveryPR, deliveryMerged, deliveryOff, deliveryNone} {
-		gate := "deployment approval"
-		if state == deliveryOff {
-			gate = "feature disabled by default; activation approval"
-		}
-		text := `<closeout status="blocked" merged="no" deployed="no">` + "\ndelivery: " + state + "\nmissing: " + gate + "\nunblock: user\n</closeout>"
-		d, ok := deliveryMark(text)
-		if !ok || d.State != state || !deliveryClosable(state) && (d.Gate != gate || d.Unblock != unblockUser) {
-			t.Errorf("%s: %+v, %v", state, d, ok)
-		}
-	}
-}
-
 func TestTaskAssignmentHasProjectOnceAndKeepsCriteria(t *testing.T) {
 	for _, modern := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "separate"}[modern], func(t *testing.T) {

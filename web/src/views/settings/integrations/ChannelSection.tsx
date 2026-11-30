@@ -6,7 +6,7 @@ import { capabilityText, settingsTarget, type ChannelDetail } from "../../../lib
 import type { ConfigurationField } from "../../../lib/configuration/contract";
 import type { ConfigurationController, FormState } from "../../../lib/configuration/controller";
 import { ago } from "../../../lib/format";
-import { cx, Loading } from "../../../ui/atoms";
+import { Button, cx, Loading } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { ChannelBindingBlock, ChannelTargetControls, ChannelStateInline } from "../Channels";
 import { ConfigurationFormView } from "../configuration/ConfigurationForm";
@@ -48,6 +48,7 @@ function renderRoutingFieldExtra(field: ConfigurationField, ctl: ConfigurationCo
             disabled={!can}
             aria-pressed={active}
             onClick={() => {
+              if (active && fs?.draft === undefined) return;
               ctl.discard(field.id);
               ctl.choose(field.id, preset.hours);
             }}
@@ -70,6 +71,7 @@ function ChannelRoutingForm({ routing }: { routing: NonNullable<ChannelControlle
     <ConfigurationFormView
       ctl={routing.form}
       embedded
+      hideDefaultWhenAtDefault
       fieldExtra={renderRoutingFieldExtra}
       onReload={() => void routing.reload()}
     />
@@ -119,6 +121,25 @@ export function ChannelDeliveryBlock({
       <SettingsHint alert>{t("settings-integrations.channel_unavailable", { error: ctl.error })}</SettingsHint>
     </Group>
   );
+  const conflictBanner = ctl.conflict ? (
+    <div
+      data-channel-conflict
+      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card bg-surface px-4 py-2.5 shadow-card"
+    >
+      <p role="alert" className="min-w-0 flex-1 text-meta leading-snug text-red">{ctl.conflict}</p>
+      <Button
+        size="sm"
+        tone="secondary"
+        icon="retry"
+        busy={ctl.loading}
+        className="whitespace-nowrap"
+        data-channel-conflict-refresh
+        onClick={() => void ctl.load()}
+      >
+        {t("settings-channels.refresh")}
+      </Button>
+    </div>
+  ) : null;
   if (!d) {
     if (enableRow) return <Group anchor="channel-routing-delivery" title={cardTitle} footer={t("settings-channels.disable_footer")}>{enableRow}</Group>;
     if (loadError) return loadError;
@@ -141,6 +162,7 @@ export function ChannelDeliveryBlock({
     return (
       <>
         {loadError}
+        {conflictBanner}
         <ChannelTargetControls ctl={ctl} onSettings={openSettings} />
         {d.read_only && settingsUrl && openSettings && (
           <Group footer={t("settings-channels.settings_elsewhere")}>
@@ -163,6 +185,7 @@ export function ChannelDeliveryBlock({
   return (
     <>
       {loadError}
+      {conflictBanner}
       {d.state === "error" && d.error && (
         <div role="alert" className="mb-4 flex items-start gap-2 rounded-card bg-red-tint px-3.5 py-2.5 text-meta text-red">
           <Icon name="info" size={14} className="mt-px shrink-0" />

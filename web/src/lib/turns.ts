@@ -5,7 +5,7 @@ import { splitInlineTrailer } from "./inline-mentions";
 // words before the next message as the answer.
 
 import { t } from "../i18n";
-import { errorSignature, isRetryText, parseAPIError, type APIErrorInfo } from "./api-errors";
+import { errorSignature, IMAGE_LIMIT_CODE, isRetryText, parseAPIError, parseRetryAPIError, type APIErrorInfo } from "./api-errors";
 import { foldCompactions, isCompaction } from "./compaction";
 import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { injectedOf } from "./injected";
@@ -13,7 +13,7 @@ import { markModelChanges, type ModelChange } from "./model-change";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { addUsage, countUsage, itemUsage, markFirstUsage, type TurnUsage } from "./turn-usage";
-import type { Botmux, Injected, Item, MessageSource, TokenUsage } from "./types";
+import type { Botmux, Injected, Item, MessageSource, Session, TokenUsage } from "./types";
 
 export type Step =
   | { kind: "tool"; id: string; use: Item; result?: Item; images: Item[] }
@@ -930,9 +930,9 @@ export function buildBlocks(items: readonly Item[], background = false): Block[]
       blocks.push({ kind: "row", item: it });
       continue;
     }
-    if (it.kind === "notice" && it.model_refusal) {
-      // #2528: an upstream refusal (and the model Claude Code moved to) is a line of its own after the exchange, never
-      // folded into the work row where it would go unseen
+    if (it.kind === "notice" && (it.model_refusal || isTerminalAPIErrorNotice(it))) {
+      // #2528 & #18428: an upstream refusal or terminal API error notice is a line of its own after the exchange, never
+      // folded into the work row where it would go unseen or make the turn look empty.
       if (!cur) cur = newTurn(it.id);
       cur.trailing.push(it);
       continue;
@@ -960,6 +960,17 @@ export function buildBlocks(items: readonly Item[], background = false): Block[]
 export function isInterruptNotice(it: Item): boolean {
   // The hub may already have localized the canonical transcript marker.
   return it.kind === "notice" && !it.task && (it.text === "已中断" || it.text === "Interrupted" || it.text === "中断しました"); // i18n-ignore: transcript markers
+}
+
+// i18n-ignore: transcript.APIRetrying stays in Chinese so clients recognize live retry notices
+const API_RETRYING_SUFFIX = "（正在重试）";
+
+/** A terminal model API error notice (not an in-flight retry attempt), promoted to its own line after the exchange. */
+export function isTerminalAPIErrorNotice(it: Item): boolean {
+  if (it.kind !== "notice" || it.task || it.wake) return false;
+  const text = it.text?.trimEnd() ?? "";
+  if (!text || text.endsWith(API_RETRYING_SUFFIX)) return false;
+  return parseAPIError(text) !== null;
 }
 
 export type ChatLine =
@@ -1235,6 +1246,40 @@ export function foldAPIErrors(lines: ChatLine[]): ChatLine[] {
     out.push({ kind: "apiError", id: `err-${e.item.id}`, item: e.item, info: e.info, count: 1 });
   }
   return out;
+}
+
+/** Appends a synthetic apiError line from session.turn_error when the transcript lacks a trailing error/interrupt line,
+ *  clearing emptyResponse on the preceding segment so a failed turn does not collapse into "No response returned". */
+export function withSessionTurnError(
+  lines: ChatLine[],
+  session?: Pick<Session, "turn_error" | "turn_error_kind" | "turn_error_code" | "updated_at" | "state_since">,
+): ChatLine[] {
+  if (!lines.length || !session) return lines;
+  const raw = session.turn_error?.trim();
+  if (!raw || session.turn_error_kind === "stopped") return lines;
+  const last = lines[lines.length - 1];
+  if (last.kind === "apiError" || (last.kind === "notice" && isInterruptNotice(last.item))) return lines;
+  const parsed = parseAPIError(raw) ?? parseRetryAPIError(raw);
+  if (!parsed) return lines;
+
+  const kind = session.turn_error_kind;
+  const code = session.turn_error_code;
+  let transient = parsed.transient;
+  if (kind === "unrecoverable" || kind === "user" || code === "compaction_sealed" || code === IMAGE_LIMIT_CODE) {
+    transient = false;
+  } else if (kind === "transient" || kind === "no_output") {
+    transient = true;
+  }
+  const reason = kind === "no_output" && parsed.reason === t("lib-api-errors.failed") ? raw : parsed.reason;
+  const id = `err-turn:${last.id}:${raw}`;
+  const seq = (last.kind === "segment" ? last.seg.user?.rawInput?.at(-1)?.seq : undefined) ?? 0;
+  const ts = session.state_since ?? session.updated_at;
+  const item: Item = { id, seq, role: "assistant", kind: "text", text: raw, is_error: true, ...(ts ? { ts } : {}) };
+  const errLine: ChatLine = { kind: "apiError", id, item, info: { ...parsed, reason, transient }, count: 1 };
+  const head = last.kind === "segment" && last.seg.emptyResponse
+    ? [...lines.slice(0, -1), { ...last, seg: { ...last.seg, emptyResponse: undefined } }]
+    : lines;
+  return [...head, errLine];
 }
 
 /** Several recaps in a row (nothing else between) are one line, keeping the first one's id. */

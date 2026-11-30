@@ -37,16 +37,14 @@ var closeoutOwnPRWork = lazyre.New(`(?i)\b(?:my|our|own)\s+(?:(?:final|upstream)
 // The optional park line uses task_review's existing evidence contract, not another waiting schema.
 func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.Location) (Parked, bool) {
 	c, artifacts, ok := closeout.Parse(reply)
-	if !ok && strings.Contains(reply, "<closeout") || closeoutDisproved(c) {
+	if !ok || closeoutDisproved(c) {
 		return Parked{}, false
 	}
-	delivery, marked := deliveryMark(reply)
-	if marked && (delivery.Unblock == unblockUser || delivery.Unblock == unblockAgent) {
+	if c.Unblock == unblockUser || c.Unblock == unblockAgent {
 		return Parked{}, false
 	}
-	// A turn can be done while its delivery still waits on somebody else. Read the current reply, not an old ledger gate.
-	if c.Waiting == "" && marked && delivery.held() && delivery.Unblock == unblockOther {
-		c.Waiting = delivery.Gate
+	if c.Waiting == "" && c.Unblock == unblockOther && (c.Delivery == deliveryPR || c.Delivery == deliveryMerged || c.Delivery == deliveryOff) {
+		c.Waiting = c.Missing
 	}
 	if c.Waiting == "" {
 		return Parked{}, false
@@ -61,7 +59,7 @@ func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.L
 		return Parked{}, false
 	}
 	var body string
-	if start := strings.LastIndex(reply, "<closeout"); ok && start >= 0 {
+	if start := strings.LastIndex(reply, "<closeout"); start >= 0 {
 		var complete bool
 		body, _, complete = strings.Cut(reply[start:], "</closeout>")
 		if !complete {
@@ -96,9 +94,6 @@ func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.L
 		prText := c.Waiting
 		for _, a := range artifacts {
 			prText += "\n" + a.Ref
-		}
-		if !ok {
-			prText = reply // Legacy delivery-only replies have no structured artifact fields.
 		}
 		prSource := closeoutPRSource(prText)
 		if prSource != "" && prSource != closeoutPRSource(reply) {

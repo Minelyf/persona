@@ -41,8 +41,21 @@ type LogicalConversation struct {
 	Revision          int64                     `json:"revision"`
 	Deleted           bool                      `json:"deleted"`
 	Segments          []conversationlog.Segment `json:"segments"`
-	Switch            *ConversationSwitch       `json:"switch,omitempty"`
+	// Routes are the runtime and channel of each segment that has them, by segment ID: with the segment's model and
+	// effort, the spec it runs (docs/assistant/execution-spec.md "Execution identity"). A segment written before specs
+	// has none and is read through its launcher.
+	Routes map[string]SegmentRoute `json:"routes,omitempty"`
+	Switch *ConversationSwitch     `json:"switch,omitempty"`
 }
+
+// SegmentRoute is a segment's runtime and channel.
+type SegmentRoute struct {
+	Runtime string `json:"runtime,omitempty"`
+	Channel string `json:"channel,omitempty"`
+}
+
+// Route is segment id's route; empty when it has none.
+func (c LogicalConversation) Route(id string) SegmentRoute { return c.Routes[id] }
 
 func (c LogicalConversation) Active() (conversationlog.Segment, bool) {
 	for _, s := range c.Segments {
@@ -71,18 +84,25 @@ func readLogicalConversation(ctx context.Context, q conversationQuerier, machine
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT id,ordinal,machine_id,session_id,engine,launcher,model,effort,permission_mode,source_history,source_revision,seq_offset,frozen_end,state,close_pending
+	rows, err := q.Query(ctx, `SELECT id,ordinal,machine_id,session_id,engine,runtime,channel,launcher,model,effort,permission_mode,source_history,source_revision,seq_offset,frozen_end,state,close_pending
 	 FROM conversation_segments WHERE logical_machine=$1 AND logical_session=$2 ORDER BY ordinal`, c.MachineID, c.SessionID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var s conversationlog.Segment
-		if err = rows.Scan(&s.ID, &s.Ordinal, &s.MachineID, &s.SessionID, &s.Engine, &s.Launcher, &s.Model, &s.Effort, &s.PermissionMode, &s.SourceHistory, &s.SourceRevision, &s.Offset, &s.FrozenEnd, &s.State, &s.ClosePending); err != nil {
+		var route SegmentRoute
+		if err = rows.Scan(&s.ID, &s.Ordinal, &s.MachineID, &s.SessionID, &s.Engine, &route.Runtime, &route.Channel, &s.Launcher, &s.Model, &s.Effort, &s.PermissionMode, &s.SourceHistory, &s.SourceRevision, &s.Offset, &s.FrozenEnd, &s.State, &s.ClosePending); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		c.Segments = append(c.Segments, s)
+		if route != (SegmentRoute{}) {
+			if c.Routes == nil {
+				c.Routes = map[string]SegmentRoute{}
+			}
+			c.Routes[s.ID] = route
+		}
 	}
 	err = rows.Err()
 	rows.Close()
@@ -317,7 +337,7 @@ func (d *DB) BeginConversationSwitch(ctx context.Context, machine, session strin
 	})
 }
 
-func (d *DB) PrepareConversationSegment(ctx context.Context, machine, session, operation string, target conversationlog.Segment, frozen int) error {
+func (d *DB) PrepareConversationSegment(ctx context.Context, machine, session, operation string, target conversationlog.Segment, route SegmentRoute, frozen int) error {
 	if _, err := target.Seq(0); err != nil {
 		return err
 	}
@@ -348,8 +368,8 @@ func (d *DB) PrepareConversationSegment(ctx context.Context, machine, session, o
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO conversation_segments(id,logical_machine,logical_session,ordinal,machine_id,session_id,engine,source_history,seq_offset,state,launcher,model,effort,permission_mode)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'prepared',$10,$11,$12,$13)`, target.ID, machine, session, ordinal+1, target.MachineID, target.SessionID, target.Engine, target.SourceHistory, offset+frozen, target.Launcher, target.Model, target.Effort, target.PermissionMode)
+		_, err = tx.Exec(ctx, `INSERT INTO conversation_segments(id,logical_machine,logical_session,ordinal,machine_id,session_id,engine,source_history,seq_offset,state,launcher,model,effort,permission_mode,runtime,channel)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'prepared',$10,$11,$12,$13,$14,$15)`, target.ID, machine, session, ordinal+1, target.MachineID, target.SessionID, target.Engine, target.SourceHistory, offset+frozen, target.Launcher, target.Model, target.Effort, target.PermissionMode, route.Runtime, route.Channel)
 		if err != nil {
 			return err
 		}
@@ -1072,7 +1092,11 @@ func conversationTransaction(ctx context.Context, d *DB, fn func(pgx.Tx) error) 
 	return err
 }
 
-func (d *DB) SetConversationPick(ctx context.Context, machine, session string, epoch int64, launcher, model, effort string) error {
+// ConversationPick is what a logical conversation's active segment is set to run on: the spec (runtime, channel, model,
+// effort) and the launcher alias that runs it.
+type ConversationPick struct{ Launcher, Runtime, Channel, Model, Effort string }
+
+func (d *DB) SetConversationPick(ctx context.Context, machine, session string, epoch int64, pick ConversationPick) error {
 	return conversationTransaction(ctx, d, func(tx pgx.Tx) error {
 		var current int64
 		if err := tx.QueryRow(ctx, `SELECT epoch FROM logical_conversations WHERE machine_id=$1 AND session_id=$2 AND deleted_at IS NULL FOR UPDATE NOWAIT`, machine, session).Scan(&current); err != nil {
@@ -1081,7 +1105,8 @@ func (d *DB) SetConversationPick(ctx context.Context, machine, session string, e
 		if epoch != current {
 			return ErrConversationEpoch
 		}
-		_, err := tx.Exec(ctx, `UPDATE conversation_segments SET launcher=$3,model=$4,effort=$5 WHERE logical_machine=$1 AND logical_session=$2 AND state='active'`, machine, session, launcher, model, effort)
+		_, err := tx.Exec(ctx, `UPDATE conversation_segments SET launcher=$3,model=$4,effort=$5,runtime=$6,channel=$7 WHERE logical_machine=$1 AND logical_session=$2 AND state='active'`,
+			machine, session, pick.Launcher, pick.Model, pick.Effort, pick.Runtime, pick.Channel)
 		return err
 	})
 }

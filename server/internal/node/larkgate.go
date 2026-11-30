@@ -128,6 +128,9 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	// other mode keeps the usual reading and its cards.
 	analysisCommand := normalizeLarkCommandRelaxed(command, cwd, cfg.Gates, nil, bypass)
 	v := classifyLarkRelaxed(command, cfg.Gates, cwd, n.larkCLIRisk(cfg), n.larkLoginPATH, bypass)
+	if n.assistantLarkInvalid() && (len(v.calls) > 0 || len(v.unread) > 0 || v.unknown || v.cliWrite) {
+		return larkCheckOutcome{decision: "deny", reason: i18n.T(i18n.From(ctx), "node-larkgate.refresh_unavailable")}, nil
+	}
 	origin, launchCwd := n.assistantOriginCwd(session)
 	if !remote && v.deny == "" && !v.unparsed && !v.unsure && len(v.calls) == 0 && len(v.unread) == 1 {
 		g := cfg.Gates[v.unread[0]]
@@ -543,26 +546,59 @@ func (n *Node) rememberLarkAlways(session, pattern string) {
 }
 
 // assistantLark asks the hub for the assistant's Lark config (gate rules, lark-cli, plugins' command gates), at
-// most once a minute (it may change); an empty config when the hub has none or is unreachable.
+// most once a minute (it may change). An ordinary refresh outage keeps the last good config; an explicit invalidation or
+// transport replacement instead leaves deny-only metadata until pullAssistantLark commits a fresh response.
 func (n *Node) assistantLark(ctx context.Context) proto.AssistantLark {
+	n.observeAssistantLarkTransport()
 	n.mu.Lock()
 	cached, at := n.larkCfg, n.larkCfgAt
 	n.mu.Unlock()
 	if time.Since(at) < time.Minute || n.peer == nil {
 		return cached
 	}
+	return n.pullAssistantLark(ctx)
+}
+
+// pullAssistantLark commits a response only at the generation at which its call started. An invalidation during the
+// call permits one controlled retry; a later generation change or a failed retry returns the current deny-only cache.
+// Both attempts share one ten-second budget, so the retry cannot double the request latency bound.
+func (n *Node) pullAssistantLark(ctx context.Context) proto.AssistantLark {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var cfg proto.AssistantLark
-	if err := n.peer.Call(ctx, "assistant.lark", map[string]any{}, &cfg); err != nil {
-		n.logger.Printf("assistant: Feishu gate config from hub: %v", err) // never the config itself
-		return cached
+	for attempt := 0; attempt < 2; attempt++ {
+		n.mu.Lock()
+		cached, gen := n.larkCfg, n.larkCfgGen
+		n.mu.Unlock()
+		if n.peer == nil {
+			return cached
+		}
+		var cfg proto.AssistantLark
+		err := n.peer.Call(ctx, "assistant.lark", map[string]any{}, &cfg)
+		n.observeAssistantLarkTransport()
+		if err == nil {
+			relayGates(&cfg)
+		}
+		n.mu.Lock()
+		if n.larkCfgGen != gen {
+			cached = n.larkCfg
+			n.mu.Unlock()
+			if attempt == 0 {
+				continue
+			}
+			return cached
+		}
+		if err != nil {
+			cached = n.larkCfg
+			n.mu.Unlock()
+			n.logger.Printf("assistant: Feishu gate config from hub: %v", err) // never the config itself
+			return cached
+		}
+		n.larkCfg, n.larkCfgAt = cfg, time.Now()
+		n.larkCfgInvalid = false
+		n.mu.Unlock()
+		return cfg
 	}
-	relayGates(&cfg)
-	n.mu.Lock()
-	n.larkCfg, n.larkCfgAt = cfg, time.Now()
-	n.mu.Unlock()
-	return cfg
+	panic("unreachable")
 }
 
 // gateRefreshInterval: how often assistantLarkForGate asks the hub again when a gate's address is missing.
@@ -594,18 +630,7 @@ func (n *Node) assistantLarkForGate(ctx context.Context, command string) proto.A
 	}
 	n.larkCfgTryAt = time.Now()
 	n.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	var fresh proto.AssistantLark
-	if err := n.peer.Call(ctx, "assistant.lark", map[string]any{}, &fresh); err != nil {
-		n.logger.Printf("assistant: Feishu gate config from hub: %v", err) // never the config itself
-		return cfg
-	}
-	relayGates(&fresh)
-	n.mu.Lock()
-	n.larkCfg, n.larkCfgAt = fresh, time.Now()
-	n.mu.Unlock()
-	return fresh
+	return n.pullAssistantLark(ctx)
 }
 
 // relayGates makes each relayed gate (proto.CommandGate.Relay, #12904) one the gate proxy stands in for: an Auth of

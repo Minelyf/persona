@@ -226,7 +226,7 @@ func TestUntriedCandidateIsNotLockedOut(t *testing.T) {
 		{Index: 0, Launcher: "a", Model: "m", Usable: true},
 		{Index: 1, Launcher: "b", Model: "m", Usable: true, Stats: tried},
 	}
-	got := scoreCandidates(in, tried)
+	got := scoreCandidates(in, tried, candidatePolicyPace)
 	// 0: T = 110, FP = 1, no κ term → 110. 1: 110 + 0.5 × 110 / √2 = 148.89.
 	if got.Index != 0 || got.Reason != dispatchFirst || *got.Scores[0].Score != 110 || *got.Scores[1].Score != 148.89 {
 		t.Fatalf("chose %d (%s): %+v", got.Index, got.Reason, got.Scores)
@@ -284,7 +284,7 @@ func replayTrial(t *testing.T, s *Service, d *fleetDevs, now time.Time) []candid
 				Headroom: s.candidateHeadroomAt(context.Background(), d.accounts, dispatch.machine, c.launcher, c.model, now),
 				Stats:    stats.By[candidateStatsKey{c.launcher, c.model}]}
 		}
-		got := scoreCandidates(in, stats.Prior)
+		got := scoreCandidates(in, stats.Prior, candidatePolicyPace)
 		// The gateway candidate's κ term is unchanged, so with unknown headroom it scores what the trial recorded.
 		if dispatch.recorded != 0 && !in[1].Headroom.Known && *got.Scores[1].Score != dispatch.recorded {
 			t.Fatalf("dispatch %d: gateway score %v, recorded %v", i+1, *got.Scores[1].Score, dispatch.recorded)

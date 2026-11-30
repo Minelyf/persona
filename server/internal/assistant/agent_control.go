@@ -271,9 +271,6 @@ func (s *Service) toolAgentSupervise(ctx context.Context, self string, args json
 	if err := s.leadTakeAllowed(ctx, self, am, c); err != nil {
 		return "", fmt.Errorf("%w. Nothing changed", err)
 	}
-	if err := s.leaderOnWorkMachine(&PlanTask{Role: a.Role}, am); err != nil {
-		return "", err
-	}
 	todo, made, err := s.adoptAgentFor(ctx, self, self, am, c, a.Title, "", i18n.T(s.lang(ctx), "assistant-tasks.adopt_notes",
 		i18n.Args{"agent": agentLabel(c), "machine": am.Name, "cwd": c.Cwd}), a.DoneWhen, a.ExpectMinutes,
 		adoptionOptions{update: true, role: a.Role, contract: &contract})
@@ -410,7 +407,12 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 		}
 	}
 	title, retitle := s.adoptedTitle(ctx, c, title, prompt)
-	todo, err := s.newTodo(ctx, title, notes, self, "", opts.quiet || s.quietTask(ctx, self))
+	row := s.newTaskTodoRow(ctx, "todo_"+randomHex(8), title, notes, self, "", "", "", "", "")
+	row.Quiet = opts.quiet || row.Quiet
+	if s.isLeader(ctx, supervisor) {
+		row.DirectionID = supervisor
+	}
+	todo, err := s.insertTodo(ctx, row)
 	if err != nil {
 		return Todo{}, false, err
 	}
@@ -1094,7 +1096,9 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		if err != nil {
 			return "", err
 		}
-		text = fmt.Sprintf("Investigation findings version %d; review the list on the to-do before parking or closing.\n%s", version, clip(text, 1850))
+		if version > 0 {
+			text = fmt.Sprintf("Investigation findings version %d; review the list on the to-do before parking or closing.\n%s", version, clip(text, 1850))
+		}
 	}
 	if err := s.recordCriterionReports(ctx, t, machine, session, reports, now.UTC()); err != nil {
 		return "", err

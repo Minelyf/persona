@@ -14,6 +14,9 @@ describe("settings location", () => {
     expect(settingsAt("?tab=agents", "#settings-codex")).toEqual({ tab: "agents", sub: null, section: "codex" });
     expect(settingsAt("?tab=agents&purpose=x")).toEqual({ tab: "agents", sub: null, section: null });
   });
+  it("opens General for old Seen rows links", () => {
+    expect(settingsAt("?tab=general", "#settings-seen-rows")).toEqual({ tab: "general", sub: null, section: null });
+  });
   it("names 通用 on a phone, where /settings is the list, and keeps /settings for it on a wide screen", () => {
     expect(settingsHref("general", null, false)).toBe("/settings");
     expect(settingsHref("general", null, true)).toBe("/settings?tab=general");

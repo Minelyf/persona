@@ -1,4 +1,4 @@
-// Package mergetrain projects per-repository PR queues from persisted membership.
+// Package mergetrain projects open PR observations for the legacy queue view.
 package mergetrain
 
 import (
@@ -18,7 +18,7 @@ const (
 	StateAwaitingApproval EntryState = "awaiting_approval"
 )
 
-// Entry is one PR in a repository queue. QueuedAt is fixed for the lifetime of that membership.
+// Entry is an observed open PR. QueuedAt orders the legacy view by when the PR was first seen open.
 type Entry struct {
 	TodoID      string
 	RepoKey     string
@@ -27,11 +27,10 @@ type Entry struct {
 	QueuedAt    time.Time
 	Approved    bool
 	ChecksGreen bool
+	Conflicts   bool
+	HeadOID     string
+	CheckedAt   time.Time
 	State       EntryState
-}
-
-func (e Entry) Before(other Entry) bool {
-	return compareEntries(e, other) < 0
 }
 
 func compareEntries(a, b Entry) int {
@@ -58,8 +57,7 @@ func (s Snapshot) Head(repoKey string) (Entry, bool) {
 	return Entry{}, false
 }
 
-// Project reconstructs FIFO order in each repository. A PR has one place even
-// when more than one to-do has saved its URL. The projection has no side effects.
+// Project orders the legacy view for each repository. Each PR appears once.
 func Project(entries []Entry) Snapshot {
 	ordered := slices.Clone(entries)
 	slices.SortFunc(ordered, compareEntries)
@@ -83,13 +81,6 @@ func Project(entries []Entry) Snapshot {
 		}
 	}
 	return snap
-}
-
-// NormalizeRepoKey canonicalizes a repository identifier using the same casing as its PRs.
-func NormalizeRepoKey(raw string) string {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimRight(s, "/")
-	return strings.ToLower(s)
 }
 
 // ParsePRURL returns the repository, number and canonical URL for a pull or merge request.

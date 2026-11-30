@@ -232,6 +232,13 @@ func (s *Service) applyStartTier(ctx context.Context, params map[string]any) err
 		layModel = pick.ResolvedModel
 	}
 	if layTier(t, &launcher, &layModel, &effort) {
+		if model == "" && layModel != "" {
+			if _, set := params["explicit_model"]; !set {
+				// The tier names this model for the start as concretely as the caller would: a managed gateway node
+				// keeps an explicit Claude ID instead of its non-Claude dispatch fallback (node control.go).
+				params["explicit_model"] = layModel
+			}
+		}
 		model = layModel
 		if speed == "" && (model == "" || proto.SameLauncherModel(model, t.Model)) {
 			speed = t.Speed

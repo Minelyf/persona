@@ -14,7 +14,6 @@ const PAGES = [
   "./LanguageRow.tsx",
   "./TranslationSettings.tsx",
   "./AgentOpenSetting.tsx",
-  "./SeenRowsSetting.tsx",
   "./TerminalModeSetting.tsx",
   "./SidebarPages.tsx",
   "./AssistantSettings.tsx",
@@ -203,18 +202,18 @@ describe("the settings search's index", () => {
 
     const fwdLabel = t("settings-assistantsettings.inbox_todo_forward");
     expect(searchSettings(fwdLabel, false).groups).toContainEqual(expect.objectContaining({ tab: "sources", anchor: "inbox-todo-forward" }));
-    expect(searchSettings(fwdLabel, true, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-todo-forward", sub: "-sources" }));
+    expect(searchSettings(fwdLabel, true, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-todo-forward", sub: "-sources:rules" }));
   });
 
   it.each(languages)("uses the available Data flow destination once in $lang", ({ t, searchSettings }) => {
     const forward = t("settings-assistantsettings.inbox_todo_forward");
     const flow = t("settings-integrations.view_sources");
     expect(searchSettings(forward, true, true).groups).toEqual([
-      expect.objectContaining({ tab: "integrations", group: `${flow} › ${forward}`, sub: "-sources" }),
+      expect.objectContaining({ tab: "integrations", group: `${flow} › ${forward}`, sub: "-sources:rules" }),
     ]);
     expect(searchSettings(forward, true, false).groups).toEqual([expect.objectContaining({ tab: "persona" })]);
     for (const key of ["settings-nav.tab_sources", "settings-integrations.view_sources", "external-sources.flows"]) {
-      expect(searchSettings(t(key), true, false).groups.filter((g) => g.sub === "-sources")).toEqual([]);
+      expect(searchSettings(t(key), true, false).groups.filter((g) => g.sub === "-sources" || g.sub?.startsWith("-sources:"))).toEqual([]);
     }
   });
 
@@ -223,7 +222,7 @@ describe("the settings search's index", () => {
       ["settings-connectors.lark", "builtin:lark"], ["settings-larksync.title", "builtin:feishu-bot"],
       ["settings-extensions.market_title", "-market"], ["settings-extensionmarket.manage_markets", "-markets"],
       ["settings-feishubot.title", "builtin:feishu-bot"], ["settings-larkdisplay.anti_recall", "builtin:lark"],
-      ["settings-larkdisplay.edit_history", "builtin:lark"], ["external-sources.flows", "-sources"],
+      ["settings-larkdisplay.edit_history", "builtin:lark"], ["external-sources.flows", "-sources:rules"],
       ["settings-integrations.thread_mode_title", "builtin:feishu-bot"], ["settings-integrations.thread_idle_hours_title", "builtin:feishu-bot"],
     ]) {
       expect(searchSettings(t(key), true, true).groups, key).toContainEqual(expect.objectContaining({ tab: "integrations", sub }));

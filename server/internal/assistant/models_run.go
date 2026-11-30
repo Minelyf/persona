@@ -7,15 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // An API purpose may pick a launcher without a gateway the manager can call (plain claude, codex, agy, or a computer's
@@ -67,7 +70,54 @@ func (s *Service) modelRun(ctx context.Context, c ai.Config, r ai.Request) (ai.R
 	if err := json.Unmarshal(out, &a); err != nil {
 		return ai.Reply{}, fmt.Errorf("model.run: bad answer: %w", err)
 	}
+	if kind, words := proto.CLIErrorKind(a.Text); kind != "" {
+		// The CLI ended its run normally with its own error where the answer would be (#18444). Judged here, in the
+		// manager, so every computer's answer is read the same way, an un-updated node's included.
+		return ai.Reply{Model: a.Model, Usage: a.Usage}, s.modelRunAnswerErr(ctx, c, kind, words, a.Text)
+	}
 	return ai.Reply{Text: a.Text, Model: a.Model, Usage: a.Usage}, nil
+}
+
+// modelQuotaError: the launcher's CLI said its account has no quota left. Its text is in the user's language, as
+// modelRunErr's other failures are; words are the CLI's own (they say when the quota resets), "" when it gave none
+// beyond the limit itself.
+type modelQuotaError struct {
+	text, words string
+}
+
+func (e *modelQuotaError) Error() string { return e.text }
+
+// modelRunAnswerErr is the failure of a run whose whole answer was the CLI's error line (proto.CLIErrorKind): the
+// quota used up, the account signed out, or the service's own error, which goes as the CLI wrote it.
+func (s *Service) modelRunAnswerErr(ctx context.Context, c ai.Config, kind, words, line string) error {
+	switch kind {
+	case proto.CLIErrorQuota:
+		return s.modelRunQuotaErr(ctx, c, words)
+	case proto.CLIErrorSignedOut:
+		return s.modelRunErr(ctx, c, &rpc.Error{Code: proto.CodeModelRunLoggedOut, Message: "model.run: " + c.RunLauncher + " is not logged in here"})
+	}
+	return errors.New("model.run: " + textfmt.Clip(textfmt.OneLine(line), 400))
+}
+
+// modelRunQuotaErr names the launcher and the computer whose quota is used up, with the CLI's words.
+func (s *Service) modelRunQuotaErr(ctx context.Context, c ai.Config, words string) error {
+	words = textfmt.Clip(textfmt.OneLine(words), 200)
+	args := i18n.Args{"name": s.runMachineName(ctx, c), "launcher": c.RunLauncher, "reason": words}
+	key := "assistant-models.err_run_quota"
+	if words != "" {
+		key = "assistant-models.err_run_quota_reason"
+	}
+	return &modelQuotaError{text: i18n.T(s.lang(ctx), key, args), words: words}
+}
+
+// runMachineName is c's computer as the user named it, its id when the name cannot be read.
+func (s *Service) runMachineName(ctx context.Context, c ai.Config) string {
+	if ctx.Err() == nil { // the display name is cosmetic; do not make another RPC with an expired context
+		if d, ok := s.device(ctx, c.ViaMachine); ok && d.Name != "" {
+			return d.Name
+		}
+	}
+	return c.ViaMachine
 }
 
 // runLauncherAgent resolves the CLI agent behind launcher name on machine for model.run effort filtering.
@@ -115,18 +165,12 @@ func runPrompt(turns []ai.Message) string {
 }
 
 // modelRunErr says what went wrong in the user's language: the computer offline or gone, the CLI not logged in there,
-// no answer in time. The node's other errors (an old node, what the CLI printed) go as they are.
+// no answer in time, its quota used up. The node's other errors (an old node, what the CLI printed) go as they are.
 func (s *Service) modelRunErr(ctx context.Context, c ai.Config, err error) error {
 	if errors.Is(err, devices.ErrNoMachine) {
 		return errViaMachine(c.ViaMachine)
 	}
-	name := c.ViaMachine
-	if ctx.Err() == nil { // the display name is cosmetic; do not make another RPC with an expired context
-		if d, ok := s.device(ctx, c.ViaMachine); ok && d.Name != "" {
-			name = d.Name
-		}
-	}
-	args := i18n.Args{"name": name, "launcher": c.RunLauncher}
+	args := i18n.Args{"name": s.runMachineName(ctx, c), "launcher": c.RunLauncher}
 	var re *rpc.Error
 	switch {
 	case errors.Is(err, apierr.ErrOffline), errors.Is(err, rpc.ErrClosed):
@@ -135,6 +179,11 @@ func (s *Service) modelRunErr(ctx context.Context, c ai.Config, err error) error
 		return errors.New(i18n.T(s.lang(ctx), "assistant-models.err_run_logged_out", args))
 	case errors.As(err, &re) && re.Code == proto.CodeModelRunTimeout, errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("%s: %w", i18n.T(s.lang(ctx), "assistant-models.err_run_timeout", args), context.DeadlineExceeded)
+	}
+	// Claude Code and Codex fail a run that hit a usage limit, with the CLI's line as the node's error: the same
+	// failure as a quota line given as the answer.
+	if _, words, ok := strings.Cut(err.Error(), "model.run: "); ok && assistantwire.UsageLimitText(words) {
+		return s.modelRunQuotaErr(ctx, c, words)
 	}
 	return err
 }

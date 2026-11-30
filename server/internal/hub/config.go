@@ -36,7 +36,8 @@ type MachineConfig struct {
 	OwnerRequired bool   `json:"owner_required,omitempty"`
 	ID            string `json:"id"`
 	Name          string `json:"name"`
-	// Trust limits access to personal data: empty/personal preserves existing access; work isolates this machine.
+	// Trust is a retired legacy hub.json field ("personal" / "work"); kept so existing configs keep loading and are
+	// treated as ordinary personal computers.
 	Trust string `json:"trust,omitempty"`
 	// Kind: local | service (the hub dials the computer's connector, service.go) | link (the computer's persona-link
 	// dials the hub, link.go) | ssh | tailcat (tailcat only, no ssh). ssh and tailcat are kept for hub.json files that
@@ -344,12 +345,9 @@ func readConfigFile(dir string) (*Config, error) {
 	if _, ok := raw.Get("token"); !ok {
 		return nil, fmt.Errorf("%s has no token: %w", path, errNoHubToken)
 	}
-	for _, machine := range cfg.Machines {
-		switch machine.Trust {
-		case "", "personal", "work":
-		default:
-			return nil, i18n.Err("machine-trust.invalid_trust", i18n.Args{"machine": machine.ID})
-		}
+	for i := range cfg.Machines {
+		// Legacy machines[].trust entries ("work", "personal") load cleanly and are treated as personal computers.
+		cfg.Machines[i].Trust = ""
 	}
 	cfg.applyEnv()
 	if cfg.Token == "" {

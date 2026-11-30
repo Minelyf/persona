@@ -91,11 +91,24 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		ctx = context.WithValue(ctx, mailMoveKey{}, &mailMoveCall{})
 	}
 	return h.connectors.Call(ctx, name, args, func(ctx context.Context, summary string, input json.RawMessage) bool {
-		r, id := h.approveCard(ctx, by, name, summary, input)
+		class := connectorApprovalDecisionClass(name, input)
+		r, id := h.approveCardWithClass(ctx, by, name, summary, input, class)
 		trace.card, trace.answeredBy = id, r.AnsweredBy
 		connector.TellAskOutcome(ctx, r.Outcome()) // a card nobody answered is no decline
 		return r.Allow != nil && *r.Allow
 	})
+}
+
+// connectorApprovalDecisionClass stamps genuine external connector writes with their owner decision class
+// while leaving explicit local maintenance operations (InternalMaintenanceApproval) untagged for supervisor routing.
+func connectorApprovalDecisionClass(name string, input json.RawMessage) proto.DecisionClass {
+	if proto.InternalMaintenanceApproval(proto.Interaction{Kind: proto.IxPermission, ToolName: name, ToolInput: input}) {
+		return ""
+	}
+	if class := proto.ConnectorVerbDecisionClass(connector.WriteVerb(name)); class.Valid() {
+		return class
+	}
+	return proto.DecisionOutward
 }
 
 func (h *Manager) connectorRoutes(api *http.ServeMux) {

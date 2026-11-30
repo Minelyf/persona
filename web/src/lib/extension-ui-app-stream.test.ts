@@ -144,6 +144,16 @@ describe("actual app UI stream adapter contract", () => {
     expect(f.failures).toEqual([]);
     expect(f.effects).toMatchObject([{ r: { open_url: "persona://compose?prompt=today&text=What%20happened%20today%3F" } }]);
   });
+  it("presents a space conversation from an accepted stream receipt", async () => {
+    const f = fixture(); await f.open();
+    const event = f.page.session.eventDisplayed(f.page.session.getState().snapshot!, "button", "save", "press", {});
+    const request = f.sent.at(-1)!;
+    f.receipt(request, { open_url: "persona://tracks/computer-example/reading/session-example" });
+    f.delta();
+    expect(await event).not.toBeNull(); await tick();
+    expect(f.failures).toEqual([]);
+    expect(f.effects).toMatchObject([{ r: { open_url: "persona://tracks/computer-example/reading/session-example" } }]);
+  });
   it("settles the native caller before a receipt effect synchronously disposes its navigation page", async () => {
     const f = fixture((page) => page.dispose()); await f.open();
     const event = f.page.session.event("button", "save", "press", {});
@@ -241,7 +251,9 @@ describe("actual app UI stream adapter contract", () => {
       { open_url: "https://@evil.example/a" },
       { open_url: "https://good.example\\@evil.example/a" },
       { open_url: "https://evil.example/a\tb" },
-      // the one in-app URL allowed is a well-formed persona://compose; no other persona:// action, and malformed compose, pass
+      // Only well-formed quick prompts and space conversation navigation may enter the app.
+      { open_url: "persona://tracks/computer-example/health/session-example" },
+      { open_url: "persona://tracks/computer-example/reading" },
       { open_url: "persona://settings/extensions/other" },
       { open_url: "persona://ask?text=today" },
       { open_url: "persona://compose?prompt=today" },

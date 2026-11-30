@@ -1,17 +1,150 @@
 package node
 
 import (
+	"os"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+type assistantExitError struct {
+	text     string
+	kind     string
+	rev      int64
+	lastText string
+	at       time.Time
+}
+
+const maxAssistantExitErrors = 256
+
+func (n *Node) clearAssistantExitError(id string) {
+	if n == nil || id == "" {
+		return
+	}
+	n.mu.Lock()
+	delete(n.exitErrors, id)
+	n.mu.Unlock()
+}
+
+// recordAssistantExitError retains a redacted turn error when an assistant subprocess dies unexpectedly mid-turn
+// before finishing its result, so the chat shows why the turn stopped instead of collapsing to "No response returned".
+func (n *Node) recordAssistantExitError(id string, p *assistantProc, waitErr error) {
+	if n == nil || p == nil || id == "" {
+		return
+	}
+	if p.stderrDone != nil {
+		select {
+		case <-p.stderrDone:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	p.mu.Lock()
+	wasBusy := p.busy
+	hadTurnErr := p.turnError != ""
+	unreadErr := p.unreadErr
+	stopReason := p.stopReason
+	interrupted := p.turnInterrupted
+	tail := append([]string(nil), p.stderrTail...)
+	p.mu.Unlock()
+
+	if !wasBusy || hadTurnErr {
+		return
+	}
+	if unreadErr == nil && (p.stopped.Load() || stopReason != "" || interrupted) {
+		return
+	}
+
+	var text, kind string
+	switch {
+	case unreadErr != nil:
+		text = "Assistant process stopped: unreadable output (" + redactCheck(unreadErr.Error()) + ")"
+		kind = proto.TurnErrorUser
+	case len(tail) > 0:
+		rawTail := redactCheck(strings.Join(tail, " | "))
+		text = "Assistant process exited unexpectedly: " + rawTail
+		if assistantwire.AuthErrorText(rawTail) || assistantwire.ImageLimitErrorText(rawTail) {
+			kind = proto.TurnErrorUser
+		}
+	case waitErr != nil:
+		text = "Assistant process exited unexpectedly (" + redactCheck(waitErr.Error()) + ")"
+	default:
+		text = "Assistant process exited unexpectedly before replying"
+	}
+	text = clipText(strings.TrimSpace(text), 400)
+	if text == "" {
+		return
+	}
+
+	var rev int64
+	var lastText string
+	if path := n.transcriptPath(id); path != "" {
+		if st, err := os.Stat(path); err == nil {
+			m := n.meta(path, st)
+			rev, lastText = st.Size(), snippet(assistantAnswer(m))
+		}
+	}
+
+	n.mu.Lock()
+	// A newer process or recovery started while stderr drained: don't attach this stale exit error to it.
+	if n.procs[id] != nil || n.recoveries[id] != nil {
+		n.mu.Unlock()
+		return
+	}
+	if n.exitErrors == nil {
+		n.exitErrors = map[string]assistantExitError{}
+	}
+	n.exitErrors[id] = assistantExitError{
+		text:     text,
+		kind:     kind,
+		rev:      rev,
+		lastText: lastText,
+		at:       time.Now(),
+	}
+	for len(n.exitErrors) > maxAssistantExitErrors {
+		var oldestID string
+		var oldestAt time.Time
+		for k, v := range n.exitErrors {
+			if oldestID == "" || v.at.Before(oldestAt) {
+				oldestID, oldestAt = k, v.at
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(n.exitErrors, oldestID)
+	}
+	n.mu.Unlock()
+}
+
+func (n *Node) decorateAssistantExitError(s *proto.Session) {
+	if n == nil || s == nil || s.SessionID == "" {
+		return
+	}
+	if s.Status == proto.StatusWorking {
+		n.clearAssistantExitError(s.SessionID)
+		return
+	}
+	n.mu.Lock()
+	e, ok := n.exitErrors[s.SessionID]
+	if ok && s.Rev > e.rev && s.LastText != "" && s.LastText != e.lastText {
+		delete(n.exitErrors, s.SessionID)
+		ok = false
+	}
+	n.mu.Unlock()
+	if !ok || s.TurnError != "" {
+		return
+	}
+	s.TurnError = e.text
+	s.TurnErrorKind = e.kind
+}
+
 // The scheduler owns a strict task result after the node's bounded recovery. A generic Continue would run
 // without the task's execution constraints. Keep the original failure text for the schedule and the user.
 func classifyTaskTurnFailure(s *proto.Session) {
-	if s.Status != proto.StatusIdle && s.Status != proto.StatusDone {
+	if s.Status != proto.StatusIdle && s.Status != proto.StatusDone && s.Status != proto.StatusOffline {
 		return
 	}
 	text := s.TurnError

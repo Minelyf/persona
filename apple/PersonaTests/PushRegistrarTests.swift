@@ -88,12 +88,12 @@ struct PushRegistrarTests {
         #expect(fake.registrations == 1)
     }
 
-    /// The prompt's answer makes the app active again before the launch's request has its answer: the check waits for
+    /// The prompt's answer makes the app active again before the ask's request has its answer: the check waits for
     /// that request, so one answer registers once.
     @Test func anOpenPromptIsNotAnsweredTwice() async throws {
         let fake = FakeSystem()
         let (r, health) = registrar(fake)
-        let launch = r.registerIfPossible()
+        let ask = r.requestPermission()
         for _ in 0..<100 where fake.prompt == nil { await Task.yield() }
         try #require(fake.prompt != nil)
 
@@ -101,13 +101,54 @@ struct PushRegistrarTests {
         let back = r.foreground()
         for _ in 0..<20 { await Task.yield() }
         fake.closePrompt()
-        await launch?.value
+        await ask?.value
         await back?.value
         #expect(fake.registrations == 1)
         #expect(health.health.notificationsAllowed == true)
     }
 
-    /// Coming back never shows the prompt: a permission not asked yet is the launch's or the pairing's to ask.
+    /// A clean install never sees the system's prompt at launch or after pairing (HIG-069, #18008): nothing is asked,
+    /// nothing registers, and "not asked yet" is kept for Persona's own ask. Turn On there shows the prompt and an
+    /// allowed answer registers.
+    @Test func launchAndPairingNeverPrompt() async throws {
+        let fake = FakeSystem()
+        let (r, health) = registrar(fake)
+        await r.registerIfPossible()?.value // launch
+        await r.registerIfPossible()?.value // pairing
+        #expect(fake.requests == 0 && fake.prompt == nil)
+        #expect(fake.registrations == 0 && !r.registered)
+        #expect(health.health.notificationsAllowed == nil)
+
+        let ask = r.requestPermission()
+        for _ in 0..<100 where fake.prompt == nil { await Task.yield() }
+        try #require(fake.prompt != nil)
+        fake.answer(true)
+        fake.closePrompt()
+        await ask?.value
+        #expect(fake.requests == 1 && fake.registrations == 1 && r.registered)
+        #expect(health.health.notificationsAllowed == true)
+    }
+
+    /// Already allowed (every install from before #18008): launch registers silently, without asking again.
+    @Test func allowedInstallsRegisterSilently() async {
+        let fake = FakeSystem()
+        fake.allowed = true
+        let (r, health) = registrar(fake)
+        await r.registerIfPossible()?.value
+        #expect(fake.requests == 0 && fake.registrations == 1)
+        #expect(health.health.notificationsAllowed == true)
+    }
+
+    /// Turn On after a denial shows no prompt (the system asks once) and registers nothing.
+    @Test func askingAfterADenialRegistersNothing() async {
+        let fake = FakeSystem()
+        fake.allowed = false
+        let (r, health) = registrar(fake)
+        await r.requestPermission()?.value
+        #expect(fake.registrations == 0 && health.health.notificationsAllowed == false)
+    }
+
+    /// Coming back never shows the prompt: a permission not asked yet is Persona's own ask's to ask.
     @Test func returningNeverPrompts() async {
         let fake = FakeSystem()
         let (r, health) = registrar(fake)
@@ -126,6 +167,7 @@ struct PushRegistrarTests {
         fake.allowed = true
         let (r, _) = registrar(fake)
         #expect(r.registerIfPossible() == nil)
+        #expect(r.requestPermission() == nil)
         #expect(r.foreground() == nil)
         #expect(fake.requests == 0 && fake.registrations == 0)
     }

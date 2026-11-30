@@ -156,6 +156,13 @@ def integrations_projections():
                 yield name, f"{where}.expected.{key}", c["expected"][key]
 
 
+def machine_handoffs():
+    """Request and stored feed job shapes."""
+    for where, c in domain_cases("machine-handoff"):
+        yield "MachineHandoffRequest", f"{where}.input.request", c["input"]["request"]
+        yield "MachineHandoffJob", f"{where}.expected.job", c["expected"]["job"]
+
+
 def plan_starts():
     """(definition, sample) of every open-plan start presentation plan-start expects (#17853)."""
     for where, c in domain_cases("plan-start"):
@@ -170,7 +177,7 @@ def prompt_caches():
 
 SAMPLES = {"agent-view.schema.json": agent_views, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,
            "inbox-sources.schema.json": inbox_sources, "integrations-projection.schema.json": integrations_projections,
-           "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
+           "machine-handoff.schema.json": machine_handoffs, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
            "recents.schema.json": recent_setups,
            "todo-view.schema.json": todo_views, "todo-wait.schema.json": todo_waits}
 

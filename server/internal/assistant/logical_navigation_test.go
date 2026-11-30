@@ -244,7 +244,7 @@ func TestLogicalNavigationRejectsReadThatRacesPreparingFreeze(t *testing.T) {
 		if json.Unmarshal(raw, &req) != nil || req.BeforeSeq != 0 {
 			t.Fatalf("source was already frozen: %s", raw)
 		}
-		if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "switch", logicalFixtureTarget("pi"), 6); err != nil {
+		if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "switch", logicalFixtureTarget("pi"), db.SegmentRoute{}, 6); err != nil {
 			t.Fatal(err)
 		}
 		return proto.InputPreviews{History: "h1", Inputs: []proto.UserInputPosition{{ID: "question", Seq: 5, Answer: "After the freeze"}}}, nil

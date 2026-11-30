@@ -1,8 +1,8 @@
-import type { settingsHref } from "../views/settings/href";
+import type { settingsHref } from "./settings-href";
 
 export type AssistantScope = Readonly<{ kind: "current" } | { kind: "owned"; managerId: string }>;
 export type AssistantResource = Readonly<{ kind: string; id: string }>;
-export type AssistantMutation = { method: "POST" | "PUT" | "PATCH" | "DELETE"; json?: unknown };
+export type AssistantMutation = { method: "POST" | "PUT" | "PATCH" | "DELETE"; json?: unknown; signal?: AbortSignal };
 export type AssistantReadOptions = {
   /** Confirm a change with a new request and move pending readers of this path to it. */
   fresh?: boolean;

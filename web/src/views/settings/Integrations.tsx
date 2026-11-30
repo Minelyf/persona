@@ -42,6 +42,7 @@ import {
   integrationManager,
   integrationScope,
   isIntegrationDetailRoute,
+  type DataFlowTab,
   type IntegrationFilter,
   type IntegrationsRoute,
   type IntegrationView,
@@ -321,9 +322,13 @@ function SourcesFlowPane({
   onOpenSent,
   manager,
   reloadKey,
+  tab,
+  onTabChange,
 }: {
   manager: string;
   reloadKey: number;
+  tab?: DataFlowTab;
+  onTabChange?: (tab: DataFlowTab) => void;
   onOpenSource?: (page: string) => void;
   onOpenSent?: () => void;
 }) {
@@ -333,6 +338,8 @@ function SourcesFlowPane({
         key={manager ?? ""}
         manager={manager}
         reloadKey={reloadKey}
+        tab={tab}
+        onTabChange={onTabChange}
         onOpenSource={onOpenSource}
         onOpenSent={onOpenSent}
       />
@@ -749,11 +756,16 @@ function IntegrationsForManager({
     );
   }
   if (view.kind === "sent") {
+    const sentBackLabel = parentView?.kind === "data-flow"
+      ? parentView.tab === "rules"
+        ? t("subscriptions.flow_tab_rules")
+        : t("settings-integrations.view_sources")
+      : t("settings-integrations.back");
     return (
       <>
         {!headerBack && (
           <Button tone="quiet" icon="chevronLeft" onClick={onBack} className="-ml-2 mb-3">
-            {t("settings-integrations.back")}
+            {sentBackLabel}
           </Button>
         )}
         <h2 className="mb-2 px-1 text-card-title font-semibold text-ink">{t("settings-sent.entry_label")}</h2>
@@ -946,6 +958,8 @@ function IntegrationsForManager({
         <SourcesFlowPane
           manager={managerId}
           reloadKey={sourcesReload}
+          tab={view.tab}
+          onTabChange={(tab) => go({ kind: "data-flow", tab }, resourceOwner, "replace")}
           onOpenSource={(state) => go({ kind: "source", state })}
           onOpenSent={() => go({ kind: "sent" })}
         />

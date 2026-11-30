@@ -133,26 +133,90 @@ func (s *Service) listedSpace(c proto.Session) (string, bool) {
 	return runSpace(c), true
 }
 
+// isAssistantSpaceMachine reports whether machine is one of the computers the assistant runs or ran on
+// (spaceBackfillMachines).
+func (s *Service) isAssistantSpaceMachine(cfg Settings, machine string) bool {
+	for _, m := range spaceBackfillMachines(cfg) {
+		if s.sameMachine(machine, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// spaceMachineAllowed reports whether machine may tell a non-strict space (such as the assistant's default space "")
+// for conversation id: one of the assistant's own computers (spaceBackfillMachines), or the computer recorded when
+// the manager started id (originByStart). Another computer may only tell a strict/hidden space, so an unrelated
+// computer cannot un-hide a never-noted chat by listing an assistant row under its id (#12216).
+func (s *Service) spaceMachineAllowed(ctx context.Context, cfg Settings, machine, id string) bool {
+	if s.isAssistantSpaceMachine(cfg, machine) {
+		return true
+	}
+	if m := s.originMachines(ctx, []string{id})[id]; m != "" {
+		return s.sameMachine(machine, m)
+	}
+	return false
+}
+
 // conversationSpacesListed notes the space of each assistant conversation in machine's list (SessionsChanged). A space
 // other than the assistant's own is known at once; the store is written off the list's way (writeListedSpaces), so a store that does not answer
-// holds up no list: while it is written, a conversation listed is told by the list.
+// holds up no list: while it is written, a conversation listed is told by the list. Only the assistant's own computers
+// (spaceBackfillMachines) and the computer recorded when a conversation started (originByStart) may note a non-strict
+// space; any other computer's row is accepted only when its space has strictPolicy (which only hides).
 func (s *Service) conversationSpacesListed(machine string, list []proto.Session) {
 	if machine == "" {
+		return
+	}
+	type listedEntry struct {
+		sess  proto.Session
+		space string
+	}
+	var entries []listedEntry
+	for _, c := range list {
+		if space, ok := s.listedSpace(c); ok {
+			entries = append(entries, listedEntry{sess: c, space: space})
+		}
+	}
+	if len(entries) == 0 {
+		return
+	}
+	ctx := s.runCtx()
+	trustedMachine := s.isAssistantSpaceMachine(s.settings(ctx), machine)
+	var far map[string]string
+	if !trustedMachine {
+		var needOrigin []string
+		for _, e := range entries {
+			if s.trackPolicy(ctx, e.space) != strictPolicy {
+				needOrigin = append(needOrigin, e.sess.SessionID)
+			}
+		}
+		if len(needOrigin) > 0 {
+			far = s.originMachines(ctx, needOrigin)
+		}
+	}
+	accepted := make([]listedEntry, 0, len(entries))
+	for _, e := range entries {
+		if trustedMachine || s.trackPolicy(ctx, e.space) == strictPolicy || s.sameMachine(machine, far[e.sess.SessionID]) {
+			accepted = append(accepted, e)
+		}
+	}
+	if len(accepted) == 0 {
 		return
 	}
 	var rows []db.ConversationSpace
 	var already []string // noted before: one the backfill keeps listed is done with
 	backfill := s.spaceFill.active.Load()
 	if backfill {
-		s.spaceBackfillListed(list) // listed: never given up, whether or not its note is written now
+		listed := make([]proto.Session, len(accepted))
+		for i, e := range accepted {
+			listed[i] = e.sess
+		}
+		s.spaceBackfillListed(listed) // listed: never given up, whether or not its note is written now
 	}
 	b := &s.convSpaces
 	b.mu.Lock()
-	for _, c := range list {
-		space, ok := s.listedSpace(c)
-		if !ok {
-			continue
-		}
+	for _, e := range accepted {
+		c, space := e.sess, e.space
 		if was, seen := b.noted[[2]string{machine, c.SessionID}]; seen && (was == space || was != "") {
 			if backfill {
 				already = append(already, c.SessionID)

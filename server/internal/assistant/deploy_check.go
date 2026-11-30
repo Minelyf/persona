@@ -346,6 +346,9 @@ func (s *Service) gateDeployStage(ctx context.Context, t Todo, stage, pr, machin
 	if pr == "" {
 		pr = t.PRURL
 	}
+	if pr == "" {
+		return "develop", false
+	}
 	r := s.checkDeployed(ctx, pr)
 	switch {
 	case r.State == deployUnverified:
@@ -498,8 +501,11 @@ func (s *Service) sweepDeploys(now time.Time) {
 			s.unwatchDeploy(ctx, id, w.Since)
 			s.logf("task %s: the running hub (%s) now contains %s: deployed", id, shortSHA(r.Hub), w.PR)
 			kept := s.writeTaskDelivery(ctx, id, TodoDelivery{State: deliveryLive, At: now}, true)
-			if kept && w.Reply != "" { // held from a turn that said deployed (sweepPRs' finds have no reply: nothing to verify by)
-				s.askAcceptance(t, w.MachineID, w.SessionID, w.Reply)
+			if kept {
+				s.setTaskStageOn(ctx, id, "deploy", "", "", false, w.PR)
+				if w.Reply != "" {
+					s.askAcceptance(t, w.MachineID, w.SessionID, w.Reply)
+				}
 			}
 		case r.State == deployUnverified:
 			s.unwatchDeploy(ctx, id, w.Since) // nothing to check it against any more: left as it is
@@ -587,11 +593,15 @@ func (s *Service) sweepPRs(ctx context.Context, now time.Time, hub string, watch
 		switch r.State {
 		case deployIn:
 			s.logf("task %s: %s is in the running hub (%s): deployed", t.ID, t.PRURL, shortSHA(hub))
-			s.writeTaskDelivery(ctx, t.ID, TodoDelivery{State: deliveryLive, At: now}, true)
+			if s.writeTaskDelivery(ctx, t.ID, TodoDelivery{State: deliveryLive, At: now}, true) {
+				s.setTaskStageOn(ctx, t.ID, "deploy", "", "", false, pr)
+			}
 		case deployOut:
 			s.logf("task %s: %s is merged, not in the running hub (%s): merged, not deployed", t.ID, t.PRURL, shortSHA(hub))
 			s.watchDeploy(ctx, t.ID, deployWatch{PR: t.PRURL, Since: now, Hub: hub, State: r.State, CheckedAt: now})
-			s.writeTaskDelivery(ctx, t.ID, s.heldDelivery(ctx, r, false), true)
+			if s.writeTaskDelivery(ctx, t.ID, s.heldDelivery(ctx, r, false), true) {
+				s.setTaskStageOn(ctx, t.ID, "merge", "", "", false, pr)
+			}
 		}
 	}
 }
@@ -627,6 +637,9 @@ func (s *Service) applyRuntimeDeploy(ctx context.Context, t Todo, pr string, r d
 			return false, nil // an unknown deployment or an ordinary open PR adds no deployment evidence
 		}
 		st.Deploy = &deployWatch{PR: pr, Since: at.UTC(), Hub: r.Hub, State: r.State, Merged: merged, CheckedAt: at.UTC(), Gate: reason}
+		if r.State == deployIn && st.runtimeDeploy(st.runtimePR()) == st.Deploy && stageIndex(st.Stage) < stageIndex("deploy") {
+			st.Stage = "deploy"
+		}
 		st.refreshRuntimeFromProviders(at, checksReason, brief.CompletionModeNow, false)
 		return true, nil
 	})

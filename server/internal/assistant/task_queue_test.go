@@ -208,6 +208,30 @@ func TestAdmissionQueueTimeoutFailsWithReceipt(t *testing.T) {
 	}
 }
 
+func TestAdmissionQueueTimeoutCannotFailNewRun(t *testing.T) {
+	ctx := t.Context()
+	database := todoTestDB(t)
+	s, _, devices := admissionHubOn(t, database)
+	busyOverloaded(devices)
+	plan, todo := queuedStart(t, s, "busy")
+	if err := s.failTodo(ctx, todo.ID, "Launch failed", plan.Tasks[0].run); err != nil {
+		t.Fatal(err)
+	}
+	_, run, retried, err := s.reopenFailedTodo(ctx, todo.ID)
+	if err != nil || !retried || run == nil {
+		t.Fatalf("retry = %v, run = %+v, error = %v", retried, run, err)
+	}
+	timeOutQueue(t, s, plan.ID)
+	loaded, err := s.loadPlan(ctx, plan.ID)
+	if err != nil || loaded.Tasks[0].Queue != nil {
+		t.Fatalf("obsolete queue was kept: %+v, %v", loaded, err)
+	}
+	state, err := database.ReadTodoState(ctx, todo.ID)
+	if err != nil || state.State.RunEpoch != run.RunEpoch || state.State.ExecutionState != "queued" || state.Legacy.StartError != "" {
+		t.Fatalf("the saved queue failed the new attempt: %+v, %v", state, err)
+	}
+}
+
 // timeOutQueue makes task 0's queue record overdue and past the queue bounds, then sweeps it.
 func timeOutQueue(t *testing.T, s *Service, planID string) {
 	t.Helper()

@@ -89,6 +89,8 @@ type tree struct {
 
 	dirs      map[string]*Pkg      // the packages, by directory
 	generated map[string][]*File   // the generated non-test files, which no package holds, by directory
+	replaces  map[string]string    // local go.mod replace directives: module path -> cleaned slash target path
+	external  map[string][]*File   // non-test .go files of a replaced module's package, by import path
 	named     map[string]*typeDecl // what typeNamed found, by "<dir> <name>", nil for a type it did not
 }
 
@@ -101,9 +103,12 @@ func Load(root, module string) ([]*Pkg, error) { return LoadOver(root, module, n
 // commit's tree from the files a change touched, without reading every file into memory.
 func LoadOver(root, module string, changed map[string]string, gone map[string]bool) ([]*Pkg, error) {
 	t := &tree{root: root, module: module, fset: token.NewFileSet(), files: map[string][]byte{}, gone: gone,
-		generated: map[string][]*File{}, named: map[string]*typeDecl{}}
+		generated: map[string][]*File{}, external: map[string][]*File{}, named: map[string]*typeDecl{}}
 	for rel, text := range changed {
 		t.files[rel] = []byte(text)
+	}
+	if err := t.loadReplaces(); err != nil {
+		return nil, err
 	}
 	var rels []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -144,13 +149,16 @@ func LoadOver(root, module string, changed map[string]string, gone map[string]bo
 // LoadFiles is Load over files in memory: their text by path under the root (slash-separated), under module.
 func LoadFiles(module string, files map[string]string) ([]*Pkg, error) {
 	t := &tree{module: module, files: map[string][]byte{}, fset: token.NewFileSet(), generated: map[string][]*File{},
-		named: map[string]*typeDecl{}}
+		external: map[string][]*File{}, named: map[string]*typeDecl{}}
 	var rels []string
 	for rel, text := range files {
 		t.files[rel] = []byte(text)
 		if strings.HasSuffix(rel, ".go") && !skipped(rel) {
 			rels = append(rels, rel)
 		}
+	}
+	if err := t.loadReplaces(); err != nil {
+		return nil, err
 	}
 	return t.load(rels)
 }
@@ -195,6 +203,14 @@ func Undeclared(pkgs []*Pkg) []string {
 	return out
 }
 
+func (t *tree) diskPath(rel string) string {
+	p := filepath.FromSlash(rel)
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(t.root, p)
+}
+
 func (t *tree) read(rel string) ([]byte, error) {
 	if src, ok := t.files[rel]; ok {
 		return src, nil
@@ -202,7 +218,311 @@ func (t *tree) read(rel string) ([]byte, error) {
 	if t.root == "" {
 		return nil, os.ErrNotExist
 	}
-	return os.ReadFile(filepath.Join(t.root, filepath.FromSlash(rel)))
+	return os.ReadFile(t.diskPath(rel))
+}
+
+// loadReplaces reads local replace directives from go.mod under the tree root, if present, so Index.typeNamed can
+// read declarations from another module replaced by a local directory (such as ../sdk/go).
+func (t *tree) loadReplaces() error {
+	if t.gone["go.mod"] {
+		return nil
+	}
+	src, err := t.read("go.mod")
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	t.replaces = parseModReplaces(string(src))
+	return nil
+}
+
+// parseModReplaces extracts local directory replacements from a go.mod file's replace directives, mapping module path
+// to cleaned slash-separated target path. Module-to-module replacements (with a target version) are ignored.
+func parseModReplaces(text string) map[string]string {
+	var out map[string]string
+	versionless := map[string]bool{}
+	add := func(line string) {
+		tokens := modTokens(line)
+		arrow := -1
+		for i, tok := range tokens {
+			if tok == "=>" {
+				arrow = i
+				break
+			}
+		}
+		if (arrow != 1 && arrow != 2) || len(tokens)-arrow-1 != 1 {
+			return
+		}
+		oldMod, target := tokens[0], tokens[arrow+1]
+		if !isLocalReplace(target) {
+			return
+		}
+		if versionless[oldMod] && arrow == 2 {
+			return
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[oldMod] = cleanSlash(target)
+		if arrow == 1 {
+			versionless[oldMod] = true
+		}
+	}
+	inBlock := false
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(stripModComment(raw))
+		if line == "" {
+			continue
+		}
+		if !inBlock {
+			rest, ok := cutModKeyword(line, "replace")
+			if !ok {
+				continue
+			}
+			if strings.HasPrefix(rest, "(") {
+				rest = strings.TrimSpace(rest[1:])
+				if before, _, closed := strings.Cut(rest, ")"); closed {
+					if before = strings.TrimSpace(before); before != "" {
+						add(before)
+					}
+					continue
+				}
+				inBlock = true
+				if rest != "" {
+					add(rest)
+				}
+				continue
+			}
+			add(rest)
+			continue
+		}
+		if before, _, closed := strings.Cut(line, ")"); closed {
+			if before = strings.TrimSpace(before); before != "" {
+				add(before)
+			}
+			inBlock = false
+			continue
+		}
+		add(line)
+	}
+	return out
+}
+
+// stripModComment removes a // comment outside double-quoted or backtick strings.
+func stripModComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '`' {
+			quote = c
+			continue
+		}
+		if c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// cutModKeyword removes a leading go.mod directive keyword followed by whitespace or "(".
+func cutModKeyword(line, kw string) (string, bool) {
+	if !strings.HasPrefix(line, kw) || len(line) == len(kw) {
+		return "", false
+	}
+	next := line[len(kw)]
+	if next != ' ' && next != '\t' && next != '(' {
+		return "", false
+	}
+	return strings.TrimSpace(line[len(kw):]), true
+}
+
+// modTokens splits a go.mod directive line into tokens, unquoting double-quoted and backtick tokens.
+func modTokens(line string) []string {
+	var out []string
+	for i := 0; i < len(line); {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r') {
+			i++
+		}
+		if i >= len(line) {
+			break
+		}
+		switch line[i] {
+		case '"':
+			i++
+			var b strings.Builder
+			for i < len(line) && line[i] != '"' {
+				if line[i] == '\\' && i+1 < len(line) {
+					i++
+				}
+				b.WriteByte(line[i])
+				i++
+			}
+			if i < len(line) {
+				i++
+			}
+			out = append(out, b.String())
+		case '`':
+			i++
+			start := i
+			for i < len(line) && line[i] != '`' {
+				i++
+			}
+			out = append(out, line[start:i])
+			if i < len(line) {
+				i++
+			}
+		default:
+			start := i
+			for i < len(line) && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+				i++
+			}
+			out = append(out, line[start:i])
+		}
+	}
+	return out
+}
+
+func isLocalReplace(target string) bool {
+	s := filepath.ToSlash(target)
+	return s == "." || s == ".." || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") ||
+		strings.HasPrefix(s, "/") || filepath.IsAbs(target)
+}
+
+func cleanSlash(p string) string { return filepath.ToSlash(filepath.Clean(filepath.FromSlash(p))) }
+
+func parentSlash(p string) string {
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		if i == 0 {
+			return "/"
+		}
+		return p[:i]
+	}
+	return "."
+}
+
+func joinSlash(dir, name string) string {
+	switch dir {
+	case "", ".":
+		return name
+	case "/":
+		return "/" + name
+	default:
+		return dir + "/" + name
+	}
+}
+
+// replaceDir resolves an import path in another module through go.mod's local replace directives. It returns false
+// when no replace directive matches or the replacement target directory does not exist in this tree.
+func (t *tree) replaceDir(path string) (string, bool) {
+	bestMod, bestTarget := "", ""
+	for mod, target := range t.replaces {
+		if path == mod || strings.HasPrefix(path, mod+"/") {
+			if len(mod) > len(bestMod) {
+				bestMod, bestTarget = mod, target
+			}
+		}
+	}
+	if bestMod == "" || !t.hasReplaceTarget(bestTarget) {
+		return "", false
+	}
+	sub := strings.TrimPrefix(path, bestMod)
+	if sub == "" {
+		return bestTarget, true
+	}
+	if bestTarget == "." {
+		return strings.TrimPrefix(sub, "/"), true
+	}
+	return cleanSlash(bestTarget + sub), true
+}
+
+func (t *tree) hasReplaceTarget(target string) bool {
+	for rel := range t.files {
+		if t.gone[rel] {
+			continue
+		}
+		c := cleanSlash(rel)
+		if target == "." {
+			if c != ".." && !strings.HasPrefix(c, "../") {
+				return true
+			}
+			continue
+		}
+		if c == target || strings.HasPrefix(c, target+"/") {
+			return true
+		}
+	}
+	if t.root != "" {
+		if info, err := os.Stat(t.diskPath(target)); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// externalFiles lists the non-test .go files of a replaced external module's package, lazily cached by import path.
+func (t *tree) externalFiles(path, extDir string) ([]*File, error) {
+	if files, ok := t.external[path]; ok {
+		return files, nil
+	}
+	seen := map[string]bool{}
+	var rels []string
+	for rel := range t.files {
+		if t.gone[rel] {
+			continue
+		}
+		c := cleanSlash(rel)
+		if parentSlash(c) != extDir {
+			continue
+		}
+		base := c[strings.LastIndex(c, "/")+1:]
+		if !strings.HasSuffix(base, ".go") || strings.HasSuffix(base, "_test.go") ||
+			strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") {
+			continue
+		}
+		seen[c] = true
+		rels = append(rels, rel)
+	}
+	if t.root != "" {
+		entries, err := os.ReadDir(t.diskPath(extDir))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") ||
+				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+				continue
+			}
+			rel := joinSlash(extDir, name)
+			if seen[cleanSlash(rel)] || t.gone[rel] {
+				continue
+			}
+			rels = append(rels, rel)
+		}
+	}
+	sortStrings(rels)
+	p := &Pkg{Rel: extDir, Path: path, tree: t}
+	files := make([]*File, 0, len(rels))
+	for _, rel := range rels {
+		files = append(files, &File{Rel: rel, pkg: p})
+	}
+	t.external[path] = files
+	return files, nil
 }
 
 // load reads the files' heads and groups them by directory.
@@ -268,14 +588,7 @@ func (t *tree) load(rels []string) ([]*Pkg, error) {
 				}
 			}
 		}
-		for _, imp := range f.Imports {
-			path := strings.Trim(imp.Path.Value, "\"`")
-			name := ""
-			if imp.Name != nil {
-				name = imp.Name.Name
-			}
-			file.Imports = append(file.Imports, Import{path, name, t.fset.Position(imp.Pos())})
-		}
+		file.Imports = fileImports(t.fset, f)
 		p.Files = append(p.Files, file)
 	}
 	for _, p := range pkgs {
@@ -318,8 +631,27 @@ func (f *File) parse() error {
 		return err
 	}
 	f.ast = a
+	if len(f.Imports) == 0 && len(a.Imports) > 0 {
+		f.Imports = fileImports(t.fset, a)
+	}
 	t.parsed++
 	return nil
+}
+
+func fileImports(fset *token.FileSet, f *ast.File) []Import {
+	if len(f.Imports) == 0 {
+		return nil
+	}
+	out := make([]Import, 0, len(f.Imports))
+	for _, imp := range f.Imports {
+		path := strings.Trim(imp.Path.Value, "\"`")
+		name := ""
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		out = append(out, Import{path, name, fset.Position(imp.Pos())})
+	}
+	return out
 }
 
 // Full parses every file of p in full and indexes its declarations.

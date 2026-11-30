@@ -296,12 +296,6 @@ internal fun ProviderComputersPage(
             checkRows("machine", chosen, scope.machines, name, editable) { onChange(scope.toggle(it)) }
             scope.problem?.let { problem -> item("machines-problem") { JInlineStatus(problem.text(), Modifier.padding(top = Tokens.Space.s), tone = InlineTone.Failed) } }
         }
-        val work = if (scope.share == Share.All) addableWork(machines, scope.work) else emptyList()
-        if (work.isNotEmpty()) {
-            item("work-header") { JSectionHeader(stringResource(R.string.settings_pscope_work), Modifier.padding(top = Tokens.Space.m), count = scope.work.size) }
-            checkRows("work", work, scope.work, name, editable) { onChange(scope.toggleWork(it)) }
-            item("work-hint") { SettingsCaption(stringResource(R.string.settings_pscope_work_hint), Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s)) }
-        }
         if (scope.share != Share.None) {
             val own = ownServiceDetected(kind, agent)
             item("switches") {

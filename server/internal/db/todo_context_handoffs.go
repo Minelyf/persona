@@ -46,25 +46,15 @@ const todoContextHandoffCols = `id, operation_id, todo_id, source_machine, sourc
 
 func scanTodoContextHandoff(row pgx.Row) (*TodoContextHandoffRow, error) {
 	var r TodoContextHandoffRow
-	var sourceRanges, diffRef, missingSources []byte
 	err := row.Scan(
 		&r.ID, &r.OperationID, &r.TodoID,
 		&r.SourceMachine, &r.SourceSession, &r.SourceLauncher, &r.SourceAgent,
 		&r.TargetMachine, &r.TargetSession, &r.TargetLauncher, &r.TargetAgent,
-		&sourceRanges, &r.BriefRevision, &diffRef, &r.Strategy, &r.Generator, &r.Summary, &missingSources,
+		&r.SourceRanges, &r.BriefRevision, &r.DiffRef, &r.Strategy, &r.Generator, &r.Summary, &r.MissingSources,
 		&r.SupersedesID, &r.DeliveryStatus, &r.DeliveryError, &r.CreatedAt, &r.UpdatedAt, &r.DeliveredAt,
 	)
 	if err != nil {
 		return nil, err
-	}
-	if len(sourceRanges) > 0 {
-		r.SourceRanges = sourceRanges
-	}
-	if len(diffRef) > 0 {
-		r.DiffRef = diffRef
-	}
-	if len(missingSources) > 0 {
-		r.MissingSources = missingSources
 	}
 	return &r, nil
 }
@@ -93,7 +83,7 @@ func (d *DB) CreateTodoContextHandoff(ctx context.Context, r TodoContextHandoffR
 	if r.UpdatedAt.IsZero() {
 		r.UpdatedAt = r.CreatedAt
 	}
-	tag, err := d.pool.Exec(ctx, `INSERT INTO todo_context_handoffs (
+	row, err := scanTodoContextHandoff(d.pool.QueryRow(ctx, `INSERT INTO todo_context_handoffs (
 		id, operation_id, todo_id, source_machine, source_session, source_launcher, source_agent,
 		target_machine, target_session, target_launcher, target_agent,
 		source_ranges, brief_revision, diff_ref, strategy, generator, summary, missing_sources,
@@ -103,20 +93,21 @@ func (d *DB) CreateTodoContextHandoff(ctx context.Context, r TodoContextHandoffR
 		$8, $9, $10, $11,
 		$12, $13, $14, $15, $16, $17, $18,
 		$19, $20, $21, $22, $23, $24
-	) ON CONFLICT (todo_id, operation_id) DO NOTHING`,
+	) ON CONFLICT (todo_id, operation_id) DO NOTHING
+	RETURNING `+todoContextHandoffCols,
 		r.ID, r.OperationID, r.TodoID, r.SourceMachine, r.SourceSession, r.SourceLauncher, r.SourceAgent,
 		r.TargetMachine, r.TargetSession, r.TargetLauncher, r.TargetAgent,
 		[]byte(sourceRanges), r.BriefRevision, diffRef, r.Strategy, r.Generator, r.Summary, []byte(missingSources),
 		r.SupersedesID, r.DeliveryStatus, r.DeliveryError, r.CreatedAt, r.UpdatedAt, r.DeliveredAt,
-	)
-	if err != nil {
-		return nil, false, err
+	))
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return row, err == nil, err
 	}
-	if tag.RowsAffected() == 1 {
-		saved, err := d.GetTodoContextHandoff(ctx, r.ID)
-		return saved, true, err
-	}
+	// A conflicting transaction may have committed after the INSERT took its snapshot.
 	existing, err := d.GetTodoContextHandoffByOperation(ctx, r.TodoID, r.OperationID)
+	if err == nil && existing == nil {
+		err = ErrTodoNotFound
+	}
 	return existing, false, err
 }
 

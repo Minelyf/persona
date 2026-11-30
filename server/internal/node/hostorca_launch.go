@@ -261,16 +261,30 @@ func (h *orcaHost) canAutoRegister(path string) bool { return orcaCanAutoRegiste
 // orcaCanAutoRegister: a start in path may add the Git repository holding it to Orca (repo.add): not the root, the
 // home folder or a temporary folder.
 func orcaCanAutoRegister(path string) bool {
-	clean := filepath.Clean(path)
-	if clean == "/" {
-		return false
+	home, _ := os.UserHomeDir()
+	return orcaRegisterable(path, home, os.TempDir(), "/tmp", "/private/tmp")
+}
+
+// orcaRegisterable: path is not the root, not home and in none of temps. Each is compared as spelled and with links
+// resolved, on whole path elements: callers pass resolved paths, and on macOS $TMPDIR (/var/folders/…) is a link's
+// spelling of /private/var/folders/… (#18539).
+func orcaRegisterable(path, home string, temps ...string) bool {
+	spellings := func(p string) []string {
+		clean := filepath.Clean(p)
+		return []string{clean, realPath(clean)}
 	}
-	if home, err := os.UserHomeDir(); err == nil && clean == filepath.Clean(home) {
-		return false
-	}
-	temp := filepath.Clean(os.TempDir())
-	if strings.HasPrefix(clean, temp) || strings.HasPrefix(clean, "/tmp") || strings.HasPrefix(clean, "/private/tmp") {
-		return false
+	for _, p := range spellings(path) {
+		if p == "/" || (home != "" && slices.Contains(spellings(home), p)) {
+			return false
+		}
+		for _, temp := range temps {
+			for _, t := range spellings(temp) {
+				if rel, err := filepath.Rel(t, p); err == nil && rel != ".." && !filepath.IsAbs(rel) &&
+					!strings.HasPrefix(rel, ".."+string(filepath.Separator)) { // in t, or t itself ("..cache" is in t)
+					return false
+				}
+			}
+		}
 	}
 	return true
 }

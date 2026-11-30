@@ -183,11 +183,8 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if !ok {
 		return "", fmt.Errorf("unknown computer %q (computers: %s); nothing was started", a.Machine, s.machineIDs(ctx))
 	}
-	switch {
-	case s.canonical(am.ID) == machine:
+	if s.canonical(am.ID) == machine {
 		return "", errors.New("that is the computer you run on: use your own in-session subagents for work here; nothing was started")
-	case s.isWorkMachine(am.ID):
-		return "", fmt.Errorf("%s is a work computer: tasks are not handed to it; nothing was started", am.Name)
 	}
 	// The start is detached from the calling turn, as agent_start's is: a computer waking up can take minutes.
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)
@@ -458,7 +455,7 @@ func (s *Service) dispatchOverview(ctx context.Context, machine string, mine []d
 	cfg := s.a2aConfig(ctx)
 	var targets, online []Device
 	for _, m := range s.devices(ctx) {
-		if s.canonical(m.ID) == machine || s.isWorkMachine(m.ID) ||
+		if s.canonical(m.ID) == machine ||
 			durableErr == nil && !s.a2aMachineAllowed(ctx, cfg, s.canonical(m.ID)) {
 			continue
 		}

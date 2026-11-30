@@ -573,7 +573,7 @@ func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
 	}
 
 	// Create a goal with a folded child and a surfaced needs_you child.
-	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Alpha"}); bad {
+	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Goal Alpha", "direction_id": "dir_alpha"}); bad {
 		t.Fatal(out)
 	}
 	goal, ok := todoByTitle(s, "Goal Alpha")
@@ -595,9 +595,8 @@ func TestTodosV2BoardProjectionHTTPGatingAndRollback(t *testing.T) {
 		t.Fatal("missing Child Blocked")
 	}
 
-	// Mark goal with explicit direction_id and childBlocked with a failed start so it surfaces to needs_you.
+	// Mark childBlocked with a failed start so it surfaces to Needs you.
 	s.todos.mu.Lock()
-	s.todos.todos[goal.ID].DirectionID = "dir_alpha"
 	s.todos.todos[childBlocked.ID].StartError = "agent failed to launch"
 	s.todos.mu.Unlock()
 

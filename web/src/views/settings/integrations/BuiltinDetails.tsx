@@ -6,7 +6,7 @@
 //   - LarkCLIIntegratedBanner: Gentle deep-link notice when opening standalone `connector:larkcli` alongside `feishu-bot`
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectedWorkGroup, useExternalBindingSummary } from "../../../features/external-sources/ConnectedWorkGroup";
-import { PolicySummaryRow } from "../../../features/external-sources/PolicySummaryRow";
+import { PolicySummaryGroup, PolicySummaryRow } from "../../../features/external-sources/PolicySummaryRow";
 import { isExternalSourcesUnsupported } from "../../../features/external-sources/api";
 import type { ChannelChoice } from "../../../features/external-sources/ChannelDefaultsDialog";
 import { t } from "../../../i18n";
@@ -16,7 +16,7 @@ import { capabilityText, channelStateText, settingsTarget, type ChannelDetail } 
 import {
   connectorState, connectorTone, deleteConnectorArchive, deleteConnectorData, deletedLine,
   feedsFooter, githubAuth, githubMachineLine, githubMachineWarns, githubOptions, githubScopeAdvice,
-  imessageAIFooter, isEnabled, isSignedIn, setConnector, setGitHubAuth,
+  imessageAIFooter, isCalmConnectorNotice, isEnabled, isSignedIn, setConnector, setGitHubAuth,
   signsInHere, storesData, switchFooter, switchLabel, undescribed,
   type ConnectorTone, type GitHubAuth, type HubConnector,
 } from "../../../lib/connectors";
@@ -304,7 +304,8 @@ export function GitHubBuiltinDetail({
   const ghOpts = connector ? githubOptions(connector.options) : null;
   const missing = auth?.missing ?? [];
   const rateLimited = connector?.status === "rate_limited";
-  const hasGuide = Boolean(connector && connector.status !== "ok" && connector.guide?.length);
+  const startingState = connector?.status === "starting";
+  const hasGuide = Boolean(connector && connector.status !== "ok" && !startingState && connector.guide?.length);
   const hasMissingScopes = Boolean(auth && missing.length > 0 && connected);
 
   const selectedMachineName = auth?.source === "machine"
@@ -352,12 +353,12 @@ export function GitHubBuiltinDetail({
   let heroActionStrip: React.ReactNode = undefined;
   let heroActionTone: "neutral" | "caution" | "danger" = "neutral";
   if (connector && (connector.error || hasGuide)) {
-    heroActionTone = rateLimited || connector.status === "not_signed_in" ? "caution" : "danger";
+    heroActionTone = startingState ? "neutral" : rateLimited || connector.status === "not_signed_in" ? "caution" : "danger";
     heroActionStrip = (
       <div data-github-alert-strip className="flex flex-col gap-2">
         {connector.error && (
-          <div role="alert" className={cx("flex items-start gap-2 text-label leading-relaxed", heroActionTone === "danger" ? "text-red" : "text-ink")}>
-            <Icon name="info" size={14} className={cx("mt-0.5 shrink-0", heroActionTone === "danger" ? "text-red" : "text-orange")} />
+          <div role={isCalmConnectorNotice(connector) ? "status" : "alert"} className={cx("flex items-start gap-2 text-label leading-relaxed", heroActionTone === "danger" ? "text-red" : heroActionTone === "neutral" ? "text-ink-2" : "text-ink")}>
+            <Icon name="info" size={14} className={cx("mt-0.5 shrink-0", heroActionTone === "danger" ? "text-red" : heroActionTone === "neutral" ? "text-ink-3" : "text-orange")} />
             <span className="min-w-0 flex-1 break-words select-text">{connector.error}</span>
           </div>
         )}
@@ -430,13 +431,13 @@ export function GitHubBuiltinDetail({
     </button>
   );
 
-  const hasSyncPolicyCard = Boolean(
+  const hasSyncPolicyOtherRows = Boolean(
     connector && (
       (editInbox && (connector.inbox !== undefined || connector.archive !== undefined)) ||
-      showExternalSources ||
       subscriptions
     ),
   );
+  const hasSyncPolicyCard = Boolean(connector && (hasSyncPolicyOtherRows || showExternalSources));
   const showKnowledgeScope = Boolean(connector && (connector.archive !== undefined || connector.capabilities?.includes("history")));
   const showDanger = Boolean(editConnection && connector && (storesData(connector) || connector.archive !== undefined));
   const readOnlyNotice = projection && !editConnection
@@ -494,52 +495,54 @@ export function GitHubBuiltinDetail({
   const inboxSlot = (!projection || projectedSections(projection, "inbox_and_sync").length > 0 || showExternalSources) ? (
     <>
       {hasSyncPolicyCard && connector && (
-        <Group
+        <PolicySummaryGroup
+          manager={manager}
           anchor="github-sync-policy"
           title={t("settings-integrations.github_sync_policy_title")}
           footer={editInbox ? feedsFooter(connector) || undefined : undefined}
-        >
-          {editInbox && connector.inbox !== undefined && (
-            <div className="flex items-center gap-3 px-4 py-2.5">
-              <span className="min-w-0 flex-1 truncate text-meta text-ink">{t("settings-hubconnector.to_inbox")}</span>
-              {actions.busy === "inbox" && <Spinner />}
-              <Switch
-                on={connector.inbox}
-                disabled={!!actions.busy}
-                label={t("settings-hubconnector.to_inbox")}
-                onChange={(v) => void actions.run("inbox", () => setConnector(connector.id, { inbox: v }, connector.manager, client))}
-              />
-            </div>
+          hasOtherRows={hasSyncPolicyOtherRows}
+          leadingRows={(
+            <>
+              {editInbox && connector.inbox !== undefined && (
+                <div className="flex items-center gap-3 px-4 py-2.5">
+                  <span className="min-w-0 flex-1 truncate text-meta text-ink">{t("settings-hubconnector.to_inbox")}</span>
+                  {actions.busy === "inbox" && <Spinner />}
+                  <Switch
+                    on={connector.inbox}
+                    disabled={!!actions.busy}
+                    label={t("settings-hubconnector.to_inbox")}
+                    onChange={(v) => void actions.run("inbox", () => setConnector(connector.id, { inbox: v }, connector.manager, client))}
+                  />
+                </div>
+              )}
+              {editInbox && connector.archive !== undefined && (
+                <div className="flex items-center gap-3 px-4 py-2.5">
+                  <span className="min-w-0 flex-1 truncate text-meta text-ink">{t("settings-hubconnector.to_knowledge")}</span>
+                  {actions.busy === "archive" && <Spinner />}
+                  <Switch
+                    on={connector.archive}
+                    disabled={!!actions.busy}
+                    label={t("settings-hubconnector.to_knowledge")}
+                    onChange={(v) => void actions.run("archive", () => setConnector(connector.id, { archive: v }, connector.manager, client))}
+                  />
+                </div>
+              )}
+            </>
           )}
-          {editInbox && connector.archive !== undefined && (
-            <div className="flex items-center gap-3 px-4 py-2.5">
-              <span className="min-w-0 flex-1 truncate text-meta text-ink">{t("settings-hubconnector.to_knowledge")}</span>
-              {actions.busy === "archive" && <Spinner />}
-              <Switch
-                on={connector.archive}
-                disabled={!!actions.busy}
-                label={t("settings-hubconnector.to_knowledge")}
-                onChange={(v) => void actions.run("archive", () => setConnector(connector.id, { archive: v }, connector.manager, client))}
-              />
-            </div>
-          )}
-          {showExternalSources && (
-            <PolicySummaryRow
-              manager={manager}
-              externalRef={{ provider: "github" }}
-              fixedProvider="github"
-              label={t("external-sources.channel_defaults")}
-              icon="sliders"
-            />
-          )}
-          {subscriptions && (
+          items={showExternalSources ? [{
+            externalRef: { provider: "github" },
+            fixedProvider: "github",
+            label: t("external-sources.channel_defaults"),
+            icon: "sliders",
+          }] : []}
+          extraRows={subscriptions ? (
             <IntegrationSubscriptionsRow
               counts={subscriptions}
               scope={{ c: "github" }}
               onOpen={onOpenSources ? (st) => onOpenSources(st, manager) : undefined}
             />
-          )}
-        </Group>
+          ) : undefined}
+        />
       )}
 
       {editInbox && ghOpts ? (
@@ -1229,12 +1232,15 @@ export function IMessageBuiltinDetail({
       headerBody={<p className="text-meta leading-relaxed text-ink-2">{t("settings-hubconnector.imessage_read_only")}</p>}
       heroControl={heroControl}
       heroActionStrip={connector?.error ? (
-        <div role="alert" className="flex items-start gap-2 text-label text-red">
-          <Icon name="info" size={14} className="mt-0.5 shrink-0" />
+        <div
+          role={isCalmConnectorNotice(connector) ? "status" : "alert"}
+          className={cx("flex items-start gap-2 text-label leading-relaxed", isCalmConnectorNotice(connector) ? "text-ink-2" : "text-red")}
+        >
+          <Icon name="info" size={14} className={cx("mt-0.5 shrink-0", connector.status === "rate_limited" ? "text-orange" : connector.status === "starting" ? "text-ink-3" : "")} />
           <span className="min-w-0 break-words select-text">{connector.error}</span>
         </div>
       ) : undefined}
-      heroActionTone={connector?.error ? "danger" : undefined}
+      heroActionTone={connector?.error ? (connector.status === "starting" ? "neutral" : connector.status === "rate_limited" ? "caution" : "danger") : undefined}
       readOnlyNotice={readOnlyNotice}
       projection={projection}
       slots={{

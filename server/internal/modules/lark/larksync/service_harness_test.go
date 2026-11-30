@@ -3,6 +3,7 @@ package larksync
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -424,6 +425,8 @@ type syncRunFn func(ctx context.Context, b larksyncwire.Binding, token func(cont
 
 // fakeHost implements Host for unit testing Service.
 type fakeHost struct {
+	logMu      sync.Mutex
+	logs       []string
 	t          *testing.T
 	secret     *secretkey.Box
 	settings   *memSettingsStore
@@ -471,7 +474,17 @@ func (h *fakeHost) CanWrite(r *http.Request) bool {
 
 func (h *fakeHost) RunContext() context.Context { return h.runCtx }
 
-func (h *fakeHost) Logf(format string, args ...any) {}
+func (h *fakeHost) Logf(format string, args ...any) {
+	h.logMu.Lock()
+	defer h.logMu.Unlock()
+	h.logs = append(h.logs, fmt.Sprintf(format, args...))
+}
+
+func (h *fakeHost) logged() []string {
+	h.logMu.Lock()
+	defer h.logMu.Unlock()
+	return append([]string(nil), h.logs...)
+}
 
 func (h *fakeHost) BotLang(ctx context.Context) i18n.Lang { return i18n.From(ctx).Or(h.lang) }
 

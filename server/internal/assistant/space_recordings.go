@@ -124,7 +124,7 @@ func (s *Service) trackRecordingsNode(machine string) bool {
 // spaceRecordingMachine is the assistant's machine when it can write a track's recordings now.
 func (s *Service) spaceRecordingMachine(ctx context.Context) (string, error) {
 	machine := s.settings(ctx).MachineID
-	if machine == "" || s.isWorkMachine(machine) {
+	if machine == "" {
 		return "", errSpaceRecordingOffline
 	}
 	if d, ok := s.device(ctx, machine); !ok || !d.Online {

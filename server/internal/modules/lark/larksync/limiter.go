@@ -18,6 +18,8 @@ const (
 	famBitable       = "bitable"
 	famWiki          = "wiki"
 	famMinutes       = "minutes"
+	famDocSearch     = "doc_search"     // search/v2/doc_wiki/search: 100 a minute per user
+	famMinuteSearch  = "minutes_search" // minutes/v1/minutes/search
 )
 
 // familyRates are the requests per second a binding makes to each family: about half of what the platform documents
@@ -34,6 +36,8 @@ var familyRates = map[string]float64{
 	famBitable:       5,
 	famWiki:          5,
 	famMinutes:       2,
+	famDocSearch:     0.8,
+	famMinuteSearch:  1,
 }
 
 // Backoff on a rate limit or a passing failure.

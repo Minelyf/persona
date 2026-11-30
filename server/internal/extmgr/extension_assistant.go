@@ -152,6 +152,10 @@ func (ps *extensions) assistantGates(ctx context.Context, userRules func(connect
 	if ps == nil {
 		return out
 	}
+	// Dynamic evaluation shares one budget across contributions so several slow extensions cannot consume the node's
+	// entire assistant.lark deadline. Every contribution still has its complete static gate as the fallback.
+	dynamicCtx, cancelDynamic := context.WithTimeout(ctx, assistantGateRulesTimeout)
+	defer cancelDynamic()
 	for _, p := range ps.reg.List() {
 		if !p.Record.Enabled || p.Problem != "" || p.Dir == "" {
 			continue
@@ -180,6 +184,7 @@ func (ps *extensions) assistantGates(ctx context.Context, userRules func(connect
 			if gf.Connector != "" && userRules != nil {
 				g.Rules = append(g.Rules, userRules(gf.Connector)...)
 			}
+			g.Rules = append(g.Rules, ps.assistantGateRules(dynamicCtx, p.Record.ID, a.ID)...)
 			g.Rules = append(g.Rules, gf.Rules...)
 			if len(gf.Env) > 0 {
 				g.Env = ps.assistantCredentials(ctx, p.Record.ID, a.ID, gf.Env)

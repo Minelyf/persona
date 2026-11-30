@@ -58,8 +58,9 @@ func (d *Devices) learnUID(p *nodePath, uid string) {
 		go d.savePathUIDs()
 	}
 	d.fleetRegroup()
-	// A path joined to a computer can make it a work computer (machineTrust): its summary is taken back.
+	// A path joined to a computer may change which pending status applies; refresh attention and recheck tunnels.
 	d.spreadAttention()
+	d.netRecheckConfig()
 }
 
 // savePathUIDs writes which computer each path reached as it is now. The copy is taken after the previous write,
@@ -266,6 +267,7 @@ func (d *Devices) fleetRegroup() {
 	}
 	f.mu.Unlock()
 
+	d.netCutBeforeStop(gone, nil)
 	for m, cancel := range cancels {
 		if cancel != nil {
 			cancel()

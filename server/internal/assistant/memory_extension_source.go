@@ -275,9 +275,9 @@ func mostImportantWithin(entries []proto.AssistantEntry, most int) []proto.Assis
 }
 
 // ownersPersonal says whether conversation session on machine may be given what is about the owner: the owner's own
-// assistant machine, not a guest's conversation or a work computer.
+// assistant machine, not a guest's conversation.
 func (s *Service) ownersPersonal(ctx context.Context, machine, session string) bool {
-	if machine == "" || machine != s.settings(ctx).MachineID || s.isWorkMachine(machine) {
+	if machine == "" || machine != s.settings(ctx).MachineID {
 		return false
 	}
 	_, guest, err := s.guestOf(ctx, machine, session)
@@ -323,7 +323,7 @@ func (s *Service) withStandingMemory(ctx context.Context, machine, session, snap
 // on machine (an agent the assistant starts, a to-do handed to a new Agent): general entries query (what it is asked)
 // bears on, only on the owner's own computer; never a sensitive one, as no confirmed plan named their categories.
 func (s *Service) agentStartMemory(ctx context.Context, machine, query string) string {
-	if machine == "" || machine != s.settings(ctx).MachineID || s.isWorkMachine(machine) {
+	if machine == "" || machine != s.settings(ctx).MachineID {
 		return ""
 	}
 	b := s.extensionMemoryBatch(ctx)

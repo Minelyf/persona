@@ -61,7 +61,7 @@ func (t PlanTask) linkSource() (source, via string) {
 // linkPlanAgent links the agent just started for plan task t to its todo.
 func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string, allowDone bool) error {
 	source, via := t.linkSource()
-	err := s.linkTodoAgentWithSourceAllowingDone(ctx, t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone)
+	err := s.linkTodoAgentWithSourceAllowingDone(ctx, t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone, t.run)
 	if err == nil && !allowDone {
 		s.estimateAdmitted(ctx, t, mid, sid)
 	}
@@ -204,7 +204,7 @@ func leaderToolList() []proto.Tool {
 
 // runtimeLeaderTools supplies plugin registration schemas and checks individual sessions at tool activation.
 func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session string, guestHint bool) []proto.Tool {
-	if s.isWorkMachine(machine) || guestHint {
+	if guestHint {
 		return nil
 	}
 	if session != "" {
@@ -608,7 +608,7 @@ func (s *Service) sendToLeader(ctx context.Context, lead TodoAgent, text string,
 	ctx = supervisionSourceContext(ctx, sent)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
-	if err := s.call(sctx, lead.MachineID, DeviceSessionSend, sendParams(lead.SessionID, text, false), nil); err != nil {
+	if err := s.sendLeaderSupervision(sctx, lead, text, sent); err != nil {
 		if refusedWith(err, proto.CodeAgentStopped) {
 			s.logf("task leader %s: it has stopped: %v", short(lead.SessionID), err)
 			s.escalateLeaderMessage(lead, all, sent, receipts, text, false, delivered)
@@ -668,7 +668,26 @@ func (s *Service) sendToLeaderNow(ctx context.Context, lead TodoAgent, text stri
 	ctx = supervisionSourceContext(ctx, kept)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.leaderResumeTime())
 	defer cancel()
-	return s.call(sctx, lead.MachineID, DeviceSessionSend, sendParams(lead.SessionID, text, false), nil)
+	return s.sendLeaderSupervision(sctx, lead, text, kept)
+}
+
+func (s *Service) sendLeaderSupervision(ctx context.Context, lead TodoAgent, text string, list []superviseSignal) error {
+	id, attempts, err := s.beginTodoLeaderDelivery(ctx, lead, list)
+	if err != nil {
+		return err
+	}
+	params := sendParams(lead.SessionID, text, false)
+	var reply todoNodeReceipt
+	if id != "" {
+		params["client_msg_id"] = id
+	}
+	if err := s.call(ctx, lead.MachineID, DeviceSessionSend, params, &reply); err != nil {
+		return err
+	}
+	if err := s.ackTodoLeaderDelivery(ctx, reply, attempts); err != nil {
+		s.logf("to-do Outbox: could not record leader receipt: %v", err)
+	}
+	return nil
 }
 
 // escalateLeaderMessage handles supervision message text for signals sent that could not be put into the leader's
@@ -799,12 +818,6 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			return "", s.taskCloseToolError(ctx, s.deferTaskReview(ctx, t.ID, err))
 		}
 	}
-	if a.Verdict == reviewAccepted && t.DoneAt == nil {
-		if _, why := s.ownerInstructionBlock(ctx, t); why != "" {
-			return "", errors.New("accepted refused: " + why + ". Send the instruction back with rework, or ask the " +
-				"conversation above to collect the owner's explicit confirmation")
-		}
-	}
 	var up string // the conversation a needs_user goes to: whoever handed the leader its task
 	if lt, ok := s.leaderTaskOf(ctx, lead); ok && lt.Supervision != nil {
 		up = lt.Supervision.Supervisor
@@ -863,6 +876,9 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			}
 		}
 		r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note}
+		if verdict == reviewAccepted && t.DoneAt == nil {
+			r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
+		}
 		if verdict == reviewRework {
 			round, stalled := v.applyReworkAccounting(a.ReworkKind)
 			r.Round, r.ReworkKind, r.StalledReworkRounds = round, a.ReworkKind, stalled

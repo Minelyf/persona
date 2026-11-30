@@ -105,3 +105,41 @@ func TestFeedPageSentAndDismissedCardListedOnce(t *testing.T) {
 		t.Fatalf("card counted twice: %+v %v", rows, err)
 	}
 }
+
+func TestFeedPageIncludesDispatchedPlanAtItsOriginalPosition(t *testing.T) {
+	d, err := Open(t.Context(), migratedDatabase(t, AllSets), AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	since, until := at.Add(time.Minute), at.Add(10*time.Minute)
+	plan := TaskPlanRow{ID: "plan", Conversation: "conversation", State: "open", Tasks: []byte("[]"), CreatedAt: at, UpdatedAt: at}
+	if err := d.CreateTaskPlan(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	item := FeedRow{ID: "feed-plan", Conversation: plan.Conversation, At: at, Kind: "plan", Ref: plan.ID, Body: []byte("{}")}
+	if err := d.AppendFeed(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.UpdateTaskPlan(ctx, plan.ID, "open", "started", plan.Tasks, since.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	handoff := FeedRow{ID: "feed-handoff", Conversation: plan.Conversation, At: at.Add(-time.Second), Kind: "machine_handoff", Body: []byte("{}")}
+	if err := d.AppendFeed(ctx, handoff); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.UpdateMachineHandoff(ctx, handoff.ID, handoff.Body, []byte(`{"updated":true}`), since.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("update machine handoff: %v %v", ok, err)
+	}
+	check := func(rows []FeedRow, err error) {
+		t.Helper()
+		if err != nil || len(rows) != 2 || rows[0].ID != handoff.ID || !rows[0].At.Equal(handoff.At) ||
+			rows[1].ID != item.ID || !rows[1].At.Equal(item.At) {
+			t.Fatalf("expected both changed cards at their original positions: %+v %v", rows, err)
+		}
+	}
+	check(d.FeedPage(ctx, plan.Conversation, since, until, time.Time{}, "", 5))
+	check(d.Feed(ctx, plan.Conversation, since, 5))
+}

@@ -969,7 +969,7 @@
   },
   {
     "name": "agent_supervise",
-    "description": "主对话或方向主管可收编无进行中任务的 Agent。leader 需 done_when 和非工作信任电脑。改范围用 task_scope，移交用 agent_transfer。",
+    "description": "主对话或方向主管可收编无进行中任务的 Agent。leader 需 done_when。改范围用 task_scope，移交用 agent_transfer。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1165,7 +1165,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer a card handed to you as supervisor or internal reviewer. Use exact machine/session_id/interaction_id from the wake-up; maintenance session_id may be empty. Internal cards may belong to assistant chats; never answer your own. Questions use offered labels (arrays for multi-select), terminal dialogs use labels/numbers, permissions/plans use allow and reason. The answer is the assistant's and becomes a task decision. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for task cards). Other assistant cards stay unavailable.",
+    "description": "Answer a routed card as supervisor/internal reviewer, including routed internal assistant cards; never your own or a non-routed assistant card. Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items; never send legacy answers too. Each item's exact question takes options: one offered label for single-choice, several for multi-select, or one terminal label/number. Permissions/plans use allow and reason. Your answer becomes a task decision. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for task cards).",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1176,40 +1176,50 @@
       "properties": {
         "machine": {
           "type": "string",
-          "description": "the machine's id or name, as agents_list shows it"
+          "description": "id/name from agents_list"
         },
         "session_id": {
           "type": "string",
-          "description": "the agent's session id, or its first 8 characters"
+          "description": "session id or first 8 characters"
         },
         "interaction_id": {
           "type": "string",
-          "description": "the waiting interaction's id, from agents_list"
+          "description": "waiting interaction id from agents_list"
         },
-        "answers": {
-          "type": "object",
-          "description": "each question's own wording → the option label to pick; a multi-select gives an array of labels",
-          "additionalProperties": {
-            "oneOf": [
-              {
+        "answer_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "question",
+              "options"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "question": {
                 "type": "string"
               },
-              {
+              "options": {
                 "type": "array",
+                "minItems": 1,
                 "items": {
                   "type": "string"
                 }
               }
-            ]
+            }
           }
+        },
+        "answers": {
+          "type": "object",
+          "description": "legacy question→label(s); never with answer_items"
         },
         "allow": {
           "type": "boolean",
-          "description": "a permission or plan card: true allows (approves), false denies"
+          "description": "permission/plan: true allows/approves, false denies"
         },
         "reason": {
           "type": "string",
-          "description": "in a sentence, why this answer (kept with the task's decision)"
+          "description": "why; kept with the task decision"
         }
       }
     }
@@ -2464,7 +2474,7 @@
   },
   {
     "name": "conversations_switch",
-    "description": "Switch Assistant chats to another launcher/model; preview first unless confirmed. Busy chats queue at turn end without interruption. Execution saves originals and returns a batch ID; `restore_batch_id` restores completed items; `batch_id` reads status.",
+    "description": "Switch Assistant chats' runtime/channel/model (or launcher); preview unless confirmed. Busy chats switch at turn end. Returns a batch ID: `restore_batch_id` restores it, `batch_id` reads status.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2478,6 +2488,12 @@
           "uniqueItems": true
         },
         "machine_id": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "channel": {
           "type": "string"
         },
         "launcher": {
@@ -3194,7 +3210,7 @@
   },
   {
     "name": "task_review",
-    "description": "accepted closes after delivery_gate (default merged: park verified open PRs; linked issues must close). user_check keeps the task and Agent open until owner Pass; the acceptance guards still apply. If opted in at Start, accepted done cleans the idle tab unless user_check; report closed/skipped/pending, never close tabs yourself. Rework caps stalled/low-ROI churn at 2 rounds (external_input/substantive_new: 10 total). Replace stopped Agents via agent_start. Park external waits with evidence.\n\nFor accepted (outcome=done), list each done_when once in checks (met=true, nonblank evidence); put extra work in also_done. Outcome=cannot, cancelled and criteria-free tasks keep prior rules. For uncovered scope or outstanding Closeout Missing/Waiting, use needs_user, or record the outstanding text in deferred_scope with an open linked follow_up_todo_id. For findings, confirm each disposition with verdict=findings before acceptance, including user_check.\n\nGive accepted outcome/reason/link. Bare acceptance of requested read-only work needs a visible assistant reply after the latest Agent turn or the result in reason/note during supervision in its original chat. Give a direct PR/MR/doc link when available. The hub passes verification unless user_check. Reversible needs_user can default to recommend at 24h/deadline. Recheck at 24h. can_wait needs low cost, nobody blocked today and no deadline within 12h. Clarify owner replies without repeating or acting irreversibly/externally.\n\nA non-main reviewer of another supervisor's task may only accept/cancel; send gaps via agent_send. A leader's needs_user reaches main too. Cancel duplicates/unwanted tasks. Viewing alone permits untouched cancellation.",
+    "description": "accepted closes after delivery_gate (default merged: park verified open PRs; linked issues must close). user_check keeps the task and Agent open until owner Pass; the acceptance guards still apply. If opted in at Start, accepted done cleans the idle tab unless user_check; report closed/skipped/pending, never close tabs yourself. Rework caps stalled/low-ROI churn at 2 rounds (external_input/substantive_new: 10 total). Replace stopped Agents via agent_start. Park external waits with evidence.\n\nFor accepted (outcome=done), list each done_when once in checks (met=true, nonblank evidence); put extra work in also_done. Outcome=cannot, cancelled and criteria-free tasks keep prior rules. For uncovered scope or outstanding Closeout Missing/Waiting, use needs_user, or record the outstanding text in deferred_scope with an open linked follow_up_todo_id. Before acceptance, including user_check, confirm each finding disposition with verdict=findings.\n\nGive accepted outcome/reason/link. Bare acceptance of requested read-only work needs a visible assistant reply after the latest Agent turn or the result in reason/note during supervision in its original chat. Give a direct PR/MR/doc link when available. The hub passes verification unless user_check. Reversible needs_user can default to recommend at 24h/deadline. Recheck at 24h. can_wait needs low cost, nobody blocked today and no deadline within 12h. Clarify owner replies without repeating or acting irreversibly/externally.\n\nA non-main reviewer of another supervisor's task may only accept/cancel; send gaps via agent_send. A leader's needs_user reaches main too. Cancel duplicates/unwanted tasks. Viewing alone permits untouched cancellation.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3241,23 +3257,30 @@
                   },
                   "follow_up_todo_id": {
                     "type": "string",
-                    "description": "Supervised to-do with the exact next action in done_when."
+                    "description": "Single supervised to-do for the exact next action in done_when (legacy)."
+                  },
+                  "follow_up_todo_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Supervised to-dos splitting the next action; bind via part_of, done_when, or explicit next-action reference in title/notes. Exclusive with follow_up_todo_id."
                   },
                   "needs_user_todo_id": {
                     "type": "string",
-                    "description": "Child to-do with a needs_user card whose reason is the exact next action."
+                    "description": "Child to-do whose needs_user card reason is the exact next action."
                   },
                   "wait_target": {
                     "type": "string",
-                    "description": "A single finding may match the park evidence's target."
+                    "description": "May match one park evidence target."
                   },
                   "done_evidence": {
                     "type": "string",
-                    "description": "Evidence that this finding was resolved."
+                    "description": "Resolution evidence; the exact next action must be in done_when or a completed bound follow-up. Becomes the supervisor check."
                   },
                   "owner_drop_decision_id": {
                     "type": "string",
-                    "description": "Owner's manual decision, question 'Drop investigation finding \u003cid\u003e?', choice 'Drop', with reason."
+                    "description": "Owner's manual 'Drop investigation finding \u003cid\u003e?' decision with reason."
                   }
                 }
               }

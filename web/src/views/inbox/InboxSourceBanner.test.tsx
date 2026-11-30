@@ -37,7 +37,7 @@ vi.mock("../settings/integrations/useScopedAssistant", () => ({
   }),
 }));
 
-const scoped = { key: "assistant-fixture", managerId: "assistant", request: hub.request };
+const scoped = { key: "assistant-fixture", managerId: "assistant", request: hub.request, read: (path: string) => hub.request(path) };
 const source = (id: string, name: string, reading: boolean, to = ["inbox"], read = "d.persona") => ({
   id: `b.${id}`, name, kind: "builtin", reading, to, read,
 });

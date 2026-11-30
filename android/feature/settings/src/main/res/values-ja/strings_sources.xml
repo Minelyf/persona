@@ -41,6 +41,7 @@
         <item quantity="other">%1$d項目オン</item>
     </plurals>
     <string name="settings_src_state_connected">接続済み</string>
+    <string name="settings_src_state_starting">起動中</string>
     <string name="settings_src_state_not_configured">未設定</string>
     <string name="settings_src_state_unreachable">接続できません</string>
     <string name="settings_src_state_signed_out">未ログイン</string>

@@ -2783,6 +2783,8 @@ ASSISTANT_CONFIG = {"machine_id": "server", "launcher": "claude", "timezone": "A
                     "auto_supervision_mode": "all",
                     # Learn from finished tasks (#12295), off by default; a project's lessons: project_lessons_mock.py.
                     "task_lessons": False,
+                    # Memory dreaming (#18472), off by default.
+                    "memory_dreaming": False,
                     # The manager's next-message suggestions (#4644), off by default; MOCK_NEXT_SUGGESTIONS=1 starts on.
                     "next_suggestions": os.environ.get("MOCK_NEXT_SUGGESTIONS") == "1",
                     # Claude chats in interactive Claude Code (#10058), off by default; MOCK_CLAUDE_INTERACTIVE=on starts on,
@@ -2835,9 +2837,11 @@ def assistant_state(space="", archived=False):
            "minutes_days": 0 if cfg["minutes_days"] == 0 or cfg["recording_text_days"] == 0 else max(cfg["minutes_days"], cfg["recording_text_days"]),
            "conversations": [s for s in ASSISTANT if s["machine_id"] == cfg["machine_id"] and s.get("space", "") == space
                              and (archived or not s.get("archived"))]}
+    if machine_alerts.ON and not space:
+        out["machine_handoffs"] = True
     if not os.environ.get("MOCK_LEGACY_HUB"):
         out["integrations_v2"] = MANAGER_INTEGRATIONS_V2.get(MANAGERS["default"], INTEGRATIONS_V2_DEFAULT)
-        out.update(work_guide=MANAGER_WORK_GUIDES.get(MANAGERS["default"], False), agent_tasks=cfg["agent_tasks"], task_lessons=cfg["task_lessons"], close_ended_terminals=cfg["close_ended_terminals"], inbox_signals=cfg["inbox_signals"], archive_closed_days=cfg["archive_closed_days"],
+        out.update(work_guide=MANAGER_WORK_GUIDES.get(MANAGERS["default"], False), agent_tasks=cfg["agent_tasks"], task_lessons=cfg["task_lessons"], memory_dreaming=cfg["memory_dreaming"], close_ended_terminals=cfg["close_ended_terminals"], inbox_signals=cfg["inbox_signals"], archive_closed_days=cfg["archive_closed_days"],
                    idle_close_hours=cfg["idle_close_hours"], kb_topics=cfg["kb_topics"],
                    main_supervises_own_tasks=cfg["main_supervises_own_tasks"], next_suggestions=cfg["next_suggestions"],
                    auto_supervision_mode=cfg["auto_supervision_mode"], auto_supervision_messages=cfg["auto_supervision_mode"] != "off",
@@ -3448,6 +3452,8 @@ if os.environ.get("MOCK_STAGE_DONE") == "1":
          "created_at": ago(hours=1), "updated_at": ago(minutes=5), "stage": "develop", "stage_kind": "general",
          "spaces": [], "agents": []},
     ])
+if machine_alerts.ON:
+    machine_alerts.install_todos(TODOS_INIT, SESSIONS, ASSISTANT_CONFIG["main"])
 TODOS = copy.deepcopy(TODOS_INIT)
 
 _DIRECTION_STATE_ORDER = {"needs_you": 0, "review": 1, "stuck": 2, "working": 3, "planned": 4}
@@ -3676,12 +3682,15 @@ def rule_suggestion(card):
     return RULE_SUGGESTIONS.get(sid) if sid not in RULE_SUGGESTIONS_ANSWERED else None
 
 
+PLAN_START_REASON = "start_authorization"
+
+
 def suggested_plan(plan):
     """A plan as the apps read it: its start presentation and rule suggestion, never kept with the plan."""
     p = dict(plan)
     if p.get("state") == "open":
-        # MOCK_PLAN_START_REASON=<reason>|legacy: a gate (or a future raw reason), or an older hub without the field.
-        reason = os.environ.get("MOCK_PLAN_START_REASON", "start_authorization")
+        # Open plan start presentation reason (overridden by plan_start_mock.py).
+        reason = PLAN_START_REASON
         if reason != "legacy":
             start = {"reason": reason}
             if reason == "start_authorization":
@@ -4893,6 +4902,8 @@ def assistant_for_manager(h):
     if "work_guide" in st:
         st["work_guide"] = MANAGER_WORK_GUIDES.get(mid, False)
         st["integrations_v2"] = MANAGER_INTEGRATIONS_V2.get(mid, INTEGRATIONS_V2_DEFAULT)
+    if "memory_dreaming" in st:
+        st["memory_dreaming"] = MANAGER_MEMORY_DREAMING.get(mid, False)
     return (dict(st, manager=mid, conversations=[], tasks=[], notes=notes, notes_effective=notes), 200)
 
 
@@ -4940,6 +4951,24 @@ MANAGER_INTEGRATIONS_V2 = {}
 INTEGRATIONS_V2_DEFAULT = True
 MANAGER_LABS_LOCK = threading.Lock()
 MANAGER_NOTES = {"m-3fa21c": "这是「工作」管理者：只管工作电脑上的事和工作邮箱。"}
+MANAGER_MEMORY_DREAMING = {}
+
+
+def validate_memory_dreaming_put(h, body):
+    """Matches hub explicitSettingsTarget, role, and boolean type validation for memory_dreaming."""
+    if body.get("memory_dreaming") is None:
+        return None
+    header = h.headers.get("X-Persona-Manager")
+    query = (parse_qs(urlparse(h.path).query).get("manager") or [None])[0]
+    if not (header or query):
+        return ({"error": "Name the assistant this setting is for.", "code": "manager_required"}, 400)
+    if header and query and header != query:
+        return ({"code": "bad_request"}, 400)
+    if is_read_only(h):
+        return ({"error": "only devices with full credentials can do this", "code": "forbidden"}, 403)
+    if type(body["memory_dreaming"]) is not bool:
+        return ({"error": "memory_dreaming must be true or false", "code": "bad_request"}, 400)
+    return None
 
 
 def machine_rename_route(h, method, p, raw):
@@ -12202,22 +12231,6 @@ if os.environ.get("MOCK_BOT") == "pairing":
     FEISHU_BOT.update(owner=None, agents=[], target="", pairing={"code": "482913", "expires_at": int(time.time()) + 540})
 elif os.environ.get("MOCK_BOT") == "off":
     FEISHU_BOT.update(enabled=False, app_id="", has_secret=False, connected=False, bot_name=None, owner=None, agents=[], target="")
-# Group access for the Lark bot (GET/PUT /api/v1/bots/feishu/group-access, #16848): the whole policy, written back at the
-# revision it was read at. MOCK_BOT_GROUP=allowlist preloads an allowlist with one recent request and one tool, =absent
-# answers 404 as a hub from before the route does.
-FEISHU_GROUP_ACCESS = {"revision": 3, "paired": FEISHU_BOT.get("owner") is not None,
-    "policy": {"mode": "owner_only", "allowed_users": [], "allowed_chats": [], "blocked_users": [], "blocked_chats": [],
-               "guest_tools": [], "per_chat_hourly": 20},
-    "available_tools": [], "recent_requests": [],
-    "limits": {"list_max": 200, "guest_tools_max": 8, "per_chat_hourly_min": 1, "per_chat_hourly_max": 120, "per_chat_hourly_default": 20}}
-if os.environ.get("MOCK_BOT_GROUP") == "allowlist":
-    FEISHU_GROUP_ACCESS["policy"] = {"mode": "allowlist",
-        "allowed_users": [{"open_id": "ou_example1", "name": "Teammate A"}],
-        "allowed_chats": [{"chat_id": "oc_example1", "name": "Project group"}],
-        "blocked_users": [], "blocked_chats": [], "guest_tools": ["wiki_search"], "per_chat_hourly": 20}
-    FEISHU_GROUP_ACCESS["available_tools"] = [{"name": "wiki_search", "connector": "Wiki"}]
-    FEISHU_GROUP_ACCESS["recent_requests"] = [{"open_id": "ou_example2", "name": "Teammate B", "chat_id": "oc_example1",
-                                               "chat_name": "Project group", "at": 1795000000}]
 # Phone tools (docs/apple/phone-tools.md): what each connected phone declared (register_phone) and the tool_result messages it
 # sent back. GET /mock/tool_call?name=phone_…&args=<JSON> sends a tool_call to the phones that declared the tool, as the
 # hub does when Claude calls it; GET /mock/phone shows the registrations and results.
@@ -12318,8 +12331,6 @@ def _agy_settings():  # Settings › Antigravity Settings: the node's whitelist 
          "options": ["default", "accept-edits", "auto", "plan"], "default": "default", "value": "default"},
         {"key": "toolPermission", "title": "工具权限", "detail": "调用工具或跑命令前要不要问你；选 always-proceed 会自动放行所有权限检查（全部放行）", "type": "enum",
          "options": ["ask", "always-proceed"], "default": "ask", "value": None},
-        {"key": "modelProvider", "title": "模型接入方式", "detail": "oauth 走 Google / Antigravity 登录；填了 GOOGLE_GEMINI_BASE_URL + GEMINI_API_KEY 时选 gemini", "type": "enum",
-         "options": ["oauth", "gemini"], "default": "oauth", "value": None},
         {"key": "showFeedbackSurvey", "title": "显示反馈问卷", "detail": "在终端里偶尔弹出反馈调查", "type": "bool", "default": True, "value": None},
     ]
 
@@ -22712,30 +22723,6 @@ def lazy_images(items):
             if (x.get("image") or {}).get("data") else x for x in items]
 
 
-# MOCK_SENT_SHAPES=1: the blog conversation ends with three photos you sent one after another, each with a line of its
-# own (one square thumbnail per message): a very tall made-up page, a very wide banner, then a square diagram (#18234,
-# SentPhotoHitAreaTests: a thumbnail takes taps only inside its own tile). Each has a color of its own at its middle
-# (teal, blue, orange), which is what the viewer shows at the middle of the screen, so a test can tell which one opened.
-SENT_SHAPE_COLORS = {"tall": (13, 148, 136), "wide": (37, 99, 235), "square": (234, 88, 12)}
-if os.environ.get("MOCK_SENT_SHAPES"):
-    _white, _ink = (255, 255, 255), (30, 41, 59)
-    _sent_tall = mock_shot(1000, 4800, SENT_SHAPE_COLORS["tall"], _ink,
-                           [(0.08, y, 0.92, y + 0.03, _white) for y in (0.05, 0.12, 0.19, 0.26, 0.33, 0.41, 0.56, 0.63, 0.7, 0.77, 0.84, 0.91)],
-                           bar_h=0.02)
-    _sent_wide = mock_shot(4800, 1000, SENT_SHAPE_COLORS["wide"], _ink,
-                           [(0.0, 0.8, 1, 1, (22, 163, 74)), (0.88, 0.12, 0.92, 0.3, (250, 204, 21))] +
-                           [(x, 0.35, x + 0.03, 0.8, _white) for x in (0.06, 0.18, 0.3, 0.42, 0.55, 0.67, 0.79)], bar_h=0.06)
-    _sent_square = mock_shot(1932, 1932, SENT_SHAPE_COLORS["square"], _ink,
-                             _cards(0.12, 0.36, 3, _white) + _cards(0.64, 0.88, 2, _white) + [(0.06, 0.42, 0.3, 0.58, _white)],
-                             bar_h=0.06)
-    _sent = []
-    for _n, (_pic, _w, _h, _words) in enumerate(((_sent_tall, 1000, 4800, "首页的整页长截图"), (_sent_wide, 4800, 1000, "顶部横幅"),
-                                                  (_sent_square, 1932, 1932, "架构图"))):
-        # The text first: a message's photos are the image items after its text (`ChatLines.segments`), drawn above it.
-        _sent += [it("user", "text", 3 - _n, text=_words),
-                  it("user", "image", 3 - _n, image={"mime": "image/png", "data": _pic, "width": _w, "height": _h})]
-    ITEMS[BLOG] = ITEMS[BLOG] + _sent + [it("assistant", "text", 0, text="三张图都收到了：长截图是首页整页，横幅放在顶部，架构图我放进文档。")]
-
 if os.environ.get("MOCK_TURN_IMAGES"):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mock_office
@@ -22775,34 +22762,6 @@ if os.environ.get("MOCK_TURN_IMAGES"):
             "mcp__persona__computer_state", {"machine": "studio"}, "屏幕上：Safari（首页）、备忘录", 2, (SHOT_SCREEN, 504, 328)) + [
             it("assistant", "text", 1, text="Studio 上开着 Safari（博客首页）和备忘录，备忘录里是一张发布前的检查清单。")]
     ITEMS[BLOG] = ITEMS[BLOG] + _ask  # it() numbers lines in order: appended ones come after
-# MOCK_VIEWER_SHAPES=1: the blog conversation's last turn reads three large made-up pictures, for the image viewer's
-# zoom (#18225, ImageViewerZoomTests): a very tall one, a very wide one, and last a square one whose top half is a
-# diagram and whose bottom half is plain white. Each has a dark band along its top edge and a colored mark in every
-# corner, so a screenshot shows which edges are on screen. `-openViewedImage 3` opens the square one from the turn's
-# strip, with the zoom transition a tap has.
-def _viewer_shape(w, h, bg, blocks):
-    corner = 0.04 * min(w, h) / w, 0.04 * min(w, h) / h
-    marks = [(0, 0, corner[0], corner[1], (220, 38, 38)), (1 - corner[0], 0, 1, corner[1], (37, 99, 235)),
-             (0, 1 - corner[1], corner[0], 1, (22, 163, 74)), (1 - corner[0], 1 - corner[1], 1, 1, (234, 179, 8))]
-    return mock_shot(w, h, bg, (30, 41, 59), blocks + marks, bar_h=0.015 * min(w, h) / h)
-
-
-if os.environ.get("MOCK_VIEWER_SHAPES"):
-    _box = (255, 255, 255)
-    _square = _viewer_shape(1932, 1932, (255, 255, 255), [
-        (0.03, 0.04, 0.97, 0.47, (241, 237, 229))] + _cards(0.07, 0.13, 3, _box, x0=0.06, x1=0.94) + [
-        (0.06, 0.17, 0.94, 0.24, (169, 84, 64))] + _cards(0.28, 0.34, 2, _box, x0=0.06, x1=0.94) + [
-        (0.06, 0.38, 0.94, 0.44, _box), (0.06, 0.48, 0.5, 0.49, (148, 163, 184))])
-    _tall = _viewer_shape(1000, 4800, (250, 250, 250),
-                          [(0.06, 0.03 + i * 0.06, 0.94, 0.07 + i * 0.06, (228, 228, 231) if i % 3 else (20, 184, 166))
-                           for i in range(16)])
-    _wide = _viewer_shape(4800, 1000, (207, 229, 245),
-                          [(0.0, 0.62, 1, 1, (122, 162, 108))] + [(0.05 + i * 0.12, 0.3, 0.1 + i * 0.12, 0.62, (71, 85, 105))
-                                                                  for i in range(8)])
-    _shapes = [it("user", "text", 2, text="这三张图帮我看一下")]
-    for _name, _pic in (("long-page", (_tall, 1000, 4800)), ("banner", (_wide, 4800, 1000)), ("architecture", (_square, 1932, 1932))):
-        _shapes += looked("Read", {"file_path": "/Users/me/code/blog/design/%s.png" % _name}, "", 2, _pic)
-    ITEMS[BLOG] = ITEMS[BLOG] + _shapes + [it("assistant", "text", 1, text="看完了：长图是首页的整页截图，横幅图和架构图都在设计稿里。")]
 # MOCK_RENDER=1: formulas and a diagram (docs/apple/ios.md "Math and diagrams"): the last turn of the release-notes conversation, and the algorithm document fixture.
 RENDER_MD = ("降雨概率按逻辑回归估：$p = \\sigma(w^\\top x + b)$，其中 \\(\\sigma(z) = 1/(1+e^{-z})\\)。损失是交叉熵：\n\n"
              "$$\nL = -\\frac{1}{n}\\sum_{i=1}^{n} \\big[y_i \\log p_i + (1-y_i)\\log(1-p_i)\\big]\n$$\n\n"
@@ -28152,10 +28111,6 @@ class H(BaseHTTPRequestHandler):
             listed += [wechat_connector()] if WECHAT_MODE else []
             listed += [larkcli_connector()] if LARKCLI_MODE else []
             return self.send_json({"connectors": (LEGACY_CONNECTORS if q.get("all") == ["1"] else []) + listed})
-        if p == "/api/v1/bots/feishu/group-access":  # Settings › Lark bot › Group Access (#16848)
-            if os.environ.get("MOCK_BOT_GROUP") == "absent":
-                return self.send_json({"error": "not found"}, 404)
-            return self.send_json(FEISHU_GROUP_ACCESS)
         if p == "/api/v1/bots/feishu":  # Settings › Connectors › Lark bot
             st = dict(FEISHU_BOT, last_event_at=int(time.time()) - 40 if FEISHU_BOT["connected"] else None)
             if LARKCLI_MODE:
@@ -28636,6 +28591,7 @@ class H(BaseHTTPRequestHandler):
         if providers_route(self, self.command, p, parse_qs(urlparse(self.path).query), self.last_body): return
         if chat_pins_route(self, p, parse_qs(urlparse(self.path).query)): return
         if doctor_route(self, p, "POST"): return
+        if machine_alerts.handoff_route(self, self.command, p, MACHINES, SESSIONS, ASSISTANT_CONFIG["main"], TASK_FEED, broadcast): return
         if self.command == "POST" and machine_alerts.route(self, "POST", MACHINES, SYSTEMS, metric_latest, broadcast): return
         if text_lookup_mock.route(self, self.command, p, {}, self.last_body, broadcast): return
         if history_route(self, p, parse_qs(urlparse(self.path).query)): return
@@ -29940,8 +29896,11 @@ class H(BaseHTTPRequestHandler):
             if other[1] != 200: return self.send_json(*other)
             body = json.loads(self.last_body or b"{}")
             if error := update_labs(self, body): return self.send_json(*error)
+            if error := validate_memory_dreaming_put(self, body): return self.send_json(*error)
             mid = other[0]["manager"]
             if body.get("notes") is not None: MANAGER_NOTES[mid] = body["notes"]
+            if body.get("memory_dreaming") is not None and not os.environ.get("MOCK_LEGACY_HUB"):
+                MANAGER_MEMORY_DREAMING[mid] = body["memory_dreaming"]
             return self.send_json(assistant_for_manager(self)[0])
         if p == "/api/v1/assistant" and self.command == "PUT":  # Settings › Assistant: only the fields sent change
             body = json.loads(self.last_body or b"{}")
@@ -29972,6 +29931,8 @@ class H(BaseHTTPRequestHandler):
             naming = [k for k in ("agent_auto_naming", "agent_auto_naming_max", "agent_auto_naming_interval_hours") if k in body]
             if naming and not self.headers.get("X-Persona-Manager"):
                 return self.send_json({"error": "Name the assistant this setting is for.", "code": "manager_required"}, 400)
+            if error := validate_memory_dreaming_put(self, body):
+                return self.send_json(*error)
             for key, (low, high) in (("agent_auto_naming_max", (1, 1000)), ("agent_auto_naming_interval_hours", (0, 8760))):
                 if key in body and (type(body[key]) is not int or not low <= body[key] <= high):
                     return self.send_json({"error": "%s must be %d–%d" % (key, low, high)}, 400)
@@ -29999,6 +29960,8 @@ class H(BaseHTTPRequestHandler):
                 ASSISTANT_CONFIG["close_ended_terminals"] = body["close_ended_terminals"]
             if isinstance(body.get("task_lessons"), bool):
                 ASSISTANT_CONFIG["task_lessons"] = body["task_lessons"]
+            if isinstance(body.get("memory_dreaming"), bool) and not os.environ.get("MOCK_LEGACY_HUB"):
+                ASSISTANT_CONFIG["memory_dreaming"] = body["memory_dreaming"]
             if isinstance(body.get("inbox_signals"), bool):
                 ASSISTANT_CONFIG["inbox_signals"] = body["inbox_signals"]
             if body.get("auto_supervision_mode") in ("all", "outcomes", "off"):
@@ -30191,18 +30154,6 @@ class H(BaseHTTPRequestHandler):
             FEISHU_BOT.update(owner=None, agents=[], target="", pairing=None)
             return self.send_json({k: v for k, v in FEISHU_BOT.items() if v is not None})
         if p == "/api/v1/bots/feishu/test": return self.send_json({"ok": True})
-        if p == "/api/v1/bots/feishu/group-access" and self.command == "PUT":  # the whole policy, at the revision read (#16848)
-            if os.environ.get("MOCK_BOT_GROUP") == "absent":
-                return self.send_json({"error": "not found"}, 404)
-            body = json.loads(self.last_body or b"{}")
-            if body.get("revision") != FEISHU_GROUP_ACCESS["revision"]:
-                return self.send_json({"code": "group_access_conflict", "error": "changed elsewhere"}, 409)
-            policy = body.get("policy") or {}
-            for key in ("allowed_users", "allowed_chats", "blocked_users", "blocked_chats", "guest_tools"):
-                policy.setdefault(key, [])
-            FEISHU_GROUP_ACCESS["policy"] = policy
-            FEISHU_GROUP_ACCESS["revision"] += 1
-            return self.send_json(FEISHU_GROUP_ACCESS)
         if p.startswith("/api/v1/interactions/") and p.endswith("/reanswer") and p.count("/") == 5:
             return self.send_json(*mock_reanswer(p.split("/")[4], json.loads(self.last_body or b"{}")))
         review_match = AGENT_REVIEW and re.fullmatch(r"/api/v1/sessions/([^/]+)/([^/]+)/review", p)
@@ -33475,7 +33426,6 @@ def features():
 MOCK_HELP.append("MOCK_START_REMEDIES=1  配合 MOCK_TASKS=1（#10365）：features 带 task_retry_launcher / start_continue / todo_start_answer；"
                  "末尾三个失败任务分别是 launcher_missing + retry_with、无 plan_id 的 worktree_path_taken、todo_start_answer 的 shell_waiting；"
                  "另有一个 start_continue 的 Agent 会话。Retry 记录空 body 或 launcher，回答两个 start 路由；GET /mock/start-remedies 看请求")
-MOCK_HELP.append("MOCK_PLAN_START_REASON=<reason>|legacy  With MOCK_TASKS=1: an open plan's start projection uses this reason (start_authorization by default); legacy omits the field like an older hub (#17853)")
 MOCK_HELP.append("MOCK_TOOL_SEARCH=1  普通主对话的 tool_search_unsupported 原始 400 turn error，看专用 Retry 卡（#10365）")
 
 

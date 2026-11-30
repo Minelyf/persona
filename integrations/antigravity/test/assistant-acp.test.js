@@ -24,7 +24,7 @@ async function fixture(t, options = {}) {
   writeFileSync(record, '')
   writeFileSync(binary, `#!/bin/sh\nexec '${process.execPath}' '${fake}' --record '${record}' "$@"\n`, { mode: 0o700 })
   const node = await startFakeNode(t, { features: ['assistant_pids'] })
-  const runtime = createAgyRuntime({ home, agyBin: binary, personadBin: binary, socketPath: node.path, log: () => {}, ...options })
+  const runtime = createAgyRuntime({ home, agyBin: binary, personadBin: binary, socketPath: node.path, log: () => {}, coldStartGateMs: 0, ...options })
   t.after(async () => { await runtime.stop(); rmSync(home, { recursive: true, force: true }) })
   await runtime.start()
   await node.ready
@@ -526,4 +526,103 @@ test('idle reaping and companion restart restore the session model after session
   await until('retired-model prompt still completes', () => calls().slice(beforeRetired).some((entry) => entry.ended === rawId))
   const retiredCalls = calls().slice(beforeRetired).filter((entry) => entry.params?.sessionId === rawId)
   assert.ok(retiredCalls.some((entry) => entry.method === 'session/prompt'))
+})
+
+test('cold start waits for a different active turn, then starts promptly', async (t) => {
+  const logs = []
+  const { start, call, calls, runtime } = await fixture(t, { coldStartGateMs: 2000, log: m => logs.push(m) })
+  const busy = await start({ prompt: 'hold' })
+  const count = calls().filter(e => e.started).length
+  const next = start({ assistant: true })
+  await until('gate reports waiting', () => logs.some(m => m.includes('"outcome":"waiting"')))
+  assert.equal(calls().filter(e => e.started).length, count)
+  const ended = Date.now()
+  await call('interrupt', busy)
+  await next
+  assert.ok(Date.now() - ended < 1500)
+  await runtime.stop()
+})
+
+test('cold start deadline lets a new user message run while another turn remains active', async (t) => {
+  const logs = []
+  const { start, call, calls, request } = await fixture(t, { coldStartGateMs: 400, log: m => logs.push(m) })
+  const busy = await start({ prompt: 'hold' })
+  const since = Date.now()
+  const next = await start({ assistant: true, prompt: 'new message' })
+  await until('new message executed', () => request('session/prompt', next))
+  assert.ok(Date.now() - since >= 350)
+  assert.ok(Date.now() - since < 1800)
+  assert.ok(logs.some(m => m.includes('"outcome":"timeout"')))
+  assert.equal(calls().some(e => e.ended === toAgyId(busy)), false)
+  await call('interrupt', busy)
+})
+
+test('native RUNNING state gates a cold worker until the native session settles', async (t) => {
+  const logs = []
+  const { home, start, calls } = await fixture(t, { coldStartGateMs: 2000, log: m => logs.push(m) })
+  const dir = join(home, '.gemini', 'antigravity-cli')
+  mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(join(dir, 'conversation_summaries.db'))
+  t.after(() => db.close())
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, 0, 0, 2, ?, ?, ?)').run('11111111-1111-4111-8111-111111111111', 'CASCADE_RUN_STATUS_RUNNING', '', '[]', new Date().toISOString())
+  const next = start({ assistant: true })
+  await until('native work gates startup', () => logs.some(m => m.includes('"outcome":"waiting"')))
+  assert.equal(calls().filter(e => e.started).length, 0)
+  db.exec("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE'")
+  const since = Date.now()
+  await next
+  assert.ok(Date.now() - since < 1500)
+})
+
+test('idle cap retires the oldest eligible worker and spares active work', async (t) => {
+  const { start, call, pids } = await fixture(t, { assistantAcpIdleMs: 60000, assistantAcpMaxIdle: 1 })
+  const busy = await start({ assistant: true, prompt: 'hold' })
+  const oldest = await start({ assistant: true })
+  const newest = await start({ assistant: true })
+  await until('old idle worker reaped by cap', () => !pids()[oldest], 7000)
+  assert.ok(pids()[busy])
+  assert.ok(pids()[newest])
+  await call('interrupt', busy)
+})
+
+test('configured longer retention preserves an idle worker until its deadline', async (t) => {
+  const { start, pids } = await fixture(t, { assistantAcpIdleMs: 1000 })
+  const id = await start({ assistant: true })
+  const pid = pids()[id]
+  await delay(450)
+  assert.equal(pids()[id], pid)
+  await until('idle deadline still retires the worker', () => !pids()[id], 3000)
+})
+
+test('a waiting cold wake stays visible as working and does not delay its own idle wake', async (t) => {
+  const logs = []
+  const { node, start, call, pids } = await fixture(t, { assistantAcpIdleMs: 300, coldStartGateMs: 2000, log: m => logs.push(m) })
+  const assistant = await start({ assistant: true })
+  await until('assistant is cold', () => !pids()[assistant])
+  const busy = await start({ prompt: 'hold' })
+  const waking = call('send', assistant, { text: 'wake message', assistant: true })
+  await until('wake waits at gate', () => logs.some(m => m.includes('"outcome":"waiting"')))
+  await until('waiting wake published as working', () => node.last('runtime.sessions')?.sessions.find(s => s.session_id === assistant)?.status === 'working')
+  await call('interrupt', busy)
+  const since = Date.now()
+  await waking
+  assert.ok(Date.now() - since < 1500)
+})
+
+test('a native session that never settles cannot starve a new message', async (t) => {
+  const logs = []
+  const { home, start, request } = await fixture(t, { coldStartGateMs: 300, log: m => logs.push(m) })
+  const dir = join(home, '.gemini', 'antigravity-cli')
+  mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(join(dir, 'conversation_summaries.db'))
+  t.after(() => db.close())
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, 0, 0, 2, ?, ?, ?)').run('22222222-2222-4222-8222-222222222222', 'CASCADE_RUN_STATUS_RUNNING', '', '[]', new Date().toISOString())
+  const since = Date.now()
+  const session = await start({ assistant: true, prompt: 'new message' })
+  await until('message reaches fake agy', () => request('session/prompt', session))
+  assert.ok(Date.now() - since >= 250)
+  assert.ok(Date.now() - since < 1500)
+  assert.ok(logs.some(m => m.includes('"outcome":"timeout"')))
 })

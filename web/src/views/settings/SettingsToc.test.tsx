@@ -426,6 +426,7 @@ describe("SettingsToc integration with real Settings pages", () => {
           recording_text_days: 0,
           minutes_days: 0,
           memory_extension_standing_bytes: 4096,
+          memory_dreaming: false,
           task_lessons: false,
           claude_interactive: false,
           cwd: "~/.persona/assistant",
@@ -494,6 +495,7 @@ describe("SettingsToc integration with real Settings pages", () => {
       "meetings",
       "recordings",
       "knows",
+      "memory-dreaming",
       "standing-memory",
       "task-lessons",
       "runs-on",
@@ -609,18 +611,15 @@ describe("SettingsToc integration with real Settings pages", () => {
     ]);
     expect(host.querySelector('[data-settings-toc="rail"]')).not.toBeNull();
 
-    // Models (4 chapters) -> preserves existing #settings-* anchors.
+    // Models is pages, not one long scroll (#18378, ModelsSettings.test.tsx): its page control is its outline, so it
+    // has no chapters. A hub that has not announced pools opens on the providers, and their #settings-* anchors stay.
     await mountTab("models", 1200);
-    expect([...host.querySelectorAll<HTMLElement>("[data-settings-chapter]")].map((el) => el.dataset.settingsChapter)).toEqual([
-      "providers",
-      "runtimes",
-      "execution-channels",
-      "model-config",
-    ]);
-    for (const id of ["settings-providers", "settings-runtimes", "settings-execution-channels", "settings-model-config"]) {
+    expect(host.querySelector("[data-models-page]")?.getAttribute("data-models-page")).toBe("connections");
+    expect(host.querySelectorAll("[data-settings-chapter]")).toHaveLength(0);
+    for (const id of ["settings-providers", "settings-execution-channels"]) {
       expect(document.getElementById(id), `missing #${id}`).not.toBeNull();
     }
-    expect(host.querySelector('[data-settings-toc="rail"]')).not.toBeNull();
+    expect(host.querySelector("[data-settings-toc]")).toBeNull();
 
     // Agents (6 chapters: Display & filters + 5 agent runtimes) -> preserves #settings-claude etc.
     await mountTab("agents", 1200);

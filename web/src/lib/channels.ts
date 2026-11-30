@@ -69,6 +69,8 @@ export interface Channel {
   thread_mode?: ChannelThreadMode;
   /** Inactivity timeout in hours before a routed group/topic starts a new conversation (0 = default 30 days). */
   thread_idle_hours?: number;
+  /** Deterministic server-computed revision of committed writable channel routing state; omitted on older hubs. */
+  revision?: string;
   features?: ChannelFeature[];
   bind: "none" | "qr" | "code" | "fields" | "config";
   surfaces?: string[];
@@ -106,6 +108,8 @@ export interface ChannelUpdateBody {
   features?: Record<string, boolean>;
   thread_mode?: ChannelThreadMode;
   thread_idle_hours?: number;
+  /** Server-supplied revision for optimistic concurrency; omit when talking to older hubs without revision. */
+  expected_revision?: string;
 }
 
 export function updateChannel(id: string, body: ChannelUpdateBody, client?: ScopedAssistantClient): Promise<ChannelDetail> {

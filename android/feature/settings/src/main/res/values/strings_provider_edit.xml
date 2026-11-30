@@ -70,20 +70,18 @@
     <string name="settings_pedit_discard">Discard</string>
     <string name="settings_pedit_keep_editing">Keep editing</string>
     <string name="settings_pscope_title">Computers</string>
-    <string name="settings_pscope_legacy_note">Saved before device scopes existed: it still runs on every computer, work ones included, and each keeps a copy of the key. Saving any change here makes the scope explicit.</string>
+    <string name="settings_pscope_legacy_note">Saved before device scopes existed: it still runs on every computer and each keeps a copy of the key. Saving any change here makes the scope explicit.</string>
     <string name="settings_pscope_share">Where it runs</string>
     <string name="settings_pscope_share_all">All my computers</string>
     <string name="settings_pscope_share_selected">Chosen computers</string>
     <string name="settings_pscope_share_none">Hub only</string>
-    <string name="settings_pscope_share_all_hint">Every computer you\'ve confirmed as yours; work computers only when added.</string>
+    <string name="settings_pscope_share_all_hint">Every computer you\'ve confirmed as yours.</string>
     <string name="settings_pscope_share_selected_hint">Only the computers checked below. The others don\'t see it at all.</string>
     <string name="settings_pscope_share_none_hint">No computer gets the key. It stays on the hub, which still uses it for direct API calls such as triage and translation.</string>
     <string name="settings_pscope_api_hint">The hub calls a direct API itself; the computers here can get the key too.</string>
     <string name="settings_pscope_machines">Computers</string>
     <string name="settings_pscope_no_machines">No computers are connected to the hub yet.</string>
     <string name="settings_pscope_pick_machine">Choose at least one computer.</string>
-    <string name="settings_pscope_work">Work computers</string>
-    <string name="settings_pscope_work_hint">Checked ones get it too.</string>
     <string name="settings_pscope_push">Keep a copy on each computer</string>
     <string name="settings_pscope_push_hint">Each computer fetches the key as soon as it connects, so launches keep working while the hub is unreachable. Off: a computer fetches it the first time it needs it.</string>
     <string name="settings_pscope_use_own">Use even where already signed in</string>
@@ -99,7 +97,6 @@
     <string name="settings_pscope_undo">Undo</string>
     <string name="settings_pscope_replace_key">Type a key to replace it</string>
     <string name="settings_pscope_summary_none">Hub only</string>
-    <string name="settings_pscope_summary_legacy">All computers, work ones included</string>
     <string name="settings_pscope_summary_selected_none">No computers chosen</string>
     <string name="settings_pscope_summary_all">All computers</string>
     <string name="settings_pscope_summary_list">%1$s</string>
@@ -107,10 +104,6 @@
     <string name="settings_pscope_summary_on_demand">on demand</string>
     <string name="settings_pscope_summary_use">also where signed in</string>
     <string name="settings_pscope_harness_api">Direct API</string>
-    <plurals name="settings_pscope_summary_all_work">
-        <item quantity="one">All computers + %1$d work computer</item>
-        <item quantity="other">All computers + %1$d work computers</item>
-    </plurals>
     <plurals name="settings_pscope_machine_keys_count">
         <item quantity="one">%1$d set</item>
         <item quantity="other">%1$d set</item>

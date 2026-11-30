@@ -114,6 +114,14 @@ const draw = async (assistant = false) => {
   act(() => root.render(<ChatView mid="hub" sid="c1" assistant={assistant} />));
   await flush();
 };
+const waitFor = async (check: () => void) => {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    try { check(); return; } catch { /* the lazy chat is still loading */ }
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  }
+  check();
+};
 const banner = () => host.querySelector<HTMLElement>("[data-chat-dock] [data-error-banner]");
 const inChat = () => host.querySelector<HTMLElement>("[data-chat-content] [data-error-notice]");
 const button = (scope: Element | null, label: string) => [...(scope?.querySelectorAll("button") ?? [])].find((b) => b.textContent === label);
@@ -617,5 +625,48 @@ describe("image-limit Compact and send again (#13045)", () => {
     act(() => upsertSession(captured.session!));
     await draw(false);
     expect(bodies.map((b) => b.text)).toEqual(["/compact", "/model"]);
+  });
+
+  it("surfaces session.turn_error as ErrorBanner instead of No response returned when transcript has no error line", async () => {
+    captured.session = {
+      ...IDLE,
+      assistant: true,
+      turn_error: "Assistant process exited unexpectedly: exit status 1",
+      turn_error_kind: "transient",
+    };
+    transcript.items = [msg("u1", 1, "user", "帮我看下这个报错")];
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(button(banner(), "重试")).toBeDefined();
+    expect(host.textContent).not.toContain("未返回正文");
+
+    // Non-transient user errors keep Retry hidden on the banner.
+    captured.session = {
+      ...IDLE,
+      assistant: true,
+      turn_error: "Assistant process stopped: unreadable output",
+      turn_error_kind: "user",
+    };
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(button(banner(), "重试")).toBeUndefined();
+    expect(host.textContent).not.toContain("未返回正文");
+  });
+
+  it("renders Retry and empty-turn explanation only on the latest blank turn, not historical ones", async () => {
+    captured.session = { ...IDLE, assistant: true };
+    transcript.items = [
+      msg("u1", 1, "user", "第一条问题"),
+      msg("u2", 2, "user", "第二条问题"),
+    ];
+    await draw(true);
+    await waitFor(() => {
+      const retries = [...host.querySelectorAll("button")].filter((b) => b.textContent === "重试");
+      expect(retries).toHaveLength(1);
+      const statuses = [...host.querySelectorAll('[data-chat-content] span[role="status"]')].filter((s) => s.textContent === "未返回正文");
+      expect(statuses).toHaveLength(2);
+      const hintCount = (host.querySelector("[data-chat-content]")?.textContent ?? "").split("助手本次结束了，但没有发回文字回复。可以重试一次。").length - 1;
+      expect(hintCount).toBe(1);
+    });
   });
 });

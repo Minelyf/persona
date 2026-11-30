@@ -1,26 +1,26 @@
 import AppIntents
 import Foundation
 
-/// "Ask Claude": sends a message to the newest live session on a machine, or starts a new one.
+/// "Ask an Agent": sends a message to the newest live session on a machine, or starts a new one.
 struct AskClaudeIntent: AppIntent {
-    nonisolated static let title: LocalizedStringResource = "Ask Claude [Ask Claude Intent 946979]"
+    nonisolated static let title: LocalizedStringResource = "Ask an Agent [Ask Agent Intent 946979]"
     nonisolated static let description = IntentDescription(
         "Sends what you say to the latest session on a machine, or starts a new one in herdr.",
         categoryName: "Chat",
-        searchKeywords: ["Claude", "Session", "Send"]
+        searchKeywords: ["Agent", "Persona", "Session", "Send"]
     )
     /// The hub is plain HTTP over an SSH tunnel; the app does not need to come to the foreground. The result still
     /// carries `OpenSessionIntent`, so tapping the dialog's button opens the chat.
     @available(iOS 26.0, *)
     nonisolated static var supportedModes: IntentModes { .background }
 
-    @Parameter(title: "Content", requestValueDialog: "What do you want to say to Claude?")
+    @Parameter(title: "Content", requestValueDialog: "What do you want to say to the Agent?")
     var text: String
 
     @Parameter(title: "Machines")
     var machine: MachineEntity?
 
-    @Parameter(title: "New Session [Ask Claude Intent c57c30]", default: false)
+    @Parameter(title: "New Session [Ask Agent Intent c57c30]", default: false)
     var newSession: Bool
 
     nonisolated init() {}
@@ -41,7 +41,7 @@ struct AskClaudeIntent: AppIntent {
 
     nonisolated func perform() async throws -> some IntentResult & ProvidesDialog & OpensIntent {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { throw IntentFailureSentence(String(localized: "What do you want to say to Claude?")) }
+        guard !body.isEmpty else { throw IntentFailureSentence(String(localized: "What do you want to say to the Agent?")) }
 
         do {
             let target = try await resolveMachine()

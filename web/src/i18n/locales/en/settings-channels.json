@@ -67,5 +67,6 @@
   "verifying": "Verifying…",
   "next": "Next",
   "summary": "{count} connected",
-  "summary_with_errors": "{on} connected · {bad} with errors"
+  "summary_with_errors": "{on} connected · {bad} with errors",
+  "settings_moved": "These channel settings changed somewhere else, so nothing was saved. Refresh to load the latest settings."
 }

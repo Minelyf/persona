@@ -407,4 +407,48 @@ describe("board-consumer", () => {
     expect(tree.loose).toHaveLength(1);
     expect(tree.loose[0]!.sessions.map((s) => s.session_id)).toEqual(["s_loose"]);
   });
+
+  it("excludes shelved todos from active direction groups and recomputes counts.needs_you under active filters (#18345)", () => {
+    const tNeeds = makeTodo("t_needs", "Needs decision", { direction_id: "dir_a", item_type: "task" });
+    const tWorking = makeTodo("t_working", "Active work", { direction_id: "dir_a", item_type: "personal" });
+    const tShelved = makeTodo("t_shelved", "Someday idea", { direction_id: "dir_a", someday_until: "2099-01-01T00:00:00Z" });
+    const board: TodoBoardProjection = {
+      status_groups: [
+        { key: "needs_you", total_count: 1, visible_count: 1, entries: [{ todo_id: "t_needs" }] },
+        { key: "in_progress", total_count: 1, visible_count: 1, entries: [{ todo_id: "t_working" }] },
+        { key: "someday", total_count: 1, visible_count: 1, entries: [{ todo_id: "t_shelved" }] },
+      ],
+      direction_groups: [
+        {
+          direction_id: "dir_a",
+          label: "Core",
+          counts: { needs_you: 1, in_progress: 1, pending_review: 0, waiting: 0, done: 0, total: 3 },
+          todo_ids: ["t_needs", "t_working", "t_shelved"],
+        },
+      ],
+      sidebar_tree: [],
+      counts: { needs_you: 1, in_progress: 1, pending_review: 0, waiting: 0, someday: 1, done: 0, open_total: 2 },
+    };
+
+    const unfiltered = consumeBoardDirectionGroups({
+      todos: [tNeeds, tWorking, tShelved],
+      board,
+      ungroupedLabel: "Uncategorized",
+    });
+    expect(unfiltered).toHaveLength(1);
+    expect(unfiltered[0].todos.map((td) => td.id)).toEqual(["t_needs", "t_working"]);
+    expect(unfiltered[0].d.counts.needs_you).toBe(1);
+
+    // Filtering to personal-only excludes t_needs and must recompute counts.needs_you to 0
+    const filtered = consumeBoardDirectionGroups({
+      todos: [tNeeds, tWorking, tShelved],
+      board,
+      matchesFilter: (td) => td.item_type === "personal",
+      ungroupedLabel: "Uncategorized",
+    });
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].todos.map((td) => td.id)).toEqual(["t_working"]);
+    expect(filtered[0].d.counts.needs_you).toBe(0);
+    expect(filtered[0].d.counts.working).toBe(1);
+  });
 });

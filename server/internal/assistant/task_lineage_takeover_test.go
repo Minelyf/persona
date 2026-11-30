@@ -164,7 +164,7 @@ type failingTakeoverAgentStore struct {
 	onBriefLink func()
 }
 
-func (s *failingTakeoverAgentStore) LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) ([]string, error) {
+func (s *failingTakeoverAgentStore) LinkTodoAgentWithSource(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, _ ...*db.TodoRun) ([]string, error) {
 	if s.fail.Load() {
 		if s.onFail != nil {
 			s.onFail()

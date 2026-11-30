@@ -32,7 +32,7 @@ func prepareLogicalSwitch(t *testing.T, d *DB) ConversationSwitch {
 	if err := d.PutConversationHandoff(ctx, "root-machine", "root-chat", op.OperationID, json.RawMessage(`{"summary":"fake compaction result"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, conversationlog.Segment{ID: "second", MachineID: "target-machine", SessionID: "target-chat", Engine: "codex", SourceHistory: "source-two"}, 100); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, conversationlog.Segment{ID: "second", MachineID: "target-machine", SessionID: "target-chat", Engine: "codex", SourceHistory: "source-two"}, SegmentRoute{}, 100); err != nil {
 		t.Fatal(err)
 	}
 	return op
@@ -126,7 +126,7 @@ func TestLogicalConversationFirstTurnRejectionRestoresSourceAtNewEpoch(t *testin
 	if err := d.BeginConversationSwitch(ctx, c.MachineID, c.SessionID, op); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, conversationlog.Segment{ID: "third", MachineID: "target-machine", SessionID: "next-chat", Engine: "agy"}, 110); err != nil {
+	if err := d.PrepareConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, conversationlog.Segment{ID: "third", MachineID: "target-machine", SessionID: "next-chat", Engine: "agy"}, SegmentRoute{}, 110); err != nil {
 		t.Fatal(err)
 	}
 	c, err = d.LogicalConversation(ctx, c.MachineID, c.SessionID)
@@ -204,7 +204,7 @@ func TestLogicalConversationIdleAcceptanceKeepsHandoffForNextInput(t *testing.T)
 	if err := d.PutConversationHandoff(ctx, "root-machine", "root-chat", next.OperationID, json.RawMessage(`{"summary":"second summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", next.OperationID, conversationlog.Segment{ID: "third", MachineID: "target-machine", SessionID: "third-chat", Engine: "claude"}, 120); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", next.OperationID, conversationlog.Segment{ID: "third", MachineID: "target-machine", SessionID: "third-chat", Engine: "claude"}, SegmentRoute{}, 120); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", next.OperationID, 2); err != nil {
@@ -223,7 +223,7 @@ func TestLogicalConversationIdleAcceptanceKeepsHandoffForNextInput(t *testing.T)
 	if err := d.PutConversationHandoff(ctx, "root-machine", "root-chat", last.OperationID, json.RawMessage(`{"summary":"third summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", last.OperationID, conversationlog.Segment{ID: "fourth", MachineID: "target-machine", SessionID: "fourth-chat", Engine: "codex"}, 130); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", last.OperationID, conversationlog.Segment{ID: "fourth", MachineID: "target-machine", SessionID: "fourth-chat", Engine: "codex"}, SegmentRoute{}, 130); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", last.OperationID, 3); err != nil {
@@ -351,7 +351,7 @@ func TestLogicalConversationOverflowAndInteractionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := conversationlog.Segment{ID: "two", MachineID: "m2", SessionID: "s2", Engine: "pi"}
-	if err := d.PrepareConversationSegment(ctx, "m", "s", "op", target, conversationlog.MaxLogicalSeq); !errors.Is(err, conversationlog.ErrSequenceOverflow) {
+	if err := d.PrepareConversationSegment(ctx, "m", "s", "op", target, SegmentRoute{}, conversationlog.MaxLogicalSeq); !errors.Is(err, conversationlog.ErrSequenceOverflow) {
 		t.Fatalf("overflow accepted: %v", err)
 	}
 	c, err := d.LogicalConversation(ctx, "m", "s")

@@ -18,6 +18,7 @@
   "err_tier_launcher": "层级 {tier} 必须指定启动器。",
   "err_effort": "{where} 的思考强度 {effort} 无效。可用值：{levels}。",
   "err_tier_speed": "预设 {tier} 的速度 {speed} 无效。可用值：standard、fast、ultrafast。",
+  "err_tier_candidate_policy": "预设 {tier} 的候选策略 {policy} 无效。可用值：pace、ordered。",
   "err_cannot_run": "{purpose} 无法运行：{error}",
   "err_profiles": "最多可创建 {max} 个模型档位。",
   "err_role": "更改模型档位需要完整权限。",
@@ -38,5 +39,6 @@
   "err_permission_mode": "{where} 的权限模式 {mode} 无效。可用值：{modes}。",
   "err_tier_candidates": "层级 {tier} 的候选超过 {max} 个。",
   "err_tier_alias": "层级 {tier}：{alias} 不能作为别名；别名要符合层级名的格式，也不能和其他层级的名字或别名重复。",
+  "candidate_policy_ordered": "候选顺序：仍有余额时按声明顺序",
   "err_forbidden_field": "模型档位不能包含凭据或端点字段 {field}。"
 }

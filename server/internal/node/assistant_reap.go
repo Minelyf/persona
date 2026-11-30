@@ -78,6 +78,9 @@ func (n *Node) assistantInterrupt(id string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := p.cx.interrupt(ctx); err == nil {
+			p.mu.Lock()
+			p.turnInterrupted = true
+			p.mu.Unlock()
 			return nil
 		}
 	}

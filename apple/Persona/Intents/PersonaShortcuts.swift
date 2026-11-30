@@ -68,8 +68,7 @@ struct PersonaShortcuts: AppShortcutsProvider {
             systemImageName: "tray.full" // icon: App Shortcuts take only a literal
         )
         // Message Persona (#17789): the main chat with the keyboard up, so the Action button lists it with nothing to set
-        // up. It takes Ask Claude's place on the phone (ten at most): Ask Claude, an Agents-side action, stays an action
-        // in the Shortcuts app there.
+        // up. It takes the older Agent ask's place on the phone (ten at most): that action stays in the Shortcuts app.
         AppShortcut(
             intent: OpenPersonaTypingIntent(),
             phrases: [
@@ -182,12 +181,12 @@ struct PersonaShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: AskClaudeIntent(),
             phrases: [
-                "Ask Claude in \(.applicationName)",
-                "Ask Claude with \(.applicationName)",
-                "\(.applicationName), ask Claude",
-                "Quick question for Claude in \(.applicationName)",
+                "Ask an Agent in \(.applicationName)",
+                "Ask an Agent with \(.applicationName)",
+                "\(.applicationName), ask an Agent",
+                "Quick question for an Agent in \(.applicationName)",
             ],
-            shortTitle: "Ask Claude [Ask Claude Intent 946979]",
+            shortTitle: "Ask an Agent [Ask Agent Intent 946979]",
             systemImageName: "bubble.left.and.text.bubble.right" // icon: App Shortcuts take only a literal
         )
         AppShortcut(

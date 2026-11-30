@@ -29,16 +29,20 @@ func gateUntil(t *testing.T, g *gate, what string, ok func() bool) {
 	deadline := time.After(10 * time.Second)
 	for {
 		g.mu.Lock()
-		done, wake := ok(), g.wake
-		g.mu.Unlock()
-		if done {
+		if ok() {
+			g.mu.Unlock()
 			return
 		}
+		wake := g.wakeup()
+		g.mu.Unlock()
 		select {
 		case <-wake:
 		case <-deadline:
 			t.Fatalf("%s: not within 10s", what)
 		}
+		g.mu.Lock()
+		g.unwait()
+		g.mu.Unlock()
 	}
 }
 

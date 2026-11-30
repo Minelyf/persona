@@ -44,7 +44,7 @@ func (s *Service) toolRepositoryAdd(ctx context.Context, machine, self string, r
 	now := time.Now().UTC()
 	outcome, err := s.waitPreparedCard(ctx, proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self,
 		Kind: proto.IxPermission, ToolName: "repository_add", Summary: summary, ToolInput: shown, SessionTitle: "Persona",
-		CreatedAt: now, ExpiresAt: now.Add(settingCardWait)}, approvalops.Operation{
+		DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: now.Add(settingCardWait)}, approvalops.Operation{
 		Replacement: machine + "\x00" + self + "\x00repository\x00" + binding.Identity.Provider + "\x00" + binding.Identity.CanonicalURL,
 		Denied:      "The user declined the change: nothing changed.",
 		Unanswered:  prompts.RenderSettingUnanswered(),
@@ -120,7 +120,7 @@ func (s *Service) confirmRepositoryAdd(ctx context.Context, machine, self, tool,
 	now := time.Now().UTC()
 	r, err := s.ask(ctx, proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self,
 		Kind: proto.IxPermission, ToolName: tool, Summary: summary, ToolInput: shown, SessionTitle: "Persona",
-		CreatedAt: now, ExpiresAt: expires})
+		DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: expires})
 	if err != nil {
 		return false, "", err
 	}

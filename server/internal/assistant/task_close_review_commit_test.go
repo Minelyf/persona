@@ -60,8 +60,12 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 					if reviewer == "no ledger" && boundary == "ledger" {
 						continue
 					}
-					if reviewer == "conversation" && verdict == reviewCancelled && activity == "view" {
-						continue // an open page alone does not hold this cancellation (TestMainConversationCancelIgnoresAnOpenPage)
+					if reviewer != "leader" && verdict == reviewCancelled && activity == "view" {
+						// An open page alone does not hold a cancellation by the conversation that reviews the task
+						// (TestMainConversationCancelIgnoresAnOpenPage). That goes for a to-do without a ledger too: its
+						// first check always made the exemption, and its write boundary carries it since #18538
+						// (TestMainConversationCancelOfALedgerlessTodoIgnoresAnOpenPage).
+						continue
 					}
 					t.Run(strings.Join([]string{reviewer, verdict, activity, boundary}, "/"), func(t *testing.T) {
 						ctx := context.Background()
@@ -205,20 +209,20 @@ func (st *reviewActivityStore) PutSetting(ctx context.Context, key string, value
 	return st.DB.PutSetting(ctx, key, value)
 }
 
-func (st *reviewActivityStore) ReviewTodo(ctx context.Context, id, reason string, accepted bool, at time.Time, ledger *db.TodoSupervisionRow, notice *db.FeedRow, guard func() error) (*db.TodoRow, bool, error) {
-	return st.DB.ReviewTodo(ctx, id, reason, accepted, at, ledger, notice, func() error {
+func (st *reviewActivityStore) ReviewTodo(ctx context.Context, id, reason string, accepted bool, at time.Time, ledger *db.TodoSupervisionRow, notice *db.FeedRow, expected db.TodoReviewGuard, guard func() error) (*db.TodoRow, bool, error) {
+	return st.DB.ReviewTodo(ctx, id, reason, accepted, at, ledger, notice, expected, func() error {
 		st.beforeCommit()
 		return guard()
 	})
 }
 
-func (st *reviewActivityStore) AutoDoneTodo(ctx context.Context, id, reason string, at, work time.Time, guard func() error) (*db.TodoRow, bool, error) {
+func (st *reviewActivityStore) AutoDoneTodo(ctx context.Context, id, reason string, at, work time.Time, guard func() error, runs ...*db.TodoRun) (*db.TodoRow, bool, error) {
 	return st.DB.AutoDoneTodo(ctx, id, reason, at, work, func() error {
 		if st.beforeCommit != nil {
 			st.beforeCommit()
 		}
 		return guard()
-	})
+	}, runs...)
 }
 
 func TestTaskReviewActivityDuringDatabaseWriteRollsBack(t *testing.T) {

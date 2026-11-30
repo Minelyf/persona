@@ -334,7 +334,7 @@ func (s *Service) fileCapture(ctx context.Context, st captureStore, c db.Capture
 // track's directory.
 func (s *Service) writeCaptureFile(ctx context.Context, c db.Capture, sorted assistantwire.CaptureSort, e trackEntry, cats captureCats) (string, error) {
 	machine := s.settings(ctx).MachineID
-	if machine == "" || s.isWorkMachine(machine) || !s.trackInboxNode(machine) {
+	if machine == "" || !s.trackInboxNode(machine) {
 		return "", errNoTrackInbox
 	}
 	if d, ok := s.device(ctx, machine); !ok || !d.Online {

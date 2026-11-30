@@ -271,6 +271,8 @@ export interface FamilyOptions {
   /** A provider's whole list, when `rows` may be a part of it (a search): which version is a line's newest is read
    *  from it, so a search for "opus 4" does not call Opus 4.8 the latest. */
   listed?: (provider: string) => readonly FamilyModelRef[] | null | undefined;
+  /** Group across providers in model-first view instead of scoping blocks by provider. */
+  mergeProviders?: boolean;
 }
 
 /** A provider's own "no model given" entry (Claude Code's `default`, New Agent's Default): first, outside every series. */
@@ -366,7 +368,7 @@ export function familyBlocks(rows: PanelRow[], o: FamilyOptions): PanelBlock[] |
       rest.push(row);
       continue;
     }
-    const seriesKey = `${row.provider.id}\n${family.series}`;
+    const seriesKey = o.mergeProviders ? family.series : `${row.provider.id}\n${family.series}`;
     let seriesGroup = seriesMap.get(seriesKey);
     if (!seriesGroup) {
       seriesGroup = { providerId: row.provider.id, series: family.series, label: family.label, first: at, lines: new Map() };
@@ -388,7 +390,7 @@ export function familyBlocks(rows: PanelRow[], o: FamilyOptions): PanelBlock[] |
   if (lead.length) blocks.push({ key: `${o.scope}\nlead`, rows: lead, older: 0 });
 
   for (const s of orderedSeries) {
-    const blockKey = `${o.scope}\n${s.providerId}\n${s.series}`;
+    const blockKey = o.mergeProviders ? `${o.scope}\n${s.series}` : `${o.scope}\n${s.providerId}\n${s.series}`;
     const open = o.open.has(blockKey);
     const orderedLines = [...s.lines.values()].sort((a, b) => {
       if (a.family.rank !== undefined && b.family.rank !== undefined && a.family.rank !== b.family.rank) {
@@ -408,10 +410,13 @@ export function familyBlocks(rows: PanelRow[], o: FamilyOptions): PanelBlock[] |
       }
       const sorted = [...line.rows].sort((a, b) => compareVersions(a.family.version, b.family.version) || a.at - b.at);
       // the line's versions in the provider's whole list (the rows given, when it isn't known)
-      const versions = catalogFor(s.providerId)
-        .listed.map((m) => modelFamily(m))
-        .filter((x) => x?.key === line.family.key)
-        .map((x) => x!.version);
+      const providerIds = o.mergeProviders ? [...new Set(line.rows.map((x) => x.row.provider.id))] : [s.providerId];
+      const versions = providerIds.flatMap((pid) =>
+        catalogFor(pid)
+          .listed.map((m) => modelFamily(m))
+          .filter((x) => x?.key === line.family.key)
+          .map((x) => x!.version),
+      );
       for (const x of sorted) versions.push(x.family.version);
       versions.sort(compareVersions);
       const newest = versions[0];

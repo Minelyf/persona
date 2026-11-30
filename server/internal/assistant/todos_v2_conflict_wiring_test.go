@@ -137,8 +137,8 @@ func TestTodosV2ConflictForceParallelOverridesStatic(t *testing.T) {
 	}
 }
 
-func TestTodosV2ConflictDeclaredFileIntersectionAlwaysSerializes(t *testing.T) {
-	s, _ := transferEnv(t)
+func TestTodosV2ConflictDeclaredFileIntersectionAdvisory(t *testing.T) {
+	s, f := transferEnv(t)
 	setTodosV2ForTest(t, s, true, false)
 
 	// The active task declares its scope and the files it changed through structured fields.
@@ -150,6 +150,7 @@ func TestTodosV2ConflictDeclaredFileIntersectionAlwaysSerializes(t *testing.T) {
 
 	// Planned task declares disjoint static prefix "server/b", sets force_parallel=true,
 	// and declares the same file "server/shared/util.go".
+	startsBefore := len(f.started())
 	out, bad := dispatchToolFrom(t, s, "lead0001", "task_plan", dispatchTaskArgs("Conflicting runtime editor", map[string]any{
 		"cwd":            "/code/app",
 		"write_prefixes": []string{"server/b"},
@@ -159,7 +160,9 @@ func TestTodosV2ConflictDeclaredFileIntersectionAlwaysSerializes(t *testing.T) {
 	if bad {
 		t.Fatalf("runtime conflict task_plan failed: %s", out)
 	}
-	waitFor(t, "runtime conflict dispatch", func() bool { return s.taskStarting.Load() == 0 })
+	waitFor(t, "runtime conflict dispatch", func() bool {
+		return len(f.started()) > startsBefore
+	})
 
 	for _, want := range []string{
 		"Write-scope conflicts (same repository):",
@@ -253,4 +256,18 @@ func TestTodosV2WriteScopesRebuiltFromCurrentPlanAfterRestart(t *testing.T) {
 	if got := restarted.planWriteScopeConflicts(ctx, candidate); got != "" {
 		t.Fatalf("retired execution binding still owns a write scope: %q", got)
 	}
+}
+func newRestartedMergeTrainService(t *testing.T, st Store) *Service {
+	t.Helper()
+	f := newFakeHub()
+	f.inbox = newFakeInbox()
+	f.sessions["box"] = nil
+	f.hello.Assistant.MachineID = "server"
+	f.known["conv1"] = true
+	// Leave f.settings == nil so the restarted Service loads persisted Settings (including todos_v2=true) from st.
+	s := newServiceOn(t, f, st)
+	t.Cleanup(s.stopQuietTimers)
+	s.stopSuperviseTimers()
+	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
+	return s
 }

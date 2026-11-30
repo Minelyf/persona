@@ -252,12 +252,77 @@ func TestInfos(t *testing.T) {
 	_ = r.Add(&fake{id: "broken", status: Status{State: StateNoPermission, Error: "不让读", Guide: []string{"打开设置", "打开开关"}}})
 	b, _ := json.Marshal(r.Infos(context.Background()))
 	want := `[{"id":"example","name":"Example","status":"ok","account":"alice","last_sync":"2026-01-02T03:04:05Z",` +
-		`"capabilities":["status","tools","actions","events","hosts"],"hosts":["example.com"],"enabled":true},` +
-		`{"id":"plain","name":"Plain","status":"ok","capabilities":[],"enabled":true},` +
+		`"capabilities":["status","tools","actions","events","hosts"],"hosts":["example.com"],"enabled":true,"config_source":"hub_config","auth_mode":"account"},` +
+		`{"id":"plain","name":"Plain","status":"ok","capabilities":[],"enabled":true,"config_source":"hub_config","auth_mode":"account"},` +
 		`{"id":"broken","name":"Example","status":"no_permission","error":"不让读","guide":["打开设置","打开开关"],` +
-		`"capabilities":["status","tools","actions","events","hosts"],"hosts":["example.com"],"enabled":true}]`
+		`"capabilities":["status","tools","actions","events","hosts"],"hosts":["example.com"],"enabled":true,"config_source":"hub_config","auth_mode":"account"}]`
 	if string(b) != want {
 		t.Fatalf("infos\n%s\nwant\n%s", b, want)
+	}
+}
+
+type identStatusFake struct {
+	id       string
+	status   Status
+	ident    ExtensionIdentity
+	manifest Manifest
+}
+
+func (f *identStatusFake) ID() string                                   { return f.id }
+func (f *identStatusFake) Name() string                                 { return f.id }
+func (f *identStatusFake) Status(context.Context) Status                { return f.status }
+func (f *identStatusFake) ExtensionIdentity() (ExtensionIdentity, bool) { return f.ident, true }
+func (f *identStatusFake) Manifest() Manifest                           { return f.manifest }
+
+func TestInfosConfigSourceAndAuthMode(t *testing.T) {
+	r := NewRegistry(nil)
+	mustAdd := func(c Connector) {
+		t.Helper()
+		if err := r.Add(c); err != nil {
+			t.Fatalf("add %s: %v", c.ID(), err)
+		}
+	}
+	mustAdd(&fake{id: "hubnative", status: Status{State: StateOK, Via: "token"}})
+	mustAdd(&fake{id: "imessage", status: Status{State: StateOK, Via: "ssh"}})
+	mustAdd(&identStatusFake{
+		id:       "publicext",
+		status:   Status{State: StateOK, Via: "public"},
+		ident:    ExtensionIdentity{Extension: "public-ext", Version: "1.0.0", Source: "installed"},
+		manifest: Manifest{Capabilities: []Capability{CapStatus}},
+	})
+	mustAdd(&identStatusFake{
+		id:       "acctext",
+		status:   Status{State: StateOK, Account: "alice", Via: "token"},
+		ident:    ExtensionIdentity{Extension: "acct-ext", Version: "1.0.0", Source: "installed"},
+		manifest: Manifest{Capabilities: []Capability{CapStatus}},
+	})
+	mustAdd(&identStatusFake{
+		id:       "hubjsonext",
+		status:   Status{State: StateNotSignedIn},
+		ident:    ExtensionIdentity{Extension: "hubjson-ext", Version: "1.0.0", Source: "hub.json"},
+		manifest: Manifest{Capabilities: []Capability{CapStatus}},
+	})
+	mustAdd(&identStatusFake{
+		id:       "hubjsonpub",
+		status:   Status{State: StateOK, Via: "feed"},
+		ident:    ExtensionIdentity{Extension: "hubjson-pub", Version: "1.0.0", Source: "hub.json"},
+		manifest: Manifest{Capabilities: []Capability{CapStatus}},
+	})
+
+	got := map[string][2]string{}
+	for _, info := range r.Infos(context.Background()) {
+		got[info.ID] = [2]string{info.ConfigSource, info.AuthMode}
+	}
+	want := map[string][2]string{
+		"hubnative":  {ConfigSourceHubConfig, AuthModeAccount},
+		"imessage":   {ConfigSourceExtension, AuthModeNone},
+		"publicext":  {ConfigSourceExtension, AuthModeNone},
+		"acctext":    {ConfigSourceExtension, AuthModeAccount},
+		"hubjsonext": {ConfigSourceHubConfig, AuthModeAccount},
+		"hubjsonpub": {ConfigSourceHubConfig, AuthModeNone},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
 	}
 }
 

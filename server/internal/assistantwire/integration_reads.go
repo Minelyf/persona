@@ -1,5 +1,7 @@
 package assistantwire
 
+import "context"
+
 // These in-process records carry the owning extension manager's settings metadata to the assistant projection.
 // The HTTP contract is defined separately by the integrations projection schema.
 type IntegrationExtensionRead struct {
@@ -45,4 +47,19 @@ type IntegrationServiceRead struct {
 	InboxAndSync         bool
 	ExternalSources      bool
 	LegacyConnectorAlias bool // the HTTP service also owns the old connector address without a connector registration
+}
+
+// IntegrationServiceRegistration describes ownership without probing a service. Its metadata includes any
+// module-off state, which determines whether a service occupies its legacy channel address.
+type IntegrationServiceRegistration struct {
+	IntegrationServiceRead
+	Probe func(context.Context) (IntegrationAvailability, bool)
+}
+
+func (r IntegrationServiceRegistration) Read(ctx context.Context) IntegrationServiceRead {
+	v := r.IntegrationServiceRead
+	if r.Probe != nil {
+		v.Availability, v.CredentialsReadOnly = r.Probe(ctx)
+	}
+	return v
 }

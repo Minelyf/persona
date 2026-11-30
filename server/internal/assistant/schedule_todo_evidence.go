@@ -169,8 +169,10 @@ func scheduledCheckOf(ctx context.Context) string {
 // the conversation above its task leader, which reviewed it. told: the answer is already in the Agent's chat (the
 // owner named the option there, or a conversation passed it on: decisionTold), and the supervisor hears that instead of
 // "not told". The caller records the decision and ends the ask.
-func (s *Service) checkDecided(ctx context.Context, t Todo, a *acceptAsk, label string, told bool) {
-	s.userDecided(ctx, t.ID) // no longer needs_user: the signal goes to the supervisor, not the main conversation
+func (s *Service) checkDecided(ctx context.Context, t Todo, a *acceptAsk, label string, told bool) error {
+	if err := s.userDecided(ctx, t.ID, a.AskedAt); err != nil {
+		return err
+	}
 	g := superviseSignal{Todo: t.ID, Kind: sigCheck, Report: checkDecidedReport,
 		Key: checkDecidedReport + "@" + a.AskedAt.UTC().Format(time.RFC3339Nano), Detail: label,
 		Decision: s.signalDecision(ctx, a), Told: told}
@@ -181,6 +183,7 @@ func (s *Service) checkDecided(ctx context.Context, t Todo, a *acceptAsk, label 
 		g.To, _ = s.supervisorAboveTask(ctx, t)
 	}
 	s.signal(g)
+	return nil
 }
 
 // scheduleAgent is the task Agent a check's signal names: the latest one still working on t, else the latest one.

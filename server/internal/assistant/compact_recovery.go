@@ -273,7 +273,7 @@ type compactRecoveryCached struct {
 }
 
 func (s *Service) prepareCompactRecovery(ctx context.Context, p ContextParams) {
-	if s.isWorkMachine(p.MachineID) || s.isGuest(ctx, p.MachineID, p.SessionID) || s.compactRecoveryBudget(ctx, p) == 0 {
+	if s.isGuest(ctx, p.MachineID, p.SessionID) || s.compactRecoveryBudget(ctx, p) == 0 {
 		return
 	}
 	key := [2]string{p.MachineID, p.SessionID}
@@ -306,7 +306,7 @@ func (s *Service) prepareCompactRecovery(ctx context.Context, p ContextParams) {
 }
 
 func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) ContextResult {
-	if p.RecoveryID == "" || s.cleanRoundSession(p.SessionID) || s.isWorkMachine(p.MachineID) || s.isGuest(ctx, p.MachineID, p.SessionID) {
+	if p.RecoveryID == "" || s.cleanRoundSession(p.SessionID) || s.isGuest(ctx, p.MachineID, p.SessionID) {
 		return ContextResult{}
 	}
 	budget := s.compactRecoveryBudget(ctx, p)

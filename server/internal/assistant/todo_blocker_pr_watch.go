@@ -8,8 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/db"
 )
 
 const (
@@ -53,7 +51,7 @@ func (c *externalPRObservations) due(targets map[string]string, now time.Time) [
 	var due []string
 	for key, ref := range targets {
 		entry := c.byURL[key]
-		if !entry.fact.merged() && !now.Before(entry.nextAt) {
+		if !now.Before(entry.nextAt) {
 			due = append(due, ref)
 		}
 	}
@@ -84,13 +82,15 @@ func (c *externalPRObservations) record(ref string, fact todoBlockerPRFact, ok b
 	if ok {
 		fact.URL = normalizeTodoBlockerPRRef(ref)
 		if !preferBlockerPRFact(fact, prev.fact) {
+			prev.nextAt = finished.Add(externalPRObservationTTL)
+			c.byURL[key] = prev
 			return false
 		}
 		// Pace polls on the scheduler clock. Lookup and resolution use the observation clock.
 		c.byURL[key] = externalPRCacheEntry{fact: fact, attemptAt: attempted, nextAt: finished.Add(externalPRObservationTTL)}
 		return true
 	}
-	if !prev.fact.merged() && !attempted.Before(prev.attemptAt) {
+	if !attempted.Before(prev.attemptAt) {
 		prev.attemptAt = attempted
 		prev.backoff = min(externalPRRetryMax, max(externalPRRetryMin, prev.backoff*2))
 		prev.nextAt = finished.Add(prev.backoff)
@@ -111,7 +111,7 @@ func preferBlockerPRFact(fact, previous todoBlockerPRFact) bool {
 }
 
 func terminalBlockerPR(fact todoBlockerPRFact) bool {
-	return fact.merged() || strings.EqualFold(fact.State, "closed")
+	return fact.merged()
 }
 
 // queueTodoBlockerSweep leaves the supervision tick free to process other work. A slow
@@ -139,12 +139,9 @@ func (s *Service) refreshTodoBlockers(ctx context.Context, now time.Time) error 
 	if err != nil {
 		return errors.Join(reconcileErr, err)
 	}
-	if !s.settings(ctx).todosV2On() {
-		rows = s.blockerRowsAfterLabsRollback(ctx, rows)
-	}
 	targets := make(map[string]string)
 	for _, row := range rows {
-		if row.Kind != todoBlockerKindExternalPR {
+		if row.Kind != todoBlockerKindPRMerged {
 			continue
 		}
 		ref := normalizeTodoBlockerPRRef(row.TargetRef)
@@ -176,32 +173,4 @@ func (s *Service) refreshTodoBlockers(ctx context.Context, now time.Time) error 
 	}
 	workers.Wait()
 	return reconcileErr
-}
-
-// blockerRowsAfterLabsRollback keeps persisted explicit waits live while the legacy UI is shown.
-func (s *Service) blockerRowsAfterLabsRollback(ctx context.Context, rows []db.TodoBlockerRow) []db.TodoBlockerRow {
-	var approved map[string]*PlanTask
-	if slices.ContainsFunc(rows, func(row db.TodoBlockerRow) bool {
-		return row.Kind == todoBlockerKindExternalPR && !explicitPRWait(row, PlanTask{})
-	}) {
-		var err error
-		approved, err = s.queuedTodoTasks(ctx)
-		if err != nil {
-			s.logf("todo blockers: read approved PR waits: %v", err)
-		}
-	}
-	var waiting []db.TodoBlockerRow
-	for _, row := range rows {
-		var task PlanTask
-		if saved := approved[row.TodoID]; saved != nil {
-			task = *saved
-		}
-		if !explicitPRWait(row, task) && !isTodoAfterMirror(row) {
-			continue
-		}
-		if todo, ok := s.todoNow(row.TodoID); ok && todo.DoneAt == nil && !todo.Cancelled() {
-			waiting = append(waiting, row)
-		}
-	}
-	return waiting
 }

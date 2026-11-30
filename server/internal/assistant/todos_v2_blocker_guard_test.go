@@ -556,12 +556,12 @@ func TestTodosV2BlockerGuardRunPlanTaskStartFromWorkspaceAndGatewayClaims(t *tes
 	})
 }
 
-func TestTodosV2BlockerGuardBypassWhenFlagOff(t *testing.T) {
+func TestTodosV2BlockerGuardRetainsExplicitWaitWithLabsOff(t *testing.T) {
 	s, f, st := newBlockerGuardTestEnv(t, false)
 	ctx := context.Background()
 	const prURL = "https://github.com/example/repo/pull/406"
 
-	todo, err := s.createTaskTodoAs(ctx, "todo_flag_off", "Unblocked when flag off", "Do work", "conv1", "plan_off", "", "", "", "")
+	todo, err := s.createTaskTodoAs(ctx, "todo_flag_off", "Explicit wait with Labs off", "Do work", "conv1", "plan_off", "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,19 +584,19 @@ func TestTodosV2BlockerGuardBypassWhenFlagOff(t *testing.T) {
 	if err := s.savePlan(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
-	// Persist an active blocker row directly; with todos_v2=false, runPlanTaskStart must bypass it.
+	// A persisted explicit PR wait survives disabling the Labs view.
 	upsertActiveExternalPRBlocker(t, st, todo.ID, prURL)
 
 	s.runPlanTaskStart(plan.ID, plan.Conversation, 0, plan.Tasks[0], false)
 
-	if got := len(f.started()); got != 1 {
-		t.Fatalf("todos_v2=false must not block task start even with active blocker rows; started=%d", got)
+	if got := len(f.started()); got != 0 {
+		t.Fatalf("turning Labs off released an active PR wait; started=%d", got)
 	}
 	reloaded, err := s.loadPlan(ctx, plan.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.Tasks[0].Queue != nil {
-		t.Fatalf("todos_v2=false must not set blocker queue, got %+v", reloaded.Tasks[0].Queue)
+	if q := reloaded.Tasks[0].Queue; q == nil || q.Key != blockerWaitQueueKey {
+		t.Fatalf("approved task lost its blocker queue, got %+v", reloaded.Tasks[0].Queue)
 	}
 }

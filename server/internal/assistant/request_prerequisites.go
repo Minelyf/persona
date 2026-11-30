@@ -56,50 +56,73 @@ func (s *Service) hasRequestGate(rootID string) bool {
 	return s.hasRequestGateLocked(rootID)
 }
 
-// requestBlockers reads the live graph, not a plan's stale copy or the client projection of cancelled to-dos.
+// requestBlockers checks the review policy of an explicit legacy request.
 func (s *Service) requestBlockers(ctx context.Context, task PlanTask) []string {
-	s.todos.mu.RLock()
-	book := s.todos.todos
-	parent, piece := book[task.RequestGate], book[task.TodoID]
-	if piece != nil && piece.PartOf == task.RequestGate && len(piece.After) == 0 && len(task.After) == 0 {
-		s.todos.mu.RUnlock()
+	if st := s.todoBlockerDB(); st != nil {
+		rows, err := st.ListTodoBlockersByTodo(ctx, task.TodoID)
+		if err != nil {
+			return []string{task.RequestGate}
+		}
+		return s.requestBlockersForRows(ctx, task, rows)
+	}
+	piece, _ := s.todoNow(task.TodoID)
+	return s.requestBlockersForIDs(ctx, task, cleanIDs(slices.Concat(task.After, piece.After)))
+}
+
+func (s *Service) requestBlockersForRows(ctx context.Context, task PlanTask, rows []db.TodoBlockerRow) []string {
+	var ids []string
+	for _, edge := range rows {
+		if edge.LegacyAfter && edge.State != db.TodoBlockerStateCancelled {
+			ids = append(ids, edge.TargetRef)
+		}
+	}
+	// A saved approval still requires the dependencies that were reviewed with it.
+	// Edits invalidate that approval without rebuilding an edge from the plan.
+	for _, id := range task.After {
+		if !slices.Contains(ids, id) {
+			return []string{id}
+		}
+	}
+	return s.requestBlockersForIDs(ctx, task, cleanIDs(slices.Concat(task.After, ids)))
+}
+
+func (s *Service) requestBlockersForIDs(ctx context.Context, task PlanTask, ids []string) []string {
+	parent, ok := s.todoNow(task.RequestGate)
+	piece, found := s.todoNow(task.TodoID)
+	if found && piece.PartOf == task.RequestGate && len(ids) == 0 {
 		return nil
 	}
-	if parent == nil || parent.Cancelled() || parent.PartOf != "" || piece == nil || piece.PartOf != task.RequestGate {
-		s.todos.mu.RUnlock()
+	if !ok || parent.Cancelled() || parent.PartOf != "" || !found || piece.PartOf != task.RequestGate {
 		return []string{task.RequestGate}
 	}
 	var blockers []string
-	var ownerChecks []Todo
-	// Later edits may add prerequisites. Removing an approved edge cannot waive its review.
-	for _, id := range cleanIDs(slices.Concat(task.After, piece.After)) {
-		dep := book[id]
-		if dep == nil || dep.PartOf != task.RequestGate || dep.DoneAt == nil || dep.Cancelled() || dep.StartError != "" ||
-			dep.Supervision.state(*dep) != reviewAccepted || len(dep.Supervision.Reviews) == 0 {
+	for _, id := range ids {
+		dep, ok := s.todoNow(id)
+		if !ok || !s.requestPrerequisiteAccepted(ctx, dep, task.RequestGate) {
 			blockers = append(blockers, id)
-			continue
-		}
-		review := dep.Supervision.Reviews[len(dep.Supervision.Reviews)-1]
-		if review.Verdict != reviewAccepted || dep.DoneBy != db.DoneByReview {
-			blockers = append(blockers, id)
-		} else if review.UserCheck {
-			ownerChecks = append(ownerChecks, Todo{ID: id, DoneAt: dep.DoneAt, ReopenedAt: dep.ReopenedAt})
-		}
-	}
-	s.todos.mu.RUnlock()
-	if len(ownerChecks) > 0 {
-		s.accept.mu.Lock()
-		defer s.accept.mu.Unlock()
-		loaded := s.loadAcceptLocked(ctx)
-		for _, dep := range ownerChecks {
-			ask := s.accept.asks[dep.ID]
-			if !loaded || ask == nil || ask.Conclusion || decideAsk(ask) || ask.ByAssistant || ask.BySupervisor || ask.ByDefault ||
-				ask.AskedAt.IsZero() || acceptAskStale(ask, dep) || ask.AcceptedAt.Before(*dep.DoneAt) || ask.AcceptedAt.Before(ask.AskedAt) {
-				blockers = append(blockers, dep.ID)
-			}
 		}
 	}
 	return blockers
+}
+
+func (s *Service) requestPrerequisiteAccepted(ctx context.Context, dep Todo, parent string) bool {
+	if dep.PartOf != parent || dep.DoneAt == nil || dep.Cancelled() || dep.StartError != "" ||
+		dep.DoneBy != db.DoneByReview || dep.Supervision.state(dep) != reviewAccepted || len(dep.Supervision.Reviews) == 0 {
+		return false
+	}
+	review := dep.Supervision.Reviews[len(dep.Supervision.Reviews)-1]
+	if review.Verdict != reviewAccepted {
+		return false
+	}
+	if !review.UserCheck {
+		return true
+	}
+	s.accept.mu.Lock()
+	defer s.accept.mu.Unlock()
+	loaded := s.loadAcceptLocked(ctx)
+	ask := s.accept.asks[dep.ID]
+	return loaded && ask != nil && !ask.Conclusion && !decideAsk(ask) && !ask.ByAssistant && !ask.BySupervisor && !ask.ByDefault &&
+		!ask.AskedAt.IsZero() && !acceptAskStale(ask, dep) && !ask.AcceptedAt.Before(*dep.DoneAt) && !ask.AcceptedAt.Before(ask.AskedAt)
 }
 
 func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers []string) *TaskQueue {
@@ -221,11 +244,11 @@ func (s *Service) replaceTaskQueue(ctx context.Context, task PlanTask, next *Tas
 		changed, err = store.ClaimUnstartedTaskQueue(ctx, plan.ID, index, task.TodoID,
 			task.Queue.Gateway.Since, expected, replacement, decision, plan.UpdatedAt)
 	} else if store, ok := st.(interface {
-		CompareTaskQueue(context.Context, string, int, string, json.RawMessage, json.RawMessage, json.RawMessage, time.Time) (bool, error)
+		CompareTaskQueue(context.Context, string, int, string, json.RawMessage, json.RawMessage, json.RawMessage, *db.TodoRun, time.Time) (bool, error)
 	}); ok {
 		plan.UpdatedAt = time.Now().UTC()
 		replacement, _ := json.Marshal(next)
-		changed, err = store.CompareTaskQueue(ctx, plan.ID, index, task.TodoID, expected, replacement, decision, plan.UpdatedAt)
+		changed, err = store.CompareTaskQueue(ctx, plan.ID, index, task.TodoID, expected, replacement, decision, task.run, plan.UpdatedAt)
 	} else {
 		if policy == queueQuotaStart {
 			ready, err := s.gatewayTaskReadyAt(ctx, task, task.Queue.Gateway.Since)

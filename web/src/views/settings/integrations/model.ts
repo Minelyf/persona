@@ -1,5 +1,5 @@
 // Pure data model and helpers for the lazy-loaded unified Integration Detail view (integrations_v2, #14847).
-import { currentLanguage, t } from "../../../i18n";
+import { t } from "../../../i18n";
 import { ApiError } from "../../../lib/api";
 import {
   forgetChannels, MAX_THREAD_IDLE_HOURS, normalizeThreadMode, supportsThreadRouting, updateChannel,
@@ -118,54 +118,64 @@ export function partitionExtensionFields(fields: readonly ExtensionField[] | und
   return out;
 }
 
-/** Auto-tiers top-level extension secrets (zero schema change, §2.3):
- *  - Required or unset secrets float up to L2 Connection ("Credentials & required keys")
- *  - Already-set optional secrets stay in L3 ("More configuration & advanced settings"). */
-export function partitionExtensionSecrets(secrets: readonly ExtensionSecret[] | undefined): {
-  required: ExtensionSecret[];
-  optional: ExtensionSecret[];
-} {
-  const required: ExtensionSecret[] = [];
-  const optional: ExtensionSecret[] = [];
-  if (!secrets?.length) return { required, optional };
+export interface PartitionedExtensionSecrets {
+  connection: ExtensionSecret[];
+  channel: ExtensionSecret[];
+  inbox: ExtensionSecret[];
+  /** Unsectioned optional secrets, plus channel/inbox secrets when the extension has no matching section. */
+  general: ExtensionSecret[];
+  advanced: ExtensionSecret[];
+}
+
+export interface PartitionExtensionSecretsOptions {
+  hasChannelSection?: boolean;
+  hasInboxSection?: boolean;
+}
+
+/**
+ * Deterministically partitions top-level (non-list) extension secrets purely from static
+ * declarations (`section` and `required`), never from runtime `set` state:
+ * - `section === "connection"`, or omitted/empty `section` with `required === true` → `connection`
+ * - `section === "advanced"` → `advanced`
+ * - `section === "channel"` / `"inbox"` → matching section when present, otherwise safely falls back to `general`
+ * - All remaining optional/unsectioned secrets → `general` (spatially stable before and after saving)
+ */
+export function partitionExtensionSecrets(
+  secrets: readonly ExtensionSecret[] | undefined,
+  options?: PartitionExtensionSecretsOptions,
+): PartitionedExtensionSecrets {
+  const out: PartitionedExtensionSecrets = {
+    connection: [],
+    channel: [],
+    inbox: [],
+    general: [],
+    advanced: [],
+  };
+  if (!secrets?.length) return out;
+  const allowChannel = options?.hasChannelSection ?? true;
+  const allowInbox = options?.hasInboxSection ?? true;
   for (const s of secrets) {
     if (s.list) continue;
-    if (s.required === false) optional.push(s);
-    else if (s.required || !s.set) required.push(s);
-    else optional.push(s);
-  }
-  return { required, optional };
-}
-
-function fieldHasRequired(f: ExtensionField): boolean {
-  if (f.required) return true;
-  if (f.type === "object" && f.fields?.length) return f.fields.some(fieldHasRequired);
-  return false;
-}
-
-/** Auto-tiers unsectioned legacy extension config fields (zero schema change, §2.3):
- *  - `<= 6` fields remain in L2 Core settings
- *  - `> 6` fields keep required fields, boolean toggles, priority fields (e.g. `node_machines`),
- *    and the first object group in L2 Core settings; all other optional fields/groups fold into L3. */
-export function tierGeneralExtensionFields(
-  fields: readonly ExtensionField[],
-  priorityNames?: readonly string[],
-): { core: ExtensionField[]; overflow: ExtensionField[] } {
-  if (fields.length <= 6) return { core: [...fields], overflow: [] };
-  const priority = new Set(priorityNames ?? []);
-  const core: ExtensionField[] = [];
-  const overflow: ExtensionField[] = [];
-  let keptFirstObject = false;
-  for (const f of fields) {
-    const isFirstObject = f.type === "object" && !keptFirstObject;
-    if (isFirstObject) keptFirstObject = true;
-    if (fieldHasRequired(f) || f.type === "boolean" || priority.has(f.name) || isFirstObject) {
-      core.push(f);
-    } else {
-      overflow.push(f);
+    switch (s.section) {
+      case "connection":
+        out.connection.push(s);
+        break;
+      case "channel":
+        (allowChannel ? out.channel : out.general).push(s);
+        break;
+      case "inbox":
+        (allowInbox ? out.inbox : out.general).push(s);
+        break;
+      case "advanced":
+        out.advanced.push(s);
+        break;
+      default:
+        if (s.required === true) out.connection.push(s);
+        else out.general.push(s);
+        break;
     }
   }
-  return { core, overflow };
+  return out;
 }
 
 /** Whether any field (or nested object field) in `fields` currently carries a validation error. */
@@ -210,11 +220,22 @@ export function resolveBuiltinConnectorId(target: Extract<IntegrationTarget, { k
   return target.id;
 }
 
+/** Returns the server-computed channel revision when present (omitted on older hubs). */
+export function channelServerRevision(d?: Pick<ChannelDetail, "revision"> | null): string | undefined {
+  return typeof d?.revision === "string" && d.revision.trim() !== "" ? d.revision : undefined;
+}
+
+/** Whether a channel save was rejected because settings changed elsewhere (HTTP 409 settings_moved). */
+export function isChannelSettingsMoved(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "settings_moved";
+}
+
 /**
  * Builds a ConfigurationDocument for a channel's `thread_mode` and `thread_idle_hours` settings.
- * Gracefully degrades to read-only with an update hint on older hubs that omit `thread_mode`.
+ * Passes through the server-computed `revision` directly when present, and falls back to a local change-detection
+ * key on older hubs (which is never transmitted as `expected_revision`).
  */
-export function channelRoutingDocument(d: ChannelDetail, saved = false): ConfigurationDocument {
+export function channelRoutingDocument(d: ChannelDetail): ConfigurationDocument {
   const supported = supportsThreadRouting(d);
   const editable = !d.read_only && d.source !== "market";
   const readOnly = !supported || !editable;
@@ -224,10 +245,11 @@ export function channelRoutingDocument(d: ChannelDetail, saved = false): Configu
     ? Math.max(0, Math.trunc(d.thread_idle_hours))
     : 0;
   const showIdleHours = mode !== "channel_default";
+  const revision = channelServerRevision(d) ?? `legacy:${supported ? "v2" : "ro"}:${mode}:${idleHours}:${editable ? "rw" : "ro"}`;
   return {
     schema_version: CONFIGURATION_VERSION,
     id: `channel-routing-${d.id}`,
-    revision: `${supported ? "v2" : "legacy"}:${mode}:${idleHours}:${editable ? "rw" : "ro"}:${currentLanguage()}`,
+    revision,
     title: t("settings-integrations.routing_title"),
     groups: [
       {
@@ -277,16 +299,6 @@ export function channelRoutingDocument(d: ChannelDetail, saved = false): Configu
               maximum: MAX_THREAD_IDLE_HOURS,
               step: 24,
             },
-            details: [
-              {
-                title: t("settings-integrations.thread_idle_default_label"),
-                description: t("settings-integrations.thread_idle_default_value"),
-              },
-              {
-                title: t("settings-integrations.thread_idle_examples_label"),
-                description: t("settings-integrations.thread_idle_examples_value"),
-              },
-            ],
           }] : []),
         ],
       },
@@ -295,24 +307,25 @@ export function channelRoutingDocument(d: ChannelDetail, saved = false): Configu
       thread_mode: mode,
       ...(showIdleHours && { thread_idle_hours: idleHours }),
     },
-    ...(saved && {
-      notices: {
-        thread_mode: { kind: "info", message: t("settings-integrations.routing_saved") },
-      },
-    }),
   };
 }
 
 export function saveChannelFields(
   resource: ResourceConfiguration<ChannelDetail>, label: string, body: ChannelUpdateBody,
   check?: (remote: ChannelDetail) => void,
+  expectedRevision?: string,
 ) {
   return resource.save({
     label, key: JSON.stringify(body),
     prepare: (remote) => {
       check?.(remote);
+      const revision = expectedRevision && expectedRevision.trim() !== ""
+        ? expectedRevision
+        : channelServerRevision(remote);
+      const payload: ChannelUpdateBody = revision ? { ...body, expected_revision: revision } : body;
       return {
-        send: () => updateChannel(resource.id, body, resource.client),
+        send: () => updateChannel(resource.id, payload, resource.client),
+        conflictRemote: (_error, previous) => previous,
         matches: (d) =>
           (body.enabled === undefined || d.enabled === body.enabled) &&
           (!body.target || (d.target?.kind === body.target.kind && d.target.machine_id === body.target.machine_id && d.target.session_id === body.target.session_id)) &&
@@ -336,9 +349,12 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
     subscribe: resource.subscribeRemote,
     read: async () => read(),
     update: async (update) => {
-      const doc = read();
+      const remoteAtStart = resource.snapshot().remote;
+      if (!remoteAtStart) throw new ConfigurationError("configuration_unavailable");
+      const doc = channelRoutingDocument(remoteAtStart);
       const refused = checkUpdate(doc, update);
       if (refused) throw refused;
+      const expectedRevision = channelServerRevision(remoteAtStart);
       const body: { thread_mode?: ChannelThreadMode; thread_idle_hours?: number } = {};
       if (update.reset?.includes("thread_mode")) {
         body.thread_mode = "channel_default";
@@ -358,11 +374,14 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
           }
           const refused = checkUpdate(latest, { ...update, revision: latest.revision });
           if (refused) throw refused;
-        });
+        }, expectedRevision);
         if (!next) throw new ConfigurationError("configuration_unavailable");
         forgetChannels();
-        return channelRoutingDocument(next, true);
+        return channelRoutingDocument(next);
       } catch (e) {
+        if (isChannelSettingsMoved(e)) {
+          throw new ConfigurationError("configuration_conflict", e instanceof Error ? e.message : "");
+        }
         if (e instanceof ApiError) throw ConfigurationError.fromBody(e.body, e.status);
         throw e;
       }

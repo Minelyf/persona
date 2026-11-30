@@ -190,7 +190,9 @@ describe("todoLook for open PRs and concerns without active agents", () => {
       id: "pr-wait", title: "PR wait", created_at: fresh, updated_at: fresh,
       wait: { kind: "pr_merge", waiting_on: "PR #55", pr_blockers: ["conflicts", "checks_failing"] },
     };
-    expect(todoLook(prWait, "not_started", undefined, undefined, NOW)).toEqual({ label: "存在合并冲突", tone: "red" });
+    expect(todoLook(prWait, "not_started", undefined, undefined, NOW)).toEqual({ label: "检查未通过", tone: "red" });
+    expect(todoLook({ ...prWait, wait: { kind: "pr_merge", waiting_on: "PR #55", pr_blockers: ["conflicts", "changes_requested"] } }, "not_started", undefined, undefined, NOW))
+      .toEqual({ label: "存在合并冲突", tone: "red" });
     expect(todoLook({ ...prWait, wait: { kind: "pr_merge", waiting_on: "PR #55", pr_blockers: ["changes_requested"] } }, "not_started", undefined, undefined, NOW))
       .toEqual({ label: "需要修改", tone: "amber" });
     expect(todoLook({ ...prWait, wait: { kind: "pr_merge", waiting_on: "PR #55" } }, "not_started", undefined, undefined, NOW))

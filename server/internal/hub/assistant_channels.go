@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // The channels are the assistant's (internal/assistant, channels*.go and feishu*.go; docs/extensions/channels.md): which
@@ -77,7 +78,8 @@ func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[str
 		case state == sendDelivered:
 			return nil
 		case state == sendSending || state == sendUnknown:
-			return i18n.Err("hub-assistant_channels.send_in_doubt")
+			return &rpc.Error{Code: assistantwire.CodeChannelSendInDoubt, Message: i18n.T(i18n.From(ctx), "hub-assistant_channels.send_in_doubt"),
+				Data: json.RawMessage(`{"delivered":"unknown"}`)}
 		}
 	}
 	if token != "" {

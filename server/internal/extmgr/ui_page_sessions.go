@@ -302,7 +302,7 @@ func (h *Manager) uiStream(ctx context.Context, call extwire.UIStreamCall) (json
 			}
 			if action.Confirm != "" {
 				input, _ := json.Marshal(action)
-				resolution, askErr := h.waitInteraction(ctx, proto.Interaction{ID: "ix_" + randomHex(12), Kind: proto.IxPermission, ToolName: "extension.ui", Summary: action.Confirm, ToolInput: input, SessionID: s.id, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(uiTimeout)})
+				resolution, askErr := h.waitInteraction(ctx, proto.Interaction{ID: "ix_" + randomHex(12), Kind: proto.IxPermission, ToolName: "extension.ui", Summary: action.Confirm, ToolInput: input, SessionID: s.id, DecisionClass: proto.DecisionInPerson, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(uiTimeout)})
 				if askErr != nil || resolution.Allow == nil || !*resolution.Allow || resolution.AnsweredBy != "" {
 					return extension.ActionResult{}, pageError("confirmation")
 				}

@@ -40,8 +40,17 @@ func (n *Node) launcherCheck(ctx context.Context, name string, models ...string)
 }
 
 // launcherCheckWith is launcherCheck with what launchers.check asked for: with assistantTurn, a claude launcher's
-// check runs as the assistant runs a turn of conversation (launchercheck_assistant.go).
+// check runs as the assistant runs a turn of conversation (launchercheck_assistant.go). A check that ended normally
+// with the CLI's error line as its answer (agy with its quota used up, from the shell or from its runtime) fails with
+// that line (#18444): "an answer came back" is not "the launcher works".
 func (n *Node) launcherCheckWith(ctx context.Context, name string, o launcherCheckOpts) proto.LauncherCheck {
+	res := n.launcherCheckRun(ctx, name, o)
+	res.FailOnCLIError()
+	return res
+}
+
+// launcherCheckRun runs the check and reads what the CLI or its runtime said.
+func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherCheckOpts) proto.LauncherCheck {
 	if proto.IsExternalLauncher(name) {
 		return proto.LauncherCheck{Agent: "claude", Error: externalRefusal(ctx, "adapter_probe_unsupported").Error()}
 	}

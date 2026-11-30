@@ -28,8 +28,8 @@ type hideRemote struct {
 	err     error
 }
 
-// hideTestHub is an import hub with four computers: the assistant's (server), m1 (Laptop, imported from), m2 (Studio)
-// and the work computer w1 (Work PC); rc are their rc-file launchers.
+// hideTestHub is an import hub with three computers: the assistant's (server), m1 (Laptop, imported from)
+// and m2 (Studio); rc are their rc-file launchers.
 func hideTestHub(t *testing.T, aliases []zshrcAlias, rc map[string][]proto.Launcher) (*Service, http.Handler) {
 	t.Helper()
 	s, mux, _ := hideTestHubOn(t, &downStore{memStore: &memStore{}}, aliases, rc, nil)
@@ -44,11 +44,10 @@ func hideTestHubOn(t *testing.T, st Store, aliases []zshrcAlias, rc map[string][
 	f.ownModels = true
 	s := newServiceOn(t, f, st)
 	f.devices = []Device{{ID: "server", Name: "server", Online: true, Reachable: true}, {ID: "m1", Name: "Laptop", Online: true, Reachable: true},
-		{ID: "m2", Name: "Studio", Online: true, Reachable: true}, {ID: "w1", Name: "Work PC", Online: true, Reachable: true}}
+		{ID: "m2", Name: "Studio", Online: true, Reachable: true}}
 	for _, d := range f.devices {
 		f.sessions[d.ID] = nil // a node answers there
 	}
-	f.hello.Assistant.WorkMachines = []string{"w1"}
 	f.zshrc = rc
 	var mu sync.Mutex
 	asked := []string{}
@@ -247,13 +246,6 @@ func TestImportHideCheck(t *testing.T) {
 			},
 			want: func(*Service) importSource {
 				return importSource{Alias: "acc", Hide: "elsewhere", Elsewhere: []string{"Laptop"}}
-			},
-		},
-		{
-			name: "a work computer is out of the new provider's scope (not asked)",
-			rc:   map[string][]proto.Launcher{"m1": laptop, "w1": {{Name: "acc", BaseURL: "https://a.example.com"}}},
-			want: func(*Service) importSource {
-				return importSource{Alias: "acc", Hide: "elsewhere", Elsewhere: []string{"Work PC"}}
 			},
 		},
 		{

@@ -243,7 +243,7 @@ describe("hand-off cards", () => {
       act(() => root.render(<StrictMode><div data-chat-scroll><FeedLineView item={a} simplified /></div></StrictMode>));
       await settle();
       expect(ids()).toEqual([`example-computer/first-agent`]);
-      expect(cards()[0]!.querySelector('[data-handoff-wake="created"]')).not.toBeNull();
+      expect(cards()[0]!.querySelector('[data-handoff-wake="started"]')?.textContent).toBe(t("assistant-tasks.handoff_wake_started"));
     });
 
     it("before the newest plan's Agent is linked its card says starting, never an older Agent", async () => {

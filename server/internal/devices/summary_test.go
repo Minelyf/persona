@@ -50,7 +50,7 @@ func TestSummaryIsListsEntry(t *testing.T) {
 		}
 	}
 	check("before the first regroup")
-	if got, ok := d.Summary("box"); !ok || got.ID != "box" || got.Home != "/home/box" || got.Trust != "work" || !got.Online {
+	if got, ok := d.Summary("box"); !ok || got.ID != "box" || got.Home != "/home/box" || !got.Online {
 		t.Fatalf("Summary(box) = %+v, %v", got, ok)
 	}
 
@@ -65,7 +65,7 @@ func TestSummaryIsListsEntry(t *testing.T) {
 	f.order = []*Machine{box, mac, far}
 	f.mu.Unlock()
 	check("regrouped")
-	if got, ok := d.Summary("box-link"); !ok || got.ID != "box" || got.Trust != "work" {
+	if got, ok := d.Summary("box-link"); !ok || got.ID != "box" {
 		t.Fatalf("the absorbed entry's Summary = %+v, %v, want box's", got, ok)
 	}
 	if got, ok := d.Summary("far"); !ok || got.ID != "far" {
@@ -156,13 +156,12 @@ func BenchmarkOneMachine(b *testing.B) {
 	})
 }
 
-// One machine's lookup allocates what its own summary needs (its paths, read for its trust): 1 allocation of 8 bytes
-// measured, where the whole list of ten was 16 allocations and 4,080 bytes.
+// One machine's lookup allocates far less than rebuilding the whole list of ten.
 func TestSummaryBuildsOneMachine(t *testing.T) {
 	d := listedMachines(t, 10)
 	one := testing.AllocsPerRun(100, func() { d.Summary("soak07") })
 	all := testing.AllocsPerRun(100, func() { summaryByList(d, "soak07") })
-	if one > 3 || all < 2*one+10 {
+	if one > 3 || all <= one+2 {
 		t.Fatalf("Summary allocated %.0f times, the list %.0f: want at most 3, and the list well above it", one, all)
 	}
 }

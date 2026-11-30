@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/netip"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -100,7 +100,9 @@ func startLoopbackAuthExtension(t *testing.T, id string, flows []string, handler
 		RPC:       true,
 		RPCSocket: sock,
 		Startup:   true,
-		Init:      func(context.Context) (extension.InitializeParams, error) { return extension.InitializeParams{Protocol: extension.Protocol}, nil },
+		Init: func(context.Context) (extension.InitializeParams, error) {
+			return extension.InitializeParams{Protocol: extension.Protocol}, nil
+		},
 	})
 	t.Cleanup(func() { proc.Stop() })
 	wctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

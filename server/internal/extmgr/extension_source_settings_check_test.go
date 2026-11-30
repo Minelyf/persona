@@ -97,7 +97,7 @@ func TestSourceSettingsCheckCandidateFlow(t *testing.T) {
 
 	putConfig := func(gateway string) (int, map[string]any) {
 		body, _ := json.Marshal(map[string]any{"config": map[string]string{"gateway_url": gateway}})
-		return call(t, mux, "PUT", "/api/v1/extensions/"+id+"/-/config", master, string(body))
+		return putTestExtensionConfig(t, mux, "/api/v1/extensions/"+id+"/-/config", master, string(body))
 	}
 	givenProxy := func() (string, string) {
 		t.Helper()

@@ -8,7 +8,7 @@ integration that can act on task updates.
 
 ## Default scope
 
-A2A is available by default on the confirmed personal computers of a manager.
+A2A is available by default on the confirmed computers of a manager.
 Upgrade the hub, manager, and participating nodes together. To narrow the scope,
 set `agents.a2a.machines` in the owning manager's `manager.json` and restart
 the manager. Use the exact IDs from the Computers page. An empty list disables
@@ -23,7 +23,7 @@ A2A for that manager.
 ```
 
 Sessions in scope can address other eligible sessions on those computers.
-Guest, work-trust, pending, hidden, archived, and health sessions are excluded.
+Guest, pending, hidden, archived, and health sessions are excluded.
 Keep enrollment to computers whose sessions may exchange tasks. A container
 running a node enrolls by its machine ID. A runtime daemon enrolls through its
 node. To let it call A2A tools, set `"a2a": true` on that daemon's entry
@@ -209,7 +209,7 @@ conversation as text: a line with its title, harness, computer, state and
 folder, then the user's messages, its replies and one line per tool call, cut
 to the last 40,000 bytes. It reads the sessions `a2a_send` can address in the
 same scope, and also read-only sessions in that scope, which take no messages.
-It never reads guest, work-trust, pending, hidden, archived or health sessions,
+It never reads guest, pending, hidden, archived or health sessions,
 or the assistant's own conversations. Reading changes no task and does not
 notify the session.
 

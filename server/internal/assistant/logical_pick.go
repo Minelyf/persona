@@ -8,7 +8,7 @@ import (
 
 type logicalPickStore interface {
 	logicalConversationStore
-	SetConversationPick(context.Context, string, string, int64, string, string, string) error
+	SetConversationPick(context.Context, string, string, int64, db.ConversationPick) error
 }
 
 func (s *Service) logicalExecutionMachine(ctx context.Context, machine, session string) string {
@@ -54,7 +54,8 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		if !ok || a.Ordinal == 1 {
 			return false, nil
 		}
-		old := modelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort}
+		route := c.Route(a.ID)
+		old := modelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
 		next, changed := change(old, true)
 		if !changed {
 			return true, nil
@@ -73,7 +74,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		if engine != a.Engine {
 			return true, logicalRefusal(ctx, "explicit_switch_required")
 		}
-		if err = st.SetConversationPick(ctx, c.MachineID, session, c.Epoch, next.Launcher, next.Model, next.Effort); err != nil {
+		if err = st.SetConversationPick(ctx, c.MachineID, session, c.Epoch, db.ConversationPick{Launcher: next.Launcher, Runtime: next.Runtime, Channel: next.Channel, Model: next.Model, Effort: next.Effort}); err != nil {
 			return true, err
 		}
 		s.logicalChanged()

@@ -196,7 +196,7 @@ func (s *Service) queueExtensionEvent(machine, to string, msg relayMsg, replace,
 		for i := range q {
 			if q[i].Tool == extensionEventTool && q[i].From == msg.From && q[i].Key == msg.Key && (i > 0 || !b.draining[to]) {
 				q[i] = msg
-				_ = s.saveRelayLocked()
+				s.saveRelayBestEffortLocked()
 				queuedCopy = q[i]
 				delivery = assistantwire.EventReplaced
 				break
@@ -210,7 +210,7 @@ func (s *Service) queueExtensionEvent(machine, to string, msg relayMsg, replace,
 		}
 		msg.QueuedAt, msg.Depth = time.Now().UTC(), len(b.st.Queue[to])+1
 		b.st.Queue[to] = append(b.st.Queue[to], msg)
-		_ = s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 		queuedCopy = msg
 		delivery = assistantwire.EventQueued
 	}

@@ -135,14 +135,14 @@ describe("TodoTriageRow related group stability (#12417)", () => {
     await flush();
     expect(relatedToggle().getAttribute("aria-expanded")).toBe("true");
     expect(renderedIds()).toEqual(["task-3", "task-5", "task-1"]);
-    expect(triageRow().querySelector<HTMLElement>("[data-todo=task-5]")?.getAttribute("aria-current")).toBe("true");
+    expect(triageRow().querySelector<HTMLElement>('[data-todo=task-5] [data-testid="todo-row-open"]')?.getAttribute("aria-current")).toBe("true");
 
     // task-5 gets a newer tick and becomes group.lead: group must remain expanded without collapsing or jumping
     await act(async () => upsertSession(session("s5", 1 * MIN, "step 5 active")));
     await flush();
     expect(relatedToggle().getAttribute("aria-expanded")).toBe("true");
     expect(renderedIds()).toEqual(["task-3", "task-5", "task-1"]);
-    expect(triageRow().querySelector<HTMLElement>("[data-todo=task-5]")?.getAttribute("aria-current")).toBe("true");
+    expect(triageRow().querySelector<HTMLElement>('[data-todo=task-5] [data-testid="todo-row-open"]')?.getAttribute("aria-current")).toBe("true");
   });
 
   it("stays expanded when a deep-linked non-lead member becomes lead, while still allowing manual collapse", async () => {

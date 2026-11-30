@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -140,10 +141,15 @@ func newChannelWorld(t *testing.T) *channelWorld {
 
 func (w *channelWorld) receive(t *testing.T, id, text string) {
 	t.Helper()
-	p, _ := json.Marshal(channel.ReceiveParams{Contribution: "examplechat", Message: channel.Message{ID: id, Text: text}})
-	if _, err := w.h.extensionChannelCall("example-chat", channel.MReceive, p); err != nil {
+	if err := w.receiveResult(id, text); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (w *channelWorld) receiveResult(id, text string) error {
+	p, _ := json.Marshal(channel.ReceiveParams{Contribution: "examplechat", Message: channel.Message{ID: id, Text: text}})
+	_, err := w.h.extensionChannelCall("example-chat", channel.MReceive, p)
+	return err
 }
 
 // received are the channel's messages handed to the assistant (channels.receive).
@@ -375,8 +381,12 @@ func TestChannelSaysTheAssistantIsAwayAndRecovers(t *testing.T) {
 	w := newChannelWorld(t)
 	shortInboundWait(t)
 	w.away(true)
-	w.receive(t, "a1", "在吗？")
-	w.receive(t, "a1", "在吗？")
+	for range 2 {
+		var retry *rpc.Error
+		if err := w.receiveResult("a1", "在吗？"); !errors.As(err, &retry) || retry.Code != assistantwire.CodeTryAgain {
+			t.Fatalf("uncommitted message did not return a retryable error: %v", err)
+		}
+	}
 	away := w.ch.find(t, "助手暂时连不上")
 	if away.ReplyTo != "a1" || away.Kind != channel.OutNote {
 		t.Fatalf("note %+v", away)
@@ -396,6 +406,38 @@ func TestChannelSaysTheAssistantIsAwayAndRecovers(t *testing.T) {
 		_ = json.Unmarshal(got[len(got)-1].Message, &m)
 		return m.ID == "a2"
 	})
+}
+
+func TestChannelPluginReceiptWaitsForAssistantAdmission(t *testing.T) {
+	w := newChannelWorld(t)
+	entered, commit, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	w.a.on(assistantwire.MethodChannelReceive, func(json.RawMessage) (any, error) {
+		close(entered)
+		<-commit
+		return struct{}{}, nil
+	})
+	go func() { done <- w.receiveResult("m1", "Queue this.") }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(commit)
+		t.Fatal("plugin message did not reach admission")
+	}
+	select {
+	case err := <-done:
+		close(commit)
+		t.Fatalf("plugin received a result before commit: %v", err)
+	default:
+	}
+	close(commit)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the committed admission did not acknowledge the plugin")
+	}
 }
 
 // In the user's language: the channel list the assistant shows (channels.list).
@@ -456,5 +498,40 @@ func TestChannelReceiveIgnoresUnknownChatKind(t *testing.T) {
 	}
 	if got.ChatKind != "" || got.Thread != "legacy" || got.ChatID != "chat" {
 		t.Fatalf("forwarded %+v", got)
+	}
+}
+
+type startingChannelConnector struct{ id string }
+
+func (c *startingChannelConnector) ID() string   { return c.id }
+func (c *startingChannelConnector) Name() string { return "Example" }
+func (c *startingChannelConnector) Manifest() connector.Manifest {
+	return connector.Manifest{Capabilities: []connector.Capability{connector.CapStatus}}
+}
+func (c *startingChannelConnector) Status(context.Context) connector.Status {
+	return connector.Status{State: connector.StateStarting, Error: "Preparing runtime."}
+}
+
+func TestExtensionChannelStartingIsNotError(t *testing.T) {
+	w := newChannelWorld(t)
+	w.h.connectors = connector.NewRegistry(nil)
+	if err := w.h.connectors.Add(&startingChannelConnector{id: "example"}); err != nil {
+		t.Fatal(err)
+	}
+	ext := w.h.extensions.reg.Snapshot("example-chat")
+	if ext == nil {
+		t.Fatal("missing example-chat extension")
+	}
+	view := w.h.extensionChannelView(context.Background(), extensionChannel{
+		item: channel.Item{
+			ID:        "examplechat",
+			Name:      "Example Chat",
+			Kind:      channel.KindIM,
+			Connector: "example",
+		},
+		extension: ext,
+	})
+	if view.State != channel.StateNotConnected || view.Error != "Preparing runtime." {
+		t.Fatalf("got state=%q error=%q, want %q / %q", view.State, view.Error, channel.StateNotConnected, "Preparing runtime.")
 	}
 }

@@ -26,6 +26,7 @@ type nodeNotes struct {
 	q       []nodeNote
 	bytes   int
 	writing bool
+	idle    chan struct{} // closed when writing finishes draining q
 }
 
 type nodeNote struct {
@@ -55,9 +56,29 @@ func (m *Machine) queueNote(event string, params json.RawMessage) {
 	n.bytes += len(params)
 	start := !n.writing
 	n.writing = true
+	if start {
+		n.idle = make(chan struct{})
+	}
 	n.mu.Unlock()
 	if start {
 		go m.writeNotes(n)
+	}
+}
+
+// waitBulkNotes waits up to maxWait for queued bulk stream notes (data, EOF, close) to be written to the peer.
+func (m *Machine) waitBulkNotes(maxWait time.Duration) {
+	n := &m.bulkNotes
+	n.mu.Lock()
+	ch := n.idle
+	n.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	t := time.NewTimer(maxWait)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
 	}
 }
 
@@ -67,6 +88,10 @@ func (m *Machine) writeNotes(n *nodeNotes) {
 		n.mu.Lock()
 		if len(n.q) == 0 {
 			n.q, n.writing = nil, false
+			if n.idle != nil {
+				close(n.idle)
+				n.idle = nil
+			}
 			n.mu.Unlock()
 			return
 		}

@@ -179,12 +179,6 @@ func (m chanMutex) TryLock() bool {
 	}
 }
 
-// claimChannelMessage claims a message without a thread reservation; unreadable or unwritable state stays retryable.
-func (s *Service) claimChannelMessage(id, msg string) (bool, error) {
-	admission, err := s.admitChannelMessage(context.Background(), id, channel.Message{ID: msg})
-	return admission != nil, err
-}
-
 var errChannelsUnread = errors.New("the channels' state could not be read")
 
 // sinkFor is how channel id's runs reach it: nil when it has gone (a plugin uninstalled), an error when that can't be
@@ -256,7 +250,18 @@ func (s *Service) startChannelRunForBinding(r *channel.Run, binding *threadBindi
 		return
 	}
 	var folded []*channel.Run
-	keep := c.st.Runs[:0]
+	c.st.Runs, folded = c.foldChannelRun(r)
+	gone := c.detachFoldedChannelRuns(folded)
+	s.saveChannelStateLocked()
+	c.mu.Unlock()
+	s.followChannelRun(r, folded, gone)
+}
+
+// foldChannelRun stages a run without changing the live ones. Admission can
+// commit this projection and its delivery receipt in one transaction.
+func (c *channelsBook) foldChannelRun(r *channel.Run) ([]*channel.Run, []*channel.Run) {
+	var folded []*channel.Run
+	keep := make([]*channel.Run, 0, len(c.st.Runs)+1)
 	for _, o := range c.st.Runs {
 		// One answer covers both only when both go to the same place: a topic's reply never turns up in the private chat
 		// (or another topic), nor the other way round.
@@ -269,7 +274,10 @@ func (s *Service) startChannelRunForBinding(r *channel.Run, binding *threadBindi
 		}
 		keep = append(keep, o)
 	}
-	c.st.Runs = append(keep, r)
+	return append(keep, r), folded
+}
+
+func (c *channelsBook) detachFoldedChannelRuns(folded []*channel.Run) map[string]*chanLive {
 	gone := map[string]*chanLive{}
 	for _, o := range folded {
 		if p := c.live[o.ID]; p != nil {
@@ -277,8 +285,10 @@ func (s *Service) startChannelRunForBinding(r *channel.Run, binding *threadBindi
 			delete(c.live, o.ID)
 		}
 	}
-	s.saveChannelStateLocked()
-	c.mu.Unlock()
+	return gone
+}
+
+func (s *Service) followChannelRun(r *channel.Run, folded []*channel.Run, gone map[string]*chanLive) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	sink, _ := s.sinkFor(ctx, r.Channel)
@@ -384,15 +394,30 @@ func (s *Service) forgetChannelTurns(id string) error {
 		c.mu.Unlock()
 		return errChannelsUnread
 	}
+	state := c.st
+	state.Runs = slices.DeleteFunc(slices.Clone(state.Runs), func(r *channel.Run) bool { return r.Channel == id })
+	state.Asks = slices.DeleteFunc(slices.Clone(state.Asks), func(a *channel.Ask) bool { return a.Channel == id })
+	if st := s.store(); st != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var err error
+		if queue, ok := st.(channelAdmissionStore); ok && id != channel.Feishu {
+			err = queue.CancelChannelAdmissions(ctx, id, map[string]any{channelsStateKey: state})
+		} else {
+			err = st.PutSetting(ctx, channelsStateKey, state)
+		}
+		if err != nil {
+			c.mu.Unlock()
+			return err
+		}
+	}
+	c.st = state
 	c.bindings.invalidate(id)
 	delete(c.lastEnded, id)
 	c.list = nil
-	c.st.Runs = slices.DeleteFunc(c.st.Runs, func(r *channel.Run) bool { return r.Channel == id })
-	c.st.Asks = slices.DeleteFunc(c.st.Asks, func(a *channel.Ask) bool { return a.Channel == id })
-	err := s.saveChannelStateLocked()
 	c.mu.Unlock()
 	s.channelsChanged()
-	return err
+	return nil
 }
 
 // channelWaiting is how many answers and questions channel id waits on.

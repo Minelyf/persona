@@ -21,7 +21,7 @@ import {
   updateSyncBinding, type LarkSyncAuthorize, type LarkSyncBinding, type LarkSyncBot, type LarkSyncView,
 } from "../../lib/lark-sync";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
-import { Button, copyText, cx, IconButton, Menu, Spinner, toast, useMenu } from "../../ui/atoms";
+import { Button, copyText, cx, IconButton, Spinner, toast } from "../../ui/atoms";
 import { QRLinkStep, QRStep, UnsupportedStep, useStepPolling } from "./LoginSteps";
 import { Group, Pill, Row, RowConfirm, RowFailed, settingsInputClass, SettingsHint, Switch } from "./SettingsParts";
 
@@ -182,7 +182,15 @@ export function LarkSyncSection({
 
   return (
     <>
-      <Group title={t("settings-larksync.title")} footer={t("settings-larksync.footer", { time: hourText(view.schedule_hour) })}>
+      <Group
+        title={t("settings-larksync.title")}
+        footer={t("settings-larksync.footer", { time: hourText(view.schedule_hour) })}
+        right={v2Layout && !flow ? (
+          <Button tone="quiet" size="sm" icon="plus" onClick={() => setFlow({ phase: "choose" })}>
+            {t("settings-larksync.add")}
+          </Button>
+        ) : undefined}
+      >
         {bots.map((b) => (
           <BotBlock
             key={b.bot_id}
@@ -226,8 +234,8 @@ export function LarkSyncSection({
             />
           </Row>
         )}
-        {!flow && (
-          <div className={cx("px-4 py-2.5", v2Layout && "flex justify-end")}>
+        {!flow && !v2Layout && (
+          <div className="px-4 py-2.5">
             <Button tone="secondary" icon="plus" onClick={() => setFlow({ phase: "choose" })}>
               {t("settings-larksync.add")}
             </Button>
@@ -371,7 +379,6 @@ function BindingRow({ view, b, botTier, busy, upgrading, anyBusy, confirming, se
   onReauthorize: () => void;
   onRemove: () => void;
 }) {
-  const menu = useMenu();
   const name = bindingTitle(view, b);
   const state = healthOf(b);
   const soon = reauthSoon(b);
@@ -402,50 +409,24 @@ function BindingRow({ view, b, botTier, busy, upgrading, anyBusy, confirming, se
             {t("settings-larksync.upgrade_to_full")}
           </Button>
         )}
-        {v2Layout ? (
-          <RowConfirm
-            open={confirming}
-            busy={busy && confirming}
-            confirm={t("settings-larksync.remove")}
-            onCancel={() => setConfirm("")}
-            onConfirm={onRemove}
-            trigger={
-              <>
-                <IconButton
-                  icon="more"
-                  label={t("settings-integrations.sync_more_actions", { name })}
-                  disabled={busy}
-                  active={!!menu.anchor}
-                  onClick={menu.open}
-                />
-                {menu.anchor && (
-                  <Menu
-                    anchor={menu.anchor}
-                    onClose={menu.close}
-                    align="right"
-                    width={160}
-                    items={[
-                      { key: "remove", label: t("settings-larksync.remove"), icon: "trash", danger: true, onSelect: () => setConfirm(b.key) },
-                    ]}
-                  />
-                )}
-              </>
-            }
-          />
-        ) : (
-          <RowConfirm
-            open={confirming}
-            busy={busy && confirming}
-            confirm={t("settings-larksync.remove")}
-            onCancel={() => setConfirm("")}
-            onConfirm={onRemove}
-            trigger={
-              <Button tone="quiet" onClick={() => setConfirm(b.key)}>
-                {t("settings-larksync.remove")}
-              </Button>
-            }
-          />
-        )}
+        <RowConfirm
+          open={confirming}
+          busy={busy && confirming}
+          confirm={t("settings-larksync.remove")}
+          onCancel={() => setConfirm("")}
+          onConfirm={onRemove}
+          trigger={
+            <Button
+              tone="quiet"
+              size={v2Layout ? "sm" : undefined}
+              disabled={busy}
+              className={v2Layout ? "text-red" : undefined}
+              onClick={() => setConfirm(b.key)}
+            >
+              {t("settings-larksync.remove")}
+            </Button>
+          }
+        />
       </div>
     </div>
   );

@@ -176,22 +176,3 @@ func TestCloseoutIsChecked(t *testing.T) {
 		t.Fatalf("the model was asked %d times", len(f.triageAsked))
 	}
 }
-
-func TestCloseoutDelivery(t *testing.T) {
-	for name, tc := range map[string]struct {
-		reply string
-		state string
-		ok    bool
-	}{
-		"live":          {"<closeout status=\"done\" merged=\"yes\" deployed=\"yes\">\n</closeout>", deliveryLive, true},
-		"merged":        {"<closeout status=\"done\" merged=\"yes\" deployed=\"no\">\n</closeout>", deliveryMerged, true},
-		"at a pr":       {"<closeout status=\"blocked\" merged=\"no\">\nartifact: pr #12\nwaiting: review\n</closeout>", deliveryPR, true},
-		"nothing ships": {"<closeout status=\"done\" merged=\"n/a\" deployed=\"n/a\">\n</closeout>", deliveryNone, true},
-		"not done":      {"<closeout status=\"not_done\">\n</closeout>", "", false},
-		"its own line":  {"<closeout status=\"done\" merged=\"yes\" deployed=\"yes\">\n</closeout>\n交付：停在 PR；卡点：等 review；谁来解：用户", deliveryPR, true},
-	} {
-		if d, ok := deliveryMark(tc.reply); ok != tc.ok || d.State != tc.state {
-			t.Errorf("%s: delivery %+v ok=%v, want %q %v", name, d, ok, tc.state, tc.ok)
-		}
-	}
-}

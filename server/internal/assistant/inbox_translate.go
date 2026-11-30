@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -211,18 +212,41 @@ func (s *Service) translateMailFresh(ctx context.Context, ref assistantwire.Inbo
 	return t, nil
 }
 
-// writeTranslateError preserves expected service failures; other translation failures remain upstream errors.
-func writeTranslateError(w http.ResponseWriter, err error) {
+// codeModelQuota: the translation model's account has no quota left (HTTP 429). The call may have been sent (a
+// launcher's CLI answered with its limit) or put off (the connection is held for a used-up quota).
+const codeModelQuota = "model_quota"
+
+// writeTranslateError answers a failed translation of route and logs why. Expected service failures keep their own
+// code and status. A model that declined the text (ai.ErrRefused) and a used-up quota are the reader's to act on, so
+// they get a code and a sentence of their own instead of the gateway error clients word as "try again later" (#18444):
+// the same text is declined again, and a quota comes back only when it resets. Anything else stays 502. The manager's
+// answer reaches the client as bytes, so the hub's request log never says why it failed: this line does. It holds the
+// error's words, never the text to translate.
+func (s *Service) writeTranslateError(w http.ResponseWriter, route string, err error) {
 	var failure interface {
 		error
 		Code() string
 		HTTPStatus() int
 	}
-	if errors.As(err, &failure) {
+	var quota *modelQuotaError
+	paused, pausedQuota := modelPaused(err)
+	switch {
+	case errors.As(err, &failure):
+		s.logf("translate: %s: %s: %v", route, failure.Code(), err)
 		apierr.WriteCode(w, failure.HTTPStatus(), failure.Code(), failure)
-		return
+	case errors.Is(err, ai.ErrRefused):
+		s.logf("translate: %s: %s: %v", route, assistantwire.CodeModelRefused, err)
+		apierr.WriteCode(w, http.StatusUnprocessableEntity, assistantwire.CodeModelRefused, i18n.ErrEnglish("inbox-errors.translation_refused"))
+	case errors.As(err, &quota): // a launcher's CLI: the sentence names it, its computer and when the quota resets
+		s.logf("translate: %s: %s: %v", route, codeModelQuota, err)
+		apierr.WriteCode(w, http.StatusTooManyRequests, codeModelQuota, quota)
+	case paused && pausedQuota:
+		s.logf("translate: %s: %s: %v", route, codeModelQuota, err)
+		apierr.WriteCode(w, http.StatusTooManyRequests, codeModelQuota, i18n.ErrEnglish("inbox-errors.translation_quota"))
+	default:
+		s.logf("translate: %s: %v", route, err)
+		apierr.Write(w, http.StatusBadGateway, err)
 	}
-	apierr.Write(w, http.StatusBadGateway, err)
 }
 
 // translateRoutes are the translation's routes (InboxRoutes).
@@ -238,11 +262,11 @@ func (s *Service) translateRoutes() {
 		}
 		out, err := s.translateTextsLimit(r.Context(), []string{in.Text}, in.Target, translateMessageText)
 		if err != nil {
-			writeTranslateError(w, err)
+			s.writeTranslateError(w, "message", err)
 			return
 		}
 		if strings.TrimSpace(out[0]) == "" {
-			writeTranslateError(w, i18n.ErrEnglish("inbox-errors.translation_empty"))
+			s.writeTranslateError(w, "message", i18n.ErrEnglish("inbox-errors.translation_empty"))
 			return
 		}
 		apierr.WriteJSON(w, map[string]string{"text": out[0]})
@@ -258,7 +282,7 @@ func (s *Service) translateRoutes() {
 		}
 		out, err := s.translateTexts(r.Context(), in.Texts, in.Target)
 		if err != nil {
-			writeTranslateError(w, err)
+			s.writeTranslateError(w, "texts", err)
 			return
 		}
 		apierr.WriteJSON(w, map[string]any{"texts": out})
@@ -279,7 +303,7 @@ func (s *Service) translateRoutes() {
 		}
 		t, err := s.translateMail(r.Context(), assistantwire.InboxMailRef{AccountID: in.AccountID, UID: in.UID, Mailbox: in.Mailbox}, in.Target)
 		if err != nil {
-			writeTranslateError(w, err)
+			s.writeTranslateError(w, "mail", err)
 			return
 		}
 		apierr.WriteJSON(w, t)

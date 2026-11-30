@@ -162,7 +162,7 @@ func (s *Service) rememberLegacyBackground(conversation string, list []supervise
 	for _, key := range keys {
 		r.st.LegacyBackground[key] = true
 	}
-	s.saveRelayLocked()
+	s.saveRelayBestEffortLocked()
 }
 
 // followUpWords tells the caller who follows a newly handed-out task: the caller when it supervises the task itself
@@ -274,7 +274,7 @@ func (s *Service) backgroundLost(ctx context.Context, old, to, web string) []sup
 				delete(r.st.Queue, old)
 			}
 		}
-		s.saveRelayLocked()
+		s.saveRelayBestEffortLocked()
 	}
 	if !keepOld {
 		delete(r.replacing, old)

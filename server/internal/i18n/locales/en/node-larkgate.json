@@ -8,5 +8,6 @@
   "topic_suffix": " (in a topic)",
   "original": "Original message: {text}",
   "mentions": "Mentions: {mentions}",
-  "outgoing": "Message text:\n{text}"
+  "outgoing": "Message text:\n{text}",
+  "refresh_unavailable": "The latest extension permissions could not be loaded, so this action was blocked. Try again shortly."
 }

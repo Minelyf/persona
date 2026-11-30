@@ -93,7 +93,6 @@ RenderSpawnNotice
 RenderSupervise
 RenderSuperviseReviewRework
 RenderSuperviseRework
-RenderSupervisionInstructions
 RenderSupervisorStart
 RenderTaskAttachments
 RenderTaskDelivery
@@ -107,7 +106,6 @@ RenderTaskRun
 RenderTodoDirection
 RenderTurnContext
 RenderUsageRetry
-RenderWorkoutReport
 RenderWorkspaceMention
 RouteInput
 RouteLeader

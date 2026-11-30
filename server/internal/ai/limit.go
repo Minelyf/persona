@@ -149,7 +149,8 @@ type gate struct {
 	inflight    int
 	out         []time.Time   // when each request in flight went out, the longest out first, for the log (noTurn)
 	fine        int           // successes since the cap last changed
-	wake        chan struct{} // closed on every change, for requests waiting under the cap
+	wake        chan struct{} // closed at the next change, while a request waits under the cap (wakeup), else nil
+	waiting     int           // requests waiting for a change
 
 	// The requests put off for want of a turn since the last log line about them (noTurn): how many, since when,
 	// and when that line was written.
@@ -213,7 +214,7 @@ func sharedGate(k gateID, host string) *gate {
 	} else {
 		host = runGateHost(k.machine, k.launcher, k.model)
 	}
-	g, _ := gates.LoadOrStore(k, &gate{host: host, wake: make(chan struct{})})
+	g, _ := gates.LoadOrStore(k, &gate{host: host})
 	return g.(*gate)
 }
 
@@ -248,7 +249,7 @@ func (g *gate) admit(ctx context.Context) (t turn, err error) {
 			return turn{}, &PausedError{p}
 		}
 		if g.held && g.probing || g.cap > 0 && g.inflight >= g.cap {
-			wake := g.wake
+			wake := g.wakeup()
 			g.mu.Unlock()
 			if !waited {
 				waited = true
@@ -268,6 +269,9 @@ func (g *gate) admit(ctx context.Context) (t turn, err error) {
 				return turn{}, g.notSent()
 			case <-wake:
 			}
+			g.mu.Lock()
+			g.unwait()
+			g.mu.Unlock()
 			continue
 		}
 		t = turn{probe: g.held, at: now()}
@@ -279,11 +283,12 @@ func (g *gate) admit(ctx context.Context) (t turn, err error) {
 	}
 }
 
-// notSent is the error of a request that gave up waiting for its turn: the pause while the connection is held (it
-// counts as put off), else busy as of now (no slot under the cap).
+// notSent ends the wait of a request that gave up waiting for its turn and is its error: the pause while the
+// connection is held (it counts as put off), else busy as of now (no slot under the cap).
 func (g *gate) notSent() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.unwait()
 	g.noTurn()
 	if g.held {
 		g.putOff++
@@ -519,9 +524,31 @@ func (g *gate) finish(t turn, probe, answered bool, err error, reason string, af
 	return &PausedError{g.pause}
 }
 
+// wakeup is the channel closed at the gate's next change, for a request about to wait for one; it calls unwait when it
+// stops waiting. Under g.mu.
+func (g *gate) wakeup() <-chan struct{} {
+	if g.wake == nil {
+		g.wake = make(chan struct{})
+	}
+	g.waiting++
+	return g.wake
+}
+
+// unwait ends a wait begun with wakeup; the last request to stop waiting drops a channel no change has closed. The
+// gate keeps a channel only while a request waits for it: gates are process-wide and outlive a synctest bubble, and a
+// channel made in one bubble is fatal to close from outside it (#18498). Under g.mu.
+func (g *gate) unwait() {
+	if g.waiting--; g.waiting == 0 {
+		g.wake = nil
+	}
+}
+
+// changed wakes the requests waiting for a change. Under g.mu.
 func (g *gate) changed() {
-	close(g.wake)
-	g.wake = make(chan struct{})
+	if g.wake != nil {
+		close(g.wake)
+		g.wake = nil
+	}
 }
 
 // httpError is an answer other than 200. body keeps the established clipped text; the full parsed envelope is retained

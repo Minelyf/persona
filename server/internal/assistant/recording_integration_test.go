@@ -572,15 +572,6 @@ func TestAttendeeCheckFleet(t *testing.T) {
 	if h.TurnSettling("mac", "s1", time.Now().Add(time.Minute)) {
 		t.Fatal("its push decided, still settling")
 	}
-	if h.IsWorkMachine("mac") {
-		t.Fatal("a personal computer reads as work")
-	}
-	ft.d.mu.Lock()
-	ft.d.machines["mac"].trust = "work"
-	ft.d.mu.Unlock()
-	if !h.IsWorkMachine("mac") {
-		t.Fatal("a work computer does not read as work")
-	}
 }
 
 // Before the upgrade only the caller (403) and the knowledge base (503) refuse the socket.

@@ -24,10 +24,11 @@ import (
 
 // ownership is what the rules remember between refreshes.
 type ownership struct {
-	mu        sync.Mutex
-	starts    map[string]paneStart // pane ref → the session its last SessionStart hook named, and when
-	alsoOpen  map[string][]string  // session id → the other host kinds it is live in (the last refresh)
-	ownerKind map[string]string    // session id → the host kind that owns it (the last refresh), for tests and logs
+	mu         sync.Mutex
+	starts     map[string]paneStart    // pane ref → the session its last SessionStart hook named, and when
+	alsoOpen   map[string][]string     // session id → the other host kinds it is live in (the last refresh)
+	ownerKind  map[string]string       // session id → the host kind that owns it (the last refresh), for tests and logs
+	candidates map[string][]host.Agent // session id → all live panes competing across hosts (the last refresh, #12604)
 }
 
 type paneStart struct {
@@ -84,10 +85,15 @@ func crossHost(m map[string]host.Agent, id string, a host.Agent) bool {
 func (n *Node) resolve(m map[string]host.Agent, c contest) map[string][]string {
 	also := map[string][]string{}
 	owners := map[string]string{}
+	var candidates map[string][]host.Agent
+	if len(c) > 0 {
+		candidates = make(map[string][]host.Agent, len(c))
+	}
 	for id, cands := range c {
 		owner := n.ownerOf(id, cands)
 		m[id] = owner
 		owners[id] = host.ParsePane(owner.PaneID).Kind
+		candidates[id] = slices.Clone(cands)
 		for _, a := range cands {
 			if k := host.ParsePane(a.PaneID).Kind; a.PaneID != owner.PaneID && !slices.Contains(also[id], k) {
 				also[id] = append(also[id], k)
@@ -97,7 +103,7 @@ func (n *Node) resolve(m map[string]host.Agent, c contest) map[string][]string {
 	}
 	n.owners.mu.Lock()
 	prev := n.owners.ownerKind
-	n.owners.alsoOpen, n.owners.ownerKind = also, owners
+	n.owners.alsoOpen, n.owners.ownerKind, n.owners.candidates = also, owners, candidates
 	n.owners.mu.Unlock()
 	for id, k := range owners {
 		if prev[id] != k {
@@ -180,4 +186,18 @@ func (n *Node) alsoOpenIn(id string) []string {
 	n.owners.mu.Lock()
 	defer n.owners.mu.Unlock()
 	return slices.Clone(n.owners.alsoOpen[id])
+}
+
+// contestedPanesSnapshot returns a copy of all cross-host contested terminal panes from the last refresh (#12604).
+func (n *Node) contestedPanesSnapshot() map[string][]host.Agent {
+	n.owners.mu.Lock()
+	defer n.owners.mu.Unlock()
+	if len(n.owners.candidates) == 0 {
+		return nil
+	}
+	out := make(map[string][]host.Agent, len(n.owners.candidates))
+	for id, cands := range n.owners.candidates {
+		out[id] = slices.Clone(cands)
+	}
+	return out
 }

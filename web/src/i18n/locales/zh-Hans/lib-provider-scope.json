@@ -1,10 +1,8 @@
 {
   "pick_machine": "请至少选择一台电脑",
   "summary_none": "仅限 hub",
-  "summary_legacy": "所有电脑（含工作电脑）",
   "summary_selected_none": "未选择电脑",
   "summary_all": "所有电脑",
-  "summary_all_work_other": "所有电脑 + {count} 台工作电脑",
   "summary_push": "每台本地保存",
   "summary_on_demand": "按需获取",
   "summary_use": "已登录电脑也适用",

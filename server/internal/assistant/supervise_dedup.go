@@ -183,6 +183,15 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 	var resumingIDs [][2]string
 	resuming := delivery == leaderResumeDelivery
 	for i, entry := range entries {
+		if hasTodoDelivery(signals[i]) {
+			out, kept = append(out, entry), append(kept, signals[i])
+			continue
+		}
+		if owned, err := s.outboxOwnsReviewWake(ctx, signals[i]); err != nil {
+			return nil, signals, nil, err
+		} else if owned {
+			continue
+		}
 		key, hash := digestFingerprint(entry, signals[i])
 		current, undelivered := pending[signals[i].id()]
 		seen, ok := next[key]
@@ -270,6 +279,9 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 	next := maps.Clone(history)
 	changed := false
 	for _, g := range signals {
+		if hasTodoDelivery(g) {
+			continue
+		}
 		stable := g.Kind == sigPRConflict || g.Kind == sigDraftPR || g.Kind == sigPRMerged || g.Kind == sigNeedsUserExternalInfo || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
 			g.Kind == sigTodoReady || g.todoV2Wake() || g.Kind == sigInbox && g.Inbox != nil && g.Inbox.ToAgent == "unhandled"
 		if !stable {

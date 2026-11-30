@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// scopeService has three computers: "server" (the assistant's), "mac", and the work computer "work".
+// scopeService has three computers: "server" (the assistant's), "mac", and "work" (carrying legacy WorkMachines metadata).
 func scopeService(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	s, f, _ := modelService(t)
@@ -138,7 +138,7 @@ func TestProviderCatalogFollowsScope(t *testing.T) {
 	f.mu.Lock()
 	server, mac, work := f.catalog["server"], f.catalog["mac"], f.catalog["work"]
 	f.mu.Unlock()
-	if !slices.Equal(names(server), []string{"box", "shared"}) || !slices.Equal(names(mac), []string{"shared"}) || len(work) != 0 {
+	if !slices.Equal(names(server), []string{"box", "shared"}) || !slices.Equal(names(mac), []string{"shared"}) || !slices.Equal(names(work), []string{"shared"}) {
 		t.Fatalf("catalogs: server %v mac %v work %v", names(server), names(mac), names(work))
 	}
 	for _, l := range append(server, mac...) {
@@ -157,8 +157,8 @@ func TestProviderCatalogFollowsScope(t *testing.T) {
 	if !slices.Equal(names(f.managed["server"]), []string{"box", "shared"}) || !slices.Equal(names(f.managed["mac"]), []string{"shared"}) {
 		t.Fatalf("older nodes: server %v mac %v", names(f.managed["server"]), names(f.managed["mac"]))
 	}
-	if _, ok := f.managed["work"]; !ok || len(f.managed["work"]) != 0 {
-		t.Fatalf("work computer got %v", names(f.managed["work"]))
+	if !slices.Equal(names(f.managed["work"]), []string{"shared"}) {
+		t.Fatalf("legacy work computer got %v", names(f.managed["work"]))
 	}
 	if f.managed["server"][0].APIKey != "sk-test-box-000000" {
 		t.Fatal("an older node in scope did not get the key")
@@ -185,8 +185,11 @@ func TestProviderPullFollowsScope(t *testing.T) {
 	if _, err := pull(t, s, "mac", "box", nil); codeOf(err) != proto.CodeLauncherOutOfScope {
 		t.Fatalf("out of scope: %v", err)
 	}
-	if _, err := pull(t, s, "work", "skipper", nil); codeOf(err) != proto.CodeLauncherOutOfScope {
-		t.Fatalf("a work computer not chosen: %v", err)
+	if l, err := pull(t, s, "work", "skipper", &proto.OwnServiceState{Agent: "claude", Known: true}); err != nil || l.APIKey == "" {
+		t.Fatalf("a legacy work computer in share=all scope: %+v %v", l, err)
+	}
+	if _, err := pull(t, s, "work", "box", nil); codeOf(err) != proto.CodeLauncherOutOfScope {
+		t.Fatalf("out of scope on legacy work computer: %v", err)
 	}
 	if _, err := pull(t, s, "mac", "nothing", nil); codeOf(err) != proto.CodeLauncherOutOfScope {
 		t.Fatalf("no such provider: %v", err)

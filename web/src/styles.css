@@ -83,7 +83,8 @@
 }
 /* Fade overflowing sidebar row text before the overlay ⋯ button so "..." and "⋯" never read as six dots. */
 [data-sidebar-rows] .group\/row:has(> button[aria-haspopup="menu"]):hover > :is(a, div) .truncate,
-[data-sidebar-rows] .group\/row:has(> button[aria-haspopup="menu"]) > :is(a, div)[aria-current="page"] .truncate {
+[data-sidebar-rows] .group\/row:has(> button[aria-haspopup="menu"]) > :is(a, div)[aria-current="page"] .truncate,
+[data-todo-row-layout]:has([data-testid="todo-row-menu-btn"]):is(:hover, :focus-within) [data-testid="todo-title"] {
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
   mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);

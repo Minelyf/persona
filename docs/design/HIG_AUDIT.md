@@ -646,6 +646,7 @@ Each block lists: Severity, Platform, Location, Violates, Problem, Evidence, Fix
 - **Problem**: the first launch after pairing shows the system alert over the first screen, with no screen saying what will be sent. The code comment justifies the early grant (approval pushes are core) and the HIG exception for obviously required features partly applies. Repeated call sites do not re-prompt (the system asks once). The Notification settings page and Open Settings button are good.
 - **Evidence**: `try? await center.requestAuthorization(options: [.alert, .sound, .badge, .timeSensitive])`.
 - **Fix**: add one explainer step after pairing with a single Continue button that triggers the request; elsewhere only register when already granted. Consider provisional authorization.
+- **Resolved** (#18008): launch, pairing and sign-out only register when already allowed (`PushRegistrar.registerIfPossible`); the prompt comes from `PushRegistrar.requestPermission`, behind a one-sentence ask on the checklist and on the main screen once a Needs you card or a working agent appears (`apple/Persona/Views/Assistant/PushPermissionAsk.swift`).
 
 #### HIG-070 Haptic types do not match meaning
 - **Severity**: P2. **Platform**: iOS.
@@ -670,6 +671,7 @@ Each block lists: Severity, Platform, Location, Violates, Problem, Evidence, Fix
 - **Problem**: approvals, questions, plans, screens, elicitations and the to-do decision push all break through Focus. Defensible when an agent is blocked on a person, and quiet hours downgrade to passive, but form-fill and recommendation cards are lower urgency. The per-kind selection code was not reviewed. No in-app per-kind setting exists; the view points to system Settings.
 - **Evidence**: `"interruption-level": "time-sensitive"`.
 - **Fix**: keep time-sensitive for permission and plan approvals; use active for the rest; optionally add a per-kind break-through preference.
+- **Resolved** (#18008): `time-sensitive` only for P0 permissions and screen dialogs; questions, plans, forms and decisions are `active`, P2 cards and summaries `passive` (`server/internal/hub/push_interruption.go`). Plans stay `active`: a plan waits for the user without holding a tool call. In the foreground, another chat's non-urgent notification is an in-app banner (`apple/Persona/App/ForegroundNotice.swift`).
 
 #### HIG-073 Notification Deny action is styled destructive
 - **Severity**: P2. **Platform**: iOS.

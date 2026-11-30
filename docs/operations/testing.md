@@ -801,6 +801,31 @@ DOCKER=<docker client> python3 scripts/ci/module-e2e.py --core-only [--no-build-
   module's entry, address or chunk is there, and stored recordings stay readable. `--modules` is optional (every module
   by default). It has no `on`/`off`/`back-on` and no mock phases; the full gate above covers those.
 
+## Tunnels between computers e2e check
+
+`scripts/ci/net-e2e.py` exercises phase 1 of tunnels between computers (`docs/operations/net.md`, #18406) end to end on
+a disposable `postgres:18-alpine` container, an isolated hub and built-in manager, and separate isolated node homes
+without systemd:
+
+```bash
+python3 scripts/ci/net-e2e.py [--checkout <dir>] [--work <dir>] [--keep] [--timeout 900]
+```
+
+- **Isolation**: builds `personad`, `persona-hub`, `persona-manager`, `persona-node` and `persona-link` with
+  `server/build-tags.txt`, picks unused loopback ports (`ss -ltn`), and runs every process in its own temporary `HOME` /
+  `PERSONA_HOME` with a clean environment. Nothing of the host's own hub, node, Persona Link or `~/.persona` is read or
+  touched, and every started process is stopped by its own PID on exit, `SIGINT` or timeout.
+- **Coverage**: pairs `alpha`, `beta` and `gamma` (`trust: "work"` applied at run time via the manager's machine list
+  and a live `devices.config` handover), starts an unprivileged `sshd`, HTTP file server and unexposed listener on
+  `beta`'s loopback, then checks `net expose` / `net ls`, `net ssh-proxy` (`ssh` and `scp`), `net forward`, `net socks`
+  (`curl --socks5-hostname`), refusals (`net_not_exposed`, local SOCKS5 IPv4/IPv6/non-`.persona` refusals with zero
+  manager audit rows, `net_pending` both ways via a fourth unconfirmed node `delta`, and `net_offline`), the work
+  computer `gamma` connecting both ways (trust is not a tunnel gate, #18462), `beta` becoming `trust: "work"` at run
+  time with no tunnel ended as `net_work` and `beta` reachable right after, a live tunnel cut with its time measured
+  on `beta` link credential revocation (`net_credential_revoked`), and audit rows via `GET /api/v1/net/audit` and
+  `persona-node net audit`. Before switching each computer's herdr autostart off it waits until the manager knows
+  the computer (#18461).
+
 ## End-to-end (verified 2026-10-24)
 
 | Scenario | Method | Result |

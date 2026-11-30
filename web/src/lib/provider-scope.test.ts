@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  addableWork,
   choosable,
   formScope,
   harnessGroups,
@@ -24,8 +23,8 @@ describe("scope form", () => {
   it("opens an existing provider's scope and none from an older hub", () => {
     expect(scopeFromView({})).toBeNull();
     expect(scopeFromView(null)).toBeNull();
-    expect(scopeFromView(stored)).toMatchObject({ share: "selected", machines: ["mbp"], work: [], delivery: "on_demand", own_service: "skip" });
-    expect(scopeFromView({ share: "all", scope_machines: ["w1"], delivery: "push", own_service: "use" })).toMatchObject({ machines: [], work: ["w1"], delivery: "push", own_service: "use" });
+    expect(scopeFromView(stored)).toMatchObject({ share: "selected", machines: ["mbp"], delivery: "on_demand", own_service: "skip" });
+    expect(scopeFromView({ share: "all", scope_machines: ["w1"], delivery: "push", own_service: "use" })).toMatchObject({ machines: [], delivery: "push", own_service: "use" });
   });
 
   it("shows the scope for a new provider only when the hub says it takes one, for an existing one when it has one", () => {
@@ -41,21 +40,16 @@ describe("scope form", () => {
     expect(scopeProblem(form({ share: "none" }))).toBe("");
   });
 
-  it("offers confirmed computers and keeps chosen ones that are not listed", () => {
+  it("offers confirmed computers (including legacy work trust) and keeps chosen ones that are not listed", () => {
     expect(choosable(machines, [])).toEqual(["mbp", "box"]);
+    expect(choosable([...machines, { id: "w", trust: "work" as never }], [])).toEqual(["mbp", "box", "w"]);
     expect(choosable(machines, ["new", "gone"])).toEqual(["mbp", "box", "new", "gone"]);
   });
 
-  it("knows work computers only when the hub marks them", () => {
-    expect(addableWork(machines, [])).toEqual([]);
-    expect(addableWork([...machines, { id: "w", trust: "work" as never }], [])).toEqual(["w"]);
-    expect(addableWork(machines, ["w1"])).toEqual(["w1"]);
-  });
-
-  it("lists the computers that can have their own key", () => {
+  it("lists the computers that can have their own key, treating legacy work trust as personal", () => {
     expect(keyMachines(form({ share: "none" }), machines)).toEqual([]);
     expect(keyMachines(form({ share: "selected", machines: ["box"] }), machines)).toEqual(["box"]);
-    expect(keyMachines(form({ share: "all", work: ["w1"] }), machines)).toEqual(["mbp", "box", "w1"]);
+    expect(keyMachines(form({ share: "all" }), [...machines, { id: "w", trust: "work" as never }])).toEqual(["mbp", "box", "w"]);
   });
 });
 
@@ -103,9 +97,9 @@ describe("scopeSummary", () => {
   it("says where, how the key travels and whether it also runs where signed in", () => {
     expect(scopeSummary({ share: "all", delivery: "on_demand", own_service: "skip" })).toBe("所有电脑 · 按需获取");
     expect(scopeSummary({ share: "selected", scope_machines: ["mbp", "box"], delivery: "push", own_service: "use" }, name)).toBe("MacBook、Test computer · 每台本地保存 · 已登录电脑也适用");
-    expect(scopeSummary({ share: "all", scope_machines: ["w1"], delivery: "push" })).toBe("所有电脑 + 1 台工作电脑 · 每台本地保存");
+    expect(scopeSummary({ share: "all", scope_machines: ["w1"], delivery: "push" })).toBe("所有电脑 · 每台本地保存");
     expect(scopeSummary({ share: "none", delivery: "push" })).toBe("仅限 hub");
-    expect(scopeSummary({ share: "all", delivery: "push", own_service: "use", legacy_scope: true })).toBe("所有电脑（含工作电脑） · 每台本地保存 · 已登录电脑也适用");
+    expect(scopeSummary({ share: "all", delivery: "push", own_service: "use", legacy_scope: true })).toBe("所有电脑 · 每台本地保存 · 已登录电脑也适用");
   });
 
   it("reads a form as the view it saves", () => {

@@ -622,7 +622,7 @@ func TestStagesReadFailureNeverOverwrites(t *testing.T) {
 	if a.Stage != "review" || a.PR != keep["a"].PR || a.Delivery == nil || a.Delivery.State != deliveryPR {
 		t.Fatalf("task a after a failed read: %+v (stored %v)", a, stored)
 	}
-	if stored["b"].Stage != "review" || stored["c"].Delivery == nil || stored["c"].Stage != "merge" {
+	if stored["b"].Stage != "review" || stored["c"].Delivery == nil || stored["c"].Delivery.State != deliveryMerged || stored["c"].Stage != "" {
 		t.Fatalf("the later changes were not kept: %v", stored)
 	}
 

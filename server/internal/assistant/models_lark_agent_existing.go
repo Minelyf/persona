@@ -93,6 +93,7 @@ func (s *Service) larkAgentConversation(ctx context.Context, machine, sid string
 
 func (s *Service) larkAgentApplyCurrentModel(ctx context.Context, params map[string]any, binding ModelBinding, launcher string, lang i18n.Lang) error {
 	delete(params, "model_fingerprint")
+	delete(params, "proc_fingerprint")
 	delete(params, "model")
 	delete(params, "effort")
 	if err := s.applyModelBinding(ctx, purposeLarkAgent, params, false); err != nil {

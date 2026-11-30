@@ -14,6 +14,7 @@ import persona.core.contracts.api.BindField
 import persona.core.contracts.api.BindPrompt
 import persona.core.contracts.api.BindQrCode
 import persona.core.contracts.api.HubConnector
+import persona.core.designsystem.Status
 
 /** A plugin connector's sign-in, a step at a time, against a fake hub (what each step asks for is the hub's). */
 class ConnectorSignInModelTest {
@@ -150,5 +151,35 @@ class ConnectorSignInModelTest {
         assertTrue(ConnectorText.isSignedIn(c))
         assertFalse(ConnectorText.signsInHere(c.copy(capabilities = listOf("threads"))))
         assertFalse(ConnectorText.isSignedIn(c.copy(status = "not_configured")))
+    }
+
+    @Test fun startingStateCalmNoticeAndPolling() {
+        val starting = HubConnector(id = "example", name = "Example", status = "starting", enabled = true, capabilities = listOf("status", "login"))
+        assertEquals(Status.Offline, ConnectorText.status(starting))
+        assertTrue(ConnectorText.isCalmNotice(starting))
+        assertEquals(Status.Unknown, ConnectorText.noticeStatus(starting))
+        assertEquals(3_000L, ConnectorText.startPollIntervalMs(starting))
+        assertEquals(60, ConnectorText.startPollMaxTicks(starting))
+
+        val rateLimited = starting.copy(status = "rate_limited")
+        assertEquals(Status.NeedsYou, ConnectorText.status(rateLimited))
+        assertTrue(ConnectorText.isCalmNotice(rateLimited))
+        assertEquals(Status.Unknown, ConnectorText.noticeStatus(rateLimited))
+        assertNull(ConnectorText.startPollIntervalMs(rateLimited))
+        assertEquals(0, ConnectorText.startPollMaxTicks(rateLimited))
+
+        val undescribed = starting.copy(status = "error", capabilities = emptyList())
+        assertEquals(1_000L, ConnectorText.startPollIntervalMs(undescribed))
+        assertEquals(15, ConnectorText.startPollMaxTicks(undescribed))
+
+        val error = starting.copy(status = "error")
+        assertEquals(Status.NeedsYou, ConnectorText.status(error))
+        assertFalse(ConnectorText.isCalmNotice(error))
+        assertEquals(Status.NeedsYou, ConnectorText.noticeStatus(error))
+        assertNull(ConnectorText.startPollIntervalMs(error))
+
+        val disabled = starting.copy(enabled = false)
+        assertNull(ConnectorText.startPollIntervalMs(disabled))
+        assertEquals(0, ConnectorText.startPollMaxTicks(disabled))
     }
 }

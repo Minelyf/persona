@@ -137,7 +137,6 @@ type Host interface {
 	TitleFixed(machine, id string, started time.Time, kind, topic string)
 	CanonicalMachine(machine string) string
 	SameMachine(a, b string) bool
-	IsWorkMachine(machine string) bool
 	AttendeeMachine(ctx context.Context, machine string) (ours, online bool)
 	AttendeeRow(ctx context.Context, machine, id string) (proto.Session, bool, error)
 	TurnSettling(machine, id string, now time.Time) bool

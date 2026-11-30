@@ -147,7 +147,7 @@ func anyTodosV2(list []Facts, rows []int) bool {
 }
 
 // downstreamBlockedCounts computes, for each open to-do in list, how many distinct open downstream
-// to-dos transitively depend on it via after (dep -> dependent) or part_of (step -> parent) edges.
+// to-dos transitively depend on it via prerequisite edges (prerequisite -> dependent).
 // Closed and Someday to-dos are excluded, and graph traversal is cycle-safe.
 func downstreamBlockedCounts(list []Facts, placed []placement) map[string]int {
 	open := make(map[string]bool, len(list))
@@ -169,9 +169,6 @@ func downstreamBlockedCounts(list []Facts, placed []placement) map[string]int {
 			if dep != "" && dep != f.ID && open[dep] {
 				downstream[dep] = append(downstream[dep], f.ID)
 			}
-		}
-		if f.PartOf != "" && f.PartOf != f.ID && !outsideDecisionRow(*f) && open[f.PartOf] {
-			downstream[f.ID] = append(downstream[f.ID], f.PartOf)
 		}
 	}
 	counts := make(map[string]int, len(open))

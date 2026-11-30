@@ -106,7 +106,7 @@ func (n *Node) agyCatalogFor(launcher, model string) (agyCatalogEntry, bool) {
 	}
 	if n != nil {
 		name := cmp.Or(strings.TrimSpace(launcher), agyAgent)
-		key := n.home + "\x00" + name + "\x00" + agyAgent + "\x00" + n.executionFingerprint(name, modelExecution{})
+		key := n.home + "\x00" + name + "\x00" + agyAgent + "\x00" + n.catalogFingerprint(name)
 		launcherModelsCache.Lock()
 		cached, ok := launcherModelsCache.got[key]
 		launcherModelsCache.Unlock()

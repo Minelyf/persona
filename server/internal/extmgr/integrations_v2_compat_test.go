@@ -208,11 +208,11 @@ func TestExtensionsSectionAndLegacyCoexistenceOnSameHub(t *testing.T) {
 	}
 
 	// Saving configuration on both extensions independently works and survives registry reload without cross-talk.
-	if code, out := call(t, mux, http.MethodPut, "/api/v1/extensions/modern-suite/-/config", master,
+	if code, out := putTestExtensionConfig(t, mux, "/api/v1/extensions/modern-suite/-/config", master,
 		`{"config":{"endpoint":"https://modern.example.com","thread_mode":"per_topic","triage_rules":"urgent","tuning":{"retries":4},"unsectioned_flag":true}}`); code != http.StatusOK {
 		t.Fatalf("PUT modern-suite config: %d %v", code, out)
 	}
-	if code, out := call(t, mux, http.MethodPut, "/api/v1/extensions/legacy-suite/-/config", master,
+	if code, out := putTestExtensionConfig(t, mux, "/api/v1/extensions/legacy-suite/-/config", master,
 		`{"config":{"webhook_url":"https://legacy.example.com/hook","poll_minutes":15,"enabled_tags":["ops"],"proxy":{"host":"proxy.example.com"}}}`); code != http.StatusOK {
 		t.Fatalf("PUT legacy-suite config: %d %v", code, out)
 	}

@@ -157,7 +157,7 @@ func TestDigestTakenKeyIsToldAfterARestartOrAPutBack(t *testing.T) {
 		if !waiting || cur.Detail != g.Detail || taken != 0 {
 			t.Fatalf("after the restart the key was not taken up again: %+v (waiting %v, %d taken)", cur, waiting, taken)
 		}
-		flushSuperviseDigest(context.Background(), next)
+		flushSuperviseDigest(t, context.Background(), next)
 		settledDigests(t, next)
 		if n := f.notices(); len(n) != 1 || !strings.Contains(n[0], "PR 也更新了") {
 			t.Fatalf("after the restart told %d times:\n%q", len(n), n)
@@ -239,7 +239,7 @@ func TestDigestTakenKeyIsToldAfterARestartOrAPutBack(t *testing.T) {
 		took := 0
 		s.digestTakenHook = func() { took++ } // the flush below runs the digest on this goroutine
 		s.signal(idle)
-		flushSuperviseDigest(context.Background(), s)
+		flushSuperviseDigest(t, context.Background(), s)
 		if took != 1 {
 			t.Fatalf("the digest took its batch %d times, want once", took)
 		}
@@ -276,7 +276,7 @@ func TestDigestTakenKeyIsToldAfterARestartOrAPutBack(t *testing.T) {
 		took := 0
 		s.digestTakenHook = func() { took++ } // the flush below runs the digest on this goroutine
 		s.signal(idle)
-		flushSuperviseDigest(context.Background(), s)
+		flushSuperviseDigest(t, context.Background(), s)
 		if took != 1 {
 			t.Fatalf("the digest took its batch %d times, want once", took)
 		}

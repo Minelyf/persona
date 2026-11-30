@@ -52,6 +52,7 @@
   "builtin.status.not_configured": "Not set up",
   "builtin.status.not_signed_in": "Not signed in",
   "builtin.status.ok": "Connected",
+  "builtin.status.starting": "Starting",
   "builtin.status.rate_limited": "Slowed down",
   "builtin.status_error": "Can't connect right now",
   "builtin.status_footer": "Read times count from when the hub last started.",

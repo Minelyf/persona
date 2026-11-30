@@ -159,6 +159,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("agent-sandbox-status.json", "excluded", False, False, "node_sandbox_status", "Node-local Agent sandbox status for running sessions."),
     RuntimePathSpec("agent-dirs-blocked.json", "excluded", False, False, "node_blocked_dirs", "Local policy for which Agent directories the Node exposes."),
     RuntimePathSpec("herdr-sessions-blocked.json", "excluded", False, False, "node_blocked_sessions", "Local policy for which terminal sessions the Node exposes."),
+    RuntimePathSpec("net-expose.json", "excluded", False, False, "node_net_expose", "Local policy for which loopback ports the user's other computers may reach through a tunnel."),
     RuntimePathSpec("claude-code-plugin/", "excluded", False, False, "claude_code_plugin", "Persona Link's local Claude Code marketplace and installation."),
     RuntimePathSpec("claude-plugin.*", "excluded", False, False, "claude_plugin_installation", "Persona Link's local plugin settings and install lock."),
     RuntimePathSpec("claude-hooks/", "excluded", False, False, "agent_claude_hooks", "Node-generated Claude Code hooks for Agents."),

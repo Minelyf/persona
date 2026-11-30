@@ -20,7 +20,8 @@ func TestExternalSourceRoutesRequireFullCredentials(t *testing.T) {
 		assistantwire.ExternalBindingsListRoute, assistantwire.ExternalBindingsCreateRoute,
 		assistantwire.ExternalBindingsUpdateRoute, assistantwire.ExternalBindingsDeleteRoute,
 		assistantwire.ExternalBindingsLookupRoute, assistantwire.ExternalBindingsSummaryRoute,
-		assistantwire.ExternalPoliciesReadRoute, assistantwire.ExternalPoliciesWriteRoute, assistantwire.ExternalPolicyEffectiveRoute,
+		assistantwire.ExternalPoliciesReadRoute, assistantwire.ExternalPoliciesBatchReadRoute,
+		assistantwire.ExternalPoliciesWriteRoute, assistantwire.ExternalPolicyEffectiveRoute,
 	} {
 		if !slices.Contains(registered, pattern) {
 			t.Errorf("%s is not relayed", pattern)
@@ -54,27 +55,34 @@ func TestExternalSourcePolicyRelaysToManager(t *testing.T) {
 		return assistantwire.HTTPResponse{Status: http.StatusOK, Body: []byte(`{"policy":{}}`)}, nil
 	})
 	query := url.Values{"external_ref": {`{"provider":"lark"}`}}.Encode()
-	body := `{"mode":"off"}`
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, srv.URL+assistantwire.ExternalPoliciesPath+"?"+query, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("policy update: %d", res.StatusCode)
-	}
-	select {
-	case r := <-got:
-		if r.Method != http.MethodPut || r.Path != assistantwire.ExternalPoliciesPath || r.Query != query || string(r.Body) != body ||
-			!slices.Equal(r.Header[assistantwire.RoleHeader], []string{roleFull}) {
-			t.Fatalf("unexpected request relayed to the manager: %+v", r)
-		}
-	default:
-		t.Fatal("no request reached the manager")
+	for _, tc := range []struct{ method, path, query, body string }{
+		{http.MethodPut, assistantwire.ExternalPoliciesPath, query, `{"mode":"off"}`},
+		{http.MethodPost, assistantwire.ExternalPoliciesPath + "/batch", "", `{"external_refs":[{"provider":"lark"}]}`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), tc.method, srv.URL+tc.path, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.URL.RawQuery = tc.query
+			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("policy request: %d", res.StatusCode)
+			}
+			select {
+			case r := <-got:
+				if r.Method != tc.method || r.Path != tc.path || r.Query != tc.query || string(r.Body) != tc.body ||
+					!slices.Equal(r.Header[assistantwire.RoleHeader], []string{roleFull}) {
+					t.Fatalf("unexpected request relayed to the manager: %+v", r)
+				}
+			default:
+				t.Fatal("no request reached the manager")
+			}
+		})
 	}
 }

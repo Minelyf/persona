@@ -399,7 +399,7 @@ pathlib.Path({str(resumed)!r}).touch()
             "extensions/cache/packages/cached", "extensions/run/worker/state", "data/.search/index",
             "managers/assistant/cache/remote-images/image", "managers/assistant/manager.log",
             "managers/assistant/.manager-update.lock", "data/.lock",
-            "uploads/terminal/expired", "uploads/snapshots/earlier-backup",
+            "uploads/terminal/expired", "uploads/snapshots/earlier-backup", "net-expose.json",
         )
         for name in excluded:
             path = runtime / name

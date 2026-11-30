@@ -24,10 +24,13 @@ import (
 
 // The type-aware domain rules (docs/server/architecture.md "Domain model", "The rules and their checks"): what the
 // syntax-only rules of domainrules cannot see, because it takes a value's type to see it. TestDomainTyped runs them
-// over the cores that predate no rule (every core but the legacy ones the baseline holds), every application seam, and
+// over the cores that predate no rule (every core but the legacy ones the baseline holds), every application seam,
 // every package that reaches one through its production imports, directly or through others (an adapter hands a core's
-// value to code that never imports the core), type-checked from source against the gc export data of what they import
-// (go list -export -deps; go/types and go/importer, the standard library only).
+// value to code that never imports the core), and every non-adapter/non-testkit/non-core package whose production
+// source (or a package it reaches) declares a strict core's *Visitor method name (so a helper that reaches no core and
+// converts a visitor at run time inside generic code cannot slip past typed-visitor-impl), type-checked from source
+// against the gc export data of what they import (go list -export -deps; go/types and go/importer, the standard library
+// only).
 
 // typedRule is what a typed finding says besides what was found, as domainrules' rules do.
 type typedRule struct{ why, fix, good string }
@@ -129,14 +132,34 @@ func TestDomainTyped(t *testing.T) {
 	}
 	reach := reachesRoots(byPath, strict, seams)
 	var targets []string
+	inTargets := map[string]bool{}
 	for _, p := range pkgs {
 		if (strict[p.Path] || seams[p.Path] || reach(p.Path)) && p.Name != "" {
 			targets = append(targets, p.Path)
+			inTargets[p.Path] = true
 		}
 	}
 	listed, err := goListExport(serverDir, targets)
 	if err != nil {
 		t.Fatal(err)
+	}
+	visitorMethods, err := strictVisitorMethodNames(strict, listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraTargets, err := visitorCandidatePaths(pkgs, byPath, inTargets, visitorMethods, func(rel string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(serverDir, filepath.FromSlash(rel)))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(extraTargets) > 0 {
+		extraListed, err := goListExport(serverDir, extraTargets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		maps.Copy(listed, extraListed)
+		targets = append(targets, extraTargets...)
 	}
 	var units []typedUnit
 	for _, path := range targets {
@@ -327,6 +350,95 @@ func TestDomainTypedReach(t *testing.T) {
 	}
 }
 
+// visitorCandidatePaths finds non-reaching packages that declare a strict core's *Visitor method name and any
+// non-adapter/non-testkit/non-core package that reaches one through production imports (for example, composing a
+// visitor by embedding types from two helper packages), while skipping test-only mentions, unrelated Visit methods,
+// adapters, testkit and cores. End-to-end typedCheck reports both named and anonymous embedded compositions even when
+// none of those packages imports any core.
+func TestDomainTypedVisitorCandidates(t *testing.T) {
+	const module = "planted"
+	files := map[string]string{
+		"core/core.go": "// Package core.\n//\n//persona:layer core\npackage core\n\n" +
+			"type FlagVisitor interface {\n\tVisitAlpha()\n\tVisitBeta()\n}\n",
+		"adapt/adapt.go": "// Package adapt.\n//\n//persona:layer adapter\npackage adapt\n\n" +
+			"type A struct{}\nfunc (*A) VisitAlpha() {}\nfunc (*A) VisitBeta() {}\n",
+		"tk/tk.go": "// Package tk.\n//\n//persona:layer testkit\npackage tk\n\n" +
+			"type T struct{}\nfunc (*T) VisitAlpha() {}\nfunc (*T) VisitBeta() {}\n",
+		"parta/parta.go": "// Package parta.\n//\n//persona:layer library\npackage parta\n\n" +
+			"type A struct{}\nfunc (*A) VisitAlpha() {}\n",
+		"partb/partb.go": "// Package partb.\n//\n//persona:layer library\npackage partb\n\n" +
+			"type B struct{}\nfunc (*B) VisitBeta() {}\n",
+		"composer/composer.go": "// Package composer.\n//\n//persona:layer library\npackage composer\n\n" +
+			"import (\n\t\"planted/parta\"\n\t\"planted/partb\"\n)\n\n" +
+			"type Combined struct {\n\tparta.A\n\tpartb.B\n}\n\n" +
+			"func Anon[X interface{ Accept(V) }, V any](x X) {\n" +
+			"\tvar v struct {\n\t\tparta.A\n\t\tpartb.B\n\t}\n" +
+			"\tx.Accept(any(&v).(V))\n" +
+			"}\n",
+		"testonly/t.go":      "// Package testonly.\npackage testonly\n",
+		"testonly/t_test.go": "package testonly\n\ntype x struct{}\nfunc (*x) VisitAlpha() {}\n",
+		"unrelated/u.go":     "// Package unrelated.\npackage unrelated\n\ntype u struct{}\nfunc (*u) VisitOther() {}\n",
+	}
+	pkgs, err := domainrules.LoadFiles(module, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]*domainrules.Pkg{}
+	for _, p := range pkgs {
+		byPath[p.Path] = p
+	}
+	methods := map[string]bool{"VisitAlpha": true, "VisitBeta": true}
+	extra, err := visitorCandidatePaths(pkgs, byPath, map[string]bool{module + "/core": true}, methods,
+		func(rel string) ([]byte, error) { return []byte(files[rel]), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExtra := []string{module + "/composer", module + "/parta", module + "/partb"}
+	if !slices.Equal(extra, wantExtra) {
+		t.Fatalf("visitorCandidatePaths = %q, want %q", extra, wantExtra)
+	}
+
+	tmp := t.TempDir()
+	write := func(rel string) string {
+		dst := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(files[rel]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dst
+	}
+	units := []typedUnit{
+		{path: module + "/core", layer: "core", files: []string{write("core/core.go")}},
+		{path: module + "/parta", layer: "library", files: []string{write("parta/parta.go")}},
+		{path: module + "/partb", layer: "library", files: []string{write("partb/partb.go")}},
+		{path: module + "/composer", layer: "library", files: []string{write("composer/composer.go")}},
+	}
+	layers := map[string]string{
+		module + "/core":     "core",
+		module + "/parta":    "library",
+		module + "/partb":    "library",
+		module + "/composer": "library",
+	}
+	findings, _, err := typedCheck(units, map[string]bool{module + "/core": true}, layers, nil, map[string]listedPkg{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 2 {
+		var msgs []string
+		for _, f := range findings {
+			msgs = append(msgs, f.pos.String()+": "+f.msg)
+		}
+		t.Fatalf("got %d findings, want 2 (named Combined + anonymous struct in composer):\n%s", len(findings), strings.Join(msgs, "\n"))
+	}
+	for _, f := range findings {
+		if f.rule != "typed-visitor-impl" || filepath.Base(f.pos.Filename) != "composer.go" {
+			t.Errorf("unexpected finding: %s %s: %s", f.rule, f.pos, f.msg)
+		}
+	}
+}
+
 // listedPkg is what go list says of a package.
 type listedPkg struct {
 	ImportPath, Dir, Export string
@@ -364,14 +476,14 @@ func typedCheck(units []typedUnit, strict map[string]bool, layers map[string]str
 	listed map[string]listedPkg) ([]typedFinding, int, error) {
 	fset := token.NewFileSet()
 	imp := unitImporter{listed: listed, checked: map[string]*types.Package{},
-		gc: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-			p, ok := listed[path]
-			if !ok || p.Export == "" {
-				return nil, fmt.Errorf("no export data for %s", path)
-			}
-			return os.Open(p.Export)
-		})}
-	var findings []typedFinding
+		gc: gcExportImporter(fset, listed)}
+	type checkedUnit struct {
+		unit   typedUnit
+		parsed []*ast.File
+		pkg    *types.Package
+		info   *types.Info
+	}
+	checked := make([]checkedUnit, 0, len(units))
 	files := 0
 	for _, u := range units {
 		var parsed []*ast.File
@@ -399,15 +511,29 @@ func typedCheck(units []typedUnit, strict map[string]bool, layers map[string]str
 		}
 		files += len(parsed)
 		imp.checked[u.path] = pkg
-		c := typedChecks{fset: fset, unit: u, pkg: pkg, info: info, strict: strict, layers: layers, contracts: contracts}
-		c.fail = c.failInterface()
-		if c.cores, err = reachedCores(pkg, strict, listed, imp); err != nil {
-			return nil, 0, fmt.Errorf("type-checking %s: %v", u.path, err)
+		checked = append(checked, checkedUnit{unit: u, parsed: parsed, pkg: pkg, info: info})
+	}
+	allVisitors, err := strictVisitors(strict, imp)
+	if err != nil {
+		return nil, 0, err
+	}
+	var findings []typedFinding
+	for _, cu := range checked {
+		c := typedChecks{
+			fset:        fset,
+			unit:        cu.unit,
+			pkg:         cu.pkg,
+			info:        cu.info,
+			strict:      strict,
+			layers:      layers,
+			contracts:   contracts,
+			allVisitors: allVisitors,
 		}
-		for _, f := range parsed {
+		c.fail = c.failInterface()
+		for _, f := range cu.parsed {
 			c.file(f)
 		}
-		c.visitors(parsed)
+		c.visitors(cu.parsed)
 		c.seamContracts()
 		findings = append(findings, c.findings...)
 	}
@@ -415,6 +541,117 @@ func typedCheck(units []typedUnit, strict map[string]bool, layers map[string]str
 		return strings.Compare(a.pos.String()+a.rule+a.msg, b.pos.String()+b.rule+b.msg)
 	})
 	return findings, files, nil
+}
+
+func gcExportImporter(fset *token.FileSet, listed map[string]listedPkg) types.Importer {
+	return importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		p, ok := listed[path]
+		if !ok || p.Export == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(p.Export)
+	})
+}
+
+// strictVisitors returns every exported *Visitor interface (with at least one method) declared in any strict core.
+func strictVisitors(strict map[string]bool, imp types.Importer) ([]*types.TypeName, error) {
+	var ifaces []*types.TypeName
+	for _, path := range slices.Sorted(maps.Keys(strict)) {
+		p, err := imp.Import(path)
+		if err != nil {
+			return nil, fmt.Errorf("loading strict core %s: %v", path, err)
+		}
+		for _, name := range p.Scope().Names() {
+			obj, ok := p.Scope().Lookup(name).(*types.TypeName)
+			if !ok || !obj.Exported() || !strings.HasSuffix(name, "Visitor") {
+				continue
+			}
+			if iface, ok := obj.Type().Underlying().(*types.Interface); ok && iface.NumMethods() > 0 {
+				ifaces = append(ifaces, obj)
+			}
+		}
+	}
+	return ifaces, nil
+}
+
+// strictVisitorMethodNames returns the set of method names across every exported *Visitor interface of every strict core.
+func strictVisitorMethodNames(strict map[string]bool, listed map[string]listedPkg) (map[string]bool, error) {
+	ifaces, err := strictVisitors(strict, gcExportImporter(token.NewFileSet(), listed))
+	if err != nil {
+		return nil, err
+	}
+	methods := map[string]bool{}
+	for _, v := range ifaces {
+		iface := v.Type().Underlying().(*types.Interface)
+		for i := range iface.NumMethods() {
+			methods[iface.Method(i).Name()] = true
+		}
+	}
+	return methods, nil
+}
+
+// visitorCandidatePaths returns every non-adapter, non-testkit, non-core package not already in inTargets whose
+// production source mentions a strict core's *Visitor method name, plus any such package that reaches one through
+// production imports (catching types composed via embedded structs from helper packages).
+func visitorCandidatePaths(pkgs []*domainrules.Pkg, byPath map[string]*domainrules.Pkg, inTargets, methodNames map[string]bool,
+	readFile func(rel string) ([]byte, error)) ([]string, error) {
+	if len(methodNames) == 0 {
+		return nil, nil
+	}
+	seeds := map[string]bool{}
+	for _, p := range pkgs {
+		if p.Name == "" || visits(p.Layer) {
+			continue
+		}
+		for _, f := range p.Files {
+			if f.Test {
+				continue
+			}
+			src, err := readFile(f.Rel)
+			if err != nil {
+				return nil, err
+			}
+			if containsAnyIdent(src, methodNames) {
+				seeds[p.Path] = true
+				break
+			}
+		}
+	}
+	if len(seeds) == 0 {
+		return nil, nil
+	}
+	reachSeed := reachesRoots(byPath, seeds)
+	var extra []string
+	for _, p := range pkgs {
+		if p.Name == "" || visits(p.Layer) || inTargets[p.Path] {
+			continue
+		}
+		if seeds[p.Path] || reachSeed(p.Path) {
+			extra = append(extra, p.Path)
+		}
+	}
+	slices.Sort(extra)
+	return extra, nil
+}
+
+func containsAnyIdent(src []byte, names map[string]bool) bool {
+	isIdent := func(b byte) bool {
+		return b == '_' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= 0x80
+	}
+	for i := 0; i < len(src); {
+		if !isIdent(src[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(src) && isIdent(src[i]) {
+			i++
+		}
+		if names[string(src[start:i])] {
+			return true
+		}
+	}
+	return false
 }
 
 // unitImporter imports a package from its gc export data, or, when go list knows no such package (a planted one), as
@@ -434,16 +671,16 @@ func (u unitImporter) Import(path string) (*types.Package, error) {
 
 // typedChecks is the rules over one type-checked unit.
 type typedChecks struct {
-	fset      *token.FileSet
-	unit      typedUnit
-	pkg       *types.Package
-	info      *types.Info
-	strict    map[string]bool
-	layers    map[string]string
-	contracts map[string]bool
-	fail      *types.Interface // the kit's fail.Fail, nil when the unit reaches none
-	cores     []*types.Package // the strict cores the unit reaches, directly or through what it imports
-	findings  []typedFinding
+	fset        *token.FileSet
+	unit        typedUnit
+	pkg         *types.Package
+	info        *types.Info
+	strict      map[string]bool
+	layers      map[string]string
+	contracts   map[string]bool
+	fail        *types.Interface // the kit's fail.Fail, nil when the unit reaches none
+	allVisitors []*types.TypeName
+	findings    []typedFinding
 }
 
 func (c *typedChecks) add(pos token.Pos, rule, what string) {
@@ -880,64 +1117,30 @@ func (c *typedChecks) typeName(t types.Type) string {
 	return types.TypeString(t, func(p *types.Package) string { return p.Name() })
 }
 
-// reachedCores is every strict core pkg reaches: the ones it imports and the ones what it imports builds on (go list's
-// Deps), as the importer that type-checked pkg loads them, so that their types are the ones pkg's code names.
-func reachedCores(pkg *types.Package, strict map[string]bool, listed map[string]listedPkg,
-	imp types.Importer) ([]*types.Package, error) {
-	paths := map[string]bool{}
-	for _, p := range pkg.Imports() {
-		for _, path := range append([]string{p.Path()}, listed[p.Path()].Deps...) {
-			paths[path] = paths[path] || strict[path]
-		}
-	}
-	var cores []*types.Package
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		if !paths[path] {
-			continue
-		}
-		core, err := imp.Import(path)
-		if err != nil {
-			return nil, err
-		}
-		cores = append(cores, core)
-	}
-	return cores, nil
-}
-
-// visitors is typed-visitor-impl over the unit: a type that implements the *Visitor interface of a strict core the
-// unit reaches (imported or not: an adapter can hand it the core's value), outside adapters, testkit and cores. It reads
-// the types the unit declares, and the type of every expression in it, which also finds a visitor another package
-// declares (a helper that reaches no core itself) and a generic one that implements the interface only once its type
-// arguments are the core's.
+// visitors is typed-visitor-impl over the unit: a type that implements any strict core's *Visitor interface (whether or
+// not the unit reaches that core: a generic helper that reaches no core can still convert a concrete visitor at run
+// time), outside adapters, testkit and cores. It reads the types the unit declares and the type of every expression in
+// it (including unnamed structs with embedded fields), which also finds a visitor another package declares and a
+// generic one that implements the interface only once its type arguments are the core's.
 func (c *typedChecks) visitors(files []*ast.File) {
-	if visits(c.unit.layer) {
+	if visits(c.unit.layer) || len(c.allVisitors) == 0 {
 		return
 	}
-	var ifaces []*types.TypeName
-	for _, p := range c.cores {
-		for _, name := range p.Scope().Names() {
-			obj, ok := p.Scope().Lookup(name).(*types.TypeName)
-			if !ok || !obj.Exported() || !strings.HasSuffix(name, "Visitor") {
-				continue
-			}
-			if iface, ok := obj.Type().Underlying().(*types.Interface); ok && iface.NumMethods() > 0 {
-				ifaces = append(ifaces, obj)
-			}
-		}
-	}
-	if len(ifaces) == 0 {
-		return
-	}
+	ifaces := c.allVisitors
 	reported := map[*types.TypeName]bool{}
 	implements := func(pos token.Pos, t types.Type, origin *types.TypeName) {
 		for _, v := range ifaces {
 			iface := v.Type().Underlying().(*types.Interface)
 			if types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface) {
-				reported[origin] = true
+				if origin != nil {
+					reported[origin] = true
+				}
 				c.add(pos, "typed-visitor-impl", c.typeName(t)+" implements "+v.Pkg().Name()+"."+v.Name()+" outside an adapter")
 			}
 		}
 	}
+	seenNamed := map[*types.Named]bool{}
+	seenStruct := map[*types.Struct]bool{}
 	for id, obj := range c.info.Defs {
 		tn, ok := obj.(*types.TypeName)
 		if !ok || id.Name == "_" {
@@ -946,9 +1149,11 @@ func (c *typedChecks) visitors(files []*ast.File) {
 		if named, ok := tn.Type().(*types.Named); ok && named.TypeParams().Len() > 0 {
 			continue // a generic type is read where it is instantiated, below
 		}
+		if st, ok := tn.Type().Underlying().(*types.Struct); ok {
+			seenStruct[st] = true // already checked through the type declaration itself
+		}
 		implements(id.Pos(), tn.Type(), tn)
 	}
-	seen := map[*types.Named]bool{}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			e, ok := n.(ast.Expr)
@@ -959,20 +1164,37 @@ func (c *typedChecks) visitors(files []*ast.File) {
 			if p, ok := t.(*types.Pointer); ok {
 				t = p.Elem()
 			}
-			named, ok := t.(*types.Named)
-			if !ok || seen[named] {
-				return true
+			switch x := t.(type) {
+			case *types.Named:
+				if seenNamed[x] {
+					return true
+				}
+				seenNamed[x] = true
+				origin := x.Origin().Obj()
+				if reported[origin] || origin.Pkg() == nil || origin.Pkg() == c.pkg && x.TypeArgs().Len() == 0 ||
+					c.strict[origin.Pkg().Path()] || visits(c.layers[origin.Pkg().Path()]) {
+					return true // read with its declaration above, or declared where a visitor may be
+				}
+				implements(e.Pos(), x, origin)
+			case *types.Struct:
+				if seenStruct[x] || !hasEmbeddedField(x) {
+					return true
+				}
+				seenStruct[x] = true
+				implements(e.Pos(), x, nil)
 			}
-			seen[named] = true
-			origin := named.Origin().Obj()
-			if reported[origin] || origin.Pkg() == nil || origin.Pkg() == c.pkg && named.TypeArgs().Len() == 0 ||
-				c.strict[origin.Pkg().Path()] || visits(c.layers[origin.Pkg().Path()]) {
-				return true // read with its declaration above, or declared where a visitor may be
-			}
-			implements(e.Pos(), named, origin)
 			return true
 		})
 	}
+}
+
+func hasEmbeddedField(st *types.Struct) bool {
+	for i := range st.NumFields() {
+		if st.Field(i).Embedded() {
+			return true
+		}
+	}
+	return false
 }
 
 // seamContracts is typed-seam-contract over the unit: every instantiation of an exported generic function or type

@@ -7,6 +7,7 @@
     <string name="settings_src_connector_sign_out">ログアウト</string>
     <string name="settings_src_connector_sign_in">%1$s にログイン</string>
     <string name="settings_src_connector_enable_first">先に下のスイッチをオンにしてからログインしてください。</string>
+    <string name="settings_src_connector_starting">%1$sが起動するとサインインできます。</string>
     <string name="settings_src_connector_signin_footer">入力する内容は %1$s が決めます。ログイン状態は hub に暗号化して保存され、ログアウトすると削除されます。</string>
     <string name="settings_src_connector_qr_label">%1$s にログインする QR コード</string>
     <string name="settings_src_connector_waiting_scan">スキャンして確認するのを待っています…</string>

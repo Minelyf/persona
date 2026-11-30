@@ -19,10 +19,13 @@ type TodoRecoveryState struct {
 	RecoveryAttempts    int
 	LastRecoveredAt     *time.Time
 	UpdatedAt           time.Time
+	InterruptEpoch      string
+	OperationID         string // nonempty until this interruption's delivery is settled
+	ReportReason        string // nonempty for an intent to report to supervision
 }
 
 const todoRecoveryColumns = `todo_id, machine_id, session_id, last_active_boot_epoch,
-	recovery_attempts, last_recovered_at, updated_at`
+	recovery_attempts, last_recovered_at, updated_at, interrupt_epoch, operation_id, report_reason`
 
 // An older manager can move its single checkpoint to a session with a separate row.
 // Prefer its checkpoint for that session, and read the other sessions independently.
@@ -84,7 +87,7 @@ func (d *DB) GetTodoRecoveryState(ctx context.Context, todoID string) (TodoRecov
 		FROM `+todoRecoveryCheckpoints+` WHERE todo_id = $1
 		ORDER BY updated_at DESC, machine_id DESC, session_id DESC LIMIT 1`, todoID).Scan(
 		&row.TodoID, &row.MachineID, &row.SessionID, &row.LastActiveBootEpoch,
-		&row.RecoveryAttempts, &row.LastRecoveredAt, &row.UpdatedAt)
+		&row.RecoveryAttempts, &row.LastRecoveredAt, &row.UpdatedAt, &row.InterruptEpoch, &row.OperationID, &row.ReportReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TodoRecoveryState{}, false, nil
 	}
@@ -107,7 +110,7 @@ func (d *DB) ListTodoRecoveryStates(ctx context.Context) ([]TodoRecoveryState, e
 		var r TodoRecoveryState
 		if err := rows.Scan(
 			&r.TodoID, &r.MachineID, &r.SessionID, &r.LastActiveBootEpoch,
-			&r.RecoveryAttempts, &r.LastRecoveredAt, &r.UpdatedAt); err != nil {
+			&r.RecoveryAttempts, &r.LastRecoveredAt, &r.UpdatedAt, &r.InterruptEpoch, &r.OperationID, &r.ReportReason); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -115,14 +118,15 @@ func (d *DB) ListTodoRecoveryStates(ctx context.Context) ([]TodoRecoveryState, e
 	return out, rows.Err()
 }
 
-// UpdateTodoRecoveryState changes one checkpoint only if its boot and attempt ledger still match before.
-// A periodic checkpoint refresh in the same boot does not invalidate a reservation or its refund.
+// UpdateTodoRecoveryState compares the interruption and attempt ledger when reserving or settling a delivery.
+// A periodic checkpoint refresh in the same boot does not invalidate the intent.
 func (d *DB) UpdateTodoRecoveryState(ctx context.Context, before, after TodoRecoveryState) (bool, error) {
 	const change = `
-		SET last_active_boot_epoch = $7, recovery_attempts = $8, last_recovered_at = $9,
-			updated_at = GREATEST(updated_at, $10)
+		SET last_active_boot_epoch = $10, recovery_attempts = $11, last_recovered_at = $12,
+			updated_at = GREATEST(updated_at, $13), interrupt_epoch = $14, operation_id = $15, report_reason = $16
 		WHERE (todo_id, machine_id, session_id) = ($1, $2, $3)
-			AND last_active_boot_epoch = $4 AND recovery_attempts = $5 AND last_recovered_at IS NOT DISTINCT FROM $6`
+			AND last_active_boot_epoch = $4 AND recovery_attempts = $5 AND last_recovered_at IS NOT DISTINCT FROM $6
+			AND (interrupt_epoch, operation_id, report_reason) = ($7, $8, $9)`
 	var updated bool
 	err := d.pool.QueryRow(ctx, `WITH legacy AS (
 		UPDATE todo_recovery_state`+change+` RETURNING 1
@@ -136,8 +140,23 @@ func (d *DB) UpdateTodoRecoveryState(ctx context.Context, before, after TodoReco
 	)
 	SELECT EXISTS (SELECT 1 FROM legacy) OR EXISTS (SELECT 1 FROM additional)`,
 		before.TodoID, before.MachineID, before.SessionID, before.LastActiveBootEpoch, before.RecoveryAttempts, before.LastRecoveredAt,
-		after.LastActiveBootEpoch, after.RecoveryAttempts, after.LastRecoveredAt, after.UpdatedAt.UTC()).Scan(&updated)
+		before.InterruptEpoch, before.OperationID, before.ReportReason,
+		after.LastActiveBootEpoch, after.RecoveryAttempts, after.LastRecoveredAt, after.UpdatedAt.UTC(),
+		after.InterruptEpoch, after.OperationID, after.ReportReason).Scan(&updated)
 	return updated, err
+}
+
+// WithTodoRecoverySweep serializes dispatch across overlapping manager processes. The lock owns no
+// checkpoint writes, so the intent commits before the RPC and survives the connection that owns the lock.
+func (d *DB) WithTodoRecoverySweep(ctx context.Context, sweep func() error) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		var locked bool
+		err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('persona.todo_recovery', 0))`).Scan(&locked)
+		if err != nil || !locked {
+			return err
+		}
+		return sweep()
+	})
 }
 
 // ResetTodoRecoveryState resets recovery_attempts to 0 and clears last_recovered_at when a task
@@ -150,7 +169,8 @@ func (d *DB) ResetTodoRecoveryState(ctx context.Context, todoID string, at time.
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	const reset = ` SET recovery_attempts = 0, last_recovered_at = NULL, updated_at = $2 WHERE todo_id = $1`
+	const reset = ` SET recovery_attempts = 0, last_recovered_at = NULL, operation_id = '', report_reason = '',
+		updated_at = $2 WHERE todo_id = $1`
 	_, err := d.pool.Exec(ctx, `WITH legacy AS (UPDATE todo_recovery_state`+reset+`)
 		UPDATE todo_recovery_session_state`+reset, todoID, at.UTC())
 	return err

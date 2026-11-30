@@ -129,6 +129,29 @@ func (t *tree) typeNamed(dir, name string) (*typeDecl, error) {
 		files = p.Files
 	}
 	files = append(files[:len(files):len(files)], t.generated[dir]...)
+	return t.typeNamedIn(key, files, name)
+}
+
+// externalTypeNamed is typeNamed for a package in another module resolved through go.mod's local replace directives.
+// It returns read=false when path is not replaced locally in this tree.
+func (t *tree) externalTypeNamed(path, name string) (*typeDecl, bool, error) {
+	extDir, ok := t.replaceDir(path)
+	if !ok {
+		return nil, false, nil
+	}
+	key := path + " " + name
+	if td, cached := t.named[key]; cached {
+		return td, true, nil
+	}
+	files, err := t.externalFiles(path, extDir)
+	if err != nil {
+		return nil, true, err
+	}
+	td, err := t.typeNamedIn(key, files, name)
+	return td, true, err
+}
+
+func (t *tree) typeNamedIn(key string, files []*File, name string) (*typeDecl, error) {
 	var found *typeDecl
 	for _, f := range files {
 		if f.Test || found != nil {
@@ -280,15 +303,19 @@ func singleField(st *ast.StructType) (string, bool) {
 	return "", false
 }
 
-// shape is a struct's field list as text: names and types, in order.
+// shape is a struct's field list as text: names and types, in order. Grouped fields (a, b T) expand so they match
+// separate declarations (a T; b T), which share the same Go struct type.
 func shape(st *ast.StructType) string {
 	var parts []string
 	for _, f := range st.Fields.List {
-		names := make([]string, 0, len(f.Names))
-		for _, n := range f.Names {
-			names = append(names, n.Name)
+		typ := exprString(f.Type)
+		if len(f.Names) == 0 {
+			parts = append(parts, typ)
+			continue
 		}
-		parts = append(parts, strings.TrimSpace(strings.Join(names, ", ")+" "+exprString(f.Type)))
+		for _, n := range f.Names {
+			parts = append(parts, n.Name+" "+typ)
+		}
 	}
 	return "{" + strings.Join(parts, "; ") + "}"
 }

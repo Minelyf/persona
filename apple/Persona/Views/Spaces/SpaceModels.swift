@@ -15,6 +15,9 @@ import Observation
     private(set) var tracks: [AssistantTrack]?
     /// Whether the assistant has tracks: nil until known; false hides the Spaces section.
     private(set) var supported: Bool?
+    /// Native navigation depends on the domain data, regardless of extension navigation contributions.
+    var showsSidebar: Bool { supported == true && !sidebar.isEmpty }
+
     /// What the Spaces section lists, worked out when the tracks change, not in a view's body (P4).
     private(set) var sidebar: [AssistantTrack] = []
     @ObservationIgnored private var hub: String?
@@ -436,5 +439,12 @@ enum SpaceMdWords {
             trust = was
             deps.toast(Toast(String(localized: "Couldn't change what it may read: \(error.localizedDescription)"), style: .error))
         }
+    }
+}
+
+/// A space's disclosure choice is local UI state; a new space starts expanded.
+nonisolated enum SpaceSidebarDisclosure {
+    static func key(_ slug: String, hub: String) -> String {
+        "sidebar.space.fold." + hub + "/" + slug
     }
 }

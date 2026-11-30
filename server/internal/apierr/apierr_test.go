@@ -204,6 +204,15 @@ func TestCallTerminalNotReadyIsRetryable(t *testing.T) {
 	}
 }
 
+func TestBodySessionLaneRefusals(t *testing.T) {
+	for _, code := range []string{proto.CodeDuplicateOp, proto.CodeStaleInteraction} {
+		body := Body(http.StatusConflict, code, errors.New("refused"))
+		if body["code"] != code || body["retryable"] != false || body["delivered"] != "none" {
+			t.Errorf("%s: got %v, want retryable=false delivered=none", code, body)
+		}
+	}
+}
+
 // A start whose new tab's shell could not run the launcher (#1642, node/shellmiss.go) is said as the terminal's
 // problem, naming the shells and the rc file, in each language; a path the shell could not run and a missing claude
 // have words of their own. The shell's line stays the detail, the remedy the launcher's.

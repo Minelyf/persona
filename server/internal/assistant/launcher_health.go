@@ -327,12 +327,14 @@ func cleanHealth(r LauncherHealth) LauncherHealth {
 }
 
 // cleanCheck cleans a check's answer as it is handed on: a node from before the cleanup still sends the terminal's
-// escapes and shell startup noise in it.
+// escapes and shell startup noise in it, and one from before #18444 an error line as a passing answer.
 func cleanCheck(c *proto.LauncherCheck) {
 	if c.Error != "" {
 		c.Error = textfmt.LauncherErrorSummary(c.Error, 400)
 	}
 	c.Answer = textfmt.StripTerminalEscapes(c.Answer)
+	// A node from before #18444 passes a check whose whole answer is the CLI's error line (a used-up quota).
+	c.FailOnCLIError()
 }
 
 // unusable: the record says the launcher does not work (its latest result, failed within healthStale). A usage limit
@@ -456,8 +458,13 @@ var launcherErrorKinds = []struct {
 	{errKindTimeout, lazyre.New(`(?i)context deadline exceeded|deadline exceeded|timed? ?out|秒内没有回答`)},
 }
 
-// classifyLauncherError names the class of a launcher's error, the first that matches.
+// classifyLauncherError names the class of a launcher's error, the first that matches. A CLI's own quota line (agy's
+// "⚠ RESOURCE_EXHAUSTED (code 429): …", proto.CLIErrorKind) is its account's limit, as the Antigravity runtime
+// classes the same error in a turn: nothing on the machine is broken, so no repair is tried (#18444).
 func classifyLauncherError(text string) string {
+	if kind, _ := proto.CLIErrorKind(text); kind == proto.CLIErrorQuota {
+		return errKindUsageLimit
+	}
 	for _, k := range launcherErrorKinds {
 		if k.re.MatchString(text) {
 			return k.kind

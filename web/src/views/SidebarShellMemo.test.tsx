@@ -104,7 +104,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(at));
   localStorage.clear();
   reset();
-  usage = [account(20)];
+  usage = [account(85)];
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -147,8 +147,8 @@ async function mount() {
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   await flush();
   expect(host.textContent).toContain("Build app");
-  // the strip reads what is left (#14690): 20% used is 80% remaining
-  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("80");
+  // the attention-only strip reads what is left (#14690): 85% used is 15% remaining
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("15");
   expect(buildTodoTree).toHaveBeenCalled();
   expect(buildTodoAgentGroups).toHaveBeenCalled();
   for (const [name, count] of shellReads()) {
@@ -294,11 +294,11 @@ describe("the sidebar shell across store pushes", () => {
 
   it("keeps the usage meter's own refresh live behind its memo boundary", async () => {
     await mount();
-    usage = [account(65)];
+    usage = [account(90)];
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     await flush();
     expect(renders.get("usage")).toBeGreaterThan(0);
-    expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("35"); // 65% used, 35% left
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("10"); // 90% used, 10% left
     expect(buildTodoTree).not.toHaveBeenCalled();
   });
 });

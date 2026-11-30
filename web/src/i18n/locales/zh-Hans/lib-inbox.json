@@ -24,7 +24,6 @@
   "ix_persona_asks": "Persona 向你提问",
   "ix_named_asks": "{name} 向你提问",
   "ix_named_permission": "{name} 等待你批准",
-  "ix_claude_asks": "Claude 向你提问",
   "ix_plan": "计划等待你审批",
   "ix_permission": "等待你批准",
   "ix_screen": "终端等待你处理",

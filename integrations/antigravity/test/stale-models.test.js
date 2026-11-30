@@ -155,7 +155,7 @@ test('a sign-in seen during a running turn replaces the process only after the t
   await end()
   // Once the turn is idle the deferred discovery runs and finds the CLI signed out.
   await until('the deferred discovery', () => f.discoveries() === before + 1)
-  await until('the failed discovery', () => f.logs.some((line) => /agy model discovery error: Please sign in/.test(line)))
+  await until('the failed discovery', () => f.logs.some((line) => /agy model discovery error: .*Please sign in/.test(line)))
   f.account({ models: FULL })
   await f.n.peer.call('launchers.models', { refresh: true })
   await until('the replacement', () => f.logs.some((line) => /replacing the process \(the Antigravity CLI signed in again\)/.test(line)))

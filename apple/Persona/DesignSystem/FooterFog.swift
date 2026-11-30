@@ -26,6 +26,32 @@ struct FooterFog: View {
     }
 }
 
+/// A list's edge where it runs on under something held beside it in the list's own color (#18438): the Sidebar layout's
+/// column, under the main conversation held at its top with a line under it, and down to its foot (the Needs You jump,
+/// the usage, New Chat). Solid at the edge and out to clear along `EasedFade`: a row that scrolls there fades out
+/// instead of being cut by the line or stopping flush against the foot, as the chat's own edges do
+/// (docs/design/DESIGN_SYSTEM.md 3.12).
+///
+/// One gradient of a fixed size laid at the list's edge, as `FooterFog`: scrolling never draws it again, and it takes
+/// no touches. Laid only where the list has nothing under it at rest (the top) or keeps `height` of room at its end
+/// (the foot), so the last row can still scroll clear of it, as the chat keeps its fog's room at its newest end.
+struct ListEdgeFog: View {
+    /// How tall it is, and the room a list keeps at an end it lies over.
+    static let height = Theme.Space.l
+    /// The edge it lies along, solid there.
+    var edge: VerticalEdge
+    /// What is behind the list: the fog then shows what a mask on the list would, without an offscreen pass.
+    var color: Color
+
+    var body: some View {
+        LinearGradient(stops: EasedFade.stops(color, from: 0, over: 1),
+                       startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
+            .frame(height: Self.height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Opaque up to `start`, then out to clear over `length` (unit points of the gradient) along a smoothstep curve: no kink
 /// where the fade begins or ends for the eye to read as an edge (#2909). The fogs at both ends of the chat use it.
 enum EasedFade {

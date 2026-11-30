@@ -25,7 +25,6 @@ func TestAttendeeVerdict(t *testing.T) {
 		{"a stopped Persona chat is resumed", with(chat, func(s *proto.Session) { s.Status, s.State = proto.StatusOffline, proto.StateOffline }), ok, ""},
 		{"an interrupted Persona chat is resumed", with(chat, func(s *proto.Session) { s.Status = proto.StatusInterrupted }), ok, ""},
 
-		{"a work computer", agent, facts(func(f *attendeeFacts) { f.work = true }), attendeeNotAllowed},
 		{"another manager's computer", agent, facts(func(f *attendeeFacts) { f.ours = false }), attendeeNotAllowed},
 		{"the health space", with(chat, func(s *proto.Session) { s.Space = SpaceHealth }), ok, attendeeNotAllowed},
 		{"a Lark agent conversation", with(chat, func(s *proto.Session) { s.Origin = OriginLarkAgent }), ok, attendeeNotAllowed},

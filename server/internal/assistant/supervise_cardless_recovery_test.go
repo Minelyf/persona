@@ -161,6 +161,17 @@ func queueAndDeliverCardlessDigest(s *Service, g superviseSignal) bool {
 	return s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, "", time.Now(), time.Time{})
 }
 
+// legacyLedgerRow is v's row with its UpdatedAt put back to stamp, as a manager from before PendingSince left it.
+// The write is guarded by the ledger's stored time (#18538), so the row names the time it replaces, not the
+// back-dated one.
+func legacyLedgerRow(v *Supervision, todoID string, stamp time.Time) db.TodoSupervisionRow {
+	stored := v.UpdatedAt
+	v.UpdatedAt = stamp
+	row := v.row(todoID)
+	row.StateGuard.PriorAt = &stored
+	return row
+}
+
 func cardlessNotices(f *fakeHub) int {
 	count := 0
 	for _, text := range f.notices() {
@@ -186,8 +197,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 				s.todos.mu.Lock()
 				v := s.todos.todos[todo.ID].Supervision
 				v.PendingSince = nil
-				v.UpdatedAt = time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
-				row := v.row(todo.ID)
+				row := legacyLedgerRow(v, todo.ID, time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond))
 				s.todos.mu.Unlock()
 				if err := store.DB.PutTodoSupervision(context.Background(), row); err != nil {
 					t.Fatal(err)
@@ -324,8 +334,8 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 			stopCardlessManager(s)
 			stamp := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
 			v := todoNow(s, todo.ID).Supervision.clone()
-			v.PendingSince, v.CardlessToldAt, v.UpdatedAt = nil, &stamp, stamp
-			if err := store.DB.PutTodoSupervision(context.Background(), v.row(todo.ID)); err != nil {
+			v.PendingSince, v.CardlessToldAt = nil, &stamp
+			if err := store.DB.PutTodoSupervision(context.Background(), legacyLedgerRow(v, todo.ID, stamp)); err != nil {
 				t.Fatal(err)
 			}
 			again, nextHub := restartCardlessClaimWithManualDigest(t, store)
@@ -364,8 +374,7 @@ func TestCardlessClaimLegacyRetryDuringRecovery(t *testing.T) {
 	s.todos.mu.Lock()
 	v := s.todos.todos[todo.ID].Supervision
 	v.PendingSince = nil
-	v.UpdatedAt = time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
-	row := v.row(todo.ID)
+	row := legacyLedgerRow(v, todo.ID, time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond))
 	s.todos.mu.Unlock()
 	if err := store.DB.PutTodoSupervision(context.Background(), row); err != nil {
 		t.Fatal(err)

@@ -110,7 +110,7 @@ struct SiriIntentsTests {
         }
     }
 
-    // MARK: Ask Claude / Ask Persona
+    // MARK: Ask an Agent / Ask Persona
 
     @Test func askClaudeFlowSendsClientMsgIDAndIntentViaToRuntimeSession() async throws {
         let hub = FakeHub()

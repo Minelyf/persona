@@ -30,7 +30,6 @@ internal/assistant/saved
 internal/assistant/todo/conflict
 internal/assistant/todo/mergetrain
 internal/assistant/todo/projection
-internal/assistant/todo/stagegate
 internal/assistantskills
 internal/assistantwire
 internal/botcard

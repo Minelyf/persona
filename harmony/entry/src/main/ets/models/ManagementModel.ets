@@ -134,6 +134,8 @@ export class ManagementModel {
   private receiptForgetEpoch: number = -1;
   private receiptTitle: string = '';
   private scheduleDraftLease: ScheduleOwnerLease | undefined;
+  private connectorDetailRevision: number = 0;
+  private connectorRefreshing: boolean = false;
 
   private admission: (() => boolean) | undefined;
   setAdmission(admit: () => boolean): void { this.admission = admit; }
@@ -251,6 +253,7 @@ export class ManagementModel {
     if (!keepScheduleReceipt) this.clearScheduleReceipt();
     if (!keepScheduleDraft) { this.scheduleDraft = new ScheduleDraft(); this.scheduleDraftLease = undefined; }
     const generation = ++this.generation;
+    this.connectorDetailRevision++;
     this.clientGeneration = model.connectionGeneration();
     this.page = page; this.scope = scope; this.group = group; this.owner = owner; this.ownerForgetEpoch = forgetEpoch;
     const modePage = ['session_permissions', 'session_effort', 'session_model'].includes(page);
@@ -784,6 +787,7 @@ export class ManagementModel {
   async setConnectorEnabled(model: ClientModel, row: ManagementRow, enabled: boolean): Promise<boolean> {
     if (!this.active(model, this.generation, this.scope)) return false;
     const generation = this.generation, scope = this.scope, id = row.id;
+    this.connectorDetailRevision++;
     this.saving = true; this.error = '';
     try {
       const body = Wire.payload(['enabled'], [enabled]);
@@ -800,6 +804,7 @@ export class ManagementModel {
     const generation = this.generation, scope = model.scope(), owner = model.profile.manager, id = row.id;
     if (!['enabled', 'archive', 'inbox'].includes(key) || !Wire.has(row.raw, key) || this.page !== 'connectors' ||
       this.scope !== scope || this.owner !== owner || this.saving || !this.rows.some((item: ManagementRow) => item.id === id)) return false;
+    this.connectorDetailRevision++;
     this.saving = true; this.error = '';
     try {
       await this.call(model, '/api/v1/connectors/' + segment(id) + '/settings', 'PUT', Wire.payload([key], [value]));
@@ -810,8 +815,30 @@ export class ManagementModel {
   }
 
   openConnector(row: ManagementRow): void {
+    this.connectorDetailRevision++;
     this.selectedId = row.id; this.selectedTarget = 'connector:' + row.id;
     this.connectorPrompt = {}; this.connectorFields = []; this.error = '';
+  }
+
+  async refreshConnectorDetail(model: ClientModel): Promise<void> {
+    if (!this.active(model, this.generation, this.scope) || this.page !== 'connectors' ||
+      !this.selectedId || this.saving || this.loading || this.connectorRefreshing) return;
+    const generation = this.generation, scope = this.scope, owner = this.owner, selectedId = this.selectedId,
+      rev = ++this.connectorDetailRevision;
+    this.connectorRefreshing = true;
+    try {
+      const result = await this.read('/api/v1/connectors?all=1', model);
+      if (!this.detailOwner(model, generation, scope, owner, 'connectors', selectedId) ||
+        this.connectorDetailRevision !== rev || this.saving || this.loading) return;
+      this.data = result;
+      this.rows = Wire.rows(result, 'connectors').map((item: Record<string, Object>) =>
+        new ManagementRow(Wire.text(item, 'id'), Wire.text(item, 'name', Wire.text(item, 'id')),
+          Wire.text(item, 'status'), item));
+    } catch (_) {
+      // Background startup polling stays silent on transient errors; manual refresh surfaces errors.
+    } finally {
+      this.connectorRefreshing = false;
+    }
   }
 
   async connectorLogin(model: ClientModel, row: ManagementRow, start: boolean): Promise<boolean> {
@@ -819,6 +846,7 @@ export class ManagementModel {
     const generation = this.generation, scope = model.scope(), owner = model.profile.manager, id = row.id;
     if (this.page !== 'connectors' || this.selectedId !== id || this.owner !== owner || this.scope !== scope || this.saving ||
       !Wire.strings(row.raw, 'capabilities').includes('login')) return false;
+    this.connectorDetailRevision++;
     const prompt = this.connectorPrompt, step = start ? '' : Wire.text(prompt, 'step');
     const values = start || Wire.text(prompt, 'kind') ? Wire.payload([], []) : this.promptValues(this.connectorFields);
     const body = Wire.payload(['step', 'values'], [step, values]);
@@ -837,6 +865,7 @@ export class ManagementModel {
     if (!this.active(model, this.generation, this.scope)) return false;
     const generation = this.generation, scope = model.scope(), owner = model.profile.manager, id = row.id;
     if (!this.detailOwner(model, generation, scope, owner, 'connectors', id) || this.saving) return false;
+    this.connectorDetailRevision++;
     this.saving = true; this.error = '';
     try {
       await this.call(model, '/api/v1/connectors/' + segment(id) + '/logout', 'POST', Wire.payload([], []));

@@ -182,7 +182,7 @@ func (s *Service) confirmOwnerTaskClose(ctx context.Context, t Todo, work *taskC
 	r, err := s.ask(wait, proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: cmp.Or(v.MainMachineID, v.MachineID), SessionID: cmp.Or(v.Main, t.Origin),
 		Kind: proto.IxPermission, ToolName: "todo_complete", Summary: summary, ToolInput: payload,
-		SessionTitle: "Persona", CreatedAt: now, ExpiresAt: now.Add(45 * time.Second),
+		SessionTitle: "Persona", DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: now.Add(45 * time.Second),
 	})
 	if err != nil || !r.UserAllowed() || r.Remembered {
 		return ctx, errCloseNotConfirmed

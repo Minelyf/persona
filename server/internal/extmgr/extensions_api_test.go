@@ -259,11 +259,11 @@ func TestInstalledConnectorExtension(t *testing.T) {
 		t.Fatal("no connector before its key is filled in")
 	}
 
-	code, out = call(t, mux, "PUT", "/api/v1/plugins/example-notes/-/config", master, `{"config": {"folders": "work"}}`)
+	code, out = putTestExtensionConfig(t, mux, "/api/v1/plugins/example-notes/-/config", master, `{"config": {"folders": "work"}}`)
 	if code != 400 || out["field"] != "folders" {
 		t.Fatalf("held to the schema: %d %v", code, out)
 	}
-	if code, out = call(t, mux, "PUT", "/api/v1/plugins/example-notes/-/config", master, `{"config": {"folders": ["work"]}}`); code != 200 {
+	if code, out = putTestExtensionConfig(t, mux, "/api/v1/plugins/example-notes/-/config", master, `{"config": {"folders": ["work"]}}`); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
 	code, out = call(t, mux, "PUT", "/api/v1/plugins/example-notes/-/secrets/api_key", master, `{"value": "k3y-from-the-app"}`)

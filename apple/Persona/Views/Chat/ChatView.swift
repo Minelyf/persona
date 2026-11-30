@@ -2346,6 +2346,13 @@ struct ChatView: View {
             // the region alone did not do it. Not the classic composer's island, which takes what it is offered until it
             // has measured itself.
             ChatRegion(name: "ChatFooter.body") { VStack(spacing: 0) { pickOrFooter } }
+                // Never wider than the page offers, whatever it holds (#18438). This stack takes its widest child's width
+                // and lays the transcript out at it, the top bar over the page with it: a footer piece wider than the page
+                // (the action bar's chips at the accessibility sizes, #5702; a tray row's wait line, #13656) made the
+                // whole conversation wider and centred it, and beside the open Duo's sidebar column it ran under the
+                // column and under the side bars. With both bounds the region takes the offered width; what fits is
+                // centred in it as before, and a piece too wide only overflows itself.
+                .frame(minWidth: .zero, maxWidth: .infinity)
                 .layoutPriority(usesShellComposer ? 1 : 0)
                 // What the footer takes of the page: the pending cards grow into the rest while the keyboard is up.
                 // Exact, like the cards' own height inside it (`PendingCards.shown`): the cards take one from the other for

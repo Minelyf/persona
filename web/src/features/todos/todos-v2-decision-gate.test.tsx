@@ -31,6 +31,8 @@ vi.mock("../../lib/api", async (orig) => ({
 const { initI18n } = await import("../../i18n");
 const { getState, reset } = await import("../../lib/store");
 const { TodosView } = await import("../../views/Todos");
+const { DecisionQueuePanel } = await import("./dialogs/lazy-dialogs");
+await DecisionQueuePanel.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

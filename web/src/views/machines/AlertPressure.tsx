@@ -26,7 +26,7 @@ export function PressureSection({ kind, machine, metrics, agents, agentsKnown, r
   agentsKnown: "yes" | "loading" | "failed";
   /** Redeploy for a computer whose Persona is too old to say what uses it (shown only when the hub can deploy). */
   redeploy?: React.ReactNode;
-  onHandoff: () => void;
+  onHandoff?: () => void;
 }) {
   const r = readings(machine, metrics);
   const latest = metrics?.latest;
@@ -146,12 +146,11 @@ export function AgentGroups({ agents, known }: { agents: readonly Session[]; kno
 }
 
 /** Stop idle Agents and Hand work to another computer, with the stop's confirmation and its outcome. */
-function PressureActions({ agents, known, onHandoff, machine }: { agents: readonly Session[]; known: "yes" | "loading" | "failed"; onHandoff: () => void; machine: Machine }) {
+function PressureActions({ agents, known, onHandoff, machine }: { agents: readonly Session[]; known: "yes" | "loading" | "failed"; onHandoff?: () => void; machine: Machine }) {
   const idle = useMemo(() => stoppableAgents(agents), [agents]);
   const [asking, setAsking] = useState<Session[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<StopOutcome[] | null>(null);
-  const others = agents.length > 0;
   const stop = async () => {
     const list = asking ?? [];
     setBusy(true);
@@ -171,9 +170,9 @@ function PressureActions({ agents, known, onHandoff, machine }: { agents: readon
         <Button tone="secondary" icon="stop" disabled={known !== "yes" || !idle.length || !machine.online} onClick={() => setAsking(idle)} testId="stop-idle">
           {idle.length ? t("machines-alerts.stop_idle_count", { count: idle.length }) : t("machines-alerts.stop_idle")}
         </Button>
-        <Button tone="secondary" icon="forward" disabled={known !== "yes" || !others} onClick={onHandoff} testId="handoff">
+        {onHandoff && <Button tone="secondary" icon="forward" disabled={known !== "yes"} onClick={onHandoff} testId="handoff">
           {t("machines-alerts.handoff")}
-        </Button>
+        </Button>}
       </div>
       <p className="mt-1.5 text-submeta text-ink-3">{known === "yes" && !idle.length ? t("machines-alerts.stop_idle_none") : t("machines-alerts.stop_idle_note")}</p>
       {outcome && (

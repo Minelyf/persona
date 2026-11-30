@@ -24,7 +24,6 @@
   "ix_persona_asks": "Personaから質問があります",
   "ix_named_asks": "{name}から質問があります",
   "ix_named_permission": "{name}が承認を待っています",
-  "ix_claude_asks": "Claudeから質問があります",
   "ix_plan": "プランの承認待ち",
   "ix_permission": "承認を待っています",
   "ix_screen": "ターミナルで対応が必要です",

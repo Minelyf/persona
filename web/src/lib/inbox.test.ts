@@ -166,7 +166,8 @@ describe("等你的 Agent", () => {
   });
 
   it("等什么、问什么", () => {
-    expect(interactionTitle(ix("a"))).toBe("Claude 向你提问");
+    expect(interactionTitle(ix("a"))).toBe("Persona 向你提问");
+    expect(interactionTitle(ix("a", { agent: "claude" }))).toBe("Claude 向你提问");
     expect(interactionTitle(ix("a", { kind: "plan" }))).toBe("计划等待你审批");
     expect(interactionTitle(ix("a", { tool_name: "ask_user" }))).toBe("Persona 向你提问");
     expect(interactionTitle(ix("a", { agent: "codex", kind: "permission" }))).toBe("Codex 等待你批准");

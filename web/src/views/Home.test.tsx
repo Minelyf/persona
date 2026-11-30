@@ -225,7 +225,7 @@ describe("the overview", () => {
     localStorage.setItem(OVERVIEW_MACHINE_VIEW_KEY, "rows");
     try {
       const html = render([], [], { machines: [mac] });
-      expect(html).toMatch(/role="radio" aria-checked="true" data-selected="true"[^>]*>行<\/button>/);
+      expect(html).toMatch(/role="radio"[^>]*aria-checked="true" data-selected="true"[^>]*>行<\/button>/);
       expect(html).toMatch(row);
     } finally {
       localStorage.removeItem(OVERVIEW_MACHINE_VIEW_KEY);
@@ -236,8 +236,8 @@ describe("the overview", () => {
     await loadPages();
     const html = render([], [], { machines: [mac] });
     expect(html).toContain('role="radiogroup" aria-label="显示方式"');
-    expect(html).toMatch(/role="radio" aria-checked="true" data-selected="true"[^>]*>卡片<\/button>/);
-    expect(html).toMatch(/role="radio" aria-checked="false" data-selected="false"[^>]*>行<\/button>/);
+    expect(html).toMatch(/role="radio"[^>]*aria-checked="true" data-selected="true"[^>]*>卡片<\/button>/);
+    expect(html).toMatch(/role="radio"[^>]*aria-checked="false" data-selected="false"[^>]*>行<\/button>/);
   });
 
   it("never builds an empty sentence: with only a card whose agent is not counted, it says how many requests wait (audit item 30)", () => {

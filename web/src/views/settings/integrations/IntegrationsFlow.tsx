@@ -25,7 +25,7 @@ import {
 import type { ChannelChoice } from "../../../features/external-sources/ChannelDefaultsDialog";
 import { ConnectedWorkGroup, useExternalBindingSummary } from "../../../features/external-sources/ConnectedWorkGroup";
 import { channelInput, refKey } from "../../../features/external-sources/draft";
-import { PolicySummaryRow } from "../../../features/external-sources/PolicySummaryRow";
+import { PolicySummaryGroup } from "../../../features/external-sources/PolicySummaryRow";
 import { externalRefLabel, providerLabel } from "../../../features/external-sources/ReferenceFields";
 import { cx, Loading } from "../../../ui/atoms";
 import { Icon, type IconName } from "../../../ui/icons";
@@ -34,12 +34,14 @@ import { askAssistant } from "../ExtensionView";
 import { InboxForwardSetting } from "../InboxForwardSetting";
 import { OwnerMark } from "../OwnerMark";
 import { Group, Row } from "../SettingsParts";
+import type { DataFlowTab } from "../integrations-route";
+import { SectionHeading } from "./primitives";
 import { useScopedAssistant } from "./useScopedAssistant";
 
 const SourcesGraphView = lazyPage(() => import("../../subscriptions/SourcesGraph").then((m) => m.SourcesGraphView));
 const LazySourcesUI = lazyPage(() => import("../../subscriptions/SourcesUI").then((m) => m.SourcesUI));
 
-export type FlowTabId = "overview" | "rules" | "sources";
+export type FlowTabId = DataFlowTab;
 
 export interface FlowChannelEntry {
   ref: ExternalRef;
@@ -54,6 +56,10 @@ export interface IntegrationsFlowProps {
   onOpenSent?: () => void;
   /** Optional known channels passed from the parent Integrations catalog. */
   channels?: readonly FlowChannelEntry[];
+  /** Controlled secondary tab backed by the Settings URL route. */
+  tab?: FlowTabId;
+  /** Called whenever the user switches Data Flow sub-pages so the URL route stays in sync. */
+  onTabChange?: (tab: FlowTabId) => void;
   /** Optional initial secondary tab (defaults to `"overview"` when graph is supported, else `"rules"`). */
   initialTab?: FlowTabId;
 }
@@ -93,6 +99,8 @@ function ScopedIntegrationsFlow({
   onOpenSource,
   onOpenSent,
   channels: providedChannels,
+  tab: controlledTab,
+  onTabChange,
   initialTab,
   client,
   assistantName,
@@ -110,13 +118,19 @@ function ScopedIntegrationsFlow({
     { id: "sources" as const, label: t("subscriptions.flow_tab_sources") },
   ], [hasGraph]);
 
-  const defaultTab: FlowTabId = initialTab && tabs.some((tab) => tab.id === initialTab)
+  const fallbackTab: FlowTabId = initialTab && tabs.some((tab) => tab.id === initialTab)
     ? initialTab
     : hasGraph
       ? "overview"
       : "rules";
-  const [activeTab, setActiveTab] = useState<FlowTabId>(defaultTab);
-  const resolvedTab: FlowTabId = tabs.some((tab) => tab.id === activeTab) ? activeTab : defaultTab;
+  const [activeTab, setActiveTab] = useState<FlowTabId>(controlledTab ?? fallbackTab);
+  const requestedTab = controlledTab ?? activeTab;
+  const resolvedTab: FlowTabId = tabs.some((tab) => tab.id === requestedTab) ? requestedTab : fallbackTab;
+  const selectTab = useCallback((next: FlowTabId) => {
+    setActiveTab(next);
+    setDrilledSource(null);
+    onTabChange?.(next);
+  }, [onTabChange]);
   const [drilledSource, setDrilledSource] = useState<string | null>(null);
   const [policyRevision, setPolicyRevision] = useState(0);
   const [mailAccounts, setMailAccounts] = useState<MailAccount[]>([]);
@@ -213,8 +227,7 @@ function ScopedIntegrationsFlow({
     if (nextIndex < 0) return;
     e.preventDefault();
     const target = tabs[nextIndex]!;
-    setActiveTab(target.id);
-    setDrilledSource(null);
+    selectTab(target.id);
     tabRefs.current[target.id]?.focus();
   };
 
@@ -248,10 +261,7 @@ function ScopedIntegrationsFlow({
               aria-controls={panelElementId(tab.id)}
               tabIndex={active ? 0 : -1}
               data-flow-tab={tab.id}
-              onClick={() => {
-                setActiveTab(tab.id);
-                setDrilledSource(null);
-              }}
+              onClick={() => selectTab(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, index)}
               className={cx(
                 "inline-flex min-h-10 shrink-0 items-center gap-1.5 border-b-2 pt-1 pb-2.5 text-meta whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
@@ -327,27 +337,24 @@ function ScopedIntegrationsFlow({
           data-flow-panel="rules"
         >
           <section data-flow-section="rules">
-            <h2 className="mb-2.5 px-1 text-meta font-semibold text-ink">{t("external-sources.rules_section")}</h2>
+            <SectionHeading title={t("external-sources.rules_section")} />
             <InboxForwardSetting manager={client.managerId} noTopMargin />
             {!externalUnsupported && (
-              <Group
+              <PolicySummaryGroup
+                manager={client.managerId}
                 anchor="channel-defaults"
                 title={t("external-sources.channel_defaults")}
                 footer={t("external-sources.channel_hint")}
-              >
-                {policyChannels.map((entry) => (
-                  <PolicySummaryRow
-                    key={refKey(entry.ref)}
-                    manager={client.managerId}
-                    externalRef={entry.ref}
-                    label={entry.label}
-                    icon={entry.icon}
-                    channels={dialogChoices}
-                    reloadKey={reloadKey + policyRevision}
-                    onSaved={handlePolicySaved}
-                  />
-                ))}
-              </Group>
+                items={policyChannels.map((entry) => ({
+                  externalRef: entry.ref,
+                  label: entry.label,
+                  icon: entry.icon,
+                }))}
+                channels={dialogChoices}
+                reloadKey={reloadKey + policyRevision}
+                batch
+                onSaved={handlePolicySaved}
+              />
             )}
           </section>
 
@@ -362,8 +369,8 @@ function ScopedIntegrationsFlow({
           )}
 
           {onOpenSent && (
-            <section data-flow-section="audit">
-              <h2 className="mt-6 mb-2.5 px-1 text-meta font-semibold text-ink">{t("external-sources.audit_section")}</h2>
+            <section data-flow-section="audit" className="mt-6">
+              <SectionHeading title={t("external-sources.audit_section")} />
               <Group anchor="sent">
                 <Row
                   anchor="flow-sent-entry"

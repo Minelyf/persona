@@ -24,9 +24,9 @@ const LazyHandoffGroup = lazy(() => import("./HandoffGroup").then((m) => ({ defa
 const LazyHandoffFeedRunImpl = lazy(() => import("./HandoffGroup").then((m) => ({ default: m.HandoffFeedRun })));
 
 /** How the Agent came to the task (a `task` feed item's `wake`): started for it (New), running already when the task
- *  took it over (Already active), or closed and resumed by the hand-off's message (Resumed). A plan can also
- *  carry on an existing task (Continuation). */
-export type HandoffWake = "created" | "active" | "resumed" | "continuation";
+ *  took it over (Already active), or closed and resumed by the hand-off's message (Resumed). A plan can start a new Agent (Started)
+ *  or carry on an existing task (Continuation). */
+export type HandoffWake = "created" | "started" | "active" | "resumed" | "continuation";
 
 /** A `task` feed item's wake; anything else (none, an older hub) is New. */
 export function feedWake(wake: string | undefined): HandoffWake {
@@ -112,7 +112,7 @@ export function taskHandoffs(todo: Todo | undefined, planned: { key: string; tit
   }
   const failure = ((todo ? whyNotStarted(todo, plans) : undefined) ?? planned?.error)?.trim();
   const ended = !failure && (todo ? Boolean(todo.done_at) : Boolean(planned?.todoId) && loaded);
-  return [{ key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"), title: todo?.title ?? planned?.title ?? "", wake, todo: todo?.id, failure: failure || undefined, ended: ended || undefined, placementWait: !ended && !failure ? planned?.placementWait : undefined }];
+  return [{ key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"), title: todo?.title ?? planned?.title ?? "", wake: wake === "started" ? "created" : wake, todo: todo?.id, failure: failure || undefined, ended: ended || undefined, placementWait: !ended && !failure ? planned?.placementWait : undefined }];
 }
 
 /** cindy's short id: the first 8 and last 4 characters ("83639512…7ed0"). Only in the card's tooltip: the Assistant's
@@ -258,12 +258,6 @@ export function HandoffCards({ handoffs, groupKey }: { handoffs: Handoff[]; grou
       {handoffs.map((h) => <HandoffCard key={h.key} handoff={h} />)}
     </div>
   );
-}
-
-/** The plan a `plan` item carries in its body (the hub writes it there with the item), when it is one of this item's. */
-export function itemPlan(item: FeedItem): TaskPlan | undefined {
-  const p = item.body?.plan as TaskPlan | undefined;
-  return p && typeof p === "object" && p.id === item.ref && Array.isArray(p.tasks) ? p : undefined;
 }
 
 /** The to-do plan task i ran on: its todo_id, or, once a later plan continued that to-do and cleared it (#11854), the

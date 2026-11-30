@@ -49,3 +49,9 @@ func (n moduleAlias) Matches(name string) bool { return n.name == name }
 type privateName ModuleName
 
 func (n privateName) Text() string { return n.name }
+
+type RouteKey struct{ kind, id string }
+type AliasKey struct { // core-distinct-shape
+	kind string
+	id   string
+}

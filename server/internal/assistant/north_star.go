@@ -135,22 +135,17 @@ func rolesNow(ctx context.Context, st interface {
 	return r, err
 }
 
-// recordSend keeps one start or resume of a main or leader conversation (sendEvent). main says the manager sent it
+// recordSendEvent keeps one start or resume of a main or leader conversation (sendEvent). main says the manager sent it
 // with is_main (a new main conversation has no id yet when its start fails).
-func (s *Service) recordSend(machine, session, op, origin string, main bool, outcome, code, msg string) {
-	s.recordSendEvent(machine, session, op, origin, main, outcome, code, msg, s.workEventNow)
-}
-
-func (s *Service) recordSendEvent(machine, session, op, origin string, main bool, outcome, code, msg string,
-	writeEvent func(string, string, string, map[string]any)) {
+func (s *Service) recordSendEvent(ctx context.Context, machine, session, op, origin string, main bool, outcome, code, msg string) {
 	st := s.store()
 	role := ""
 	if main {
 		role = roleMain
 	}
 	if st != nil && role == "" {
-		ctx, cancel := context.WithTimeout(context.Background(), historyTimeout)
-		r, err := rolesNow(ctx, st)
+		readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
+		r, err := rolesNow(readCtx, st)
 		cancel()
 		if err != nil {
 			s.logf("north star: roles: %v", err)
@@ -167,7 +162,12 @@ func (s *Service) recordSendEvent(machine, session, op, origin string, main bool
 		detail["reason"] = sendReason(code, msg)
 		detail["error"] = clip(oneLine(msg), 200)
 	}
-	writeEvent(machine, session, sendEvent, detail)
+	s.workEventNow(ctx, machine, session, sendEvent, detail)
+}
+
+// recordSend is the synchronous write for a hub report on its caller's stack.
+func (s *Service) recordSend(ctx context.Context, r ConversationSent, outcome string) {
+	s.recordSendEvent(ctx, r.MachineID, r.SessionID, "resume", originApp, false, outcome, r.Code, r.Error)
 }
 
 // recordManagerSend is call's: the manager's own assistant.send to machine, with params p and the node's answer (or
@@ -202,9 +202,9 @@ func (s *Service) appSendRefused(machine, session string, err error) {
 }
 
 func (s *Service) recordSendAsync(machine, session, op, origin string, main bool, outcome, code, msg string) {
-	s.startWorkEventWrite(func() {
+	s.startEventWrite(func() {
 		// Role lookup and the final write are one accepted unit: teardown must not cut it in half at a second scheduling gate.
-		s.recordSendEvent(machine, session, op, origin, main, outcome, code, msg, s.workEventNow)
+		s.recordSendEvent(context.Background(), machine, session, op, origin, main, outcome, code, msg)
 	})
 }
 
@@ -234,7 +234,7 @@ func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
 	s.relayLaterOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome == outcomeOK)
 	// An exact decision choice typed in a supervisor conversation settles only once delivered (#13041).
 	s.supervisorSettleOutcome(ctx, r)
-	s.recordSend(r.MachineID, r.SessionID, "resume", originApp, false, outcome, r.Code, r.Error)
+	s.recordSend(ctx, r, outcome)
 }
 
 // recordNotify keeps a notify_user call (notifyEvent): its task, whether it came from a test probe's directory, and

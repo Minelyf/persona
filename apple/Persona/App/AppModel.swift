@@ -994,11 +994,12 @@ final class AppModel {
         }
         #if os(iOS)
         HomeWidgetWriter.shared.source = { [weak self] in self?.homeSnapshotSource() }
-        // A tool call asked iOS for a source's permission (#7659): a refused source's tools leave the hub's list.
+        #endif
+        // A tool call or async HealthKit recovery answered a source's permission (#7659, #18548): a refused or
+        // recovered source updates the hub's tool list on both iOS and visionOS.
         NotificationCenter.default.addObserver(forName: .phoneAccessAnswered, object: nil, queue: .main) { @Sendable [weak self] _ in
             MainActor.assumeIsolated { self?.registerPhone() }
         }
-        #endif
         if registryUnreadable {
             NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil,
                                                    queue: .main) { @Sendable _ in MainActor.assumeIsolated { AppModel.shared.retryRegistry() } }

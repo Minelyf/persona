@@ -203,10 +203,9 @@
   "limit_fallbacks_saved": "备用启动器已保存：{value}。从下一次额度用完时起生效。",
   "title_machine_fallbacks": "电脑离线时的备用电脑",
   "change_machine_fallbacks": "主力电脑离线时接管的备用电脑：{before} → {after}",
-  "bad_machine_fallbacks": "请给出最多 8 台非工作电脑的 ID 列表，首选在前；空列表表示关闭。",
+  "bad_machine_fallbacks": "请给出最多 8 台电脑的 ID 列表，首选在前；空列表表示关闭。",
   "machine_fallbacks_unchanged": "备用电脑列表没有变化。",
   "machine_fallbacks_saved": "备用电脑已保存：{value}。电脑离线超过阈值后生效。",
-  "machine_fallback_work_machine": "工作电脑不能作为助手的备用电脑。",
   "machine_fallback_unknown_machine": "未找到电脑 ID：{machine}。",
   "title_machine_fallback_minutes": "触发备用电脑切换的离线时长",
   "change_machine_fallback_minutes": "触发备用电脑切换的离线时长：{before} → {after} 分钟",
@@ -214,5 +213,7 @@
   "machine_fallback_minutes_unchanged": "离线切换阈值没有变化。",
   "machine_fallback_minutes_saved": "离线切换阈值已保存为 {value} 分钟。",
   "title_memory_extension_standing_bytes": "记忆扩展常驻记忆容量",
-  "change_memory_extension_standing_bytes": "记忆扩展常驻记忆容量：{before} KB → {after} KB。从下一条消息起生效；容量越大，主对话每条消息最多多带这么多文字。"
+  "change_memory_extension_standing_bytes": "记忆扩展常驻记忆容量：{before} KB → {after} KB。从下一条消息起生效；容量越大，主对话每条消息最多多带这么多文字。",
+  "title_memory_dreaming": "自动整理偏好记忆",
+  "change_memory_dreaming": "「自动整理偏好记忆」：{before} → {after}"
 }

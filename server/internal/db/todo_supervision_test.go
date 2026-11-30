@@ -58,7 +58,7 @@ func TestReviewTodoCommitsLedgerAndClosureTogether(t *testing.T) {
 					notice = &FeedRow{ID: "result", Conversation: before.Origin, At: at.Add(time.Second), Kind: "notice", Ref: before.ID,
 						Body: json.RawMessage(`{"text":"The two samples match."}`)}
 				}
-				row, closed, err := d.ReviewTodo(ctx, before.ID, "Reviewed", accepted, at.Add(time.Second), next, notice, func() error {
+				row, closed, err := d.ReviewTodo(ctx, before.ID, "Reviewed", accepted, at.Add(time.Second), next, notice, TodoReviewGuard{}, func() error {
 					checked = true
 					return refused
 				})
@@ -78,7 +78,7 @@ func TestReviewTodoCommitsLedgerAndClosureTogether(t *testing.T) {
 						t.Fatalf("result notice escaped rollback: %+v, %v", result, err)
 					}
 				}
-				row, closed, err = d.ReviewTodo(ctx, before.ID, "Reviewed", accepted, at.Add(2*time.Second), next, notice, func() error { return nil })
+				row, closed, err = d.ReviewTodo(ctx, before.ID, "Reviewed", accepted, at.Add(2*time.Second), next, notice, TodoReviewGuard{}, func() error { return nil })
 				want := DoneByCancelled
 				if accepted {
 					want = DoneByReview
@@ -295,5 +295,29 @@ func TestReviewDoneTodoDoesNotReplaceAnOrdinaryClose(t *testing.T) {
 	stored, err := d.GetTodo(ctx, "ordinary_close")
 	if err != nil || stored.DoneBy != DoneByReview || stored.DoneReason != "accepted first" || stored.DoneAt == nil || !stored.DoneAt.Equal(now) {
 		t.Fatalf("late reviews replaced the first close: %+v, %v", stored, err)
+	}
+}
+
+func TestReviewTodoOwnerPassChecksAsk(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	const id = "owner-pass"
+	createTodoState(t, d, id, at)
+	current := at.Add(time.Second)
+	if err := d.PutSetting(ctx, "assistant.acceptance", map[string]any{
+		id: map[string]time.Time{"asked_at": current, "accepted_at": current},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, closed, err := d.ReviewTodo(ctx, id, "Passed", true, at.Add(time.Minute), nil, nil, TodoReviewGuard{OwnerPassAt: &at}, nil); closed || !errors.Is(err, ErrTodoStateConflict) {
+		t.Fatalf("stale Pass closed the task: closed=%v, err=%v", closed, err)
+	}
+	if _, closed, err := d.ReviewTodo(ctx, id, "Passed", true, at.Add(time.Minute), nil, nil, TodoReviewGuard{OwnerPassAt: &current}, nil); !closed || err != nil {
+		t.Fatalf("current Pass = %v, %v", closed, err)
+	}
+	got := readTodoState(t, d, id)
+	if got.State.Lifecycle != "closed" || got.State.CloseReason != "accepted" || !sameMoment(got.Legacy.SeenAt, got.Legacy.DoneAt) {
+		t.Fatalf("Pass left an unacknowledged delivery: %+v", got)
 	}
 }

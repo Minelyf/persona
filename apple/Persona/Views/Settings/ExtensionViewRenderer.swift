@@ -723,16 +723,7 @@ struct ExtensionPageView: View {
         .task {
             if let initial {
                 let outcome = await initial.start(page)
-                if let error = outcome.error { app.toast = Toast(error, style: .error) }
-                else if let toast = outcome.toast { app.toast = Toast(toast) }
-                if let url = outcome.url, !app.openIfExtensionSettings(url, from: outcome.settingsOwner), !app.openIfAsk(url), !app.openIfSourcesGraph(url) {
-                    if let key = ExtensionConversationLink.session(url) {
-                        app.extensionOpen = nil
-                        app.openAssistantConversation(key)
-                    } else {
-                        link = LinkTarget(url: url)
-                    }
-                }
+                ExtensionOutcome.show(outcome, app: app, link: $link)
             } else { await page.load() }
         }
         .pluginRefresh(page)

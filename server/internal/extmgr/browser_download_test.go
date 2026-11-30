@@ -231,10 +231,6 @@ func TestBrowserFetchDownloadChecksAvailabilityAndApproval(t *testing.T) {
 	offline.mu.Lock()
 	offline.online = false
 	offline.mu.Unlock()
-	work, workCalls := egoMac(t, h, "work")
-	workConfig := work.config()
-	workConfig.trust = "work"
-	work.listed.Store(&workConfig)
 	enableBrowserDownloads(t, h, true)
 	asked := 0
 	allow := false
@@ -251,7 +247,7 @@ func TestBrowserFetchDownloadChecksAvailabilityAndApproval(t *testing.T) {
 	}
 	for _, invalid := range []struct{ caller, filename string }{
 		{"source", ""}, {"source", "../report.bin"}, {"source", "dir\\report.bin"},
-		{"missing", testDownloadName}, {"offline", testDownloadName}, {"work", testDownloadName},
+		{"missing", testDownloadName}, {"offline", testDownloadName},
 	} {
 		if res := fetchTestDownload(t, t.Context(), h, invalid.caller, invalid.filename); !res.IsError {
 			t.Fatalf("invalid request succeeded: %+v", invalid)
@@ -275,14 +271,5 @@ func TestBrowserFetchDownloadChecksAvailabilityAndApproval(t *testing.T) {
 	}
 	if got := callsWithPrefix(calls(), "browser.download_"); asked != 2 || len(got) != 1 || got[0].Method != "browser.download_info" {
 		t.Fatalf("approved file request: %d approvals, %v download calls", asked, got)
-	}
-	sourceConfig := src.config()
-	sourceConfig.trust = "work"
-	src.listed.Store(&sourceConfig)
-	if res := fetchTestDownload(t, t.Context(), h, src.cfg.ID, testDownloadName); !res.IsError || !strings.Contains(res.Content[0].Text, "work computer") {
-		t.Fatalf("work source download: %+v", res)
-	}
-	if got := callsWithPrefix(calls(), "browser.download_"); asked != 2 || len(got) != 1 || len(callsWithPrefix(workCalls(), "file.upload.")) != 0 {
-		t.Fatalf("restricted file request: %d approvals, %v download calls", asked, got)
 	}
 }

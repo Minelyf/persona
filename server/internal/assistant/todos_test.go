@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -33,6 +35,7 @@ func todoTestDB(t testing.TB) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
+	database.UseTodoState(statestore.Machine{})
 	if err := database.TruncateForTest(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +407,7 @@ func (f *failingStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
 	return f.DB.ListTodos(ctx)
 }
 
-// gatedTodoStore holds the first UpdateTodo or EditTodo after armed is set, once it has committed, until release is
+// gatedTodoStore holds the first write after armed is set, once it has committed, until release is
 // closed: a second device's write can then commit while the first one has not reached memory yet.
 type gatedTodoStore struct {
 	*db.DB
@@ -428,6 +431,13 @@ func (g *gatedTodoStore) EditTodo(ctx context.Context, id string, e db.TodoEdit,
 	row, err := g.DB.EditTodo(ctx, id, e, at)
 	g.hold()
 	return row, err
+}
+
+// Transaction also gates explicit reopen, whose edge and lifecycle changes commit together.
+func (g *gatedTodoStore) Transaction(ctx context.Context, work func(pgx.Tx) error) error {
+	err := g.DB.Transaction(ctx, work)
+	g.hold()
+	return err
 }
 
 // hold holds the first write after armed is set until release is closed.
@@ -839,7 +849,7 @@ type pausingAutoDoneStore struct {
 	stored, release chan struct{}
 }
 
-func (p *pausingAutoDoneStore) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error) (*db.TodoRow, bool, error) {
+func (p *pausingAutoDoneStore) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error, runs ...*db.TodoRun) (*db.TodoRow, bool, error) {
 	r, ok, err := p.DB.AutoDoneTodo(ctx, id, reason, at, workSince, guard)
 	p.stored <- struct{}{}
 	<-p.release
@@ -949,23 +959,24 @@ func TestAutoDoneThenRetitleKeepsTheNewTitle(t *testing.T) {
 	}
 }
 
-// A failed start recorded after the judgment's close: memory keeps its start error, as the store has it.
-func TestAutoDoneThenFailKeepsTheStartError(t *testing.T) {
+// A failed start that arrives after the judgment's close is refused: a completed to-do does not fail (#18538). The
+// store keeps the close without a start error, and memory agrees with it.
+func TestAutoDoneThenFailKeepsTheClose(t *testing.T) {
 	database := todoTestDB(t)
 	st := &pausingAutoDoneStore{DB: database, stored: make(chan struct{}), release: make(chan struct{})}
 	e := newTodoEnv(t, st)
 	todo := e.create("修")
 	var failErr error
 	raceAutoDone(t, e, st, todo.ID, func() { failErr = e.s.failTodo(context.Background(), todo.ID, "agent did not start") })
-	if failErr != nil {
-		t.Fatal(failErr)
+	if !errors.Is(failErr, db.ErrTodoCompleted) {
+		t.Fatalf("failTodo after the close = %v, want %v", failErr, db.ErrTodoCompleted)
 	}
 	rows, err := database.ListTodos(context.Background())
-	if err != nil || len(rows) != 1 || rows[0].StartError != "agent did not start" {
+	if err != nil || len(rows) != 1 || rows[0].DoneAt == nil || rows[0].StartError != "" {
 		t.Fatalf("store = %+v %v", rows, err)
 	}
-	if got := e.get(todo.ID); got.StartError != "agent did not start" {
-		t.Fatalf("memory start error %q; want the store's %q", got.StartError, rows[0].StartError)
+	if got := e.get(todo.ID); got.DoneAt == nil || got.StartError != "" {
+		t.Fatalf("memory done %v, start error %q; want the store's close and no start error", got.DoneAt != nil, got.StartError)
 	}
 }
 

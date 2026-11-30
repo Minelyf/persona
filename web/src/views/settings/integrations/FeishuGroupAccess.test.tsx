@@ -9,11 +9,15 @@ import type { FeishuBotStatus } from "../../../lib/feishu-bot";
 import type { GroupAccess, GroupAccessPolicy } from "../../../lib/feishu-group-access";
 import { bindScopedAssistant, ownedAssistant } from "../../../lib/scoped-assistant-api";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), toast: vi.fn() }));
 vi.mock("../../../lib/feishu-group-access", async (original) => ({
   ...(await original<typeof import("../../../lib/feishu-group-access")>()),
   groupAccess: (_client: unknown, fresh: boolean) => api.get(fresh),
   updateGroupAccess: (revision: number, policy: GroupAccessPolicy) => api.put(revision, policy),
+}));
+vi.mock("../../../ui/atoms", async (original) => ({
+  ...(await original<typeof import("../../../ui/atoms")>()),
+  toast: (...args: unknown[]) => api.toast(...args),
 }));
 import { t } from "../../../i18n";
 import { FeishuGroupAccess } from "./FeishuGroupAccess";
@@ -67,7 +71,8 @@ const button = (text: string) => [...document.body.querySelectorAll<HTMLButtonEl
 const input = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const select = (label: string) => document.body.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
 const switchNamed = (label: string) => document.body.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
-const share = () => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("settings-feishubot.group_access_share")))!;
+const disclosureToggle = (anchor: string) =>
+  document.body.querySelector<HTMLButtonElement>(`[data-disclosure-row="${anchor}"] > button`)!;
 const typeInto = (el: HTMLInputElement, value: string) =>
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
@@ -83,6 +88,7 @@ const click = (el: HTMLElement) => act(() => el.click());
 beforeEach(() => {
   api.get.mockReset();
   api.put.mockReset();
+  api.toast.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -108,7 +114,7 @@ describe("FeishuGroupAccess", () => {
     await act(async () => button(t("sidebar.retry")).click());
     expect(api.get.mock.calls).toEqual([[false], [true]]);
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(share()).toBeTruthy();
+    expect(select(t("settings-feishubot.group_access_mode")).value).toBe("allowlist");
   });
 
   it("stays hidden, and asks nothing, while the bot has no owner", async () => {
@@ -117,24 +123,24 @@ describe("FeishuGroupAccess", () => {
     expect(document.body.textContent).not.toContain(t("settings-feishubot.group_access_title"));
   });
 
-  it("hides the lists the mode does not use and folds blocked people/groups by default", async () => {
+  it("uses one standard Group with sibling DisclosureRows (no legacy inset Disclosure box) and hides unused lists", async () => {
     api.get.mockResolvedValue(access({
       policy: policy({ mode: "owner_only", allowed_users: [], allowed_chats: [], guest_tools: [] }),
       recent_requests: [],
     }));
     await render();
-    expect(share().getAttribute("aria-expanded")).toBe("false");
-    expect(share().textContent).toContain(t("settings-feishubot.group_access_mode_owner_only"));
-    expect(document.body.querySelector(`select[aria-label="${t("settings-feishubot.group_access_mode")}"]`)).toBeNull();
-    click(share());
+    // No legacy inset Disclosure wrapper button; mode select is directly inside the single standard Group.
+    expect(select(t("settings-feishubot.group_access_mode")).closest("[data-disclosure-row]")).toBeNull();
+    expect(host.querySelectorAll('[data-settings-group="group-access"]')).toHaveLength(1);
+    expect(host.querySelectorAll("section")).toHaveLength(1);
     expect(select(t("settings-feishubot.group_access_mode")).value).toBe("owner_only");
-    const headings = [...document.body.querySelectorAll("h2")].map((h) => h.textContent);
-    expect(headings).not.toContain(t("settings-feishubot.group_access_groups"));
-    expect(headings).not.toContain(t("settings-feishubot.group_access_people"));
-    expect(headings).not.toContain(t("settings-feishubot.group_access_tools"));
-    expect(headings).not.toContain(t("settings-feishubot.group_access_blocked"));
     expect(select(t("settings-feishubot.group_access_per_hour"))).toBeNull();
-    const blockedToggle = document.body.querySelector<HTMLButtonElement>('[data-disclosure-row="group-access-blocked"] > button')!;
+    expect(host.querySelector('[data-disclosure-row="group-access-groups"]')).toBeNull();
+    expect(host.querySelector('[data-disclosure-row="group-access-people"]')).toBeNull();
+    expect(host.querySelector('[data-disclosure-row="group-access-tools"]')).toBeNull();
+    expect(host.querySelector('[data-disclosure-row="group-access-requests"]')).toBeNull();
+
+    const blockedToggle = disclosureToggle("group-access-blocked");
     expect(blockedToggle).not.toBeNull();
     expect(blockedToggle.getAttribute("aria-expanded")).toBe("false");
     expect(blockedToggle.textContent).toContain(t("settings-feishubot.group_access_blocked"));
@@ -145,24 +151,34 @@ describe("FeishuGroupAccess", () => {
     expect(document.body.textContent).toContain(t("settings-feishubot.group_access_blocked_groups"));
   });
 
-  it("auto-expands existing group sharing and keeps its values editable", async () => {
+  it("places allowed groups, people, requests, and guest tools in sibling DisclosureRows inside one Group", async () => {
     api.get.mockResolvedValue(access());
     await render();
-    expect(share().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll("section")).toHaveLength(1);
     expect(select(t("settings-feishubot.group_access_mode")).value).toBe("allowlist");
-    expect(document.body.textContent).toContain("Teammate A");
+    expect(disclosureToggle("group-access-requests").getAttribute("aria-expanded")).toBe("true");
+    expect(disclosureToggle("group-access-groups").getAttribute("aria-expanded")).toBe("false");
+    expect(disclosureToggle("group-access-people").getAttribute("aria-expanded")).toBe("false");
+    expect(disclosureToggle("group-access-tools").getAttribute("aria-expanded")).toBe("false");
+
+    click(disclosureToggle("group-access-groups"));
     expect(document.body.textContent).toContain("Project");
     expect(button(t("settings-feishubot.group_access_add_group"))).toBeTruthy();
+
+    click(disclosureToggle("group-access-people"));
+    expect(document.body.textContent).toContain("Teammate A");
+
+    click(disclosureToggle("group-access-tools"));
     expect(switchNamed(t("settings-feishubot.group_access_tool_label", { connector: "Wiki", tool: "wiki_search" }))).toBeTruthy();
   });
 
-  it("shows saved owner-only lists after manual expansion and keeps them editable", async () => {
+  it("keeps saved owner-only lists accessible via sibling DisclosureRows", async () => {
     api.get.mockResolvedValue(access({ policy: policy({ mode: "owner_only" }), recent_requests: [] }));
     await render();
-    expect(share().getAttribute("aria-expanded")).toBe("false");
-
-    click(share());
     expect(select(t("settings-feishubot.group_access_mode")).value).toBe("owner_only");
+    click(disclosureToggle("group-access-groups"));
+    click(disclosureToggle("group-access-people"));
+    click(disclosureToggle("group-access-tools"));
     expect(document.body.textContent).toContain("Teammate A");
     expect(document.body.textContent).toContain("Project");
     expect(button(t("settings-feishubot.group_access_add_group"))).toBeTruthy();
@@ -186,6 +202,7 @@ describe("FeishuGroupAccess", () => {
     api.put.mockImplementation(async (revision: number, p: GroupAccessPolicy) => access({ revision: revision + 1, policy: p }));
     await render();
 
+    click(disclosureToggle("group-access-groups"));
     click(button(t("settings-feishubot.group_access_add_group")));
     typeInto(input(t("settings-feishubot.group_access_group_id")), " oc_2 ");
     typeInto(input(t("settings-feishubot.group_access_name")), "Design");
@@ -193,6 +210,7 @@ describe("FeishuGroupAccess", () => {
     await flush();
     expect(api.put).toHaveBeenLastCalledWith(3, policy({ allowed_chats: twoChats }));
 
+    click(disclosureToggle("group-access-people"));
     click(button(t("settings-feishubot.group_access_add_person")));
     typeInto(input(t("settings-feishubot.group_access_person_id")), "ou with space");
     expect(button(t("settings-feishubot.group_access_add")).disabled).toBe(true);
@@ -228,20 +246,35 @@ describe("FeishuGroupAccess", () => {
     api.get.mockResolvedValue(access({ available_tools: [{ name: "wiki_search", connector: "Wiki" }, { name: "cal_list", connector: "Calendar" }] }));
     api.put.mockImplementation(async (revision: number, p: GroupAccessPolicy) => access({ revision: revision + 1, policy: p, available_tools: [{ name: "wiki_search", connector: "Wiki" }, { name: "cal_list", connector: "Calendar" }] }));
     await render();
+    click(disclosureToggle("group-access-tools"));
     const label = t("settings-feishubot.group_access_tool_label", { connector: "Calendar", tool: "cal_list" });
     click(switchNamed(label));
     await flush();
     expect(api.put).toHaveBeenCalledWith(3, policy({ guest_tools: ["wiki_search", "cal_list"] }));
   });
 
-  it("reloads on a stale revision and says the policy changed elsewhere", async () => {
+  it("reloads on a stale revision, surfaces the alert at the card top, and emits an error toast", async () => {
     api.get.mockResolvedValueOnce(access()).mockResolvedValueOnce(access({ revision: 4, policy: policy({ per_chat_hourly: 40 }) }));
     api.put.mockRejectedValue(new ApiError(409, "conflict", {}));
     await render();
     choose(select(t("settings-feishubot.group_access_per_hour")), "5");
     await flush();
     expect(api.get).toHaveBeenCalledTimes(2);
-    expect(document.body.textContent).toContain(t("settings-feishubot.group_access_conflict"));
+    const alert = host.querySelector('[data-settings-group="group-access"] [role="alert"]')!;
+    expect(alert.textContent).toContain(t("settings-feishubot.group_access_conflict"));
+    expect(api.toast).toHaveBeenCalledWith(t("settings-feishubot.group_access_conflict"), "error");
     expect(select(t("settings-feishubot.group_access_per_hour")).value).toBe("40");
+  });
+
+  it("surfaces a section-level save error inside the triggering DisclosureRow instead of burying it at the page bottom", async () => {
+    api.get.mockResolvedValue(access());
+    api.put.mockRejectedValue(new ApiError(500, "save failed", { error: "save failed" }));
+    await render();
+    click(disclosureToggle("group-access-groups"));
+    click(document.body.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-feishubot.group_access_remove", { name: "Project" })}"]`)!);
+    await flush();
+    const groupsContent = host.querySelector('[data-disclosure-content="group-access-groups"]')!;
+    expect(groupsContent.querySelector('[role="alert"]')?.textContent).toContain("save failed");
+    expect(api.toast).toHaveBeenCalledWith(expect.stringContaining("save failed"), "error");
   });
 });

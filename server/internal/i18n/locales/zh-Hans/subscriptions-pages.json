@@ -52,6 +52,7 @@
   "builtin.status.not_configured": "没设置",
   "builtin.status.not_signed_in": "没登录",
   "builtin.status.ok": "已连接",
+  "builtin.status.starting": "正在启动",
   "builtin.status.rate_limited": "被限速",
   "builtin.status_error": "现在连不上",
   "builtin.status_footer": "读取时间从 hub 上次启动算起。",

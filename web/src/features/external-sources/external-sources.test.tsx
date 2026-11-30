@@ -311,7 +311,9 @@ describe("external sources in Settings", () => {
       ? expect.stringContaining("Repository link") : "");
     expect(button("Connect external source", panel)).toBeUndefined();
     expect(button("Disconnect", panel)).toBeUndefined();
-    await click("Edit defaults", panel);
+    const policyRow = panel.querySelector<HTMLButtonElement>("[data-policy-summary-row] button");
+    if (policyRow) await act(async () => policyRow.click());
+    else await click("Edit defaults", panel);
     await wait(() => expect(dialog().textContent).toContain("Forwarding"));
     expect(dialog().textContent).not.toContain("Destination type");
     expect(dialog().textContent).not.toContain("Scope");
@@ -528,8 +530,8 @@ describe("external sources in Settings", () => {
     expect(host.querySelectorAll("[data-external-source-settings] ul li")).toHaveLength(15);
     await click("Show finished work (2)", host);
     expect(requests).toEqual([
-      { query: "?provider=github&channel=work", manager: "other-assistant" },
-      { query: "?provider=github&channel=work&done_only=true", manager: "other-assistant" },
+      { query: "?provider=github&channel=work&limit=5&offset=0", manager: "other-assistant" },
+      { query: "?provider=github&channel=work&done_only=true&limit=5&offset=0", manager: "other-assistant" },
     ]);
     expect(host.querySelectorAll("[data-external-source-settings] ul li")).toHaveLength(15);
     expect(button("Hide finished work", host)).toBeTruthy();

@@ -9,8 +9,8 @@ import (
 )
 
 type fakeAuth struct {
-	in          bool
-	lastCB      string
+	in     bool
+	lastCB string
 }
 
 func (f *fakeAuth) Status(context.Context) (wire.AuthStatus, error) {

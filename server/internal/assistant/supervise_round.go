@@ -307,7 +307,7 @@ func (s *Service) isBackgroundSession(ctx context.Context, id string) bool {
 // isBackgroundCallerOn reports whether session on machine is the current background supervisor or a manager-attested
 // forked round branch of it running on the machine authorized for the background supervisor.
 func (s *Service) isBackgroundCallerOn(ctx context.Context, machine, session string) bool {
-	if machine == "" || session == "" || s.isWorkMachine(machine) {
+	if machine == "" || session == "" {
 		return false
 	}
 	cfg := s.settings(ctx)
@@ -358,7 +358,7 @@ func (s *Service) backgroundMatcher(ctx context.Context, machine string) backgro
 		return backgroundMatch{}
 	}
 	base, bgMachine, cfgMachine, mainID := s.cachedBackgroundSettings(ctx)
-	if base == "" || s.isWorkMachine(machine) {
+	if base == "" {
 		return backgroundMatch{}
 	}
 	if cfgMachine == "" && bgMachine == "" {

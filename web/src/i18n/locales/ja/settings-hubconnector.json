@@ -9,6 +9,7 @@
   "checking": "確認中…",
   "no_status": "状態を取得できません",
   "signed_in_via": "サインイン",
+  "connection_via": "接続方式",
   "last_sync": "最終同期",
   "hub_side_note": "サインインはアシスタントの設定（manager.json）で設定します。ここでは状態のみ表示します。",
   "fix_title": "解決方法",

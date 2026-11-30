@@ -487,11 +487,11 @@ func TestContinuationTakeoverHoldPreventsConcurrentReplacement(t *testing.T) {
 	putTodo(e.s, Todo{ID: "todo_x", Title: "Ship the fix", Origin: "m1",
 		Agents: []TodoAgent{{MachineID: "box", SessionID: "agent01"}}})
 	task := PlanTask{ReuseTodo: "todo_x", Continues: "todo_x"}
-	if _, err := e.s.takeTodoForTask(ctx, "first-plan", "m1", task); err != nil {
+	if _, err := e.s.takeTodoForTask(ctx, "first-plan", "m1", &task); err != nil {
 		t.Fatal(err)
 	}
 	defer e.s.releaseTakenTodo("todo_x")
-	if _, err := e.s.takeTodoForTask(ctx, "second-plan", "m1", task); err == nil || !strings.Contains(err.Error(), "another plan") {
+	if _, err := e.s.takeTodoForTask(ctx, "second-plan", "m1", &task); err == nil || !strings.Contains(err.Error(), "another plan") {
 		t.Fatalf("concurrent continuation was not refused: %v", err)
 	}
 	if len(e.f.stopped) != 1 || todoCount(e.s) != 1 {

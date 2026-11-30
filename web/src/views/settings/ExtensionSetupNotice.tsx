@@ -7,7 +7,7 @@ import { chosenManager, stampedHeaders } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { Button, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { settingsHref } from "./href";
+import { settingsHref } from "../../lib/settings-href";
 
 type Setup = { name: string; missing: string[]; manager?: string };
 

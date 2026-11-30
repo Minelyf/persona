@@ -1118,3 +1118,15 @@ func TestVoiceAnswerOfTheBoundConversationIsFollowed(t *testing.T) {
 	}
 	a.noRunFrames()
 }
+
+func TestWithoutErrorStripsCodexAPIErrorPrefix(t *testing.T) {
+	if got := withoutError("API Error: unexpected status 503 Service Unavailable", "unexpected status 503 Service Unavailable"); got != "" {
+		t.Fatalf("expected empty after stripping Codex API Error prefix, got %q", got)
+	}
+	if got := withoutError("Partial answer.\n\nAPI Error: unexpected status 503 Service Unavailable", "unexpected status 503 Service Unavailable"); got != "Partial answer." {
+		t.Fatalf("expected partial answer kept without error text, got %q", got)
+	}
+	if got := withoutError("Answer about API Error: unexpected status 503 in logs.", "unexpected status 503"); got != "Answer about API Error: unexpected status 503 in logs." {
+		t.Fatalf("unexpectedly stripped inline prose: %q", got)
+	}
+}

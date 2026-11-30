@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -182,8 +183,8 @@ func TestPRStatusChangesDuringNeedsUserWakeWithoutMutatingCard(t *testing.T) {
 func TestNeedsUserExternalInfoDraftPRFeedbackKeepsDecision(t *testing.T) {
 	ctx := t.Context()
 	st := &feedbackTestFaultStore{
-		Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}},
-		key:   relayKey,
+		feedbackTestBackend: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}},
+		key:                 relayKey,
 	}
 	s, hub, task, posts, updates := setupNeedsUserTaskWithLark(t, st)
 	// The setup turn queued its own Lark report. Drain it before taking the card snapshot for PR feedback.
@@ -271,6 +272,7 @@ func TestNeedsUserExternalInfoDraftPRFeedbackKeepsDecision(t *testing.T) {
 	s.supervise.last = time.Time{}
 	s.supervise.mu.Unlock()
 	s.sendDigest(ctx)
+	waitForTodoRelayDrain(t, s)
 	var digest string
 	for _, notice := range hub.noticesTo("conv1") {
 		if strings.Contains(notice, "#issuecomment-81") {
@@ -631,6 +633,15 @@ func TestNeedsUserExternalInfoIdempotentDedupeAcrossSweepsAndRestart(t *testing.
 		return false
 	})
 	countAfterFirst := len(f.notices())
+	signal, ok := s.needsUserExternalInfoSignal(ctx, todoNow(s, todo.ID), superviseSignal{
+		Key: "pr:" + triageNormalizePRURL(url) + ":approved@sha-a", Detail: "PR approved", ExternalSource: url, PRURL: url,
+	}, s.needsUserRoundKey(todoNow(s, todo.ID)))
+	if !ok {
+		t.Fatal("missing approval wake")
+	}
+	waitFor(t, "acknowledged approval wake", func() bool {
+		return todoDeliveryState(t, s, wakeDeliveryKey(signal)) == todoruntime.Acked()
+	})
 
 	// Repeated sweep past deployRecheck with the exact same PR state must NOT emit another wake.
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck+time.Minute))
@@ -651,7 +662,9 @@ func TestNeedsUserExternalInfoIdempotentDedupeAcrossSweepsAndRestart(t *testing.
 		t.Fatal(err)
 	}
 	reloadedTodo := todoNow(reloaded, todo.ID)
-	reloaded.emitNeedsUserExternalInfo(ctx, reloadedTodo, url, "PR "+url+" was approved (checks: success).", "pr:"+triageNormalizePRURL(url)+":approved@sha-a")
+	if err := reloaded.enqueueTodoWake(ctx, signal); err != nil {
+		t.Fatal(err)
+	}
 	reloaded.sendDigest(ctx)
 	if len(nextHub.notices()) != 0 {
 		t.Fatalf("restarted service emitted duplicate wake for already-delivered signal key: %q", nextHub.notices())

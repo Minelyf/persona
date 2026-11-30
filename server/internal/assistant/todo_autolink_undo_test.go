@@ -65,14 +65,14 @@ type slowAutoLink struct {
 	finished chan bool // whether the held link was inserted
 }
 
-func (s *slowAutoLink) AutoLinkUnlinkedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time) (bool, []string, error) {
+func (s *slowAutoLink) AutoLinkUnlinkedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, run *db.TodoRun) (bool, []string, error) {
 	s.started <- struct{}{}
 	select {
 	case <-s.release:
 	case <-ctx.Done():
 		return false, nil, ctx.Err()
 	}
-	inserted, released, err := s.DB.AutoLinkUnlinkedTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt)
+	inserted, released, err := s.DB.AutoLinkUnlinkedTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, run)
 	s.finished <- inserted
 	return inserted, released, err
 }

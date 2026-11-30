@@ -30,6 +30,13 @@ let root: Root, host: HTMLDivElement;
 let inventory: HostWorkspace[], board: BoardState;
 let reads: string[], acknowledge: (ok: boolean) => void;
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+const waitForCatalog = async (title: string) => {
+  const deadline = Date.now() + 5_000;
+  while (host.querySelector("[data-catalog]")?.textContent !== title && Date.now() < deadline) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+  expect(host.querySelector("[data-catalog]")?.textContent).toBe(title);
+};
 const button = (key: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t(key))!;
 const click = async (key: string) => { act(() => button(key).click()); await flush(); };
 const input = (key: string, value: string) => act(() => {
@@ -87,7 +94,7 @@ describe("workspace binding updates the board and shared sidebar catalog", () =>
     expect(host.querySelector("[data-catalog]")?.textContent).toBe("");
     await act(async () => acknowledge(true)); await flush();
     expect(catalogReads()).toBe(before + 2);
-    expect(host.querySelector("[data-catalog]")?.textContent).toBe(project.title);
+    await waitForCatalog(project.title);
     const card = host.querySelector('[data-card-id="created-card"]');
     expect(card?.textContent).toContain(project.title);
     expect(card?.textContent).not.toContain(t("workspaceboard.space_not_found"));
@@ -106,7 +113,7 @@ describe("workspace binding updates the board and shared sidebar catalog", () =>
     expect(catalogReads()).toBe(before);
     await act(async () => acknowledge(true)); await flush();
     expect(catalogReads()).toBe(before + 2);
-    expect(host.querySelector("[data-catalog]")?.textContent).toBe(project.title);
+    await waitForCatalog(project.title);
     expect(host.querySelector('[data-card-id="created-card"]')?.textContent).not.toContain(t("workspaceboard.space_not_found"));
   });
 

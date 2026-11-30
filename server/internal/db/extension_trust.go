@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ type ExtensionTrust struct {
 // DefaultExtensionTrustRevision is the baseline for an extension with no stored trust or grants.
 const DefaultExtensionTrustRevision = "unset"
 
-// ErrExtensionTrustMoved means a replacement's expected revision no longer matches.
+// ErrExtensionTrustMoved means a replacement needs a current revision.
 var ErrExtensionTrustMoved = errors.New("extension trust changed")
 
 // ExtensionTrustOf reads one extension's trust level. An absent row has an empty level.
@@ -85,41 +86,73 @@ func (d *DB) ForgetExtensionTrust(ctx context.Context, extension string) error {
 	})
 }
 
-// SetExtensionTrust keeps extension's trust and replaces its granted categories with cats, as by says (the user).
-func (d *DB) SetExtensionTrust(ctx context.Context, extension, trust string, cats []string, by string) error {
-	_, err := d.ReplaceExtensionTrust(ctx, extension, trust, cats, by, nil)
-	return err
+// ReplaceExtensionTrust checks the revision under the same lock as writes. Legacy clients with no revision can
+// only narrow permissions: no promotion to owner and no new category, including for a current owner or an
+// extension with no stored trust. Categories are checked even for owners because they survive a later downgrade.
+func (d *DB) ReplaceExtensionTrust(ctx context.Context, extension, trust string, cats []string, by string, expected *string) (ExtensionTrust, error) {
+	return d.commitExtensionTrust(ctx, extension, by, func(current ExtensionTrust) (ExtensionTrust, error) {
+		if expected != nil {
+			if *expected != current.Revision {
+				return current, ErrExtensionTrustMoved
+			}
+		} else if (trust == "owner" && current.Trust != "owner") ||
+			slices.ContainsFunc(cats, func(cat string) bool { return !slices.Contains(current.Categories, cat) }) {
+			return current, ErrExtensionTrustMoved
+		}
+		return ExtensionTrust{Trust: trust, Categories: cats}, nil
+	})
 }
 
-// ReplaceExtensionTrust returns the state kept by the transaction, or the current state on a revision conflict.
-func (d *DB) ReplaceExtensionTrust(ctx context.Context, extension, trust string, cats []string, by string, expected *string) (ExtensionTrust, error) {
+// SetExtensionGrant sets one category to the requested state and preserves the trust level and all other categories.
+func (d *DB) SetExtensionGrant(ctx context.Context, extension, category string, granted bool, by string) (ExtensionTrust, error) {
+	return d.commitExtensionTrust(ctx, extension, by, func(current ExtensionTrust) (ExtensionTrust, error) {
+		index := slices.Index(current.Categories, category)
+		if (index >= 0) == granted {
+			return current, nil
+		}
+		next := current
+		next.Categories = slices.Clone(current.Categories)
+		if granted {
+			next.Categories = append(next.Categories, category)
+		} else {
+			next.Categories = slices.Delete(next.Categories, index, index+1)
+		}
+		if next.Trust == "" {
+			next.Trust = "third_party"
+		}
+		return next, nil
+	})
+}
+
+// commitExtensionTrust returns the committed state, or the current state on a revision conflict.
+func (d *DB) commitExtensionTrust(ctx context.Context, extension, by string, edit func(ExtensionTrust) (ExtensionTrust, error)) (ExtensionTrust, error) {
 	if extension == "" {
 		return ExtensionTrust{}, errors.New("extension trust: no extension")
 	}
-	if cats == nil {
-		cats = []string{} // NULL would match no row to delete
-	}
 	var state ExtensionTrust
 	err := d.withExtensionTrustWrite(ctx, extension, func(tx pgx.Tx) error {
-		if expected != nil {
-			all, err := extensionTrusts(ctx, tx, extension)
-			if err != nil {
-				return err
-			}
-			var found bool
-			state, found = all[extension]
-			if !found {
-				state = ExtensionTrust{Extension: extension, Revision: DefaultExtensionTrustRevision}
-			}
-			if *expected != state.Revision {
-				return ErrExtensionTrustMoved
-			}
+		all, err := extensionTrusts(ctx, tx, extension)
+		if err != nil {
+			return err
+		}
+		var found bool
+		state, found = all[extension]
+		if !found {
+			state = ExtensionTrust{Extension: extension, Revision: DefaultExtensionTrustRevision}
+		}
+		next, err := edit(state)
+		if err != nil || (next.Trust == state.Trust && slices.Equal(next.Categories, state.Categories)) {
+			return err
+		}
+		cats := next.Categories
+		if cats == nil {
+			cats = []string{} // NULL would match no row to delete
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO assistant_extension_trust (extension_id, trust, updated_at)
 			VALUES ($1, $2, clock_timestamp())
 			ON CONFLICT (extension_id) DO UPDATE SET trust = EXCLUDED.trust,
 				updated_at = GREATEST(EXCLUDED.updated_at, assistant_extension_trust.updated_at + interval '1 microsecond')`,
-			extension, trust); err != nil {
+			extension, next.Trust); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM assistant_extension_grants WHERE extension_id = $1 AND NOT (category = ANY($2::text[]))`,
@@ -130,7 +163,7 @@ func (d *DB) ReplaceExtensionTrust(ctx context.Context, extension, trust string,
 			SELECT $1, c, $3 FROM unnest($2::text[]) AS c ON CONFLICT (extension_id, category) DO NOTHING`, extension, cats, by); err != nil {
 			return err
 		}
-		all, err := extensionTrusts(ctx, tx, extension)
+		all, err = extensionTrusts(ctx, tx, extension)
 		state = all[extension]
 		return err
 	})

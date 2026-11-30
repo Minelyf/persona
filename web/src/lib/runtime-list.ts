@@ -65,7 +65,7 @@ export const runtimeSessions = new SessionList<Session>("/sessions", runtimeIden
 });
 // A scoped removal can mean that a row is still present in the all-sessions list.
 export const runtimeAgents = new SessionList<Session>(RUNTIME_AGENTS_PATH, runtimeIdentity, runtimeOrder, undefined, runtimeRemoval, {
-  onRefresh: () => { void refreshAgentsDisplay(); },
+  onRefresh: () => { void refreshAgentsDisplay(true); },
   pageCounts: () => pageCounts,
   pauseWhenHidden: true,
 });

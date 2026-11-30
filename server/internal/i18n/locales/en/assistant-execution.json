@@ -26,8 +26,20 @@
   "err_alias_taken": "Launcher name \"{launcher}\" is already used by \"{channel}\". Choose another alias.",
   "err_replace": "\"{launcher}\" can't be folded into channel \"{channel}\": it must be a launcher of its own whose runtime speaks one of the channel's protocols (or a direct API it serves), at most one per runtime, at the same address.",
   "err_no_last_good": "This conversation has no record of a run that went well yet.",
+  "err_no_alias": "{runtime} can't run on \"{channel}\" on this computer yet: it has no launcher for it.",
   "err_channel_key_is_reference": "Channel \"{channel}\": the key field takes the key itself, not a secret reference. Put the reference in the reference field, and it is read once while you save.",
   "reason_runtime_unmanaged": "\"{runtime}\" can't run as a managed launcher, so it can't use channel \"{channel}\".",
+  "reason_not_assistant_capable": "\"{runtime}\" cannot run Persona assistant chats on {machine}.",
+  "reason_not_assistant_capable_general": "\"{runtime}\" cannot run Persona assistant chats.",
   "err_channel_runs_nothing": "No runtime speaks what channel \"{channel}\" offers ({offers}), and it has no direct API endpoint.",
-  "err_rotate_manual": "Channel \"{channel}\" has a key typed in, not one read from a secret provider, so there is nothing to read again. Enter the new key to replace it."
+  "err_rotate_manual": "Channel \"{channel}\" has a key typed in, not one read from a secret provider, so there is nothing to read again. Enter the new key to replace it.",
+  "err_pool_role": "Changing execution pools needs full access.",
+  "err_pool_revision": "The execution pools were just changed elsewhere. Refresh and try again.",
+  "err_pool_not_found": "There is no such execution pool.",
+  "err_pool_no_rollback": "There is no execution pool version to roll back to.",
+  "err_pool_field": "The {field} of execution pool \"{pool}\" is not valid. Check it and save again.",
+  "err_pool_id": "Execution pool id \"{id}\" can't be used: use lowercase letters, digits, underscores and hyphens, starting with a letter or digit.",
+  "err_pool_alias_taken": "Alias \"{alias}\" is already used by execution pool \"{pool}\". Choose another alias.",
+  "err_pool_no_ready_machine": "No computer in execution pool \"{pool}\" is ready to run this right now.",
+  "err_pool_not_node": "Execution pool \"{pool}\" is an API pool and cannot start a computer Agent session."
 }

@@ -89,9 +89,8 @@ func (d *DB) AddWorkEvent(ctx context.Context, e WorkEvent) error {
 	if err != nil {
 		return err
 	}
-	_, err = d.pool.Exec(ctx, `INSERT INTO session_work_events (at, machine_id, session_id, kind, detail)
+	return d.execNonReplayableWrite(ctx, `INSERT INTO session_work_events (at, machine_id, session_id, kind, detail)
 		VALUES ($1, $2, $3, $4, $5)`, e.At, e.MachineID, e.SessionID, e.Kind, b)
-	return err
 }
 
 // WorkEvents are the events since since, oldest first.

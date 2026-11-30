@@ -1267,19 +1267,14 @@ place on the list: it is held while open only, as every opened row was before.
   badge and the Live Activity, which only know the hub's state.
 - **Clear Seen (N)**: a By Status section holding such rows has a text button between its title and its chevron
   (`FoldButton`'s `accessory`: a button of its own, the fold keeps the rest of the header), N the rows it lets go.
-- **When they go**: pull to refresh (on the web, reload), Clear Seen, a quick filter chosen (again), another computer, hub or assistant, a
-  new launch. Going to the background is none of these: the visit lasts however long the app was away, until one of
-  them. Mark All as Seen (a section's, a space's or a repository's) takes its rows at once, those already read there
-  too: a batch says the user is done with them. A row that works, needs the user or finishes unseen again goes where
-  its state puts it.
-- **The choice**: Settings › Appearance & Display › Agents List Layout › Seen Agents (on the web, Settings › General ›
-  Agent preferences › Seen Agents), **Stay Until Refresh** (the
-  default) or **Leave When the Chat Closes**, the behavior before #12514 (only the open row holds, #2213). It is this
-  device's: a list behavior, not the assistant's (4.1.1). The first time a read row stays, a neutral `NoticeBanner` at
-  the list's foot says so once, with **Change in Settings** (the page opens at the choice) and its ✕ (Principle 1: the
-  changed default is said, and the old one is a tap away); its words say what happens, not that it changed, so they
-  hold on a new install too. It floats over the list (`floatingFooter(over:shown:)`,
-  3.12), not in it: put in at the list's top while the chat was open over it, it moved the rows on the way back.
+- **When they go**: refresh, Clear Seen, choosing a quick filter again, changing the computer, hub or assistant, or
+  launching again clears the held rows. Web goes back to the regular groupings when you navigate to a different page
+  (#18021). A panel, a view change, or resolving a link to the same Agent's pane keeps the visit. Hover still freezes activity ordering.
+  Going to the background keeps the visit. Mark All as Seen clears the rows it acts on, including the read rows.
+  A row that resumes work, needs the user or finishes unseen goes where its state puts it.
+- **The native choice**: Settings › Appearance & Display › Agents List Layout › Seen Agents offers **Stay Until
+  Refresh** or **Leave When the Chat Closes**. The one-time floating notice explains the setting and opens it.
+  Web keeps rows for the current page automatically and still offers **Clear Seen (N)** for clearing them immediately.
 
 Why: one concept had two rules. The Unread filter kept a read row (`kept`) and the Assistant tray's Finished entry keeps
 a read task (#10922), but By Status moved it to the folded Seen section as soon as the chat was left, also on a tapped
@@ -1926,6 +1921,7 @@ machine path.
 | List read failure (web) | `ListError` (`web/src/ui/ListError.tsx`): a red `role="alert"` line saying what could not be read and why, with **Retry** under it, in place of the rows; the paged session lists and the sidebar's Agents list (its complete list, and By to-do's unread to-dos) draw it, so a failed read never leaves a list blank or on "Loading…" |
 | Persistent notice | `NoticeBanner` |
 | A short server-driven process (web) | `Steps` (`web/src/ui/Steps.tsx`): one line per step, the current one with a spinner and `aria-current="step"`, done ones ticked green, a stop crossed red, the rest numbered and quiet. The step comes from what the hub pushes, never a local timer. Used by the alert sheet's Redeploy and by **Switch to Persona Link** on the machine detail and the admin Machines row (#10662: confirmation dialog, "Starting…" at once, then the steps, then the result in plain words; nothing shown for an older hub) |
+| Moving work in the background (web, #18021) | The Machines alert sheet confirms the computers and selected Agents. One main-chat disclosure shows progress counts and opens to the outcome and next action for each Agent. The row keeps its place and whether it is open as results arrive. |
 | A short server-driven process (Apple) | `MachineLinkSwitchView`: the web's step vocabulary (one line per step, the current one with a spinner and a spoken **Current step**, done ones ticked, a stop crossed red), driven only by the hub's phase. **Switch to Persona Link** on the advanced computer detail (#10671) uses the shared `.accessibleConfirmationDialog`: the confirmation stays a dialog through xxxLarge and becomes a system alert above it, with both actions reachable. It keeps one app-lifetime start per computer across remounts, and **Check Status** after an uncertain answer refreshes the authoritative list without starting work. The unchanged hub state may offer Start again, but only another explicit confirmation posts; settled attempts expire after two minutes as on web. A running switch's disconnect suppresses the ordinary offline error and Reconnect; confirmed and unconfirmed SSH rollback are different messages |
 | A short server-driven process (Android) | `StepProgress` (`StepProgress.kt`): the same completed / current / pending vocabulary, driven only by the hub's phase. **Switch to Persona Link** on the advanced computer detail confirms before one start, stores "Starting…" immediately, then follows machine-list snapshots through checking, installing and connecting to success, SSH rollback or a recoverable warning; a changed hub phase outranks that local placeholder. An uncertain answer is read back from the computer's own hub, never automatically posted again; a failed or cancelled uncertain read leaves **Check status** instead of another start, and Reconnect stays closed while that answer is unresolved. An accepted active phase older than the hub's terminal-record window also becomes **Check status**, never perpetual progress or a timer-enabled retry; only a successful owning-hub read clears it. Attempts are keyed to the pairing generation so a replacement hub cannot inherit them. Older hubs add no card (#10671) |
 | Transient result | `Toast` shown by `ToastCapsule` (`apple/Persona/DesignSystem/Toasts.swift:7`) |
@@ -2009,7 +2005,7 @@ The iOS in-place selection view (`LiftSelection.swift`) draws the quote card und
 
 ### 3.12 Chat edges under floating chrome
 
-Where a conversation scrolls under the chrome that floats over it, the content fades out under a fog; no line ever cuts a message, and the chrome's controls float over the fog (#2909, #3696). iPhone and iPad; the frozen Mac keeps its edges.
+Where a conversation scrolls under the chrome that floats over it, the content fades out under a fog; no line ever cuts a message, and the chrome's controls float over the fog (#2909, #3696). iPhone and iPad; the frozen Mac keeps its edges. The Sidebar layout's column keeps its list's edges the same way (#18438).
 
 | Edge | Fog | Rules | Source |
 | --- | --- | --- | --- |
@@ -2017,6 +2013,7 @@ Where a conversation scrolls under the chrome that floats over it, the content f
 | Page footer actions (a page that isn't a chat) | material washed halfway back to the page's color (`Theme.groupedPage` behind a grouped list), whole from the bar's lower part through the bottom safe area, out along `EasedFade` to nothing a little above the bar's top | the page runs on behind the bar in a `safeAreaInset` and its last row clears it; the bar has no fill of its own, its pills (3.7) float over the blur. The material alone lit a black page's foot gray in dark. Not `safeAreaBar`: beside the iPad's floating sidebar it took 12 pt off a list's leading margin (its cards 8 pt from the sidebar, 20 from the other side), and on the to-do page its automatic edge was the hard one, a lighter band with a line along its top | `floatingFooter` (`apple/Persona/DesignSystem/FloatingPill.swift`) |
 | The open Duo's tab bar along the foot (upright, Separate layout, #4231) | none of its own: the bar floats over the page's foot as the system's tab bar | each tab's controller keeps the bar's room at its foot (`additionalSafeAreaInsets.bottom`, as the system's tab bar), so the page runs on behind the bar, its last row and its composer clear it; none while the keyboard is up, when the bar is away | `TabSwitchLayout.bottomRoom` (`apple/Persona/DesignSystem/TabSwitchDock.swift`) |
 | Footer (capsules, cards, composer) | page color only, clear `ChatView.newestGap` above the footer's top, solid from the capsules' bottom (`ChatView.underDockSolid`) to the list's bottom edge | in Persona's chats the list runs on behind the capsule row (`ChatView.underDock`) with the same extra room at its newest end, so messages rest where they would and the chat dims behind the capsules, gone by the composer; where the composer is the footer's top (Agents chats) it is gone by the composer's edge. The jump-to-latest arrow, the edge navigator and the footer are drawn over it | `FooterFog` (`apple/Persona/DesignSystem/FooterFog.swift`), `ChatView.underFooter` |
+| The Sidebar layout's column (its list, under the main conversation held at its top with a line under it, and down to its foot) | the column's own color (`UnifiedSidebar.columnColor`), solid at the list's edge and out along `EasedFade` over `ListEdgeFog.height` (`Theme.Space.l`) | a row scrolled up under the main conversation fades out above its line instead of being cut by it, and the list fades into the foot (the Needs You jump, the usage, New Chat), so the jump reads as the band of its own that it is (#18438). At rest at the top the fog lies over the Pages heading's own room above its name, so nothing there changes; at the foot it is under the Agents list's floating notice, and the list keeps the fog's height of room at its end, so its last row scrolls clear of it. The top wherever the column holds the main conversation (Merged, the Separate Persona tab's part), the foot in every part of the one column, the Separate Agents tab's too | `ListEdgeFog` (`apple/Persona/DesignSystem/FooterFog.swift`), `UnifiedSidebarColumn` (`apple/Persona/Views/Shell/UnifiedSidebar.swift`) |
 
 - Both fogs follow one eased curve (`EasedFade`: smoothstep in eight stops), so neither the start nor the end of a fade reads as an edge.
 - At rest the newest message is clear of the footer's fog: the fog above the footer is exactly the room the list keeps at its newest end.
@@ -2428,8 +2425,9 @@ loading/retry states and timestamps as other secondary views, and adds no primar
 
 ### 4.5 Push, notifications and reminders
 
-- The system prompt appears right after pairing and at launch, with no in-app explanation first (`apple/Persona/App/PushRegistrar.swift:41-53`, the options at `:174`). Requested options include time-sensitive. When denied, Settings explains and deep-links; allowing it there registers when the app comes back (#1861). A confirmed outage also puts one `NoticeBanner` on Persona's main screen (#9612): plain words for what cannot reach this device and one repair action, with denied permission deep-linking to system Settings and other causes opening Notifications settings. Its ✕ hides it on this device (#12319): a build installed straight from Xcode never gets pushes and could not clear it. A closed cause stays hidden, per hub, until pushes reach the device there again; a different cause (notifications turned off, an update needed) or another hub shows its own notice, and Settings › Notifications always shows the status. Unknown or unchecked hubs, a healthy route and a route whose only problem is one failed push stay silent; raw relay, APNs, HTTP and credential details remain in Settings.
-- Foreground: the system banner, suppressed for the visible session. No custom in-app push banner.
+- The system prompt never appears at launch or right after pairing (HIG-069, #18008): launch, pairing and a sign-out only register where notifications are already allowed (`PushRegistrar.registerIfPossible`). Persona asks in its own words first, with `PushPermissionAskNotice` (`apple/Persona/Views/Assistant/PushPermissionAsk.swift`): one sentence saying what notifications are for and **Turn On Notifications**, which shows the system's prompt (`PushRegistrar.requestPermission`). It appears only while the permission was never asked, on the checklist after pairing (the readiness step) and on Persona's main screen once a Needs you card waits or an agent works (`PushPermissionAsk.moment`); its ✕ hides it on this device. Requested options include time-sensitive. When denied, Settings explains and deep-links; allowing it there registers when the app comes back (#1861). A confirmed outage also puts one `NoticeBanner` on Persona's main screen (#9612), in the same place, before the ask: plain words for what cannot reach this device and one repair action, with denied permission deep-linking to system Settings and other causes opening Notifications settings. Its ✕ hides it on this device (#12319): a build installed straight from Xcode never gets pushes and could not clear it. A closed cause stays hidden, per hub, until pushes reach the device there again; a different cause (notifications turned off, an update needed) or another hub shows its own notice, and Settings › Notifications always shows the status. Unknown or unchecked hubs, a healthy route and a route whose only problem is one failed push stay silent; raw relay, APNs, HTTP and credential details remain in Settings.
+- Urgency (#18008): the hub keeps `time-sensitive`, which breaks through Focus, for a P0 approval an agent is blocked on (a permission, a screen dialog); questions, plans, forms and decisions are `active`, P2 cards and summaries `passive` (`server/internal/hub/push_interruption.go`). Quiet hours still make every one of them passive and silent.
+- Foreground (`ForegroundPresentation`, `apple/Persona/App/ForegroundNotice.swift`): nothing for the visible session or a quiet task; a notification about another chat that is not time-sensitive is a light in-app banner (an info `Toast` with its title and body and **Open**, which opens that chat) and stays in Notification Center without the system banner or sound; it never replaces a toast with a button or a pending step (Undo). Time-sensitive ones and those that name no chat (reminders, extensions, pairing, calls) keep the system banner.
 - Built-in water reminders use the system category `HEALTH_WATER` with Drank a Glass, Later and Log Another Amount (millilitre text input). All three run in the background; the hub's answer is a local notification. Receiving a reminder and completing an action refresh widget timelines. Repeated callbacks for the same reminder/button are coalesced per hub; failures allow a corrected retry. Log Water in Shortcuts returns the recorded amount and today's progress in a dialog, without opening the app.
 - Actions: Allow (needs unlock) and Deny on permissions; Approve and Send Back on plans; Reply on done (`apple/Persona/App/NotificationActions.swift:19-52`). Failures are posted as local notifications.
 - Live Activity: Allow and Deny buttons; Allow requires authentication. Stale after 15 minutes.
@@ -2846,6 +2844,11 @@ existing draft in the originating conversation. Opening or removing the quote le
 
 The task cards follow `docs/design/task-cards.md`, which holds the state tables and the reasons.
 
+An automatically approved plan enters the conversation as a hand-off, with a link to its task or Agent. Start,
+Edit, Dismiss and the trust checkbox belong to plans waiting for the owner. Start on an older copy of an already
+started plan returns its hand-off. An open web plan labels the ultracode control as default, on or off, and known Codex launches
+omit this Claude Code control.
+
 - **One card per task, when it is handed out** (#8237, replacing #5569's conclusion cards): the hand-off card is a task's only card in the chat, and it updates in place: its state word follows the task, and a start that failed or a turn the model service cut off reads as such on it, in the danger color, with why in plain words (a raw error stays in the task's details; one naming no known cause reads "Didn't start. Open it for details."). Receipts (done, stopped, failed to start, interrupted), reviews and reports are not drawn, old ones in the history neither, and nothing in the chat says where progress went. The task's row says it: In Progress and Needs You below. iOS, the web and Android since #8237 (Android: #8312). A failed start's and an interrupted task's Needs you row keeps `--danger-wash` with `--ink` words, as the conclusion cards had (contrast in D10 of `docs/design/task-cards.md`).
 - **Waiting for a computer** (#18034): when an approved task waits for automatic placement, the hand-off card and In Progress row show the hub's latest placement reason in the existing secondary line. A capacity or connection wait keeps its usual place in In Progress. Starting and failure take over once the wait ends. The Assistant snapshot and `todo_get` use the same reason.
 - **Rows that act** (#8237): a failed start's row in Needs You carries Retry and Remove, an interrupted one Continue (so does a usage limit nothing continues by itself, in In Progress), right under its words and aligned with them, as buttons of their own, never inside the row's tap. An unrecoverable conversation is the exception: its row says Invalid conversation, shows the full new-conversation guidance and has no Continue. A tap elsewhere on the row opens the task.
@@ -3100,7 +3103,7 @@ Titles of plans, permissions, questions and terminal prompts, the same on every 
 | --- | --- | --- | --- |
 | Plan | Plan awaiting approval | 计划等你审批 | プランの承認待ち |
 | Tool or command | Waiting for your approval; {agent} is waiting for your approval | 在等你批准；{agent} 在等你批准 | 承認を待っています；{agent}が承認を待っています |
-| Question | {agent} has a question (Claude by default, Persona for its own) | {agent} 在问你 | {agent}から質問があります |
+| Question | {agent} has a question (Claude for Claude Code, Persona for its own; a push from an agent the hub cannot name reads "Has a question", #18530) | {agent} 在问你 | {agent}から質問があります |
 | Terminal prompt | Terminal needs you | 终端等你处理 | ターミナルで対応が必要です |
 | A kind the client does not know | Needs you | 需要你 | 要対応 |
 
@@ -5050,6 +5053,27 @@ VoiceOver drop hint on Apple).
   dialog with the file ready to crop; nothing is saved until Upload / Save, and **Keep current** / **Keep Current
   Picture** / Cancel reverts it (principle 3).
 
+## Settings › Models as pages (web, #18378)
+
+Someone who only wants to say what their assistant runs on, and someone who connects gateways for several
+computers, no longer read the same long page. The tab is one page per layer of execution: **Pools** (what runs by
+default), **Connections** (where models come from), **Computers** (what each one can run) and **By use** (one use's
+own model). The everyday answer is the first page; each later page is one step more specialist (principle 2).
+
+- **One control, existing component**: the `Segmented` control Integrations uses for its view switch, under the tab's
+  title, with one line under it saying what the page is for. Segments never clip or wrap their text; at the narrowest
+  phone width the row itself may take a second line.
+- **Defaults first**: the tab opens on the first page the hub has. A hub that has not announced pools opens on
+  Connections with the provider list first, exactly as before the pages, and shows no Pools page.
+- **Nothing moves out of reach**: no setting was removed or changed meaning, and every address from before the pages
+  opens the page that holds what it names (`docs/web/web.md`, "Settings › Models is four pages").
+- **Looking at another page loses nothing**: a page that was opened stays as it was left (a draft, an open editor)
+  while the tab is open. Pages that replace one long page must keep this, since on the long page nothing was lost by
+  scrolling away.
+- **When a Settings tab becomes pages**: when it holds several ideas a person must tell apart to change one thing,
+  and the in-page outline only helps them jump between those ideas. A tab that is long but about one idea keeps the
+  outline (`SettingsChapter`).
+
 ## Integrations & Extensions in web Settings
 
 People connecting a service can find its account, delivery and sync settings under one name. The selected
@@ -5132,3 +5156,17 @@ it automatically upgrades to the reusable `SearchableSelect` (`web/src/ui/Search
 - **Keyboard & feedback**: supports `ArrowDown` / `ArrowUp` navigation, `Enter` to select and restore focus to the
   trigger, `Escape` or outside pointer interaction to dismiss without mutating the value, `bg-accent-tint` /
   `text-accent-ink` + check mark on the active selection, and a localized empty state when nothing matches.
+
+## Native sidebar space conversations
+
+Audience: everyday Assistant users organizing conversations by space. Each active space from the tracks API has an
+independent disclosure header, expanded by default, remembered per hub and space on the device. Extension navigation
+contributions do not control whether native spaces appear. Health keeps its existing entry and track kinds remain supported.
+
+Expanded spaces reuse the ordinary conversation row and opener, including unread and needs-you state. Collapsing a
+space keeps its needs-you conversations visible. About this space opens the native home for its description and management;
+New Chat opens that same home's space-bound composer. Requests that fail keep existing conversations and offer Retry.
+Headers use the existing sidebar glyph, spacing, type and disclosure tokens; every button label stays on one line.
+Foreground extension navigation supersedes older HTTP results, and unsuccessful tab changes restore authoritative selection.
+The UI change self-check follows principles 1–4 and 7; light/dark simulator review and optimized-build measurements remain
+required on an Apple build host before merge.

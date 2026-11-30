@@ -30,6 +30,43 @@ func FailureKindOf(err error) FailureKind {
 	return FailureOther
 }
 
+// LogReason is err as a log line may carry it. An error that holds a failed HTTP answer is `ai: HTTP <status>`,
+// followed by the gateway's error code (or, without a usable one, its error type) only when that is a short
+// identifier: never the response body or the error's message, which can echo the request (#18514). Any other error
+// is its own text.
+func LogReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	var h *httpError
+	if !errors.As(err, &h) {
+		return err.Error()
+	}
+	text := fmt.Sprintf("ai: HTTP %d", h.status)
+	label := errorIdentifier(h.code)
+	if label == "" {
+		label = errorIdentifier(h.errorType)
+	}
+	if label != "" {
+		text += " " + label
+	}
+	return text
+}
+
+// errorIdentifier is s when it reads as a machine identifier (ASCII letters, digits, '_', '.' or '-', at most 64
+// characters), else "": a gateway may put free text in its error code.
+func errorIdentifier(s string) string {
+	if s == "" || len(s) > 64 {
+		return ""
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '.' || r == '-') {
+			return ""
+		}
+	}
+	return s
+}
+
 // IsModelUnavailable tells a missing or key-inaccessible model from a missing endpoint or an invalid key.
 func IsModelUnavailable(err error) bool { return FailureKindOf(err) == FailureModelUnavailable }
 

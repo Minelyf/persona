@@ -109,22 +109,22 @@ func (e extensionSink) typing(ctx context.Context, on bool) {
 // receiveChannelMessage takes one of the owner's messages: a command, the answer to what was asked, or a message for the
 // conversation the channel talks to.
 // action is the owner's action the hub handed over with it: what it answers, it answers with that.
-func (s *Service) receiveChannelMessage(binding threadBindingRef, m channel.Message, action string) {
+func (s *Service) receiveChannelMessage(ctx context.Context, binding threadBindingRef, m channel.Message, action string, delivery *channelDelivery) (*channel.Run, error) {
 	if !s.threadBindingCurrent(binding) {
-		return
+		return nil, errChannelAdmissionChanged
 	}
 	id := binding.channel
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
+	var pluginErr error
 	plugin := sync.OnceValue(func() channel.View {
-		v, _ := s.pluginChannel(ctx, id)
+		v, _, err := s.pluginChannelNow(ctx, id)
+		pluginErr = err
 		return v
 	})
 	text := strings.TrimSpace(m.Text)
 	if strings.HasPrefix(text, "/") && len(m.Images) == 0 && len(m.Files) == 0 {
-		handled, rest := s.handleChannelCommand(ctx, &binding, m.ID, text, plugin)
+		handled, rest, err := s.handleChannelCommand(ctx, &binding, m.ID, text, plugin, delivery)
 		if handled {
-			return
+			return nil, err
 		}
 		// What a command did not take ("/new help me…") goes on without its name: answering a pending ask must not
 		// read "/new" as part of the answer. An unknown command returns the text unchanged, so non-command paths
@@ -133,50 +133,67 @@ func (s *Service) receiveChannelMessage(binding threadBindingRef, m channel.Mess
 		m.Text = text
 	}
 	if !s.threadBindingCurrent(binding) {
-		return
+		return nil, errChannelAdmissionChanged
 	}
-	if s.channelAnswerAsk(ctx, id, m, text, action) {
-		return
+	if handled, err := s.channelAnswerAsk(ctx, binding, m, text, action, delivery); handled {
+		return nil, err
 	}
-	if err := s.forwardChannelMessage(ctx, binding, plugin(), m); err != nil && s.threadBindingCurrent(binding) {
-		s.logf("channels: %s: send: %v", id, err)
-		_ = s.channelTell(ctx, id, m.ID, i18n.T(s.botLang(ctx), "assistant-channels_plugin.not_sent", i18n.Args{"error": clip(oneLine(err.Error()), 200)}), channel.OutNote)
+	v := plugin()
+	if pluginErr != nil {
+		return nil, channelDeliveryRetry{pluginErr}
 	}
+	return s.forwardChannelMessage(ctx, binding, v, m, delivery)
 }
 
 // handleChannelCommand runs one of the commands every channel has; false (and the text to send on) for one it does not
 // know: it may be the conversation's own (/compact).
-func (s *Service) handleChannelCommand(ctx context.Context, binding *threadBindingRef, messageID, text string, plugin func() channel.View) (bool, string) {
+func (s *Service) handleChannelCommand(ctx context.Context, binding *threadBindingRef, messageID, text string, plugin func() channel.View, delivery *channelDelivery) (bool, string, error) {
 	id := binding.channel
 	name, rest, _ := strings.Cut(text, " ")
 	rest = strings.TrimSpace(rest)
 	l := s.botLang(ctx)
 	reply := func(t string) {
 		if s.threadBindingCurrent(*binding) {
-			_ = s.channelTell(ctx, id, messageID, t, channel.OutNote)
+			if delivery != nil {
+				delivery.notice = t
+			} else {
+				_ = s.channelTell(ctx, id, messageID, t, channel.OutNote)
+			}
 		}
 	}
 	switch strings.ToLower(name) {
 	case "/help", "/帮助":
 		reply(i18n.T(l, "assistant-channels_plugin.help"))
 	case "/main", "/主对话":
-		if err := s.setChannelTarget(ctx, *binding, channel.Target{Kind: channel.TargetMain}); err != nil {
-			reply(i18n.T(l, "http-status.unavailable"))
-			return true, ""
+		var err error
+		if delivery != nil {
+			err = s.applyChannelRouteCommand(ctx, binding, delivery, channel.TargetMain)
+		} else {
+			err = s.setChannelTarget(ctx, *binding, channel.Target{Kind: channel.TargetMain})
+		}
+		if err != nil {
+			if delivery == nil {
+				reply(i18n.T(l, "http-status.unavailable"))
+			}
+			return true, "", err
 		}
 		reply(i18n.T(l, "assistant-channels_plugin.now_to_main"))
 	case "/new", "/新对话":
 		// In a thread it starts the thread over; the channel's target stays where it is.
 		threaded := binding.isThread()
 		var err error
-		if threaded {
+		if delivery != nil {
+			err = s.applyChannelRouteCommand(ctx, binding, delivery, channel.TargetNew)
+		} else if threaded {
 			err = s.resetThreadBinding(binding)
 		} else {
 			err = s.setChannelTarget(ctx, *binding, channel.Target{Kind: channel.TargetNew})
 		}
 		if err != nil {
-			reply(i18n.T(l, "http-status.unavailable"))
-			return true, ""
+			if delivery == nil {
+				reply(i18n.T(l, "http-status.unavailable"))
+			}
+			return true, "", err
 		}
 		if rest == "" {
 			if threaded {
@@ -184,29 +201,37 @@ func (s *Service) handleChannelCommand(ctx context.Context, binding *threadBindi
 			} else {
 				reply(i18n.T(l, "assistant-channels_plugin.next_is_new"))
 			}
-			return true, ""
+			return true, "", nil
 		}
-		return false, rest // "/new help me…": the rest starts it
+		return false, rest, nil // "/new help me…": the rest starts it
 	case "/stop", "/停":
 		rt, err := s.channelRoute(ctx, *binding, plugin())
 		if !s.threadBindingCurrent(*binding) {
-			return true, ""
+			return true, "", errChannelAdmissionChanged
 		}
 		switch {
 		case err != nil:
 			reply(i18n.T(l, "assistant-channels_plugin.not_stopped", i18n.Args{"error": err.Error()}))
+			return true, "", err
 		case rt.isNew:
 			reply(i18n.T(l, "assistant-channels_plugin.nothing_running"))
 		default:
+			if delivery != nil {
+				checkpoint := delivery.checkpoint
+				checkpoint.SingleUse = true
+				if err := s.checkpointChannelDelivery(ctx, *binding, delivery, checkpoint); err != nil {
+					return true, "", err
+				}
+			}
 			if err := s.call(ctx, rt.machine, "session.interrupt", map[string]any{"session_id": rt.session.SessionID}, nil); err != nil {
 				reply(i18n.T(l, "assistant-channels_plugin.not_stopped", i18n.Args{"error": clip(oneLine(err.Error()), 200)}))
-				return true, ""
+				return true, "", err
 			}
 			c := &s.chans
 			c.mu.Lock()
 			if !c.bindingCurrent(*binding) {
 				c.mu.Unlock()
-				return true, ""
+				return true, "", errChannelAdmissionChanged
 			}
 			c.st.Runs = slices.DeleteFunc(c.st.Runs, func(r *channel.Run) bool { return r.Channel == id && r.SessionID == rt.session.SessionID })
 			s.saveChannelStateLocked()
@@ -218,9 +243,9 @@ func (s *Service) handleChannelCommand(ctx context.Context, binding *threadBindi
 	case "/status", "/状态":
 		reply(s.channelStatusText(ctx, *binding, plugin()))
 	default:
-		return false, text
+		return false, text, nil
 	}
-	return true, ""
+	return true, "", nil
 }
 
 func (s *Service) channelStatusText(ctx context.Context, binding threadBindingRef, v channel.View) string {
@@ -310,23 +335,43 @@ func (s *Service) channelRoute(ctx context.Context, binding threadBindingRef, v 
 	return s.resolveBotTarget(ctx, botTarget{Kind: targetPersona})
 }
 
-// forwardChannelMessage sends the owner's message to the conversation the channel talks to (starting it when there is none
-// yet) and follows its turn.
-func (s *Service) forwardChannelMessage(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message) error {
+// forwardChannelMessage pins the destination and rendered input before any node
+// write. Recovery uses the same execution identity and the original target.
+func (s *Service) forwardChannelMessage(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message, delivery *channelDelivery) (*channel.Run, error) {
+	turn, err := s.prepareChannelTurn(ctx, binding, v, m)
+	if err != nil || turn == nil {
+		return nil, err
+	}
+	if delivery != nil {
+		if turn.Start != nil {
+			if err := s.prepareChannelFirstTurn(ctx, turn.Run.MachineID, turn.Start); err != nil {
+				return nil, err
+			}
+		}
+		checkpoint := delivery.checkpoint
+		checkpoint.Turn = turn
+		if err := s.checkpointChannelDelivery(ctx, binding, delivery, checkpoint); err != nil {
+			return nil, err
+		}
+	}
+	return s.dispatchChannelTurn(ctx, binding, turn, false)
+}
+
+func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message) (*preparedChannelTurn, error) {
 	if !s.threadBindingCurrent(binding) {
-		return nil
+		return nil, errChannelAdmissionChanged
 	}
 	id := binding.channel
 	if v.ID == "" {
-		return fmt.Errorf("no channel %s", id)
+		return nil, fmt.Errorf("no channel %s", id)
 	}
 	if v.Kind == channel.KindMention && m.Owner == nil {
-		return errors.New(i18n.T(s.botLang(ctx), "assistant-channels_plugin.mention_owner_required"))
+		return nil, errors.New(i18n.T(s.botLang(ctx), "assistant-channels_plugin.mention_owner_required"))
 	}
 	caps := v.Capabilities.Normalized()
 	rt, err := s.channelRoute(ctx, binding, v)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	hello := s.hello(ctx)
 	lang := i18n.Lang(hello.Locale)
@@ -362,72 +407,45 @@ func (s *Service) forwardChannelMessage(ctx context.Context, binding threadBindi
 		}
 		path, err := s.uploadBytes(ctx, rt.machine, firstNonEmpty(f.Name, "file"), f.Data)
 		if err != nil {
-			return fmt.Errorf("%s%w", i18n.T(s.botLang(ctx), "assistant-channels_plugin.save_file", i18n.Args{"machine": rt.machineName}), err)
+			return nil, fmt.Errorf("%s%w", i18n.T(s.botLang(ctx), "assistant-channels_plugin.save_file", i18n.Args{"machine": rt.machineName}), err)
 		}
 		in.Files = append(in.Files, path)
 	}
 	in.Unsupported = slices.Compact(in.Unsupported)
 	if m.Empty() && len(images) == 0 {
-		return nil
+		return nil, nil
 	}
 	text := prompts.RenderChannelMessage(in)
 	var ext map[string]string
 	if v.Kind == channel.KindMention {
 		ext = map[string]string{"chat": m.Chat, "thread": m.Topic, "public": "1"}
 	}
-	if !s.threadBindingCurrent(binding) {
-		return nil
-	}
-	run := &channel.Run{ID: id + "_" + m.ID, Channel: id, ReplyTo: m.ID, TargetKind: channel.TargetConversation, Label: rt.label, Ext: ext,
+	run := channel.Run{ID: id + "_" + m.ID, Channel: id, ReplyTo: m.ID, MachineID: rt.machine, TargetKind: channel.TargetConversation, Label: rt.label, Ext: ext,
 		Started: time.Now().UTC(), Probe: channel.Probe(in.Text, append(slices.Clone(in.Files), in.Forward, in.Quote)...)}
-	threaded := binding.isThread()
 	if rt.isNew {
-		sess, err := s.Start(ctx, StartParams{Text: text, Images: images, Main: rt.main, Origin: OriginChannel, OriginRef: id, Public: v.Kind == channel.KindMention})
-		if err != nil {
-			return fmt.Errorf("%s%w", i18n.T(s.botLang(ctx), "assistant-channels_plugin.not_started"), err)
-		}
-		if !s.threadBindingCurrent(binding) {
-			return nil
-		}
-		if !threaded && !rt.main { // /new: the chat goes on in it
-			_ = s.setChannelTarget(ctx, binding, channel.Target{
-				Kind: channel.TargetConversation, MachineID: sess.MachineID, SessionID: sess.SessionID,
-			}) // Follow the turn even if the new target could not be saved.
-		}
-		run.MachineID, run.SessionID, run.Probe = sess.MachineID, sess.SessionID, ""
-	} else {
-		sid := rt.session.SessionID
-		run.MachineID, run.SessionID = rt.machine, sid
-		run.Base = s.lastSeq(ctx, rt.machine, sid)
-		cid := channel.ClientMsgID(id, m.ID)
-		run.MsgIDs = []string{cid}
-		p := map[string]any{"session_id": sid, "text": text, "client_msg_id": cid}
-		if v.Kind == channel.KindMention {
-			p["public"] = true
-		}
-		if len(images) > 0 {
-			p["images"] = images
-		}
-		if !s.threadBindingCurrent(binding) {
-			return nil
-		}
-		s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid}) // unarchived, and its title the user's to keep
-		params, err := s.SendParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p})
-		if err != nil {
-			return err
-		}
-		if !s.threadBindingCurrent(binding) {
-			return nil
-		}
-		if err := s.sendOnce(ctx, rt.machine, params); err != nil {
-			return err
-		}
+		return &preparedChannelTurn{Run: run, Start: &channelFirstTurn{Text: text, Images: images, Main: rt.main, Public: v.Kind == channel.KindMention}}, nil
 	}
-	if threaded && !s.refreshThreadBinding(binding, run.MachineID, run.SessionID) {
-		return nil
+	sid := rt.session.SessionID
+	run.SessionID = sid
+	run.Base = s.lastSeq(ctx, rt.machine, sid)
+	cid := channel.ClientMsgID(id, m.ID)
+	run.MsgIDs = []string{cid}
+	p := map[string]any{"session_id": sid, "text": text, "client_msg_id": cid}
+	if v.Kind == channel.KindMention {
+		p["public"] = true
 	}
-	s.startChannelRunForBinding(run, &binding)
-	return nil
+	if len(images) > 0 {
+		p["images"] = images
+	}
+	if !s.threadBindingCurrent(binding) {
+		return nil, errChannelAdmissionChanged
+	}
+	s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid}) // unarchived, and its title the user's to keep
+	params, err := s.SendParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p})
+	if err != nil {
+		return nil, err
+	}
+	return &preparedChannelTurn{Run: run, Send: params}, nil
 }
 
 // sendOnce sends a message to a conversation under the hub's once-only guard (session.send_once): a message id the
@@ -667,7 +685,7 @@ func (c *channelsBook) noteEndedLocked(a *channel.Ask) {
 // channelAnsweredElsewhere: nothing waits in channel id, but text reads as a late reply to its latest ask that ended
 // elsewhere (#5093): the owner is told so, and the words do not go into the conversation as a new message. Any other
 // message forgets that ask: what comes after it is ordinary.
-func (s *Service) channelAnsweredElsewhere(ctx context.Context, id string, m channel.Message, text string) bool {
+func (s *Service) channelAnsweredElsewhere(ctx context.Context, id string, m channel.Message, text string, delivery *channelDelivery) bool {
 	c := &s.chans
 	c.mu.Lock()
 	e, ok := c.lastEnded[id]
@@ -677,32 +695,50 @@ func (s *Service) channelAnsweredElsewhere(ctx context.Context, id string, m cha
 	if !fresh || len(m.Images) > 0 || len(m.Files) > 0 || !channel.ReadsAsAnswer(e.ask, text) {
 		return false
 	}
-	_ = s.channelTell(ctx, id, m.ID, i18n.T(s.botLang(ctx), "assistant-channels_plugin.answered_elsewhere"), channel.OutNote)
+	s.channelAdmissionReply(ctx, id, m.ID, i18n.T(s.botLang(ctx), "assistant-channels_plugin.answered_elsewhere"), delivery)
 	return true
+}
+
+func (s *Service) channelAdmissionReply(ctx context.Context, id, messageID, text string, delivery *channelDelivery) {
+	if delivery == nil {
+		_ = s.channelTell(ctx, id, messageID, text, channel.OutNote)
+	} else if delivery.notice == "" {
+		delivery.notice = text
+	} else {
+		delivery.notice += "\n\n" + text
+	}
 }
 
 // channelAnswerAsk takes the owner's message as the answer to the latest thing asked in the channel; false when
 // nothing waits (or what waited was answered elsewhere): the message is then an ordinary one. A question asked
 // without waiting (channel.Ask.Later) holds no turn and may be up for hours, so it takes only a reply that reads as
 // its answer (an option's number or name); other words answer what was asked before it, else are an ordinary message.
-func (s *Service) channelAnswerAsk(ctx context.Context, id string, m channel.Message, text, action string) bool {
+func (s *Service) channelAnswerAsk(ctx context.Context, binding threadBindingRef, m channel.Message, text, action string, delivery *channelDelivery) (bool, error) {
 	if text == "" {
-		return false
+		return false, nil
 	}
+	id := binding.channel
 	c := &s.chans
 	c.mu.Lock()
 	s.loadChannelStateLocked(ctx)
 	waits := slices.ContainsFunc(c.st.Asks, func(a *channel.Ask) bool { return a.Channel == id })
 	c.mu.Unlock()
 	if !waits {
-		return s.channelAnsweredElsewhere(ctx, id, m, text)
+		return s.channelAnsweredElsewhere(ctx, id, m, text, delivery), nil
 	}
 	pending := s.pendingIDs(ctx) // before s.chans.mu: a call to the hub is never made under it
 	l := s.botLang(ctx)
 	if pending == nil {
-		return false // the hub could not be asked: an ordinary message
+		if delivery != nil {
+			return true, channelDeliveryRetry{errors.New("the pending channel questions could not be read")}
+		}
+		return false, nil
 	}
 	c.mu.Lock()
+	if !c.bindingCurrent(binding) {
+		c.mu.Unlock()
+		return true, errChannelAdmissionChanged
+	}
 	n := len(c.st.Asks)
 	c.st.Asks = slices.DeleteFunc(c.st.Asks, func(a *channel.Ask) bool {
 		at, ok := pending[a.ID]
@@ -723,7 +759,15 @@ func (s *Service) channelAnswerAsk(ctx context.Context, id string, m channel.Mes
 	}
 	if a == nil {
 		c.mu.Unlock()
-		return s.channelAnsweredElsewhere(ctx, id, m, text)
+		return s.channelAnsweredElsewhere(ctx, id, m, text, delivery), nil
+	}
+	if delivery != nil {
+		checkpoint := delivery.checkpoint
+		checkpoint.SingleUse = true
+		if err := s.writeChannelCheckpointLocked(ctx, delivery, binding.generation, checkpoint, nil); err != nil {
+			c.mu.Unlock()
+			return true, err
+		}
 	}
 	delete(c.lastEnded, id) // this reply answers one still waiting: an ask that ended before it is past
 	// A question ask can sit at its final step while it is otherwise still pending: after a crash between ReadAnswer
@@ -739,16 +783,20 @@ func (s *Service) channelAnswerAsk(ctx context.Context, id string, m channel.Mes
 		// the resolution's copy here under the lock so the two never touch the same map concurrently.
 		r.Answers = maps.Clone(r.Answers)
 	}
+	var nextQuestion string
+	if !done && again == "" {
+		nextQuestion = channel.QuestionText(l, a, a.Step)
+	}
 	s.saveChannelStateLocked()
 	c.mu.Unlock()
-	reply := func(t string) { _ = s.channelTell(ctx, id, m.ID, t, channel.OutNote) }
+	reply := func(t string) { s.channelAdmissionReply(ctx, id, m.ID, t, delivery) }
 	switch {
 	case again != "":
 		reply(again)
-		return true
+		return true, nil
 	case !done:
-		reply(channel.QuestionText(l, a, a.Step)) // a question answered, the next one asked
-		return true
+		reply(nextQuestion)
+		return true, nil
 	}
 	var expected *time.Time
 	if !a.CreatedAt.IsZero() {
@@ -790,7 +838,7 @@ func (s *Service) channelAnswerAsk(ctx context.Context, id string, m channel.Mes
 	if left > 0 {
 		reply(i18n.T(l, "assistant-channels_plugin.more_waiting", i18n.Args{"count": left}))
 	}
-	return true
+	return true, err
 }
 
 // resolveInteraction answers a card as the user did in channel ch (interactions.resolve), with the owner's action the

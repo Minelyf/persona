@@ -192,7 +192,9 @@ export function Information({ d, embedded = false, builtinUpdateNote = false }: 
       <Row label={t("settings-extensions.extension_id")} mono wrapValue><span className="select-text">{d.id}</span></Row>
       <Row label={t("settings-extensions.source")} wrapValue>{source}</Row>
       <Row label={t("settings-extensions.extension_type")} wrapValue>{type || missing}</Row>
-      <Row label={t("settings-extensions.runtime")} hint={type ? t("settings-extensions.runtime_hint") : undefined} wrapHint>{missing}</Row>
+      {!embedded && (
+        <Row label={t("settings-extensions.runtime")} hint={type ? t("settings-extensions.runtime_hint") : undefined} wrapHint>{missing}</Row>
+      )}
       <Row label={t("settings-extensions.installed_from")} mono wrapValue><span data-extension-provenance className="min-w-0 break-all select-text">{provenance}</span></Row>
       {builtinUpdateNote && d.source === "builtin" && <SettingsHint>{t("settings-extensions.builtin_updates")}</SettingsHint>}
       {outsideMarket && <SettingsHint><span data-extension-source-notice>{t("settings-extensions.source_outside_market")}</span></SettingsHint>}

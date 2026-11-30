@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "machine-handoff.schema.json",
+  "title": "Machine handoff",
+  "description": "An owner-confirmed background job and the status of each requested Agent handoff. The assistant feed keeps one item for the whole job (#18021).",
+  "x-out": {
+    "go": "server/internal/assistantwire/machine_handoff_gen.go",
+    "ts": "web/src/lib/machine-handoff-wire.ts"
+  },
+  "$defs": {
+    "MachineHandoffState": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["pending", "finished"]
+    },
+    "MachineHandoffItemState": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["queued", "waiting_for_source", "moving", "moved", "failed", "unconfirmed"]
+    },
+    "MachineHandoffReason": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["agent_changed", "agent_needs_attention", "source_unavailable", "target_unavailable", "workspace_unavailable", "start_failed"]
+    },
+    "MachineHandoffRequestID": {
+      "type": "string",
+      "x-id": "MachineHandoffRequestID",
+      "pattern": "^[a-f0-9]{32}$",
+      "description": "Client-generated identifier for retrying the same machine handoff."
+    },
+    "MachineHandoffRequest": {
+      "type": "object",
+      "required": ["request_id", "source_machine_id", "target_machine_id", "session_ids"],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/MachineHandoffRequestID" },
+        "source_machine_id": { "type": "string", "x-id": "MachineID" },
+        "target_machine_id": { "type": "string", "x-id": "MachineID" },
+        "session_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": { "type": "string", "x-id": "SessionID" }
+        }
+      }
+    },
+    "MachineHandoffItem": {
+      "type": "object",
+      "required": ["session_id", "state"],
+      "properties": {
+        "session_id": { "type": "string", "x-id": "SessionID" },
+        "todo_id": { "type": "string", "x-id": "TodoID" },
+        "title": { "type": "string" },
+        "state": { "$ref": "#/$defs/MachineHandoffItemState" },
+        "reason": { "$ref": "#/$defs/MachineHandoffReason" },
+        "target_session_id": { "type": "string", "x-id": "SessionID" },
+        "attempt_until": { "type": "string", "format": "date-time", "description": "Recovery deadline for a persisted in-flight attempt." }
+      }
+    },
+    "MachineHandoffJob": {
+      "type": "object",
+      "required": ["source_machine_id", "target_machine_id", "source_name", "target_name", "state", "total", "moved", "failed", "unconfirmed", "items"],
+      "properties": {
+        "source_machine_id": { "type": "string", "x-id": "MachineID" },
+        "target_machine_id": { "type": "string", "x-id": "MachineID" },
+        "source_name": { "type": "string" },
+        "target_name": { "type": "string" },
+        "state": { "$ref": "#/$defs/MachineHandoffState" },
+        "total": { "type": "integer", "minimum": 1 },
+        "moved": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "unconfirmed": { "type": "integer", "minimum": 0 },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/MachineHandoffItem" }, "minItems": 1 }
+      }
+    }
+  }
+}

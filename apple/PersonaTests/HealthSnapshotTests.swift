@@ -33,6 +33,23 @@ struct HealthSnapshotTests {
         UserDefaults.standard.set(true, forKey: healthAskedKey)
     }
 
+    /// Runs `body` while holding the shared `HealthAccessTestLock` so async tests in `HealthSnapshotTests` and
+    /// `HealthAccessTests` never race on `phoneAuth.health.asked`.
+    private func withGrantedHealthInSettings<T>(_ body: () async throws -> T) async rethrows -> T {
+        try await HealthAccessTestLock.withLock {
+            let previousFlag = UserDefaults.standard.object(forKey: healthAskedKey)
+            grantHealthInSettings()
+            defer {
+                if let previousFlag {
+                    UserDefaults.standard.set(previousFlag, forKey: healthAskedKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: healthAskedKey)
+                }
+            }
+            return try await body()
+        }
+    }
+
     private func decode(_ content: [ToolContent]) -> JSONValue? {
         guard let text = content.first?.text, let data = text.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(JSONValue.self, from: data)
@@ -164,64 +181,61 @@ struct HealthSnapshotTests {
     // MARK: - Locked phone paths
 
     @Test func lockedPhoneServesTheSnapshotWithoutTouchingHealthKit() async throws {
-        let wasAsked = UserDefaults.standard.bool(forKey: healthAskedKey)
-        defer { UserDefaults.standard.set(wasAsked, forKey: healthAskedKey) }
-        grantHealthInSettings()
-        let now = Date()
-        let store = FakeHealthSnapshotStore()
-        await store.set(snapshot: makeSnapshot(asOf: now))
+        try await withGrantedHealthInSettings {
+            let now = Date()
+            let store = FakeHealthSnapshotStore()
+            await store.set(snapshot: makeSnapshot(asOf: now))
 
-        let content = try await HealthTool.summary(
-            .object(["metrics": .array([.string("steps")]), "days": .number(7)]),
-            snapshotStore: store,
-            isDataAvailable: { false }
-        )
-        let answer = try #require(decode(content))
-        guard case .object(let object) = answer else { Issue.record("answer is not an object"); return }
-        #expect(object["source"] == .string("snapshot"))
-        #expect(object["as_of"] == .string(ToolDate.string(now)))
+            let content = try await HealthTool.summary(
+                .object(["metrics": .array([.string("steps")]), "days": .number(7)]),
+                snapshotStore: store,
+                isDataAvailable: { false }
+            )
+            let answer = try #require(decode(content))
+            guard case .object(let object) = answer else { Issue.record("answer is not an object"); return }
+            #expect(object["source"] == .string("snapshot"))
+            #expect(object["as_of"] == .string(ToolDate.string(now)))
+        }
     }
 
     @Test func lockedPhoneWithoutSnapshotSaysDeviceLocked() async {
-        let wasAsked = UserDefaults.standard.bool(forKey: healthAskedKey)
-        defer { UserDefaults.standard.set(wasAsked, forKey: healthAskedKey) }
-        grantHealthInSettings()
-        await #expect(throws: ToolFailure.self) {
-            _ = try await HealthTool.summary(
-                .object(["days": .number(7)]),
-                snapshotStore: FakeHealthSnapshotStore(),
-                isDataAvailable: { false }
-            )
-        }
-        do {
-            _ = try await HealthTool.summary(
-                .object(["days": .number(7)]),
-                snapshotStore: FakeHealthSnapshotStore(),
-                isDataAvailable: { false }
-            )
-        } catch {
-            let text = ToolErrors.describe(error)
-            #expect(text.contains("device_locked"))
-            #expect(!text.contains("Protected health data is inaccessible"), "the raw English HKError must not reach the fields")
+        await withGrantedHealthInSettings {
+            await #expect(throws: ToolFailure.self) {
+                _ = try await HealthTool.summary(
+                    .object(["days": .number(7)]),
+                    snapshotStore: FakeHealthSnapshotStore(),
+                    isDataAvailable: { false }
+                )
+            }
+            do {
+                _ = try await HealthTool.summary(
+                    .object(["days": .number(7)]),
+                    snapshotStore: FakeHealthSnapshotStore(),
+                    isDataAvailable: { false }
+                )
+            } catch {
+                let text = ToolErrors.describe(error)
+                #expect(text.contains("device_locked"))
+                #expect(!text.contains("Protected health data is inaccessible"), "the raw English HKError must not reach the fields")
+            }
         }
     }
 
     @Test func lockedPhoneWithExpiredSnapshotSaysDeviceLocked() async {
-        let wasAsked = UserDefaults.standard.bool(forKey: healthAskedKey)
-        defer { UserDefaults.standard.set(wasAsked, forKey: healthAskedKey) }
-        grantHealthInSettings()
-        let store = FakeHealthSnapshotStore()
-        let asOf = Date().addingTimeInterval(-HealthSnapshot.maximumAge - 60)
-        await store.set(snapshot: makeSnapshot(asOf: asOf))
-        do {
-            _ = try await HealthTool.summary(
-                .object(["days": .number(7)]),
-                snapshotStore: store,
-                isDataAvailable: { false }
-            )
-            Issue.record("an expired snapshot must not produce a snapshot answer")
-        } catch {
-            #expect(ToolErrors.describe(error).contains("device_locked"))
+        await withGrantedHealthInSettings {
+            let store = FakeHealthSnapshotStore()
+            let asOf = Date().addingTimeInterval(-HealthSnapshot.maximumAge - 60)
+            await store.set(snapshot: makeSnapshot(asOf: asOf))
+            do {
+                _ = try await HealthTool.summary(
+                    .object(["days": .number(7)]),
+                    snapshotStore: store,
+                    isDataAvailable: { false }
+                )
+                Issue.record("an expired snapshot must not produce a snapshot answer")
+            } catch {
+                #expect(ToolErrors.describe(error).contains("device_locked"))
+            }
         }
     }
 

@@ -440,3 +440,80 @@ describe("work-session delivery", () => {
     expect(getState().launches[id]).toMatchObject({ phase: "failed", uncertain: true, repeatOnly: true, model: work.model });
   });
 });
+
+describe("execution pool delivery", () => {
+  it("lets the pool choose machine B when no machine-specific directory was chosen", async () => {
+    const routedSession = { machine_id: "machine-b", session_id: "sess-b-1", title: "Pool Run", cwd: "/checkout/b", status: "idle" };
+    const file = pickAttachment(new File(["report"], "report.txt", { type: "text/plain" }));
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ session: routedSession }))
+      .mockResolvedValueOnce(response({ path: "/uploads/report.txt" }))
+      .mockResolvedValueOnce(response({}));
+    vi.stubGlobal("fetch", fetcher);
+
+    const id = launchAgent({
+      machineId: "machine-a",
+      cwd: "",
+      launcher: "",
+      pool: "coding-pool",
+      stickyMachine: "machine-a",
+      text: "run tests",
+      attachments: [file],
+    });
+    vi.stubGlobal("location", { pathname: `/s/machine-a/${id}` });
+
+    await advanceDelivery(0);
+    await vi.waitFor(() => expect(getState().launches[id].phase).toBe("ready"));
+
+    const startBody = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(startBody).toMatchObject({
+      pool: "coding-pool",
+      sticky_machine: "machine-a",
+      async: true,
+      name_hint: "run tests",
+    });
+    expect(startBody.machine_id).toBeUndefined();
+    expect(startBody.cwd).toBeUndefined();
+    expect(startBody.machine_dirs).toBeUndefined();
+    expect(startBody.allowed_machines).toBeUndefined();
+
+    expect(fetcher.mock.calls[1][0]).toBe("/api/v1/machines/machine-b/files?name=report.txt");
+    expect(fetcher.mock.calls[2][0]).toBe("/api/v1/sessions/machine-b/sess-b-1/messages");
+    expect(navigate).toHaveBeenLastCalledWith({ name: "session", mid: "machine-b", sid: "sess-b-1" }, true);
+
+    acknowledgeLaunch("machine-b", "sess-b-1", { id: "u1", client_msg_id: getState().launches[id].messageId, text: "run tests", images: [] });
+    expect(getState().launches[id].outgoing).toBeUndefined();
+  });
+
+  it.each([
+    { kind: "cwd", target: { cwd: "/checkout/a" } },
+    { kind: "workspace", target: { cwd: "", workspaceId: "workspace-a" } },
+    { kind: "desktop project", target: { cwd: "", desktopProjectId: "project-a" } },
+  ])("pins a pool start with a machine-specific $kind to that computer", async ({ target }) => {
+    const routedSession = { machine_id: "machine-a", session_id: "sess-a-1", title: "Pool Run", cwd: target.cwd, status: "idle" };
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ session: routedSession }));
+    vi.stubGlobal("fetch", fetcher);
+
+    const id = launchAgent({
+      machineId: "machine-a",
+      launcher: "",
+      pool: "coding-pool",
+      stickyMachine: "machine-a",
+      text: "",
+      attachments: [],
+      ...target,
+    });
+    await advanceDelivery(0);
+
+    expect(getState().launches[id].phase).toBe("ready");
+    const startBody = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(startBody).toMatchObject({
+      pool: "coding-pool",
+      sticky_machine: "machine-a",
+      allowed_machines: ["machine-a"],
+    });
+    expect(startBody.machine_id).toBeUndefined();
+    expect(startBody.cwd).toBeUndefined();
+    if (target.cwd) expect(startBody.machine_dirs).toEqual({ "machine-a": target.cwd });
+  });
+});

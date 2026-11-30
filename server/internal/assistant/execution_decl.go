@@ -5,6 +5,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -69,13 +70,102 @@ func execAdd(list []string, v string) []string {
 	return append(list, v)
 }
 
+// agentModelsToChannelModels converts cached launcher model rows into ChannelModel entries, skipping
+// custom user-typed entries and synthetic "default" rows when a concrete model id covers them.
+func agentModelsToChannelModels(models []proto.AgentModel) []proto.ChannelModel {
+	if len(models) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var concrete []proto.ChannelModel
+	var defRow *proto.AgentModel
+	for i := range models {
+		m := models[i]
+		if m.Custom || strings.TrimSpace(m.ID) == "" {
+			continue
+		}
+		if strings.EqualFold(m.ID, "default") {
+			if defRow == nil {
+				cp := m
+				defRow = &cp
+			}
+			continue
+		}
+		key := strings.ToLower(m.ID)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		concrete = append(concrete, proto.ChannelModel{
+			Canonical:     m.ID,
+			Name:          m.Name,
+			Efforts:       slices.Clone(m.Efforts),
+			DefaultEffort: m.DefaultEffort,
+		})
+	}
+	if defRow != nil && defRow.Resolved != "" && !seen[strings.ToLower(defRow.Resolved)] {
+		// Resolved concrete target of "default" when not separately listed; let client format raw ID if Name was generic.
+		defCM := proto.ChannelModel{
+			Canonical:     defRow.Resolved,
+			Efforts:       slices.Clone(defRow.Efforts),
+			DefaultEffort: defRow.DefaultEffort,
+		}
+		return append([]proto.ChannelModel{defCM}, concrete...)
+	}
+	return concrete
+}
+
+// hydrateChannelModels fills missing Models (keeping passthrough policy) from cached node model rows.
+func (s *Service) hydrateChannelModels(ctx context.Context, ch proto.ChannelSupply, machine, launcher string) proto.ChannelSupply {
+	if len(ch.Models) > 0 {
+		return ch
+	}
+	if ch.ModelPolicy != nil && ch.ModelPolicy.Mode == proto.ModelPolicyFixed {
+		return ch
+	}
+	rows := s.cachedLauncherModelRows(ctx, machine, launcher)
+	if len(rows) == 0 {
+		return ch
+	}
+	converted := agentModelsToChannelModels(rows)
+	if len(converted) == 0 {
+		return ch
+	}
+	ch.Models = converted
+	if ch.ModelPolicy == nil {
+		// Native and hydrated shell channels accept any model ID even while recommending cached rows.
+		ch.ModelPolicy = &proto.ModelPolicy{Mode: proto.ModelPolicyPassthrough}
+	}
+	return ch
+}
+
 // execDecl gathers the three declarations as the hub knows them now. No node is asked: a computer's runtimes and
 // sign-ins are the launchers the hub last saw there (as launcherProvider reads them), a managed channel's scope is
 // its own. A store that cannot be read gives what could be read.
 func (s *Service) execDecl(ctx context.Context) execDecl {
+	return s.execDeclOf(ctx, true, "")
+}
+
+// execDeclStored is execDecl from the hub's own launchers alone: no computer's readiness and no launcher a computer
+// reported, so it lists no devices. A turn on a managed channel needs no more; the turn paths use it first and
+// read the whole declarations only for a launcher or channel it does not know (withExecTurn, withBindingTurn).
+func (s *Service) execDeclStored(ctx context.Context) execDecl {
+	return s.execDeclOf(ctx, false, "")
+}
+
+func (s *Service) execDeclFor(ctx context.Context, purpose string) execDecl {
+	return s.execDeclOf(ctx, true, purpose)
+}
+
+func (s *Service) execDeclOf(ctx context.Context, computers bool, purpose string) execDecl {
 	ctx = withSettingsMemo(ctx)
-	d := execDecl{runtimes: mergeRuntimeCaps(builtinRuntimeCaps(), s.executionSettings(ctx).Runtimes),
-		channels: map[string]proto.ChannelSupply{}, machines: map[string]proto.MachineReadiness{}}
+	modelCtx := withLauncherPurpose(ctx, purpose)
+	d := execDecl{
+		runtimes: mergeRuntimeCaps(builtinRuntimeCaps(), s.executionSettings(ctx).Runtimes),
+		channels: map[string]proto.ChannelSupply{},
+		machines: map[string]proto.MachineReadiness{},
+		purpose:  purpose,
+	}
 	addRuntime := func(r string) {
 		if _, ok := d.runtimes[r]; !ok && r != "" {
 			d.runtimes[r] = proto.RuntimeCapability{Runtime: r}
@@ -88,10 +178,12 @@ func (s *Service) execDecl(ctx context.Context) execDecl {
 	}
 	cfg := s.admissionSettings(ctx)
 	stored := s.storedLaunchers(ctx)
+	storedByName := map[string]storedLauncher{}
 	for _, l := range stored {
 		if l.Kind == "api" && !messagesAPI(l.API) {
 			continue // a Responses or Chat Completions connection runs no runtime: the API purposes call it
 		}
+		storedByName[l.Name] = l
 		runtime := l.AgentType()
 		addRuntime(runtime)
 		channel := cmp.Or(l.Channel, l.Name)
@@ -112,20 +204,42 @@ func (s *Service) execDecl(ctx context.Context) execDecl {
 		aliases[l.Name] = execAlias{name: l.Name, spec: proto.ExecutionSpec{Runtime: runtime, Channel: channel,
 			Model: l.Model, Effort: l.Effort}}
 	}
-	seen, _ := s.zshrcLaunchersLastSeen(ctx)
-	for _, dev := range s.devices(ctx) {
+	if purpose == "assistant" {
+		d.storedLaunchers = map[string]bool{}
+		for name := range storedByName {
+			d.storedLaunchers[name] = true
+		}
+		if allowed, err := s.assistantProviders(ctx, "", nil); err == nil {
+			d.assistantGeneralAllowed = allowed
+		}
+		d.assistantAllowed = map[string]map[string]bool{}
+		d.assistantRuntimes = map[string]map[string]bool{}
+	}
+	var seen []zshrcLaunchers
+	var devs []Device
+	if computers {
+		seen, _ = s.zshrcLaunchersLastSeen(ctx)
+		devs = s.devices(ctx)
+	}
+	for _, dev := range devs {
 		mr := proto.MachineReadiness{Machine: dev.ID, Name: dev.Name, Online: dev.Online}
 		for _, l := range stored {
 			if l.Kind == "api" && !messagesAPI(l.API) || s.scopeReason(l, dev.ID) != "" {
 				continue
 			}
-			mr.Channels = execAdd(mr.Channels, cmp.Or(l.Channel, l.Name))
+			channel := cmp.Or(l.Channel, l.Name)
+			mr.Channels = execAdd(mr.Channels, channel)
+			if ch, ok := d.channels[channel]; ok {
+				d.channels[channel] = s.hydrateChannelModels(modelCtx, ch, dev.ID, l.Name)
+			}
 		}
+		var devSeen []proto.Launcher
 		for _, z := range seen {
 			if z.MachineID != dev.ID {
 				continue
 			}
 			mr.Known = len(z.Launchers) > 0 || z.Sync.SyncedAt != nil
+			devSeen = append(devSeen, z.Launchers...)
 			for _, l := range z.Launchers {
 				if l.Source == "persona" || proto.IsExternalLauncher(l.Name) {
 					continue // a managed one is listed above; an external adapter is not a runtime
@@ -134,9 +248,11 @@ func (s *Service) execDecl(ctx context.Context) execDecl {
 				addRuntime(runtime)
 				channel, kind := snapshotChannel(l, runtime)
 				mr.Runtimes, mr.Channels = execAdd(mr.Runtimes, runtime), execAdd(mr.Channels, channel)
-				if _, ok := d.channels[channel]; !ok {
-					d.channels[channel] = proto.ChannelSupply{Name: channel, Kind: kind, Runtime: runtime}
+				ch, ok := d.channels[channel]
+				if !ok {
+					ch = proto.ChannelSupply{Name: channel, Kind: kind, Runtime: runtime}
 				}
+				d.channels[channel] = s.hydrateChannelModels(modelCtx, ch, dev.ID, l.Name)
 				if _, taken := aliases[l.Name]; !taken {
 					aliases[l.Name] = execAlias{name: l.Name, spec: proto.ExecutionSpec{Runtime: runtime, Channel: channel,
 						Model: l.Model}}
@@ -144,6 +260,31 @@ func (s *Service) execDecl(ctx context.Context) execDecl {
 			}
 		}
 		d.machines[dev.ID] = mr
+		if purpose == "assistant" && mr.Known {
+			picker := s.pickerLaunchersSeen(ctx, dev.ID, devSeen, false)
+			if picker == nil {
+				picker = []ConfiguredLauncher{}
+			}
+			if allowed, err := s.assistantProviders(ctx, dev.ID, picker); err == nil {
+				d.assistantAllowed[dev.ID] = allowed
+				rset := map[string]bool{}
+				for _, pl := range picker {
+					if allowed[pl.Name] {
+						r := cmp.Or(pl.AgentType, pl.Agent)
+						if r == "" {
+							r = "claude"
+						}
+						rset[r] = true
+					}
+				}
+				for _, sl := range stored {
+					if allowed[sl.Name] {
+						rset[sl.AgentType()] = true
+					}
+				}
+				d.assistantRuntimes[dev.ID] = rset
+			}
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
 		d.aliases = append(d.aliases, aliases[name])

@@ -41,16 +41,16 @@ export function VerdictNote({ verdict, catalog, onReplace, busy }: {
     const first = reasons[0];
     const alternatives = verdict.alternatives ?? [];
     return (
-      <div role="alert" data-verdict="blocked" className="flex flex-col gap-2 rounded-control bg-inset px-3 py-2 text-label text-red">
-        <div className="flex items-start gap-2">
+      <div role="alert" data-verdict="blocked" className="flex min-w-0 flex-col gap-2 rounded-control bg-inset px-3 py-2 text-label text-red">
+        <div className="flex min-w-0 items-start gap-2">
           <Icon name="alertCircle" size={13} stroke={2} className="mt-0.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">{first?.text || t("execution.blocked_generic")}</span>
         </div>
         {alternatives.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-ink-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-2">
             <span>{t("execution.alternatives")}</span>
             {alternatives.map((alt, i) => (
-              <Button key={i} size="sm" tone="secondary" disabled={busy || !onReplace} testId={`verdict-alternative-${i}`} onClick={() => onReplace?.(alt)}>
+              <Button key={i} size="sm" tone="secondary" className="h-auto! min-h-7 max-w-full whitespace-normal! py-1 text-left leading-[1.35]" disabled={busy || !onReplace} testId={`verdict-alternative-${i}`} onClick={() => onReplace?.(alt)}>
                 {specText(catalog, alt) || t("execution.model_default")}
               </Button>
             ))}

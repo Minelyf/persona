@@ -56,16 +56,32 @@ func TestCodexRolloutTurnError(t *testing.T) {
 		`{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
 		failed,
 	} {
-		ParseLine(i, []byte(line), &m)
+		items := ParseLine(i, []byte(line), &m)
+		if i == 1 {
+			if len(items) != 1 || items[0].Role != "assistant" || items[0].Kind != proto.KindText || !items[0].IsError || items[0].Text != "API Error: unexpected status 503" {
+				t.Fatalf("failed task_complete items = %+v", items)
+			}
+		}
 	}
 	if m.TurnError != "unexpected status 503" || m.TurnErrorKind != proto.TurnErrorTransient || !m.TurnClosed {
 		t.Fatalf("failed turn: %q, %q, closed %v", m.TurnError, m.TurnErrorKind, m.TurnClosed)
+	}
+	failedWithDuration := `{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","duration_ms":2500,` +
+		`"error":{"message":"API Error: 502 bad gateway","codex_error_info":{"http_connection_failed":{"http_status_code":502}}}}}`
+	var dm Meta
+	ParseLine(1, []byte(`{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`), &dm)
+	ditems := ParseLine(2, []byte(failedWithDuration), &dm)
+	if len(ditems) != 2 || ditems[0].Text != "API Error: 502 bad gateway" || !ditems[0].IsError || ditems[1].Kind != "turn_duration" || ditems[0].ID == ditems[1].ID {
+		t.Fatalf("failed task_complete with duration items = %+v", ditems)
 	}
 	ParseLine(3, []byte(`{"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}`), &m)
 	if m.TurnError != "" || m.TurnErrorKind != "" {
 		t.Fatalf("next turn started: %q, %q", m.TurnError, m.TurnErrorKind)
 	}
-	ParseLine(4, []byte(`{"timestamp":"2026-01-01T00:00:03Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","error":null}}`), &m)
+	okItems := ParseLine(4, []byte(`{"timestamp":"2026-01-01T00:00:03Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","error":null}}`), &m)
+	if len(okItems) != 0 {
+		t.Fatalf("completed turn emitted unexpected items: %+v", okItems)
+	}
 	if m.TurnError != "" {
 		t.Fatalf("turn ended well: %q", m.TurnError)
 	}
@@ -73,5 +89,20 @@ func TestCodexRolloutTurnError(t *testing.T) {
 	ParseLine(6, []byte(`{"timestamp":"2026-01-01T00:00:04Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t3"}}`), &m)
 	if m.TurnError != "" {
 		t.Fatalf("stopped by the user: %q", m.TurnError)
+	}
+
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"You've hit your usage limit.", "API Error: You've hit your usage limit."},
+		{"Login expired · Please run /login", "API Error: Login expired · Please run /login"},
+		{"API Error: 502 bad gateway", "API Error: 502 bad gateway"},
+		{"API 错误：Overloaded", "API 错误：Overloaded"},
+		{"Invalid API key · Fix external API key", "API Error: Invalid API key · Fix external API key"},
+		{"This conversation was compacted natively by acct@example.com; the compaction is sealed to that account", "This conversation was compacted natively by acct@example.com; the compaction is sealed to that account"},
+	} {
+		if got := formatCodexTurnError(tc.in); got != tc.want {
+			t.Fatalf("formatCodexTurnError(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

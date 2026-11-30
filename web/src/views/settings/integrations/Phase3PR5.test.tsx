@@ -27,7 +27,8 @@ import { DataGroup, FeedsGroup, IMessageGroups } from "../HubConnector";
 import { IntegrationDetail } from "../IntegrationDetail";
 import { LarkSyncSection } from "../LarkSyncSection";
 import { FEISHU_CORE_FEATURE_KEYS } from "./FeishuBotSection";
-import { partitionExtensionSecrets, tierGeneralExtensionFields } from "./model";
+import { partitionExtensionFields, partitionExtensionSecrets } from "./model";
+import { toast } from "../../../ui/atoms";
 
 vi.mock("../../../ui/atoms", async (original) => ({
   ...(await original<typeof import("../../../ui/atoms")>()),
@@ -292,7 +293,7 @@ beforeEach(() => {
           { name: "workspace_id", type: "string", title: "Workspace ID", required: true },
           { name: "auto_reply", type: "boolean", title: "Auto Reply" },
           { name: "filters", type: "object", title: "Filter Rules", fields: [{ name: "keyword", type: "string", title: "Keyword" }] },
-          { name: "rate_limit", type: "integer", title: "Rate Limit", minimum: 1, maximum: 100 },
+          { name: "rate_limit", type: "integer", title: "Rate Limit", minimum: 1, maximum: 100, section: "advanced" },
           { name: "custom_prefix", type: "string", title: "Custom Prefix" },
           { name: "retry_count", type: "integer", title: "Retry Count" },
           { name: "proxy_url", type: "string", format: "uri", title: "Proxy URL" },
@@ -694,27 +695,37 @@ describe("Phase 3 PR 5 — 2. Auth + Data-stream Extension (Steam, §3.8)", () =
   });
 });
 
-describe("Phase 3 PR 5 — 3. Channel + Multi-config Extension & Zero-Schema Auto-Tiering (§3.9 & §2.3)", () => {
-  it("partitions secrets correctly: required/unset float to L2, optional (required: false) stay in L3", () => {
+describe("Phase 3 PR 5 — 3. Channel + Multi-config Extension & Deterministic Sectioning (§3.9)", () => {
+  it("partitions secrets purely from static declarations (section and required), never runtime set state", () => {
     const secrets: ExtensionSecret[] = [
       { name: "req_set", title: "Req Set", required: true, set: true },
       { name: "req_unset", title: "Req Unset", required: true, set: false },
+      { name: "conn_opt_unset", title: "Conn Opt Unset", section: "connection", required: false, set: false },
+      { name: "conn_opt_set", title: "Conn Opt Set", section: "connection", required: false, set: true },
       { name: "implicit_unset", title: "Implicit Unset", set: false },
       { name: "implicit_set", title: "Implicit Set", set: true },
       { name: "opt_unset", title: "Opt Unset", required: false, set: false },
       { name: "opt_set", title: "Opt Set", required: false, set: true },
+      { name: "chan_secret", title: "Chan Secret", section: "channel", set: false },
+      { name: "inbox_secret", title: "Inbox Secret", section: "inbox", set: true },
+      { name: "adv_secret", title: "Adv Secret", section: "advanced", set: false },
       { name: "list_secret", title: "List Secret", list: "items", required: true, set: false },
     ];
     const res = partitionExtensionSecrets(secrets);
-    expect(res.required.map((s) => s.name)).toEqual(["req_set", "req_unset", "implicit_unset"]);
-    expect(res.optional.map((s) => s.name)).toEqual(["implicit_set", "opt_unset", "opt_set"]);
+    expect(res.connection.map((s) => s.name)).toEqual(["req_set", "req_unset", "conn_opt_unset", "conn_opt_set"]);
+    expect(res.channel.map((s) => s.name)).toEqual(["chan_secret"]);
+    expect(res.inbox.map((s) => s.name)).toEqual(["inbox_secret"]);
+    expect(res.general.map((s) => s.name)).toEqual(["implicit_unset", "implicit_set", "opt_unset", "opt_set"]);
+    expect(res.advanced.map((s) => s.name)).toEqual(["adv_secret"]);
+
+    const fallback = partitionExtensionSecrets(secrets, { hasChannelSection: false, hasInboxSection: false });
+    expect(fallback.channel).toEqual([]);
+    expect(fallback.inbox).toEqual([]);
+    expect(fallback.general.map((s) => s.name)).toEqual(["implicit_unset", "implicit_set", "opt_unset", "opt_set", "chan_secret", "inbox_secret"]);
   });
 
-  it("tiers unsectioned config fields: <=6 stay in L2; >6 keep required, booleans, priority fields, and first object group in L2", () => {
-    const shortFields: ExtensionField[] = Array.from({ length: 6 }, (_, i) => ({ name: `f${i}`, type: "string", title: `F${i}` }));
-    expect(tierGeneralExtensionFields(shortFields).overflow).toHaveLength(0);
-
-    const longFields: ExtensionField[] = [
+  it("keeps all unsectioned config fields in general in manifest order without >6 auto-folding", () => {
+    const fields: ExtensionField[] = [
       { name: "api_key", type: "string", title: "API Key", required: true },
       { name: "enabled_flag", type: "boolean", title: "Enabled Flag" },
       { name: "node_machines", type: "array", title: "Devices" },
@@ -722,10 +733,11 @@ describe("Phase 3 PR 5 — 3. Channel + Multi-config Extension & Zero-Schema Aut
       { name: "opt_1", type: "string", title: "Opt 1" },
       { name: "opt_2", type: "integer", title: "Opt 2" },
       { name: "second_obj", type: "object", title: "Second Obj", fields: [{ name: "b", type: "string" }] },
+      { name: "adv_only", type: "integer", title: "Adv Only", section: "advanced" },
     ];
-    const tiered = tierGeneralExtensionFields(longFields, ["node_machines"]);
-    expect(tiered.core.map((f) => f.name)).toEqual(["api_key", "enabled_flag", "node_machines", "first_obj"]);
-    expect(tiered.overflow.map((f) => f.name)).toEqual(["opt_1", "opt_2", "second_obj"]);
+    const parts = partitionExtensionFields(fields);
+    expect(parts.general.map((f) => f.name)).toEqual(["api_key", "enabled_flag", "node_machines", "first_obj", "opt_1", "opt_2", "second_obj"]);
+    expect(parts.advanced.map((f) => f.name)).toEqual(["adv_only"]);
   });
 
   it("merges channel delivery, routing and features with an independent switch and opens folded validation errors", async () => {
@@ -738,7 +750,7 @@ describe("Phase 3 PR 5 — 3. Channel + Multi-config Extension & Zero-Schema Aut
     const hero = host.querySelector("[data-integration-hero]")!;
     expect([...hero.querySelectorAll("button")].some((b) => b.textContent?.includes(t("settings-channels.send_test")))).toBe(true);
 
-    // L2 Connection has floated required App Secret, NOT optional Webhook Signing Key.
+    // L2 Connection has required App Secret, NOT unsectioned optional Webhook Signing Key.
     const connSec = section("connection")!;
     expect(connSec.textContent).toContain("App Secret");
     expect(connSec.textContent).not.toContain("Webhook Signing Key");
@@ -775,19 +787,22 @@ describe("Phase 3 PR 5 — 3. Channel + Multi-config Extension & Zero-Schema Aut
     await flush();
     expect(host.textContent).toContain("Sprint planning");
 
-    // >6 unsectioned fields: core fields visible in L2 extension-settings; overflow fields + optional secret folded in L3 DisclosureRow.
+    // >6 unsectioned fields + optional unsectioned secret stay visible in L2 extension-settings; only explicit section="advanced" folds into DisclosureRow.
     const extSec = section("extension-settings")!;
     expect(extSec.textContent).toContain("Workspace ID");
     expect(extSec.textContent).toContain("Auto Reply");
     expect(extSec.textContent).toContain("Filter Rules");
+    expect(extSec.textContent).toContain("Custom Prefix");
+    expect(extSec.textContent).toContain("Proxy URL");
+    expect(extSec.textContent).toContain("Extra Tuning");
+    expect(extSec.textContent).toContain("Webhook Signing Key");
     const moreToggle = extSec.querySelector<HTMLButtonElement>('[data-disclosure-row="advanced"] > button')!;
     expect(moreToggle.getAttribute("aria-expanded")).toBe("false");
-    expect(extSec.textContent).not.toContain("Webhook Signing Key");
+    expect(extSec.querySelector('[data-field="rate_limit"]')).toBeNull();
 
-    // Open folded L3 config, enter invalid value (rate_limit = 999 > max 100) and verify exact unsaved count + auto-open on validation error.
+    // Open folded explicit section="advanced" disclosure, enter invalid value (rate_limit = 999 > max 100) and verify exact unsaved count + auto-open on validation error.
     act(() => moreToggle.click());
     await flush();
-    expect(extSec.textContent).toContain("Webhook Signing Key");
     const rateInput = extSec.querySelector<HTMLInputElement>('[data-field="rate_limit"] input')!;
     act(() => setInputValue(rateInput, "999"));
     await flush();
@@ -889,16 +904,18 @@ describe("Phase 3 PR 5 — 4. Tool Extensions & iMessage (§3.10)", () => {
     expect(inboxSec.textContent).toContain(t("settings-hubconnector.imessage_ai"));
     expect(inboxSec.textContent).not.toContain(t("settings-hubconnector.imessage_delete"));
 
-    // L4 DangerZone has imessage_delete disabled while ai === true.
+    // L4 DangerZone has imessage_delete disabled while ai === true with an explicit reason hint.
     const danger = section("management")!.querySelector("[data-integration-danger]")!;
+    expect(danger.textContent).toContain(t("settings-hubconnector.imessage_delete_blocked"));
     const delBtn = [...danger.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("settings-hubconnector.delete"))!;
     expect(delBtn.disabled).toBe(true);
 
-    // Turn off Hand to Persona -> delete becomes enabled -> opens Dialog -> confirms DELETE /imessage/data.
+    // Turn off Hand to Persona -> delete becomes enabled and blocked hint clears -> opens Dialog -> confirms DELETE /imessage/data.
     const aiSwitch = inboxSec.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-hubconnector.imessage_ai")}"]`)!;
     await act(async () => aiSwitch.click());
     await flush();
     expect(delBtn.disabled).toBe(false);
+    expect(danger.textContent).not.toContain(t("settings-hubconnector.imessage_delete_blocked"));
     act(() => delBtn.click());
     await flush();
     const dialog = document.body.querySelector('[role="dialog"]')!;
@@ -941,5 +958,49 @@ describe("Phase 3 PR 5 — 5. Legacy 4-Page Zero-Regression", () => {
     expect(host.textContent).toContain(t("settings-feishubot.topic_groups"));
     // Legacy LarkSyncSection keeps inline Remove button (not v2 ⋯ menu).
     expect(host.textContent).toContain(t("settings-larksync.remove"));
+  });
+
+  it("surfaces Feishu Bot write failures via toast & inline credential alert and hides 404 PolicySummaryGroup without ghost card", async () => {
+    vi.mocked(toast).mockClear();
+    const fetchBase = fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/assistant/external-source-policies")) return Promise.resolve(notFound());
+      if (url.includes("/api/v1/subscriptions/summary")) return Promise.resolve(ok({ active: 0, paused: 0, error: 0, total: 0 }));
+      if (url.includes("/api/v1/bots/feishu") && init?.method === "PUT") {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ error: "Feishu save rejected" }),
+          headers: new Headers(),
+        });
+      }
+      return fetchBase(input, init);
+    }));
+
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "feishu-bot", manager: "assistant" }} />));
+    await flush();
+
+    // 404 policy + 0 subscriptions -> entire feishu-policy-subs Group self-hides (no 0px ghost card).
+    expect(host.querySelector('[data-settings-group="feishu-policy-subs"]')).toBeNull();
+    // Section heading no longer duplicates "Danger" above DangerZone.
+    const credDangerSec = section("management")!;
+    expect(credDangerSec.querySelector("h2")?.textContent).toBe(t("settings-integrations.feishu_section_credentials_danger"));
+
+    // Expanding credentials, editing App Secret, and clicking Save when PUT fails emits error toast AND shows inline alert inside credentials card.
+    const credToggle = host.querySelector<HTMLButtonElement>('[data-disclosure-row="feishu-credentials"] > button')!;
+    await act(async () => credToggle.click());
+    await flush();
+    const secretInput = host.querySelector<HTMLInputElement>('[data-disclosure-row="feishu-credentials"] input[aria-label="App Secret"]')!;
+    act(() => setInputValue(secretInput, "new-secret-value"));
+    await flush();
+    const saveCredBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-disclosure-row="feishu-credentials"] button')]
+      .find((b) => b.textContent === t("settings-feishubot.verify_save"))!;
+    await act(async () => saveCredBtn.click());
+    await flush();
+
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.stringContaining("Feishu save rejected"), "error");
+    const inlineAlert = host.querySelector('[data-disclosure-row="feishu-credentials"] [role="alert"]');
+    expect(inlineAlert?.textContent).toContain("Feishu save rejected");
   });
 });

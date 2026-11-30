@@ -369,6 +369,7 @@ export function CommentBar({
       role={focused || captureEscape ? "dialog" : undefined}
       aria-label={ariaLabel ?? t("chat-comments.placeholder")}
       data-comment-bar
+      data-dialog-footer={docked || undefined}
       data-focused={focused ? "true" : "false"}
       data-docked={docked ? "true" : undefined}
       data-dock-mode={mobileDocked ? "mobile" : paneDocked ? "pane" : undefined}

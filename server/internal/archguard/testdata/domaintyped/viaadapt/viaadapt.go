@@ -32,3 +32,7 @@ func Quiet(s *proto.Session, logf func(string, ...any)) (bool, bool, bool) {
 	logf("left out %v", fleetcountadapt.Visibility(s).LeftOut())
 	return v.quiet, f.Quiet(), fleetcountadapt.Visibility(s).LeftOut()
 }
+
+// Probe calls helper.Told with a visibility value; V is inferred as VisibilityVisitor and no expression here names
+// helper's unexported hiddenFlags type, which is reported at its declaration in helper instead.
+func Probe(s *proto.Session) bool { return helper.Told(fleetcountadapt.Visibility(s)) }

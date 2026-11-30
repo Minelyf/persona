@@ -115,6 +115,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(24 * time.Hour).UTC(), Screen: trimScreen(text), Dialog: d,
 		Secret: screen.SecretPrompt(text),
 	})
+	ix.DecisionClass = screenDecisionClass(ix)
 	s.fleet.mu.Lock()
 	if s.screenHandedBackLocked(machine, sess.SessionID, id, d != nil) {
 		s.fleet.mu.Unlock()

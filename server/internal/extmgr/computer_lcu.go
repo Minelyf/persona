@@ -44,6 +44,7 @@ func (h *Manager) answerComputerElicit(ctx context.Context, m *Machine, params j
 	ix.ID = "ix_" + randomHex(6)
 	ix.MachineID = m.cfg.ID
 	ix.SessionTitle = "Persona"
+	ix.DecisionClass = proto.DecisionInPerson
 	ix.CreatedAt = time.Now().UTC()
 	ix.ExpiresAt = time.Now().Add(15 * time.Minute).UTC()
 	if home := h.sessionHome(p.Conversation); home != "" {

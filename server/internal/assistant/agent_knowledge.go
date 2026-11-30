@@ -23,9 +23,6 @@ func (s *Service) agentKnowledgeAllowed(ctx context.Context, machine, session st
 	if machine == "" || session == "" || !s.kbOn(ctx) {
 		return false
 	}
-	if caller, ok := ctx.Value(logicalAuthenticatedKey{}).(logicalAuthenticated); ok && s.isWorkMachine(caller.PhysicalMachine) {
-		return false
-	}
 	_, linked := s.taskOf(ctx, s.canonical(machine), session)
 	return linked
 }

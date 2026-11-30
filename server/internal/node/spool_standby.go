@@ -284,6 +284,9 @@ func (s *standby) serve(c net.Conn) {
 
 // answer is standby's reply to req (one line on the socket, what a Node would answer when it could).
 func (s *standby) answer(req sockRequest) any {
+	if strings.HasPrefix(req.Kind, "net.") {
+		return standbyNetAnswer(req.Kind)
+	}
 	switch req.Kind {
 	case "hook":
 		var in hookInput

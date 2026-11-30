@@ -40,8 +40,9 @@
   "flow_tab_overview": "フロー概要",
   "flow_tab_rules": "転送ルールと関連作業",
   "flow_tab_sources": "すべての購読ソース",
-  "graph_paused": "一時停止",
-  "graph_filter_issues": "問題あり {count}",
+  "graph_paused": "一時停止・異常",
+  "graph_filter_issues": "一時停止・異常 {count}",
+  "graph_hint_v2": "薄い線は一時停止・異常のあるソースです。選ぶと理由と直し方がわかります。",
   "graph_filter_empty": "この絞り込みに一致するソースはありません。",
   "graph_filter_reset": "すべてのソースを表示"
 }

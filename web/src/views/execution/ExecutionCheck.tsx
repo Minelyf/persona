@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import {
-  aliasFor, aliasSpec, channelLabel, cleanSpec, pickOfSpec, reportBlocked, runtimeLabel, verdictBlocks,
+  aliasSpec, channelLabel, cleanSpec, pickOfSpec, reportBlocked, runtimeLabel, verdictBlocks,
   type ExecutionCatalog, type ExecutionSpec, type SpecPick,
 } from "../../lib/execution";
 import { Button } from "../../ui/atoms";
@@ -61,7 +61,11 @@ export function ExecutionCheck({ machine, launcher, model, effort, runtime, chan
   if (!catalog || !known && !open) {
     return catalog && catalog.runtimes.length > 0 ? <RouteToggle open={open} onToggle={() => setOpen((o) => !o)} disabled={disabled} /> : null;
   }
-  const take = (alt: ExecutionSpec, launcherOf?: string) => onPick(pickOfSpec(alt, launcherOf || aliasFor(catalog, alt), launcher));
+  // these forms start by launcher: a spec no alias runs is not taken, rather than started on another launcher
+  const take = (alt: ExecutionSpec) => {
+    const pick = pickOfSpec(catalog, alt);
+    if (pick.launcher) onPick(pick);
+  };
   const current = spec ?? {};
   const routeText = [runtimeLabel(current.runtime), channelLabel(catalog, current.channel)].filter(Boolean).join(" · ");
   return (
@@ -83,7 +87,7 @@ export function ExecutionCheck({ machine, launcher, model, effort, runtime, chan
             disabled={disabled || !routeVerdict || verdictBlocks(routeVerdict)}
             onClick={() => {
               if (!routeVerdict) return;
-              take({ ...routeVerdict.spec, model: model || undefined, effort: effort || routeVerdict.spec.effort }, routeVerdict.launcher);
+              take({ ...routeVerdict.spec, model: model || undefined, effort: effort || routeVerdict.spec.effort });
               setOpen(false);
             }}
           >

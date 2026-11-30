@@ -210,6 +210,24 @@ describe("what the pill says", () => {
     expect(pillView({ ...agy, effort: "medium" }, { list })).toMatchObject({ model: "Gemini 4 Neon", effort: "medium" });
   });
 
+  it("draws a model the hub folded from its effort-suffixed ids by its canonical name, at the effort the running id carries", () => {
+    const list: LauncherModels = {
+      agent: "claude",
+      models: [{
+        id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "high", "xhigh"],
+        aliases: ["gemini-4-neon-low", "gemini-4-neon-high", "gemini-4-neon-xhigh"],
+        effort_models: { low: "gemini-4-neon-low", high: "gemini-4-neon-high", xhigh: "gemini-4-neon-xhigh" },
+      }],
+    };
+    // the runtime is passed no effort of its own: the suffix is the effort, even beside a stale one
+    const running = session({ model: "gemini-4-neon-xhigh", effort: "medium" });
+    expect(pillView(running, { list })).toMatchObject({ model: "Gemini 4 Neon", effort: "xhigh" });
+    expect(pillView(session({ model: "Gemini-4-Neon-High", effort: undefined }), { list })).toMatchObject({ model: "Gemini 4 Neon", effort: "high" });
+    // the base id picked with an effort: the model's name, the effort picked
+    expect(pillView(session({ model: "gemini-4-neon", effort: "low" }), { list })).toMatchObject({ model: "Gemini 4 Neon", effort: "low" });
+    expect(currentModelRow(list.models, "gemini-4-neon-low")?.id).toBe("gemini-4-neon");
+  });
+
   it("loading or failed only while there is no list; no model before one is known, the default entry's name once read", () => {
     expect(pillView(session({ model: undefined }), { loading: true })).toMatchObject({ loading: true, failed: false });
     expect(pillView(session({ model: undefined }), { loading: true }).model).toBeUndefined();

@@ -229,7 +229,7 @@ func TestPRFeedbackStaleFallbackSurvivesRestartAndReplaysOnce(t *testing.T) {
 
 func TestPRFeedbackRetryKeepsDiscussionWhenTheReviewHeadMoves(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	st := &feedbackTestFaultStore{Store: &memStore{}, key: relayKey}
+	st := &feedbackTestFaultStore{feedbackTestBackend: &memStore{}, key: relayKey}
 	s, hub, task := newBoundPRTask(t, st, feedbackTestAgent(now, true))
 	turnPREventsRouteOn(t, s)
 	source, forge := newFeedbackTestForge(t)

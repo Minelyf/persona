@@ -41,7 +41,7 @@ func TestConcernParentCloseoutWakesMainAndNeedsConcernReport(t *testing.T) {
 		t.Fatal("concern was auto-closed by the child completion")
 	}
 
-	sendPendingPRConflicts(s)
+	sendPendingPRConflicts(t, s)
 	toMain := sendsToConversation(f, "conv1")
 	if len(toMain) != 1 || strings.Contains(strings.Join(toMain, "\n"), "todo_complete") {
 		t.Fatalf("concern closeout to main = %q", toMain)
@@ -115,7 +115,7 @@ func TestConcernDirectDeliveryPRMergeWakesMain(t *testing.T) {
 			if got := todoNow(s, concern.ID); got.DoneAt != nil {
 				t.Fatal("concern was auto-closed by its merged PR")
 			}
-			sendPendingPRConflicts(s)
+			sendPendingPRConflicts(t, s)
 			notices := sendsToConversation(f, "conv1")
 			if len(notices) != 1 || !strings.Contains(notices[0], "concern_report") ||
 				strings.Contains(notices[0], "task_review(accepted)") || strings.Contains(notices[0], "todo_complete") {
@@ -233,7 +233,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
 		}
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 || !strings.Contains(got[0], "signal="+sigParentCloseout) {
 			t.Fatalf("expected 1 parent_closeout wake, got %q", got)
 		}
@@ -241,7 +241,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		// Later, the direct PR merges -> Path B must wake main (not swallowed by earlier parent_closeout marker).
 		forge.byNumber[82] = TodoPRStatus{State: "merged", HeadOID: "h82"}
 		s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		got := sendsToConversation(f, "conv1")
 		if len(got) != 2 || !strings.Contains(got[1], "signal="+sigPRMerged) || !strings.Contains(got[1], "concern_report") {
 			t.Fatalf("expected second pr_merged wake after later PR merge, got %q", got)
@@ -270,7 +270,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		// Direct PR merges first -> Path B wakes main.
 		forge.byNumber[83] = TodoPRStatus{State: "merged", HeadOID: "h83"}
 		s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 || !strings.Contains(got[0], "signal="+sigPRMerged) {
 			t.Fatalf("expected 1 pr_merged wake, got %q", got)
 		}
@@ -280,7 +280,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
 		}
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		got := sendsToConversation(f, "conv1")
 		if len(got) != 2 || !strings.Contains(got[1], "signal="+sigParentCloseout) || !strings.Contains(got[1], "concern_report") {
 			t.Fatalf("expected second parent_closeout wake after follow-up child completed, got %q", got)
@@ -320,7 +320,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
 		}
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 0 || s.queuedFor("conv1") != 1 {
 			t.Fatalf("busy conversation should have one queued wake and no sends, got %q", got)
 		}
@@ -343,7 +343,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), TodoPRStatus{URL: pr, State: "merged", HeadOID: "h84", CheckedAt: now.Add(deployRecheck)}); err != nil {
 			t.Fatal(err)
 		}
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 {
 			t.Fatalf("same-state PR poll emitted duplicate wake: %q", got)
 		}
@@ -377,7 +377,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), TodoPRStatus{URL: pr, State: "merged", HeadOID: "h86", CheckedAt: now.Add(deployRecheck)}); err != nil {
 			t.Fatal(err)
 		}
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		got := strings.Join(sendsToConversation(f, "conv1"), "\n")
 		if !strings.Contains(got, child.ID) || !strings.Contains(got, childPR) || !strings.Contains(got, pr) {
 			t.Fatalf("expected both child evidence %s and direct PR %s in delivered messages, got %q", childPR, pr, got)
@@ -406,7 +406,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		}}})
 		s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{85: {State: "merged", HeadOID: "h85"}}}
 		s.sweepPRStatuses(ctx, now)
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 || !strings.Contains(got[0], "signal="+sigPRMerged) ||
 			!strings.Contains(got[0], pr) || !strings.Contains(got[0], child.ID) {
 			t.Fatalf("expected one pr_merged wake with child %s and direct PR %s, got %q", child.ID, pr, got)
@@ -414,7 +414,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 
 		// Subsequent parent_closeout sweep must not duplicate for the same already-complete child set.
 		s.sweepParentCloseout(ctx)
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 {
 			t.Fatalf("sweepParentCloseout duplicated wake already covered by pr_merged: %q", got)
 		}

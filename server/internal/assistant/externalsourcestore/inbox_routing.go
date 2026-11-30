@@ -81,10 +81,11 @@ func (s *Store) SaveExternalInboxItems(ctx context.Context, rows []db.InboxRow, 
 		}
 		var batch pgx.Batch
 		for _, event := range events {
+			// The ID derives from (ref, event_id), so either conflict is a duplicate. The composite target can miss concurrent primary-key conflicts.
 			batch.Queue(`
 				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at)
 				VALUES ($1, $2, $3, $4, $5, $5)
-				ON CONFLICT (external_ref, event_id) DO NOTHING`, event.Key, event.Ref, event.EventID, event, now)
+				ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, event, now)
 		}
 		return tx.SendBatch(ctx, &batch).Close()
 	})
@@ -103,7 +104,7 @@ func (s *Store) ClaimLegacyExternalInbox(ctx context.Context, events []assistant
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, completed)
 				VALUES ($1, $2, $3, jsonb_build_object('legacy_forward_claim', $4::text), $5, $5, TRUE)
-				ON CONFLICT (external_ref, event_id) DO NOTHING`, event.Key, event.Ref, event.EventID, owner, now)
+				ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, owner, now)
 			if err != nil {
 				return err
 			}

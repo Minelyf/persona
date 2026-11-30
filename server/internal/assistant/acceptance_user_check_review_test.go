@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -227,11 +228,11 @@ type userCheckReviewFailure struct {
 	failRound atomic.Bool
 }
 
-func (d *userCheckReviewFailure) EditTodo(ctx context.Context, id string, edit db.TodoEdit, at time.Time) (*db.TodoRow, error) {
-	if edit.RestartWork && d.failRound.Load() {
-		return nil, errors.New("work round store unavailable")
+func (d *userCheckReviewFailure) Transaction(ctx context.Context, work func(pgx.Tx) error) error {
+	if d.failRound.CompareAndSwap(true, false) {
+		return errors.New("work round store unavailable")
 	}
-	return d.DB.EditTodo(ctx, id, edit, at)
+	return d.DB.Transaction(ctx, work)
 }
 
 func (d *userCheckReviewFailure) PutTodoSupervision(ctx context.Context, row db.TodoSupervisionRow) error {

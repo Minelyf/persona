@@ -2,13 +2,17 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -53,6 +57,120 @@ func setTestTodoLinkRole(t *testing.T, s *Service, todoID, u, role string) {
 	t.Helper()
 	if _, err := s.store().(*repositorystore.Store).SetTodoRepositoryLinkRole(t.Context(), todoID, u, role); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAcceptanceRejectsRepositoryLinksChangedDuringVerification(t *testing.T) {
+	for _, edit := range []string{"add delivery", "promote reference"} {
+		t.Run(edit, func(t *testing.T) {
+			s, todo, forge := linkRoleTask(t)
+			st := s.store().(*repositorystore.Store)
+			links := []repository.LinkInput{{URL: ownDeliveryPR, Role: repository.LinkRoleDelivery}}
+			if edit == "promote reference" {
+				links = append(links, repository.LinkInput{URL: foreignPR, Role: repository.LinkRoleReference})
+			}
+			if _, _, err := st.ImportTodoRepositoryLinkDetails(t.Context(), todo.ID, links, "explicit"); err != nil {
+				t.Fatal(err)
+			}
+			forge.merged = true
+			var changed bool
+			s.deploy.forge = scopeChangeForge{forge, func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				var err error
+				if edit == "add delivery" {
+					_, _, err = st.ImportTodoRepositoryLinkDetails(ctx, todo.ID,
+						[]repository.LinkInput{{URL: foreignPR, Role: repository.LinkRoleDelivery}}, "explicit")
+				} else {
+					_, err = st.SetTodoRepositoryLinkRole(ctx, todo.ID, foreignPR, repository.LinkRoleDelivery)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				changed = true
+			}}
+			_, err := acceptReview(s, todo.ID, nil)
+			if !changed || err == nil || !strings.Contains(err.Error(), "retry the review") {
+				t.Fatalf("acceptance used stale proof: edited=%v, err=%v", changed, err)
+			}
+			row, err := st.GetTodo(t.Context(), todo.ID)
+			if err != nil || row.DoneAt != nil || todoNow(s, todo.ID).Supervision.State == reviewAccepted {
+				t.Fatalf("stale proof committed acceptance: row=%+v, err=%v", row, err)
+			}
+
+			s.deploy.forge = forge
+			if _, err := acceptReview(s, todo.ID, nil); err != nil {
+				t.Fatalf("acceptance with fresh verification: %v", err)
+			}
+		})
+	}
+}
+
+func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.T) {
+	for _, change := range []string{"legacy stage", "completion mode"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			s, todo, forge := linkRoleTask(t)
+			st := s.store().(*repositorystore.Store)
+			s.setTaskStage(ctx, todo.ID, "review", ownDeliveryPR)
+			brief, ok := s.committedBriefOfTodo(todo.ID)
+			if !ok {
+				t.Fatal("the task has no saved brief")
+			}
+			forge.merged = true
+			var changed bool
+			s.deploy.forge = scopeChangeForge{forge, func() {
+				var err error
+				if change == "legacy stage" {
+					err = st.PutSetting(ctx, reportStagesKey, map[string]todoStage{todo.ID: {PR: foreignPR, PRs: []string{ownDeliveryPR}}})
+					changed = err == nil
+				} else {
+					at := time.Now().UTC()
+					log := append(brief.Log, BriefEvent{Kind: briefEventScope, At: at, taskContract: taskContract{CompletionMode: assistantwire.CompletionModeVerified}})
+					raw, _ := json.Marshal(briefState{Log: log})
+					changed, err = st.PutTaskBriefState(ctx, brief.ID, raw, at)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}}
+			if _, err := acceptReview(s, todo.ID, nil); !changed || !errors.Is(err, db.ErrTodoDeliveryChanged) {
+				t.Fatalf("review used stale %s: changed=%t, error=%v", change, changed, err)
+			}
+			if row, err := st.GetTodo(ctx, todo.ID); err != nil || row.DoneAt != nil {
+				t.Fatalf("stale verification closed the task: %+v, %v", row, err)
+			}
+		})
+	}
+}
+
+func TestUserCheckPassRejectsChangedDeliveryLinks(t *testing.T) {
+	ctx := t.Context()
+	s, todo, forge := linkRoleTask(t)
+	forge.merged = true
+	st := s.store().(*repositorystore.Store)
+	for _, link := range []repository.LinkInput{{URL: ownDeliveryPR, Role: repository.LinkRoleDelivery}, {URL: foreignPR, Role: repository.LinkRoleReference}} {
+		if _, _, err := st.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{link}, "explicit"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify := func() {
+		t.Helper()
+		if _, err := acceptReview(s, todo.ID, map[string]any{"user_check": true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify()
+	setTestTodoLinkRole(t, s, todo.ID, foreignPR, repository.LinkRoleDelivery)
+	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, db.ErrTodoRepositoryRevision) {
+		t.Fatalf("owner Pass used stale delivery evidence: %+v, %v", result, err)
+	}
+	if row, err := st.GetTodo(ctx, todo.ID); err != nil || row.DoneAt != nil {
+		t.Fatalf("stale evidence closed the task: %+v, %v", row, err)
+	}
+	verify()
+	if result, err := s.acceptTry(ctx, todo.ID, ""); err != nil || !result.taken {
+		t.Fatalf("owner Pass after a fresh review: %+v, %v", result, err)
 	}
 }
 

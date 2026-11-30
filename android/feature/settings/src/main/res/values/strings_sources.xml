@@ -48,6 +48,7 @@
         <item quantity="other">%1$d on</item>
     </plurals>
     <string name="settings_src_state_connected">Connected</string>
+    <string name="settings_src_state_starting">Starting</string>
     <string name="settings_src_state_not_configured">Not set up</string>
     <string name="settings_src_state_unreachable">Can\'t connect</string>
     <string name="settings_src_state_signed_out">Not signed in</string>

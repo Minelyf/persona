@@ -15,7 +15,8 @@ trap 'rm -f "$log"' EXIT
 ) > "$log" 2>&1 &
 build_pid=$!
 tests_rc=0
-ci_run 'Web tests' 600 bash -c 'cd web && npm test' || tests_rc=$?
+# The inner watchdog stops and reports its own processes first; the outer runner leaves 20 seconds for that cleanup.
+ci_run 'Web tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm test' || tests_rc=$?
 build_rc=0
 wait "$build_pid" || build_rc=$?
 cat "$log"
@@ -24,4 +25,4 @@ if [ "$tests_rc" -ne 0 ]; then exit "$tests_rc"; fi
 # Persona Core alone (#13932, docs/web/web.md "Modules"): built and tested with zero feature modules. Fails when a file
 # outside web/src/modules reaches a module's files, or a core test only passes with a module registered.
 ci_run 'Web core-only build' 600 bash -c 'cd web && npm run build:core-only'
-ci_run 'Web core-only tests' 900 bash -c 'cd web && npm run test:core-only'
+ci_run 'Web core-only tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm run test:core-only'

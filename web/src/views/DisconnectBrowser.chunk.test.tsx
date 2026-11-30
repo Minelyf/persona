@@ -14,7 +14,7 @@ const fake = vi.hoisted(() => ({
   chunkFails: true,
 }));
 vi.mock("../lib/disconnect", () => ({ revokeThisBrowser: () => fake.revoke(), signOutHere: (id?: string) => fake.signOut(id) }));
-vi.mock("../lib/api", () => ({ handleUnauthorized: () => () => {} }));
+vi.mock("../lib/api", () => ({ handleUnauthorized: () => () => {}, onCredentialChange: () => () => {} }));
 vi.mock("../ui/atoms", async (importOriginal) => ({ ...(await importOriginal<typeof import("../ui/atoms")>()), toast: (text: string, tone?: string) => fake.toast(text, tone) }));
 // the question's chunk: the browser's own words for a module it could not fetch, until it can again
 vi.mock("./DisconnectConfirm", async (importOriginal) => {

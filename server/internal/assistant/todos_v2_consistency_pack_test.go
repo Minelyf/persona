@@ -25,9 +25,11 @@ func TestTodosV2ConsistencyPackDirectionTreeDirectionID(t *testing.T) {
 	})
 	originOnly := e.task("Unsupervised task with direction origin", func(todo *Todo) {
 		todo.Origin = "conv_lead_b"
+		todo.directionStored = false
 	})
 	supFallback := e.task("Empty direction_id falls back to supervisor", func(todo *Todo) {
 		todo.Supervision = &Supervision{Supervisor: "conv_lead_a"}
+		todo.directionStored = false
 	})
 
 	groupTasks := func(tree directionTree) map[string][]string {
@@ -210,10 +212,6 @@ func TestTodosV2ConsistencyPackReorganizePreservesValidAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cyclicPeer, err := s.createTodo(ctx, "Cyclic peer", "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// Set initial part_of and After links.
 	s.todos.mu.Lock()
@@ -221,8 +219,7 @@ func TestTodosV2ConsistencyPackReorganizePreservesValidAfter(t *testing.T) {
 	s.todos.todos[step2.ID].PartOf = goalA.ID
 	s.todos.todos[step2.ID].After = []string{step1.ID}
 	s.todos.todos[step3.ID].PartOf = goalA.ID
-	s.todos.todos[step3.ID].After = []string{step2.ID, step3.ID, "todo_missing", cyclicPeer.ID, step2.ID}
-	s.todos.todos[cyclicPeer.ID].After = []string{step3.ID}
+	s.todos.todos[step3.ID].After = []string{step2.ID}
 	s.todos.mu.Unlock()
 
 	// 1. Reparenting step2 from goalA -> goalB must preserve its valid acyclic After=[step1].
@@ -245,8 +242,7 @@ func TestTodosV2ConsistencyPackReorganizePreservesValidAfter(t *testing.T) {
 		t.Fatalf("promote step2: part_of=%q after=%v, want \"\" / [%s]", got2.PartOf, got2.After, step1.ID)
 	}
 
-	// 3. Reparenting step3 prunes self-reference, missing target, duplicate, and cycle-inducing edge,
-	// while keeping the valid acyclic edge [step2].
+	// 3. Reparenting step3 also keeps the dependency on step2.
 	w = reorganizeRequest(s, "full", fmt.Sprintf(`{"ids":[%q],"part_of":%q}`, step3.ID, goalB.ID))
 	if w.Code != http.StatusOK {
 		t.Fatalf("reparent step3: code=%d body=%s", w.Code, w.Body.String())

@@ -98,7 +98,7 @@ struct IntentsTests {
     }
 
     @Test func phrasesCarryTheAppName() {
-        #expect(IntentPhrases.fill(IntentPhrases.askClaude, appName: "Persona") == "用 Persona 问 Claude")
+        #expect(IntentPhrases.fill(IntentPhrases.askClaude, appName: "Persona") == "用 Persona 问 Agent")
         #expect(IntentPhrases.fill(IntentPhrases.status, appName: "Persona") == "Persona 状态")
         #expect(IntentPhrases.fill(IntentPhrases.approve, appName: "Persona") == "用 Persona 批准第一个")
         #expect(IntentPhrases.fill(IntentPhrases.addTodo, appName: "Persona") == "用 Persona 新建待办")

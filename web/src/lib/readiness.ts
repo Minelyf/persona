@@ -161,6 +161,13 @@ export function providersPath(launcher?: string): string {
   return launcher ? `/settings?tab=models&launcher=${encodeURIComponent(launcher)}` : "/settings?tab=models&add=1";
 }
 
+// Settings › Models is pages (views/settings/models-pages.ts): a link says which section it means, so it opens the
+// page that holds it, on a hub with execution pools (whose first page is Pools) as on one without.
+/** Settings › Models › Connections, at the model providers. */
+export const PROVIDERS_PATH = "/settings?tab=models#settings-providers";
+/** Settings › Models › By use, at the model configuration (the main chat's use is its first row). */
+export const MODEL_CONFIG_PATH = "/settings?tab=models#settings-model-config";
+
 /**
  * What a button does: a help topic to open in place (add_computer too: the page that owns `onHelp` opens the add flow
  * instead where the hub has it), or done here (a page opened, a check run). `launcher` is the step's, for "Change the key";
@@ -179,11 +186,11 @@ export function runAction(id: string, o: { launcher?: string; onHelp: (topic: He
     case "connect_model":
       return navigate(providersPath(o.launcher?.trim() || undefined));
     case "edit_provider":
-      return navigate(o.launcher ? providersPath(o.launcher) : "/settings?tab=models");
+      return navigate(o.launcher ? providersPath(o.launcher) : PROVIDERS_PATH);
     case "main_chat_model": // the Main chat purpose of the model configuration: pick one of the machine's launchers
-      return navigate("/settings?tab=models");
+      return navigate(MODEL_CONFIG_PATH);
     case "pick_model": // a model the chat can't run (turnErrorFix): another one in its own panel, never a new provider
-      if (!o.onPickModel?.()) navigate("/settings?tab=models");
+      if (!o.onPickModel?.()) navigate(MODEL_CONFIG_PATH);
       return;
     case "test_assistant":
       void refreshReadiness({ probe: true });

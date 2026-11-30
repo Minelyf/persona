@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -339,15 +340,8 @@ func TestPREventsRouteWorkingAgentQueues(t *testing.T) {
 	if len(sentTexts) != 1 || !strings.Contains(sentTexts[0], "unit-tests") {
 		t.Fatalf("working Agent queued sends = %q, want 1 containing unit-tests", sentTexts)
 	}
-	var saved map[string]prEventRouteRecord
-	if ok, err := st.Setting(ctx, prEventRouteDedupKey, &saved); err != nil || !ok || len(saved) != 1 {
-		t.Fatalf("persisted dedupe = %+v (ok=%v err=%v)", saved, ok, err)
-	}
-	for _, rec := range saved {
-		if rec.Outcome != prRouteOutcomeQueued {
-			t.Fatalf("dedupe outcome = %q, want %q", rec.Outcome, prRouteOutcomeQueued)
-		}
-	}
+	event := extractPREvents(task, todoStage{PR: task.PRURL}, nil, status)[0]
+	requirePREventState(t, s, event, todoruntime.Dispatched(), todoruntime.Worker())
 	if _, ok := pendingPREventSignal(s, task.ID, task.PRURL, prEventKindCIFailure); ok {
 		t.Fatal("queued busy Agent delivery still woke supervisor")
 	}
@@ -399,15 +393,8 @@ func TestPREventsRouteStoppedAgentResumes(t *testing.T) {
 			if _, ok := pendingPRConflict(s, task.ID); ok {
 				t.Fatal("resumed stopped Agent still raised supervisor conflict wake")
 			}
-			var saved map[string]prEventRouteRecord
-			if ok, err := st.Setting(ctx, prEventRouteDedupKey, &saved); err != nil || !ok || len(saved) != 1 {
-				t.Fatalf("dedupe store = %+v (ok=%v err=%v)", saved, ok, err)
-			}
-			for _, rec := range saved {
-				if rec.Outcome != prRouteOutcomeResumed {
-					t.Fatalf("dedupe outcome = %q, want %q", rec.Outcome, prRouteOutcomeResumed)
-				}
-			}
+			event := extractPREvents(task, todoStage{PR: task.PRURL}, nil, status)[0]
+			requirePREventState(t, s, event, todoruntime.Acked(), todoruntime.Worker())
 		})
 	}
 }
@@ -464,11 +451,7 @@ func TestPREventsRouteDedupeAcrossSweeps(t *testing.T) {
 		t.Fatalf("sweep 4 (new head-b) total=%d, want 5", got)
 	}
 
-	// Simulate Hub restart (fresh in-memory cache reading persisted dedupe from store) -> head-b still deduplicated!
-	s.prEventRoute.mu.Lock()
-	s.prEventRoute.loaded = false
-	s.prEventRoute.seen = nil
-	s.prEventRoute.mu.Unlock()
+	// A later sweep reads the same durable receipts for head-b.
 	s.sweepPRStatuses(ctx, base.Add(2*time.Second+4*deployRecheck))
 	if got := len(sentToAgent(f)) - before; got != 5 {
 		t.Fatalf("post-restart sweep re-sent persisted event: total=%d, want 5", got)
@@ -817,7 +800,7 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 	ctx := context.Background()
 	baseNow := time.Now().UTC().Truncate(time.Second)
 
-	// Pass 1 (unparked): uncertain delivery records agent_uncertain for conflict + CI failure and preserves sigPRConflict & sigPREvent.
+	// Pass 1 (unparked): uncertain conflict and CI attempts retain their supervisor fallback.
 	unparkedStatus := TodoPRStatus{
 		URL:          task.PRURL,
 		State:        "open",
@@ -840,7 +823,7 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 		t.Fatal("pass 1 uncertain delivery lost sigPREvent for CI failure")
 	}
 
-	// Pass 1b (parked): uncertain delivery records agent_uncertain for review and preserves parked sigReview wake.
+	// Pass 1b (parked): an uncertain worker attempt still produces the parked review wake.
 	if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 		t.Fatal(err)
 	}
@@ -875,13 +858,11 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 		t.Fatalf("pass 1b uncertain delivery suppressed parked review wake: state=%q reviewSignal=%v", cur.Supervision.State, pendingReviewSignal(s, task.ID))
 	}
 
-	var saved map[string]prEventRouteRecord
-	if ok, err := st.Setting(ctx, prEventRouteDedupKey, &saved); err != nil || !ok || len(saved) != 3 {
-		t.Fatalf("persisted dedupe = %+v (ok=%v err=%v)", saved, ok, err)
-	}
-	for k, rec := range saved {
-		if rec.Outcome != prRouteOutcomeUncertain {
-			t.Fatalf("saved[%s].Outcome = %q, want %q", k, rec.Outcome, prRouteOutcomeUncertain)
+	for _, event := range extractPREvents(task, todoStage{PR: task.PRURL}, nil, status) {
+		e := requirePREventState(t, s, event, todoruntime.Dispatched(), todoruntime.Worker())
+		var delivery prEventDelivery
+		if err := e.Decode(&delivery); err != nil || delivery.Signal == nil {
+			t.Fatalf("missing durable supervisor fallback (err %v)", err)
 		}
 	}
 
@@ -889,11 +870,9 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 	// Pass 2 must NOT resend to the Agent, yet must still preserve sigPRConflict and parked sigReview wakes.
 	s.supervise.mu.Lock()
 	clear(s.supervise.pending)
+	s.supervise.pendingLoaded = false
 	s.supervise.mu.Unlock()
-	s.prEventRoute.mu.Lock()
-	s.prEventRoute.loaded = false
-	s.prEventRoute.seen = nil
-	s.prEventRoute.mu.Unlock()
+	s.restoreSupervisePending(ctx)
 
 	// Unparked pass 2 (task is reviewPending, not parked): conflict still raises sigPRConflict without resending.
 	status.CheckedAt = parkAt.Add(3 * time.Second)
@@ -901,38 +880,26 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sendCalls != 3 {
-		t.Fatalf("pass 2 (unparked) after agent_uncertain re-sent to Agent: total sendCalls=%d, want 3", sendCalls)
+		t.Fatalf("pass 2 (unparked) after uncertain routing re-sent to Agent: total sendCalls=%d, want 3", sendCalls)
 	}
 	if _, ok := pendingPRConflict(s, task.ID); !ok {
-		t.Fatal("pass 2 after agent_uncertain permanently suppressed sigPRConflict")
+		t.Fatal("pass 2 after uncertain routing permanently suppressed sigPRConflict")
 	}
 
-	// Parked pass 2b: parked changes_requested still raises sigReview without resending.
-	s.supervise.mu.Lock()
-	clear(s.supervise.pending)
-	s.supervise.mu.Unlock()
-	if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
-		t.Fatal(err)
-	}
-	parkAt2 := todoNow(s, task.ID).Supervision.parking().At
-	afterPass2 := parkAt.Add(3 * time.Second)
-	if parkAt2.After(afterPass2) {
-		afterPass2 = parkAt2
-	}
-	reviewAt2 := afterPass2.Add(time.Second)
-	status.ChangesRequestedAt = &reviewAt2
-	status.actionableReview.SubmittedAt = reviewAt2
-	status.CheckedAt = afterPass2.Add(2 * time.Second)
+	// Each source retains one disposition even after later polls of its head.
+}
 
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), status); err != nil {
-		t.Fatal(err)
+func requirePREventState(t *testing.T, s *Service, event prRoutedEvent, state todoruntime.State, transport todoruntime.TransportKind) todoruntime.Envelope {
+	t.Helper()
+	box, ok := s.todoOutbox()
+	if !ok {
+		t.Fatal("missing Outbox")
 	}
-	if sendCalls != 3 {
-		t.Fatalf("pass 2b (parked) after agent_uncertain re-sent to Agent: total sendCalls=%d, want 3", sendCalls)
+	e, found, err := box.Lookup(t.Context(), prEventDeliveryKey(event))
+	if err != nil || !found || e.State() != state || e.Transport().Kind() != transport {
+		t.Fatalf("PR event %s: found %t, state %v, transport %v, err %v", event.Kind, found, e.State(), e.Transport().Kind(), err)
 	}
-	if cur := todoNow(s, task.ID); cur.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
-		t.Fatalf("pass 2b after agent_uncertain permanently suppressed parked review wake: state=%q reviewSignal=%v", cur.Supervision.State, pendingReviewSignal(s, task.ID))
-	}
+	return e
 }
 
 type failPutKeyStore struct {
@@ -948,88 +915,11 @@ func (f *failPutKeyStore) PutSetting(ctx context.Context, key string, val any) e
 	return f.memStore.PutSetting(ctx, key, val)
 }
 
-func TestPREventsRoutePersistErrorPreservesFallbackAndCache(t *testing.T) {
-	idleAgent := proto.Session{
-		SessionID: "agent-persist-err", MachineID: "box", Cwd: "/code/app", Agent: "claude", Title: "worker",
-		Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now(),
+func (f *failPutKeyStore) PutSettings(ctx context.Context, values map[string]any) error {
+	if _, writing := values[f.key]; writing && f.err != nil {
+		return f.err
 	}
-	st := &failPutKeyStore{memStore: &memStore{}, key: prEventRouteDedupKey, err: errors.New("db write failed")}
-	s, f, task := newBoundPRTask(t, st, idleAgent)
-	turnPREventsRouteOn(t, s)
-
-	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Second)
-	beforeSends := len(sentToAgent(f))
-
-	// Unparked conflict + CI failure: persistence failure must not poison cache and must preserve sigPRConflict + sigPREvent.
-	unparkedStatus := TodoPRStatus{
-		URL:          task.PRURL,
-		State:        "open",
-		HeadOID:      "head-persist-err",
-		Conflicts:    true,
-		Checks:       "failure",
-		CheckedAt:    now,
-		failingCheck: prFailingCheck{ID: 88, Name: "ci-lint", Digest: "ci-lint"},
-	}
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), unparkedStatus); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(sentToAgent(f)) - beforeSends; got != 2 {
-		t.Fatalf("unparked sent count = %d, want 2", got)
-	}
-	if _, ok := pendingPRConflict(s, task.ID); !ok {
-		t.Fatal("PutSetting failure suppressed sigPRConflict")
-	}
-	if _, ok := pendingPREventSignal(s, task.ID, task.PRURL, prEventKindCIFailure); !ok {
-		t.Fatal("PutSetting failure suppressed sigPREvent for CI failure")
-	}
-
-	// Parked changes_requested: persistence failure must preserve parked sigReview wake.
-	if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
-		t.Fatal(err)
-	}
-	parkAt := todoNow(s, task.ID).Supervision.parking().At
-	reviewAt := parkAt.Add(time.Second)
-	parkedStatus := TodoPRStatus{
-		URL:                task.PRURL,
-		State:              "open",
-		HeadOID:            "head-persist-err",
-		Review:             "changes_requested",
-		ChangesRequestedAt: &reviewAt,
-		CheckedAt:          parkAt.Add(2 * time.Second),
-		actionableReview: prActionableReview{
-			ID: 89, Author: "maintainer", State: "CHANGES_REQUESTED", Body: "Add test", SubmittedAt: reviewAt,
-		},
-	}
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), parkedStatus); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(sentToAgent(f)) - beforeSends; got != 3 {
-		t.Fatalf("total sent count = %d, want 3", got)
-	}
-	// In-memory seen map must NOT have recorded unpersisted entries, and in-flight claims must be released.
-	s.prEventRoute.mu.Lock()
-	seenLen := len(s.prEventRoute.seen)
-	inFlightLen := len(s.prEventRoute.inFlight)
-	s.prEventRoute.mu.Unlock()
-	if seenLen != 0 || inFlightLen != 0 {
-		t.Fatalf("after PutSetting failure: seen=%d inFlight=%d, want 0/0", seenLen, inFlightLen)
-	}
-	if cur := todoNow(s, task.ID); cur.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
-		t.Fatalf("PutSetting failure suppressed parked review wake: state=%q reviewSignal=%v", cur.Supervision.State, pendingReviewSignal(s, task.ID))
-	}
-
-	// Once persistence recovers, recording succeeds and populates both store and in-memory cache.
-	st.err = nil
-	if err := s.recordPREventRoute(ctx, "recovered-key", prEventRouteRecord{TodoID: task.ID, Outcome: prRouteOutcomeSent}); err != nil {
-		t.Fatalf("recordPREventRoute after recovery: %v", err)
-	}
-	s.prEventRoute.mu.Lock()
-	_, ok := s.prEventRoute.seen["recovered-key"]
-	s.prEventRoute.mu.Unlock()
-	if !ok {
-		t.Fatal("in-memory seen missing recovered-key after successful PutSetting")
-	}
+	return f.memStore.PutSettings(ctx, values)
 }
 
 func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T) {
@@ -1142,69 +1032,6 @@ func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T)
 	})
 }
 
-func TestPREventRoutePruneDeterministicAndProtectsJustRecorded(t *testing.T) {
-	s, _ := newQuietServiceOn(t, &memStore{})
-	ctx := context.Background()
-	openTodo, err := s.createTodo(ctx, "Open task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedTodo, err := s.createTodo(ctx, "Closed task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doneAt := time.Now().UTC()
-	s.todos.mu.Lock()
-	s.todos.todos[closedTodo.ID].DoneAt = &doneAt
-	s.todos.mu.Unlock()
-
-	ts := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-	protectKey := "0000-just-recorded" // alphabetically smallest key; would be evicted first if unprotected
-	buildMap := func() map[string]prEventRouteRecord {
-		m := make(map[string]prEventRouteRecord, prEventRouteDedupCap+15)
-		m[protectKey] = prEventRouteRecord{TodoID: openTodo.ID, Outcome: prRouteOutcomeSent, At: ts}
-		for i := range 5 {
-			m[fmt.Sprintf("closed-%04d", i)] = prEventRouteRecord{TodoID: closedTodo.ID, Outcome: prRouteOutcomeSent, At: ts.Add(time.Hour)}
-		}
-		for i := range prEventRouteDedupCap + 9 {
-			m[fmt.Sprintf("open-%04d", i)] = prEventRouteRecord{TodoID: openTodo.ID, Outcome: prRouteOutcomeSent, At: ts}
-		}
-		return m
-	}
-
-	m1 := buildMap()
-	m2 := buildMap()
-	s.prunePREventRouteMap(m1, protectKey)
-	s.prunePREventRouteMap(m2, protectKey)
-
-	if len(m1) != prEventRouteDedupCap || len(m2) != prEventRouteDedupCap {
-		t.Fatalf("pruned lengths = %d / %d, want %d", len(m1), len(m2), prEventRouteDedupCap)
-	}
-	if _, ok := m1[protectKey]; !ok {
-		t.Fatalf("just-recorded key %q was evicted during pruning", protectKey)
-	}
-	// Closed todo entries must be evicted before open todo entries even when newer.
-	for i := range 5 {
-		if _, ok := m1[fmt.Sprintf("closed-%04d", i)]; ok {
-			t.Fatalf("closed todo entry closed-%04d survived pruning", i)
-		}
-	}
-	// Same-timestamp open entries must be evicted deterministically in ascending key order (open-0000..open-0009).
-	for i := range 10 {
-		if _, ok := m1[fmt.Sprintf("open-%04d", i)]; ok {
-			t.Fatalf("expected deterministic eviction of open-%04d", i)
-		}
-	}
-	if _, ok := m1["open-0010"]; !ok {
-		t.Fatal("expected open-0010 to survive deterministic pruning")
-	}
-	for k := range m1 {
-		if _, ok := m2[k]; !ok {
-			t.Fatalf("nondeterministic pruning: key %q in m1 but not m2", k)
-		}
-	}
-}
-
 func TestPREventsRouteMultiPRAndParkedConflicts(t *testing.T) {
 	t.Run("earlier open PR conflict routes to bound Agent and deduplicates across sweeps and restart", func(t *testing.T) {
 		idleAgent := proto.Session{
@@ -1263,11 +1090,7 @@ func TestPREventsRouteMultiPRAndParkedConflicts(t *testing.T) {
 			t.Fatal("routed parked current/earlier PR conflicts leaked sigPRConflict")
 		}
 
-		// Simulate restart: persisted dedupe keeps all three (pr_url, head) deduplicated.
-		s.prEventRoute.mu.Lock()
-		s.prEventRoute.loaded = false
-		s.prEventRoute.seen = nil
-		s.prEventRoute.mu.Unlock()
+		// A later sweep keeps all three conflicts deduplicated.
 		s.sweepPRStatuses(ctx, base.Add(3*deployRecheck))
 		if len(sentToAgent(f))-before != 3 {
 			t.Fatalf("post-restart sweep re-routed persisted conflicts: total=%d", len(sentToAgent(f))-before)
@@ -1316,13 +1139,13 @@ func TestPREventsRouteMultiPRAndParkedConflicts(t *testing.T) {
 				t.Fatalf("parked fallback sigPRConflict for %s was dropped by digestEntry", tc.url)
 			}
 		}
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if notices := f.notices(); len(notices) != 1 || !strings.Contains(notices[0], first) || !strings.Contains(notices[0], current) {
 			t.Fatalf("parked fallback notices = %q, want both %s and %s", notices, first, current)
 		}
 		// Repeated sweep on the same heads must not re-notify supervisor.
 		s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-		sendPendingPRConflicts(s)
+		sendPendingPRConflicts(t, s)
 		if len(f.notices()) != 1 {
 			t.Fatalf("parked fallback repeated sweep spammed supervisor: %q", f.notices())
 		}
@@ -1548,7 +1371,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 		for _, mode := range []string{"idle", "working", "stopped"} {
 			t.Run(fmt.Sprintf("draft=%t/%s", draft, mode), func(t *testing.T) {
 				now := time.Now().UTC().Truncate(time.Second)
-				st := &feedbackTestFaultStore{Store: &memStore{}, key: relayKey}
+				st := &feedbackTestFaultStore{feedbackTestBackend: &memStore{}, key: relayKey}
 				agent := feedbackTestAgent(now, mode == "stopped")
 				if mode == "working" {
 					agent.Status, agent.State = proto.StatusWorking, proto.StateWorking
@@ -1767,8 +1590,14 @@ func TestPRFeedbackHeadChange(t *testing.T) {
 	}
 }
 
-type feedbackTestFaultStore struct {
+type feedbackTestBackend interface {
 	Store
+	todoruntime.Settings
+	prStatusClaimStore
+}
+
+type feedbackTestFaultStore struct {
+	feedbackTestBackend
 	key  string
 	fail atomic.Bool
 }
@@ -1777,13 +1606,20 @@ func (s *feedbackTestFaultStore) PutSetting(ctx context.Context, key string, v a
 	if key == s.key && s.fail.Load() {
 		return errors.New("injected write failure")
 	}
-	return s.Store.PutSetting(ctx, key, v)
+	return s.feedbackTestBackend.PutSetting(ctx, key, v)
+}
+
+func (s *feedbackTestFaultStore) UpdateSetting(ctx context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+	if s.key == relayKey && strings.HasPrefix(key, "assistant.todo_outbox/") && s.fail.Load() {
+		return nil, errors.New("injected Outbox write failure")
+	}
+	return s.feedbackTestBackend.UpdateSetting(ctx, key, edit)
 }
 
 func TestPRFeedbackIssueCommentConcurrentAndRestartDedupAcrossHeads(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	st := &feedbackTestFaultStore{Store: &memStore{}, key: prFeedbackCursorsKey}
+	st := &feedbackTestFaultStore{feedbackTestBackend: &memStore{}, key: prFeedbackCursorsKey}
 	agent := feedbackTestAgent(now, false)
 	s, f, task := newBoundPRTask(t, st, agent)
 	turnPREventsRouteOn(t, s)
@@ -1864,7 +1700,7 @@ func TestPRFeedbackIssueCommentConcurrentAndRestartDedupAcrossHeads(t *testing.T
 
 func TestPRFeedbackConcurrentAndRestartDedup(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	st := &feedbackTestFaultStore{Store: &memStore{}, key: prFeedbackCursorsKey}
+	st := &feedbackTestFaultStore{feedbackTestBackend: &memStore{}, key: prFeedbackCursorsKey}
 	agent := feedbackTestAgent(now, false)
 	agent.State, agent.Status = proto.StateWorking, proto.StatusWorking
 	s, f, task := newBoundPRTask(t, st, agent)
@@ -1955,7 +1791,7 @@ func TestPRFeedbackConcurrentAndRestartDedup(t *testing.T) {
 
 func TestPREventsRouteStoppedAgentNotResumedForPlainCommentedReview(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	st := &feedbackTestFaultStore{Store: &memStore{}, key: relayKey}
+	st := &feedbackTestFaultStore{feedbackTestBackend: &memStore{}, key: relayKey}
 	s, f, task := newBoundPRTask(t, st, feedbackTestAgent(now, true))
 	turnPREventsRouteOn(t, s)
 	source, forge := newFeedbackTestForge(t)

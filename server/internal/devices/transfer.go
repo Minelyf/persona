@@ -451,12 +451,16 @@ func (d *Devices) pushTransfer(t *transfer, changed bool) {
 
 // broadcast sends the apps a message through the hub (ws.broadcast); the hub decides who gets it by its type
 // (hub/bus_broadcast.go managerMessageTypes).
-func (d *Devices) broadcast(msg map[string]any) {
+func (d *Devices) broadcast(msg any) {
 	raw, err := json.Marshal(msg)
 	if err != nil || d.opts.Hub == nil {
 		return
 	}
 	if err := d.opts.Hub.Notify(assistantwire.EventBroadcast, assistantwire.Broadcast{Message: raw}); err != nil {
-		d.logf("broadcast %v: %v", msg["type"], err)
+		var head struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(raw, &head)
+		d.logf("broadcast %s: %v", head.Type, err)
 	}
 }

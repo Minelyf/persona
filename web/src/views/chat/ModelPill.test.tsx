@@ -38,7 +38,8 @@ const { AgentModelPill, ModelPill, pillShortName } = await import("./ModelPill")
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const opus = { engine: "claude", provider: "gateway", model: "Opus 5.5", effort: "high" };
-const markup = (node: React.ReactElement) => renderToStaticMarkup(node);
+// React may prepend image preload hints; the pill's own markup starts after them.
+const markup = (node: React.ReactElement) => renderToStaticMarkup(node).replace(/^(?:<link rel="preload"[^>]*\/>)+/, "");
 const classOf = (html: string, attr: string) => new RegExp(`<[^>]*${attr}[^>]*class="([^"]*)"`).exec(html)?.[1] ?? new RegExp(`<[^>]*class="([^"]*)"[^>]*${attr}`).exec(html)?.[1] ?? "";
 
 describe("the pill's states", () => {

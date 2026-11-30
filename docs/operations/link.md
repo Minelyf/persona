@@ -535,10 +535,10 @@ persona-link only relays the summary into its status: it shows nothing itself, a
 - Active mode: to a link whose hello listed `features: ["attention"]`, once right after `endpoints`, then on every change.
 - Passive mode: `POST /api/v1/connector/attention` to a connector whose `info` listed `attention`, on every change; and again after an `info` read whose `attention_rev` is not the summary's
   (a post that failed, a connector that restarted). Not while the connector holds the hub off (`401`, `429`), as for `info` and streams.
-- A computer waiting to be confirmed or marked `trust: "work"` gets an empty summary (`needs_you: 0`, no items, no `web_url`): the summary names every agent's work, which neither may read.
-  That also takes back what a computer had when it may no longer have it, without the link reconnecting. It gets the summary once it may. While the hub cannot say which computers wait to be
-  confirmed, nothing new goes to a computer that is not known to be a work one: what it has stays, and one that has nothing gets nothing (an empty summary and the full one back would ring every
-  item again). A work computer gets the empty summary all the same.
+- A computer waiting to be confirmed gets an empty summary (`needs_you: 0`, no items, no `web_url`): the summary names every agent's work, which an unconfirmed computer may not read.
+  That also takes back what a computer had when it may no longer have it, without the link reconnecting. It gets the summary once confirmed. While the hub cannot say which computers wait to be
+  confirmed, nothing new goes out: what it has stays, and one that has nothing gets nothing (an empty summary and the full one back would ring every
+  item again).
 
 **On the computer**
 - persona-link puts the latest summary into its status as `attention`: the JSON status line and `link.status.json` (`persona-link status`).
@@ -570,8 +570,8 @@ The Electron desktop decides presence from lock, idle and notification state and
   on every presence it hears (each renewal), when a delivery may change which computers count (a confirmation never does: it only wakes the pushes waiting for it), after a `devices.state` when the list changed, and in full, as it is then, after the full `devices.state` each handshake sends.
   Another report may reach the hub before that state: the hub drops the entry of a computer it does not yet have as this manager's, and the full list after the state brings it back.
   Each says the TTL left, which the hub counts on its own clock. A separate event, so a renewal once a minute does not resend the apps' machine list.
-- Counts only a computer that gets the "Needs you" summary as it is (see "Needs you" above): its Persona Link takes the summary, it is not waiting to be confirmed and not a work computer.
-  While the hub cannot say which computers wait to be confirmed, none counts: the summary freezes then, so a new card would reach neither the computer nor the phone. A work computer never counts.
+- Counts only a computer that gets the "Needs you" summary as it is (see "Needs you" above): its Persona Link takes the summary and it is not waiting to be confirmed.
+  While the hub cannot say which computers wait to be confirmed, none counts: the summary freezes then, so a new card would reach neither the computer nor the phone.
 - Counts only while its link keeps up with the summary: it took one (each change then goes out at once), and no send failed since; only a summary taken again brings it back.
 - The presence ends when the link drops or another link of the computer takes over, and when its time runs out.
 - Keeps the confirmations on the link they came on: a new link starts with none; only cards the summary that link holds (or the one on its way to it) lists are kept. A confirmation changes no computer's being a desktop.
@@ -821,7 +821,7 @@ Plain terminal output uses `i18n.Terminal()`: `PERSONA_LANG`, then `LC_ALL`, `LC
   absent in passive mode without one) and `rev` (the same summary has the same `rev`). Notify only items with `notify: true` (an item without it does not notify), also one listed before without it;
   `muted` only shows an item muted.
   Absent before the first summary, with old hubs, when the link drops or reconnects, and in passive mode once the hub stopped coming in for 2 minutes. A computer that may not have it
-  (waiting to be confirmed, or a work computer) has an empty one (`needs_you: 0`, no items).
+  (waiting to be confirmed) has an empty one (`needs_you: 0`, no items).
 - No credentials included.
 - Each line is also written to `~/.persona/link.status.json` (with `pid`, `version`, `updated`; normal exit writes `"state":"stopped"`) for
   `persona-link status` to read, since it can't query the running instance.

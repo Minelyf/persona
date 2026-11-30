@@ -23,7 +23,7 @@ export interface ScopeView {
   key_machines?: string[];
   /** Those whose own key is a secret provider's reference, by computer. */
   machine_key_references?: Record<string, SecretReference>;
-  /** Saved before scopes existed: all + push + use, work computers included, until a scope field is saved. */
+  /** Saved before scopes existed: all + push + use, until a scope field is saved. */
   legacy_scope?: boolean;
 }
 
@@ -31,8 +31,6 @@ export interface ScopeForm {
   share: Share;
   /** With `selected`: the computers it runs on. */
   machines: string[];
-  /** With `all`: the work computers added to it. */
-  work: string[];
   delivery: Delivery;
   /** null: not chosen, so it follows the hub's default for a new provider (use with assign, else skip). */
   own_service: OwnService | null;
@@ -48,7 +46,7 @@ type MachineLike = Pick<Machine, "id" | "trust">;
 
 /** What the hub gives a new provider (launchers.md "Defaults"). */
 export function newScope(): ScopeForm {
-  return { share: "all", machines: [], work: [], delivery: "on_demand", own_service: null, keys: {}, key_refs: {}, remove: [] };
+  return { share: "all", machines: [], delivery: "on_demand", own_service: null, keys: {}, key_refs: {}, remove: [] };
 }
 
 /** The scope an existing provider opens with; null when its hub does not know scopes. */
@@ -59,7 +57,6 @@ export function scopeFromView(v: ScopeView | null): ScopeForm | null {
     ...newScope(),
     share: v.share,
     machines: v.share === "selected" ? ids : [],
-    work: v.share === "all" ? ids : [],
     delivery: v.delivery ?? "on_demand",
     own_service: v.own_service ?? "skip",
     key_refs: Object.fromEntries(Object.keys(v.machine_key_references ?? {}).map((id) => [id, true])),
@@ -72,10 +69,8 @@ export const scopeShown = (old: ScopeView | null, features: string[]) => (old ? 
 export const ownServiceOf = (f: ScopeForm, assign = false): OwnService => f.own_service ?? (assign ? "use" : "skip");
 
 /** The ids `scope_machines` carries for the share chosen. */
-export const scopeMachines = (f: ScopeForm): string[] => (f.share === "selected" ? f.machines : f.share === "all" ? f.work : []);
+export const scopeMachines = (f: ScopeForm): string[] => (f.share === "selected" ? f.machines : []);
 
-/** A work computer, when the hub's machine list says so (`trust: "work"`); hubs that only mark pending ones make none. */
-export const isWork = (m: Pick<Machine, "trust">) => (m.trust as string | undefined) === "work";
 const isPending = (m: Pick<Machine, "trust">) => m.trust === "pending";
 
 /** The computers "Chosen computers" offers: confirmed ones, plus whatever is already chosen (kept visible to uncheck). */
@@ -85,20 +80,11 @@ export function choosable(machines: MachineLike[], chosen: string[]): string[] {
   return out;
 }
 
-/** The work computers "All my computers" can add: the known ones, plus those already added. */
-export function addableWork(machines: MachineLike[], added: string[]): string[] {
-  const out = machines.filter((m) => isWork(m) && !isPending(m)).map((m) => m.id);
-  for (const id of added) if (!out.includes(id)) out.push(id);
-  return out;
-}
-
 /** The computers that may get the provider, whose own key can be set: none for `none`. */
 export function keyMachines(f: ScopeForm, machines: MachineLike[]): string[] {
   if (f.share === "none") return [];
   if (f.share === "selected") return [...f.machines];
-  const out = machines.filter((m) => !isPending(m) && !isWork(m)).map((m) => m.id);
-  for (const id of f.work) if (!out.includes(id)) out.push(id);
-  return out;
+  return machines.filter((m) => !isPending(m)).map((m) => m.id);
 }
 
 /** What keeps the scope from being saved ("" when it can): the hub's own check, said earlier. */
@@ -120,7 +106,7 @@ export function scopeBody(f: ScopeForm, old: ScopeView | null, machines: Machine
   if (old?.share) {
     const shareChanged = f.share !== old.share;
     if (shareChanged) body.share = f.share;
-    if (shareChanged || !sameSet(ids, old.scope_machines ?? [])) body.scope_machines = ids;
+    if (shareChanged || (f.share === "selected" && !sameSet(ids, old.scope_machines ?? []))) body.scope_machines = ids;
     if (f.delivery !== (old.delivery ?? "on_demand")) body.delivery = f.delivery;
     if (own !== (old.own_service ?? "skip")) body.own_service = own;
   } else {
@@ -146,15 +132,11 @@ export function scopeBody(f: ScopeForm, old: ScopeView | null, machines: Machine
 export function scopeSummary(v: ScopeView, name: (id: string) => string = (id) => id): string {
   if (v.share === "none") return t("lib-provider-scope.summary_none");
   const ids = v.scope_machines ?? [];
-  const where = v.legacy_scope
-    ? t("lib-provider-scope.summary_legacy")
-    : v.share === "selected"
-      ? ids.length
-        ? formatList(ids.map(name), { type: "conjunction", style: "narrow" })
-        : t("lib-provider-scope.summary_selected_none")
-      : ids.length
-        ? t("lib-provider-scope.summary_all_work", { count: ids.length })
-        : t("lib-provider-scope.summary_all");
+  const where = v.share === "selected"
+    ? ids.length
+      ? formatList(ids.map(name), { type: "conjunction", style: "narrow" })
+      : t("lib-provider-scope.summary_selected_none")
+    : t("lib-provider-scope.summary_all");
   const parts = [where, v.delivery === "push" ? t("lib-provider-scope.summary_push") : t("lib-provider-scope.summary_on_demand")];
   if (v.own_service === "use") parts.push(t("lib-provider-scope.summary_use"));
   return parts.join(" · ");

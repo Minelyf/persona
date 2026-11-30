@@ -122,7 +122,7 @@ func (h *Manager) callCloudTool(ctx context.Context, sessionID, name string, arg
 	summary := h.cloudCardSummary(h.userLang(), m, b, t, in, safety) // the card is the user's, in their language
 	input, _ := json.Marshal(map[string]any{"machine": m.cfg.ID, "instance": b.Instance, "action": in.Action, "id": in.ID,
 		"name": in.Name, "reconnect": in.Reconnect, "safety": safety})
-	if ok, outcome := h.approveOutcome(ctx, h.assistantAsker(sessionID, m.cfg.ID), toolCloudHostAction, summary, input); !ok {
+	if ok, outcome := h.approveOutcomeWithClass(ctx, h.assistantAsker(sessionID, m.cfg.ID), toolCloudHostAction, summary, input, proto.DecisionIrreversible); !ok {
 		h.logf("[%s] cloud_host_action %s %s", m.cfg.ID, in.Action, refusalWord(outcome))
 		return notApproved(outcome)
 	}

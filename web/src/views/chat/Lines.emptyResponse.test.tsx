@@ -19,29 +19,35 @@ const items: Item[] = [
 const expandFold = async () => {};
 
 it.each([
-  ["en", "No response returned", "Retry", "Interrupted"],
-  ["zh-Hans", "未返回正文", "重试", "已中断"],
-  ["ja", "応答がありませんでした", "再試行", "中断しました"],
-] as const)("renders a localized blank-turn outcome and retry in %s", async (lang, empty, retry, interrupted) => {
+  ["en", "No response returned", "The assistant finished without sending a reply. Try sending it again.", "Retry", "Interrupted"],
+  ["zh-Hans", "未返回正文", "助手本次结束了，但没有发回文字回复。可以重试一次。", "重试", "已中断"],
+  ["ja", "応答がありませんでした", "アシスタントは返信なしで終了しました。もう一度試してください。", "再試行", "中断しました"],
+] as const)("renders a localized blank-turn outcome and retry in %s", async (lang, empty, hint, retry, interrupted) => {
   await initI18n(lang);
   const host = document.createElement("div");
   const root = createRoot(host);
   const retryEmpty = vi.fn(async (_user: UserMessage, _signal: AbortSignal) => true);
-  const render = (page: Item[], live = false) => act(async () => {
+  const render = (page: Item[], live = false, withRetry: boolean = true) => act(async () => {
     root.render(chatLines(page, { live }).map((line) => (
-      <ChatLineView key={line.id} line={line} mid="m" sid="s" expandFold={expandFold} retryEmpty={retryEmpty} />
+      <ChatLineView key={line.id} line={line} mid="m" sid="s" expandFold={expandFold} retryEmpty={withRetry ? retryEmpty : undefined} />
     )));
   });
   try {
     await render(items);
     await act(async () => vi.dynamicImportSettled());
     expect(host.textContent).toContain(empty);
+    expect(host.textContent).toContain(hint);
     expect(host.querySelector('[data-work-group="done"] button')?.getAttribute("aria-expanded")).toBe("false");
     const button = [...host.querySelectorAll("button")].find((control) => control.textContent === retry);
     expect(button).toBeDefined();
     await act(async () => { button!.click(); });
     expect(retryEmpty).toHaveBeenCalledOnce();
     expect(retryEmpty.mock.calls[0][0]).toMatchObject({ text: "Check this" });
+
+    await render(items, false, false);
+    expect(host.textContent).toContain(empty);
+    expect(host.textContent).not.toContain(hint);
+    expect([...host.querySelectorAll("button")].some((control) => control.textContent === retry)).toBe(false);
 
     await render([...items, { id: "3#0", seq: 3, role: "system", kind: "notice", text: "已中断", ts: end }]);
     expect(host.textContent).toContain(interrupted);

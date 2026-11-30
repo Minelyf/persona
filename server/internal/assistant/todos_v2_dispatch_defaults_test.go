@@ -72,13 +72,13 @@ func dispatchTaskArgs(title string, over map[string]any) map[string]any {
 	return map[string]any{"tasks": []map[string]any{task}}
 }
 
-func TestTodosV2DispatchDefaultsOffBypass(t *testing.T) {
+func TestTodosV2DispatchDefaultsRetainDirectionWithLabsOff(t *testing.T) {
 	s, _ := transferEnv(t)
 
 	// 1. Direction leader dispatches without audience/direction_id while todos_v2=false.
 	leadTodo := dispatchNewTodo(t, s, "lead0001", dispatchTaskArgs("Off leader task", nil))
-	if leadTodo.Audience != "" || leadTodo.DirectionID != "" {
-		t.Fatalf("todos_v2=false must bypass defaults: audience=%q direction_id=%q", leadTodo.Audience, leadTodo.DirectionID)
+	if leadTodo.Audience != "" || leadTodo.DirectionID != "lead0001" {
+		t.Fatalf("legacy leader dispatch lost direction or added audience: audience=%q direction_id=%q", leadTodo.Audience, leadTodo.DirectionID)
 	}
 	if leadTodo.Origin != "lead0001" || leadTodo.Supervision == nil || leadTodo.Supervision.Supervisor != "lead0001" {
 		t.Fatalf("unexpected origin/supervision: origin=%q sup=%+v", leadTodo.Origin, leadTodo.Supervision)
@@ -88,8 +88,8 @@ func TestTodosV2DispatchDefaultsOffBypass(t *testing.T) {
 	args := dispatchTaskArgs("Off delegated task", nil)
 	args["supervisor"] = "lead0001"
 	delegated := dispatchNewTodo(t, s, "conv1", args)
-	if delegated.Audience != "" || delegated.DirectionID != "" {
-		t.Fatalf("todos_v2=false delegated must bypass defaults: audience=%q direction_id=%q", delegated.Audience, delegated.DirectionID)
+	if delegated.Audience != "" || delegated.DirectionID != "lead0001" {
+		t.Fatalf("legacy delegated dispatch lost direction or added audience: audience=%q direction_id=%q", delegated.Audience, delegated.DirectionID)
 	}
 
 	// 3. Main dispatches non-user-requested task while todos_v2=false.
@@ -290,8 +290,8 @@ func TestTodosV2DispatchDefaultsAutoSeenEndToEndAndRollback(t *testing.T) {
 	setTodosV2ForTest(t, s, false, true)
 
 	postRollback := dispatchNewTodo(t, s, "lead0001", dispatchTaskArgs("Post-rollback leader task", nil))
-	if postRollback.Audience != "" || postRollback.DirectionID != "" {
-		t.Fatalf("after rollback todos_v2=false must leave defaults empty: audience=%q direction_id=%q",
+	if postRollback.Audience != "" || postRollback.DirectionID != "lead0001" {
+		t.Fatalf("the legacy view must retain direction and leave audience unset: audience=%q direction_id=%q",
 			postRollback.Audience, postRollback.DirectionID)
 	}
 

@@ -46,7 +46,7 @@ type Module interface {
 
 // ModuleName names one module in a registry: lower-case letters, digits and "-". The zero ModuleName names no module;
 // only NewModuleName makes one.
-type ModuleName struct{ name string }
+type ModuleName struct{ moduleName string }
 
 // NewModuleName is the module name name. An empty name, or one with a character outside [a-z0-9-], is a defect.
 func NewModuleName(name string) ModuleName {
@@ -58,7 +58,7 @@ func NewModuleName(name string) ModuleName {
 			defect.Raise("seam.NewModuleName", strconv.Quote(name)+" has a character outside [a-z0-9-]")
 		}
 	}
-	return ModuleName{name: name}
+	return ModuleName{moduleName: name}
 }
 
 // Route is one route the hub relays and the handler that serves it. The zero Route is no route; only NewRoute makes
@@ -143,11 +143,11 @@ func (r *Registry) Register(m Module) {
 		defect.Raise(op, "the module is nil")
 	}
 	name := m.Name()
-	if name.name == "" {
+	if name.moduleName == "" {
 		defect.Raise(op, "a ModuleName comes from NewModuleName")
 	}
 	if slices.Contains(r.modules, name) {
-		defect.Raise(op, "module "+strconv.Quote(name.name)+" is registered twice")
+		defect.Raise(op, "module "+strconv.Quote(name.moduleName)+" is registered twice")
 	}
 	r.modules = append(r.modules, name)
 	m.Register(Kernel{reg: r, module: name})
@@ -191,8 +191,8 @@ func (k Kernel) Route(r Route) {
 	reg.open(op)
 	r.made(op)
 	if owner, taken := reg.patterns[r.pattern]; taken {
-		defect.Raise(op, strconv.Quote(r.pattern)+" is registered twice, by "+strconv.Quote(owner.name)+" and "+
-			strconv.Quote(k.module.name))
+		defect.Raise(op, strconv.Quote(r.pattern)+" is registered twice, by "+strconv.Quote(owner.moduleName)+" and "+
+			strconv.Quote(k.module.moduleName))
 	}
 	reg.patterns[r.pattern] = k.module
 	reg.routes.Install(Route{pattern: r.pattern, serve: reg.dispatch(r.serve)})

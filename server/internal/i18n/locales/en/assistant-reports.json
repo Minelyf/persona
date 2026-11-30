@@ -135,6 +135,8 @@
   "decision_chosen_for_supervisor": "Chosen: {option}. Kept in the to-do for supervisor follow-up",
   "verdict_taken_supervisor": "Taken: it went to the task's supervisor, not its Agent",
   "decision_chosen_supervisor": "Chosen: {option}. Kept in the to-do's decisions and passed to its supervisor",
+  "finding_drop_for_supervisor": "Recorded for the task's supervisor; it was not sent to the worker",
+  "finding_drop_to_supervisor": "The owner answered the finding-drop decision {decision} for finding {finding}: {option}. It was kept for you and not sent to the worker; record the disposition with task_review verdict=findings.",
   "delivery_verification_unavailable": "Task {task} is not accepted: delivery status temporarily cannot be verified for {pr} ({reason}). This does not mean the work is unfinished. Keep its current state and check again when verification is available; do not request another merge or deployment, park, or cancel solely because verification is unavailable.",
   "delivery_host_not_connected": " Delivery of {pr} was not checked: Persona cannot read review requests on {host} yet, so your evidence stands.",
   "delivery_host_unchecked": " Delivery of {pr} could not be checked on {host} ({reason}), so your evidence stands.",

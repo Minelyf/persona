@@ -213,3 +213,90 @@ func TestFeedOfAHealthChatUnderASessionStartedUnderItsID(t *testing.T) {
 		}
 	})
 }
+
+func TestFeedPlanRefreshChecksStoredVisibilityBeforeProjection(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	e.sessions("server", scopeListed()...)
+	ctx := t.Context()
+	at := time.Now().UTC()
+	plan := &TaskPlan{ID: "plan_changed_scope", Conversation: "conv1", State: planOpen, CreatedAt: at, UpdatedAt: at,
+		Tasks: []PlanTask{{Title: "Check the private diary", Cwd: identity.HealthDir("/home/owner")}}}
+	if err := e.s.savePlan(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	item, err := e.s.appendFeedAt(ctx, plan.Conversation, feedPlan, plan.ID, map[string]any{"plan": plan}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Tasks[0] = PlanTask{Title: "Check the public checklist", Cwd: "/home/owner/checklist"}
+	plan.State = planStarted
+	if moved, err := e.s.movePlan(ctx, plan, planOpen); err != nil || !moved {
+		t.Fatalf("update plan: %v %v", moved, err)
+	}
+	for _, query := range []string{"", "?paginate=1"} {
+		path := "/api/v1/assistant/conversations/conv1/feed" + query
+		device := e.must("GET", path, "").Body.Bytes()
+		if !bytes.Contains(device, []byte(item.ID)) || bytes.Contains(device, []byte("Check the private diary")) {
+			t.Fatalf("device should see the updated card: %s", device)
+		}
+		w := e.doAs(roleExtension, "GET", path, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("extension feed: %d %s", w.Code, w.Body)
+		}
+		noneOf(t, "extension feed", w.Body.Bytes(), item.ID, "Check the private diary")
+	}
+}
+
+// #12216 item 11: a never-noted conversation's feed must stay 404 to extensions even when another
+// computer lists an assistant row under its id (which conversationMachine would otherwise resolve to).
+// A conversation whose start-time origin (originSet) is on that other computer still serves its feed.
+func TestFeedOfNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.T) {
+	const notice = "Follow-up blood pressure notes"
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+		ctx := context.Background()
+		setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
+		devs := newFleetDevs()
+		devs.add("other", "Other")
+		devs.add("server", "Server")
+		devs.add("studio", "Studio")
+		e.s.devs = devs
+
+		main := scopeSession("conv1", "Persona", "")
+		main.Assistant = true
+		spoof := scopeSession("h1", "Not health", "")
+		spoof.Assistant = true
+		far := scopeSession("conv_far", "Studio chat", "")
+		far.Assistant = true
+
+		e.s.originSet(ctx, "studio", "conv_far", OriginLarkAgent, "", "")
+		for _, id := range []string{"h1", "conv_far", "conv1"} {
+			if _, err := e.s.appendFeedAt(ctx, id, feedNotice, "", map[string]string{"text": notice}, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		devs.setSessions("server", []proto.Session{main})
+		devs.setSessions("other", []proto.Session{spoof})
+		devs.setSessions("studio", []proto.Session{far})
+		e.sessions("server", main)
+		e.sessions("other", spoof)
+		e.sessions("studio", far)
+		waitFor(t, "listed spaces settled", e.s.listedSpacesWritten)
+
+		if got := extensionDo(e, "GET", "/api/v1/assistant/conversations/h1/feed", ""); got.Code != http.StatusNotFound ||
+			bytes.Contains(got.Body.Bytes(), []byte(notice)) {
+			t.Fatalf("extension read h1 feed via unrelated computer's row: %d %s", got.Code, got.Body)
+		}
+		if got := extensionDo(e, "GET", "/api/v1/assistant/conversations/conv_far/feed", ""); got.Code != http.StatusOK ||
+			!bytes.Contains(got.Body.Bytes(), []byte(notice)) {
+			t.Fatalf("extension feed for origin-backed conv_far: %d %s", got.Code, got.Body)
+		}
+		if got := extensionDo(e, "GET", "/api/v1/assistant/conversations/conv1/feed", ""); got.Code != http.StatusOK ||
+			!bytes.Contains(got.Body.Bytes(), []byte(notice)) {
+			t.Fatalf("extension feed for main conv1: %d %s", got.Code, got.Body)
+		}
+		if device := e.must("GET", "/api/v1/assistant/conversations/h1/feed", "").Body.Bytes(); !bytes.Contains(device, []byte(notice)) {
+			t.Fatalf("device should still read h1 feed: %s", device)
+		}
+	})
+}

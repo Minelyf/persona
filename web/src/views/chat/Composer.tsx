@@ -14,7 +14,7 @@ import { useSavedPromptRows } from "../../lib/saved-prompt-rows";
 import { LOOP_TEXT, loopHint } from "../../lib/loop-command";
 import { WORKFLOWS_COMMAND } from "../../lib/background-panel";
 import { credentialOwner } from "../../lib/api";
-import { baseName, uuid } from "../../lib/format";
+import { baseName } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
 import { enterSends, hasFinePointer, useMedia } from "../../lib/viewport";
 import { focusTaken } from "../../lib/dock-focus";
@@ -24,6 +24,7 @@ import { INPUT_MAX } from "./dock";
 import { imageLimitsFor, pictureRoom } from "../../lib/image-limits";
 import { filesBusy, getComposerFiles, readyFiles, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../lib/composer-files";
 import { fromDraftImage, getComposerImages, moveComposerImages, setComposerImages, takeComposerImages, useComposerImages, type Attachment } from "../../lib/composer-images";
+import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../lib/composer-pasted";
 import { activateComposer, addContext, getContexts, newContext, registerComposer, removeContext, useContexts, withContexts, type ContextRef, type ComposerHandle } from "../../lib/links";
 import { addQuote, getQuotes, onDraftEvent, parseQuotes, removeQuote, replaceNeedsConfirm, restoreQuotes, sendDraft, setQuotes, splitQuotes, storeDraft, useQuotes, withQuoteBlock, type CommentImagePicker, type DraftEvent, type DraftImage } from "../../lib/drafts";
 import type { EditState } from "../../lib/image-edit";
@@ -85,11 +86,6 @@ export interface Outgoing {
   /** An edit of the last message, sent after its rewind (#4605): the old prompt, which Claude may have put back in its
    *  box, cleared exactly before typing. A refusal leaves the edit in the box unsent, not as a failed bubble. */
   edit?: { clearDraft: string };
-}
-
-interface PastedBlock {
-  id: string;
-  text: string;
 }
 
 interface ConfirmState {
@@ -250,7 +246,7 @@ export const Composer = memo(function Composer({
   const files = useComposerFiles(draftKey);
   const uploading = files.some((f) => f.state === "waiting" || f.state === "uploading");
   const filesReady = files.some((f) => f.file);
-  const [pastedBlocks, setPastedBlocks] = useState<PastedBlock[]>([]);
+  const pastedBlocks = useComposerPasted(editingPrompt ? null : draftKey);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const pendingConfirmation = useRef<ConfirmState | null>(null);
   const closeConfirmation = useCallback(() => {
@@ -396,17 +392,17 @@ export const Composer = memo(function Composer({
     const from = shownKey.current;
     shownKey.current = draftKey;
     if (from !== draftKey) closeConfirmation();
-    if (carryDraft && from !== draftKey && (doc.length || getComposerImages(from).length)) {
+    if (carryDraft && from !== draftKey && (doc.length || getComposerImages(from).length || getComposerPasted(from).length)) {
       // the same conversation re-addressed: what is being typed stays, saved under its new key only
       storeDraft(draftKey, skillDraft(getContexts(from), writeInlineDraft(doc)));
       storeDraft(from, "");
       moveComposerImages(from, draftKey);
+      moveComposerPasted(from, draftKey);
       return;
     }
     setDraft(restoreSkills(storedValue(`draft:${draftKey}`) ?? ""));
     setPlusOpen(false);
     setImagePreview(null);
-    setPastedBlocks([]);
     // not on a touch screen alone or in headset spatial mode: there autoFocus ambushes the user with a floating virtual
     // keyboard over the conversation just opened. Nor when the person already went to another field or a dialog by then.
     if (!autoFocus || !hasFinePointer() || document.documentElement.classList.contains("is-spatial")) return;
@@ -863,7 +859,7 @@ export const Composer = memo(function Composer({
     }
     const hasFiles = readyFiles(draftKey).length > 0;
     const sent = getComposerImages(draftKey);
-    const sentPasted = pastedBlocks;
+    const sentPasted = getComposerPasted(draftKey);
     const fullDoc = sentPasted.length ? joinInline([sentPasted.map((b) => b.text).join("\n\n")], text.trim() ? ["\n\n"] : [], text.trim() ? value : []) : value;
     const fullText = codec?.inlineBody(fullDoc) ?? editorText(fullDoc);
     const selected = codec?.inlineReferences(value) ?? [];
@@ -889,8 +885,8 @@ export const Composer = memo(function Composer({
     unsaved.current = null;
     storeDraft(draftKey, "");
     const settleImages = takeComposerImages(draftKey, sent);
+    const settlePasted = takeComposerPasted(draftKey, sentPasted);
     closeImagePreview();
-    setPastedBlocks([]);
     refs.forEach((r) => removeContext(draftKey, r.id));
     setQuotes(draftKey, []);
     // Ready for the next message now, not when the hub answers (the chat sends them in order). Back to the box only with
@@ -914,22 +910,23 @@ export const Composer = memo(function Composer({
       ...(now && queues ? { sendNow: true } : {}),
       ...(quoteReply ? { quoteReply: true } : {}) }).catch((error) => {
       settleImages(false);
+      settlePasted(false);
       throw error;
     });
     const current = canWriteDraft();
     settleImages(!ok && current);
+    settlePasted(!ok && current);
     if (!current) return;
     if (ok && now && queues) await onSendNow?.();
     if (ok) {
       history.record(skillDraft(refs, writeInlineDraft(fullDoc)));
     } else {
       // the box closed or shows another conversation now: the words go back to this conversation's draft (its open
-      // box, or the stored one). The image store has already restored the pictures to that same draft.
+      // box, or the stored one).
       if (mounted.current && keyNow.current === draftKey) {
         setDraft((cur) => joinDrafts(value, cur));
-        if (sentPasted.length) setPastedBlocks((cur) => [...sentPasted, ...cur]);
       } else {
-        if (fullDoc.length) sendDraft(draftKey, { type: "unsent", text: writeInlineDraft(fullDoc) });
+        if (value.length) sendDraft(draftKey, { type: "unsent", text: writeInlineDraft(value) });
       }
       refs.forEach((r) => addContext(draftKey, r));
       // the files back above this conversation's box: they are on the machine, ready to go again; ones over the
@@ -954,7 +951,7 @@ export const Composer = memo(function Composer({
     if (!commands.some((command) => command.text === text && command.confirm)) return;
 
     // The send path includes draft materials. Leave them in the box for a separate Send.
-    if (pastedBlocks.length || getComposerFiles(draftKey).length || getComposerImages(draftKey).length ||
+    if (getComposerPasted(draftKey).length || getComposerFiles(draftKey).length || getComposerImages(draftKey).length ||
         getContexts(draftKey).length || getQuotes(draftKey).list.length || reading.current || commentReads.size || stageHandle.current) {
       changeText(text);
       input.current?.focus({ preventScroll: true });
@@ -1119,10 +1116,10 @@ export const Composer = memo(function Composer({
         {pastedBlocks.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <Suspense fallback={null}><ComposerOverlay pastedBlocks={pastedBlocks}
-              onRemove={(id) => setPastedBlocks((cur) => cur.filter((block) => block.id !== id))}
+              onRemove={(id) => removeComposerPasted(draftKey, id)}
               onExpand={(id, text) => {
                 changeDocument(joinInline(doc, [draft ? "\n\n" : "", text]));
-                setPastedBlocks((cur) => cur.filter((block) => block.id !== id));
+                removeComposerPasted(draftKey, id);
                 input.current?.focus();
               }} /></Suspense>
           </div>
@@ -1166,7 +1163,7 @@ export const Composer = memo(function Composer({
             const text = e.clipboardData.getData("text/plain");
             if (text && (text.length > PASTE_CHIP_CHARS || text.split(/\r?\n/).length > PASTE_CHIP_LINES)) {
               e.preventDefault();
-              setPastedBlocks((cur) => [...cur, { id: uuid(), text }]);
+              addComposerPasted(draftKey, text);
             }
           }}
           onKeyDown={(e) => {

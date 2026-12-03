@@ -1,3 +1,4 @@
+import type { PastedBlock } from "../../lib/composer-pasted";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
@@ -222,7 +223,7 @@ type ExpandedProps = {
 
 type SuggestionProps = { text: string; onFill: () => void; onSend?: () => void };
 type PasteProps = {
-  pastedBlocks: { id: string; text: string }[];
+  pastedBlocks: PastedBlock[];
   onRemove: (id: string) => void;
   onExpand: (id: string, text: string) => void;
 };

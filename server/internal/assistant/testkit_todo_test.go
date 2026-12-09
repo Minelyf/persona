@@ -1811,7 +1811,7 @@ func rowAsks(t *testing.T, s *Service, id string) []string {
 // slowAutoLink is the database with its automatic links held until release, so a test can act while one is on its
 // way to the store.
 type slowAutoLink struct {
-	*db.DB
+	DB       *db.DB
 	started  chan struct{}
 	release  chan struct{}
 	finished chan bool // whether the held link was inserted
@@ -1974,7 +1974,7 @@ func batchPlansService(tb testing.TB, st *countingBatchPlanStore) *Service {
 }
 
 type todoReadScopeStore struct {
-	*repositorystore.Store
+	Store    *repositorystore.Store
 	mu       sync.Mutex
 	full     int
 	displays [][]string
@@ -3231,6 +3231,18 @@ func (e *todoEnv) must(method, path, body string) *httptest.ResponseRecorder {
 		e.t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
 	}
 	return w
+}
+
+// linkUnlisted links run mid/sid, which its computer does not list, to to-do id as PUT …/agents/{mid}/{sid} does,
+// without the route's check: the route refuses such a run on a computer that is on (#27110), but a to-do still holds
+// one linked while its computer was off, or one its computer stopped listing after the link.
+func (e *todoEnv) linkUnlisted(id, mid, sid string) {
+	e.t.Helper()
+	ctx := context.Background()
+	if err := e.s.linkTodoAgent(ctx, id, mid, sid, "", "", ""); err != nil {
+		e.t.Fatalf("link %s/%s to %s: %v", mid, sid, id, err)
+	}
+	e.s.superviseLinkedTodo(ctx, id)
 }
 
 // create makes a todo by hand.

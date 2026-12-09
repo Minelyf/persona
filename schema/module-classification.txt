@@ -223,6 +223,7 @@ go server/internal/assistant/privacy core
 go server/internal/assistant/pushgrade core
 go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core
+go server/internal/assistant/relaypriority core
 go server/internal/assistant/repomirrors core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
@@ -241,6 +242,7 @@ go server/internal/assistant/schedulewatch core
 go server/internal/assistant/screencard core
 go server/internal/assistant/secondopinionadapt core
 go server/internal/assistant/segmentrotate core
+go server/internal/assistant/selfcheck core
 go server/internal/assistant/sessionauth core
 go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core

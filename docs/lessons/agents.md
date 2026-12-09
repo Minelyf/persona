@@ -16,6 +16,19 @@ failure or a timeout is not an answer), and no claude process has the session op
 offline and nothing is recorded; a later list marks an Agent that did stop. Seeing the Agent run in its pane clears
 a cause recorded by mistake (`recordRunning`).
 
+## A session id an Agent builds itself is a guess; refuse one the computer never lists (#27110)
+
+An Agent in one T3 Code thread started another over T3 Code's MCP launch tool, got the thread id `mcp:<uuid>`, built
+`t3code-<uuid>` from it and linked that to a task with the owner's token. The real session is
+`t3code-mcp_<uuid>-<hash>` (`docs/integrations/engines.md`, T3 Code). The link route stored the guess with an empty
+title and answered `ok`, the Agent read the empty title as "not synced yet", and the task read "working" while the real
+session waited for the owner. A link whose id the computer never lists is a link no state reaches. Answer
+`agent_not_listed` with `Retry-After` when the computer is on and the live node confirms the id missing, so a session
+that has just started gets linked on a retry and a wrong id fails where the caller can see it. Confirm absence with
+`probeUnlistedSession` (or `sessionState`), never with the hub's cached read alone: that read also misses a session the
+node has during a reconnect or a slow list push, and refusing on it rejected valid links (#27139). Callers read ids
+from the session list; they never build them from another tool's ids.
+
 ## Deferred notification is separate from decision visibility (#21149)
 
 A persisted owner ask can be correct while the list and badge hide it. Test the final server projection and client selector together with the no-push assertions. Keep `for_briefing` as delivery policy, not a frontend visibility filter; keep deferred urgency without putting a real owner decision into an uncounted section. Use the same original ask so answering and dismissal do not leave duplicates.

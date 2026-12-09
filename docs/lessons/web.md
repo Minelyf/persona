@@ -1,5 +1,11 @@
 # Lessons: web UI and interactions
 
+## Wait for the sidebar to finish opening before scrolling to a row
+
+An expanding sidebar can clip its full-width layer while the list inside already reports valid row geometry.
+Use the shell's transition state to resume row scrolling after the opening commit, including when reduced
+motion skips the transition. A list's own transition events cannot report that its outer column has finished.
+
 ## Apply Markdown rendering limits to blocks (#26219)
 
 An oversized card can make a reply exceed the parser's budget even when its prose is short. Split card fences with the Hub's

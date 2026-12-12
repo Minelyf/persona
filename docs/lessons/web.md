@@ -35,6 +35,10 @@ For POSIX file links (#30460), check both the rendered destination and the click
 after the Markdown URL filter drops its target. Convert local file URIs only for links in machine-backed views.
 Keep the path encoded until path resolution and leave automatic image loading and shared content unchanged.
 
+For linked video (#30495), the click can precede both the preview and its signed URL. Keep playback intent
+outside the remembered panel. Consume it once when the matching video mounts, and discard it on navigation.
+An autoplay attribute would also apply to restored panels and to sources refreshed after the user paused.
+
 ## Prove a command read-only on the server, not with a page tokenizer (#27351)
 
 The approval card's read-only title and one-click Allow came from a regular-expression tokenizer in

@@ -182,6 +182,8 @@ func testManagedClaudeWithNode(t *testing.T, setup string, ordinaryLaunch bool) 
 	if shellSetup {
 		shellBin := filepath.Join(home, "shell runtime", "bin")
 		link(node, filepath.Join(shellBin, "node"))
+		// The login shell may also expose a system Claude ahead of ~/.local/bin.
+		link(localClaude, filepath.Join(shellBin, "claude"))
 		wantPath = shellBin + ":" + loginShellPATH(t, serviceBin)
 		rc = `: > "$HOME/rc-ran"` + "\nexport PATH=" + shellQuote(shellBin) + `:"$PATH"` + "\n"
 	}

@@ -1328,6 +1328,9 @@ Quota can recover before the reported reset. Skipping every on-demand probe unti
   its codex started a TUI on a pipe ("stdin is not a terminal"): put the subcommand in the launch's own arguments.
   Reproduce with a fake `personad` that is an app-server only when it gets `app-server`
   (`TestManagedCodexModelsAskTheAppServer`).
+- A PATH wrapper or bundled Codex CLI resolved to an absolute path also bypasses the shell's `codex` function
+  (#30376). Quote the discovered path and pass `app-server` once. Test the arguments received by the executable
+  because the shell script can contain the subcommand in a function that never runs.
 - Whatever the node does while `launcher.env` waits counts against the 10 seconds `personad launch` waits for the
   node (`LaunchNodeWait`), and those steps add up: finding codex can run a login shell for 15 seconds, a `codex
   --version` whose wrapper's child keeps stdout open outlives its timeout without `WaitDelay`, and the probe takes 5

@@ -412,12 +412,15 @@ func (n *Node) agentModelsCommand(ctx context.Context, name, agent, dir string, 
 			args = []string{"debug", "models"}
 		}
 	case "codex":
+		// Only a shell launcher calls the codex function that adds app-server. Both personad launch
+		// and a discovered executable (a PATH wrapper or bundled CLI) need the subcommand directly.
 		if managed {
-			// `personad launch` runs codex itself, not the shell's codex codexShell wraps: without the subcommand
-			// here the provider's codex started its TUI ("stdin is not a terminal") and listed nothing.
 			launcher += " app-server"
+		} else if argv, ok := n.codexArgv(name); ok && len(argv) == 1 && filepath.IsAbs(argv[0]) {
+			launcher = scriptPath(argv[0]) + " app-server"
+		} else {
+			launcher = codexShell(launcher)
 		}
-		launcher = codexShell(launcher)
 	default:
 		launcher += ` "$@"`
 	}

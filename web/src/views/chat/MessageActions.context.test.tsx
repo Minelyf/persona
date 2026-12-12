@@ -139,6 +139,30 @@ describe("message context actions", () => {
 });
 
 describe("message context interaction paths", () => {
+  it.each([
+    ["darwin", "video", false],
+    ["darwin", "p", true],
+    ["win32", "video", true],
+  ] as const)("routes a context click on %s %s to the expected menu", async (platform, selector, messageMenu) => {
+    vi.stubGlobal("personaDesktop", { platform });
+    try {
+      await act(async () => root.render(
+        <ChatActionsContext.Provider value={chat}>
+          <MessageActions text="Sample" messageId="r1#0">
+            <p>Sample</p><video controls />
+          </MessageActions>
+        </ChatActionsContext.Provider>,
+      ));
+      const event = new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true });
+      await act(async () => { host.querySelector(selector)!.dispatchEvent(event); });
+      await settle();
+      expect(event.defaultPrevented).toBe(messageMenu);
+      expect(!!document.querySelector('[role="menu"]')).toBe(messageMenu);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("leaves a right-click on the file in an Agent reply to the desktop without opening the preview", async () => {
     const text = "[Play sample](file:///tmp/sample%20video.mp4)";
     closePanel();

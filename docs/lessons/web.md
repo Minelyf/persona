@@ -31,6 +31,10 @@ decoding, and carry the line separately through the file panel and its nested Ma
 a filename is not a source suffix. Keep `file:` acceptance scoped to a known machine or file viewer, and reject
 remote URI authorities; a file on a remote node must never launch an editor on the browser's computer.
 
+For POSIX file links (#30460), check both the rendered destination and the click. A styled label can survive
+after the Markdown URL filter drops its target. Convert local file URIs only for links in machine-backed views.
+Keep the path encoded until path resolution and leave automatic image loading and shared content unchanged.
+
 ## Prove a command read-only on the server, not with a page tokenizer (#27351)
 
 The approval card's read-only title and one-click Allow came from a regular-expression tokenizer in

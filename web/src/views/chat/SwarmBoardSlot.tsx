@@ -1,9 +1,10 @@
 // Ultra-light first-screen gate for the Live Swarm Board header/inline trigger.
 // Keeps all Swarm Board code, CSS, and non-startup i18n keys completely off FIRST_SCREEN_BUDGET and IDLE_TIER_BUDGET.
-import { createContext, lazy, memo, Suspense } from "react";
+import { lazy } from "../LazyPart";
+import { createContext, memo, Suspense } from "react";
 import type { Session } from "../../lib/types";
 
-const SwarmBoardBar = lazy(() => import("./SwarmBoardBar").then((m) => ({ default: m.SwarmBoardBar })));
+const SwarmBoardBar = lazy(() => import("./SwarmBoardBar").then((m) => m.SwarmBoardBar));
 
 const AGY_PATTERN = /agy|antigravity/i;
 

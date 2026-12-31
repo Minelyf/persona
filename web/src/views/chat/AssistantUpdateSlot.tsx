@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useSyncExternalStore } from "react";
+import { lazy } from "../LazyPart";
+import { memo, Suspense, useSyncExternalStore } from "react";
 import { currentRoster, managerHostMachine, managerOf, subscribeRoster } from "../../lib/managers";
 import { getState, subscribe } from "../../lib/store";
 import type { Machine } from "../../lib/types";

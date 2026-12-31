@@ -2,7 +2,8 @@
 // and the lazy-loaded compact takeover / continuation control, reserving height to prevent layout shift.
 // Stopped resumable Agents render the standard composer directly and keep this mounted with `visible={false}` only
 // to host the single TakeoverAction controller for the Header ⋯ menu.
-import { Suspense, lazy } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense } from "react";
 import { t } from "../../i18n";
 import { lookupActiveDescriptor } from "../../lib/driver-store";
 import { sourceSubtitle } from "../../lib/format";

@@ -1,3 +1,4 @@
+import { lazyPart } from "../LazyPart";
 import { EvidenceLinks } from "../assistant/EvidenceLink";
 // What the agent is waiting on (questions, plans, permissions, terminal dialogs, MCP forms and links), as Beautiful UI's Approval Card.
 import { Component, createContext, Fragment, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from "react";
@@ -506,9 +507,9 @@ function ToolLoopCard({ ix }: { ix: Interaction }) {
   );
 }
 
-const SessionReviewCard = lazyPage(() => import("./SessionReviewCard").then((m) => m.SessionReviewCard));
+const SessionReviewCard = lazyPart(() => import("./SessionReviewCard").then((m) => m.SessionReviewCard));
 /** Where the answer goes when the bot's chat that asked is closed (#50239): loads with such a card. */
-const BotAnswerPlace = lazyPage(() => import("./BotAnswerPlace").then((m) => m.BotAnswerPlace));
+const BotAnswerPlace = lazyPart(() => import("./BotAnswerPlace").then((m) => m.BotAnswerPlace));
 
 /** Safely renders inline backtick code spans inside plain-text question titles without full markdown parsing; web
  *  addresses outside them are links (card-links.tsx), as the chat links none inside code. */
@@ -1247,8 +1248,8 @@ const SecretHandoffCard = lazyPage(() => import("./SecretCards").then((m) => m.S
 const ElicitationCard = lazyPage(() => import("./ElicitationCard").then((m) => m.ElicitationCard));
 const MultiScreenCard = lazyPage(() => import("./MultiScreenCard").then((m) => m.MultiScreenCard));
 // The generic card reuses the command card's warning and live countdown (#23311); its chunk stays lazy.
-const ScreenDeadlineNotice = lazyPage(() => import("./CommandScreenCard").then((m) => m.ScreenDeadlineNotice));
-const ArtifactDraftCard = lazyPage(() => import("../artifacts/ArtifactDraftCard").then((m) => m.ArtifactDraftCard));
+const ScreenDeadlineNotice = lazyPart(() => import("./CommandScreenCard").then((m) => m.ScreenDeadlineNotice));
+const ArtifactDraftCard = lazyPart(() => import("../artifacts/ArtifactDraftCard").then((m) => m.ArtifactDraftCard));
 /** Their chunks loaded, so a card draws at once (tests). */
 export const preloadInteractionCards = () => Promise.all([SecretRunCard.preload(), SecretHandoffCard.preload(), ElicitationCard.preload(), MultiScreenCard.preload(), ScreenDeadlineNotice.preload()]);
 
@@ -1472,7 +1473,7 @@ export function CloseBlockedAgent({ ix, disabled }: { ix: Interaction; disabled:
 
 /** Claude Code asking to run a command (#5266), said in plain words: its own chunk, loaded only when a command card
  *  appears, since most chats never show one. Until it is in, the card is the terminal's question as before. */
-const CommandScreenCard = lazyPage(() => import("./CommandScreenCard").then((m) => m.CommandScreenCard));
+const CommandScreenCard = lazyPart(() => import("./CommandScreenCard").then((m) => m.CommandScreenCard));
 
 /** What the assistant filled in on a card it left to the user (`delegate`): what it is about, its recommendation, and why
  *  it is the user's to decide, as on a question; on an approval, plan or terminal dialog that came up from supervisors
@@ -1559,7 +1560,7 @@ function SupervisorHeldCard({ ix }: { ix: Interaction }) {
 }
 
 /** A message Claude Code held (#25941), as its own card: its own chunk, loaded only when such a card appears. */
-const HeldMessageCard = lazyPage(() => import("./HeldMessageCard").then((m) => m.HeldMessageCard));
+const HeldMessageCard = lazyPart(() => import("./HeldMessageCard").then((m) => m.HeldMessageCard));
 
 function ScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; closeBelow: boolean; answersOff: boolean }) {
   // The hub sets `command` only on a shell command's permission prompt (one choice, no free-text field).
@@ -1863,10 +1864,10 @@ export function AnsweredSummary({ answered }: { answered: Answered[] }) {
 
 /** Under a card this page can't answer (#7497): why, and Live link where there is one. Its own chunk, loaded with the
  *  first blocked card, since most cards are answerable; until it is in, the card stays as it is. */
-const CardBlockedLine = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardBlockedLine));
-const CardToReadBody = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadBody));
-const CardToReadFooter = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadFooter));
-const CardToReadTitle = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadTitle));
+const CardBlockedLine = lazyPart(() => import("./CardBlockedLine").then((m) => m.CardBlockedLine));
+const CardToReadBody = lazyPart(() => import("./CardBlockedLine").then((m) => m.CardToReadBody));
+const CardToReadFooter = lazyPart(() => import("./CardBlockedLine").then((m) => m.CardToReadFooter));
+const CardToReadTitle = lazyPart(() => import("./CardBlockedLine").then((m) => m.CardToReadTitle));
 
 function QueuedAnswerAction({ ix }: { ix: Interaction }) {
   const [sending, setSending] = useState(false);

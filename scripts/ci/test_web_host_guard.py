@@ -3351,8 +3351,8 @@ function Progress({ tasks }) {
         # from the same snapshot and both modules are part of the real header reachability graph (#34453).
         # MessageActions lazy-mounts MessageOutlineSlot the same way, once its placement is visible (#39086).
         lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx", CHAT + "MessageOutlineSlot.tsx"}
-        # The Composer slot renderer also reaches the statically imported dictation control.
-        slot_sources = {CHAT + "ComposerDictation.tsx"}
+        # The Composer slot renderer reaches the dictation control and its local chunk error boundary.
+        slot_sources = {CHAT + "ComposerDictation.tsx", "web/src/views/LazyPart.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |

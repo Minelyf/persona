@@ -3,6 +3,7 @@
 // a double click / tap zooms in there and back, + / - / 0 from the keyboard; "Edit" (box + pen, then into the composer
 // for the next message), "Copy" where the browser allows it, "Download", "Open in new tab". Esc or a click beside the picture
 // closes it (not while zoomed).
+import { PartBoundary } from "../LazyPart";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { fileDownloadURL, imageURL } from "../../lib/api";
@@ -715,15 +716,17 @@ export function ImageViewer({
             </div>
           }
         >
-          <ImageEditor
-            src={effectiveSrc}
-            doneTitle={t("chat-imageviewer.add_to_composer")}
-            onCancel={() => setEditing(false)}
-            onDone={(img, state, fullBlob) => {
-              setEditing(false);
-              if (attach(img, { source: effectiveSrc, ...state }, fullBlob)) onClose();
-            }}
-          />
+          <PartBoundary requested>
+            <ImageEditor
+              src={effectiveSrc}
+              doneTitle={t("chat-imageviewer.add_to_composer")}
+              onCancel={() => setEditing(false)}
+              onDone={(img, state, fullBlob) => {
+                setEditing(false);
+                if (attach(img, { source: effectiveSrc, ...state }, fullBlob)) onClose();
+              }}
+            />
+          </PartBoundary>
         </Suspense>
       )}
     </div>,

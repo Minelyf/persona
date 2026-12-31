@@ -1,6 +1,7 @@
 // File cards (<persona-file> tags) and answer document/file cards (FileCards.tsx, lib/documents.ts, ui/Media.tsx):
 // kept off the cold first screen and loaded on intent only when a message carries attached files or a finished reply
 // names file paths. Outside the idle tier, so IDLE_TIER_BUDGET is unaffected.
+import { PartBoundary } from "../LazyPart";
 import { Suspense, useMemo } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import { replyPaths, type AttachedFile } from "../../lib/turns";
@@ -12,7 +13,7 @@ export function LazyFileCards({ files, mid, align = "end" }: { files: AttachedFi
   if (!files.length) return null;
   return (
     <Suspense fallback={null}>
-      <FileCardsBody files={files} mid={mid} align={align} />
+      <PartBoundary><FileCardsBody files={files} mid={mid} align={align} /></PartBoundary>
     </Suspense>
   );
 }
@@ -22,7 +23,7 @@ export function LazyReplyFiles({ text, mid, cwd }: { text: string; mid: string; 
   if (!hasPaths) return null;
   return (
     <Suspense fallback={null}>
-      <ReplyFilesBody text={text} mid={mid} cwd={cwd} />
+      <PartBoundary><ReplyFilesBody text={text} mid={mid} cwd={cwd} /></PartBoundary>
     </Suspense>
   );
 }

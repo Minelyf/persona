@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense, type ComponentType } from "react";
 import { isApprovalResult } from "../../lib/injected";
 import type { ChatLine, UserMessage } from "../../lib/turns";
 import type { LineProps } from "./Lines";

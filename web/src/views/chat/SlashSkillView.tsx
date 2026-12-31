@@ -1,9 +1,10 @@
+import { PartBoundary } from "../LazyPart";
+import { lazyPage } from "../../lib/lazy-page";
 import { Suspense, type ComponentProps, type ReactNode } from "react";
 import { hasSlashSkillQuery } from "../../lib/composer-commands";
 import type { ImeState } from "../../lib/ime";
 import type { ComposerCommand as Command } from "../../lib/extension-prompts";
 import { t } from "../../i18n";
-import { lazyPage } from "../../lib/lazy-page";
 import { OverlayBoundary } from "../LazyOverlay";
 import type { MentionRow, MentionSource } from "../shell/chat/ComposerPanel";
 import { SlashPalette } from "./SlashPalette";
@@ -45,7 +46,7 @@ export function SlashSkillEntry(props: SlashPaletteInput) {
   return (
     <OverlayBoundary open onClose={props.onClose} fallback={<SlashSkillView {...props} status="error" />}>
       <Suspense fallback={<SlashSkillView {...props} status="loading" />}>
-        <SlashSkillPalette {...props} />
+        <PartBoundary fallback={<SlashSkillView {...props} status="error" />}><SlashSkillPalette {...props} /></PartBoundary>
       </Suspense>
     </OverlayBoundary>
   );

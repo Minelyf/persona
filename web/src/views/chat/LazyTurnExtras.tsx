@@ -1,6 +1,7 @@
 // Turn-level chat extras (TurnImages.tsx + edge-fade.ts, PortChips.tsx + lib/port-presence.ts, TurnChanges.tsx):
 // kept off the cold first screen and loaded on intent only when a turn actually has inspected images, a finished
 // agent reply with a host:port link, or edited files. Outside the idle tier, so IDLE_TIER_BUDGET is unaffected.
+import { PartBoundary } from "../LazyPart";
 import { Suspense, useMemo } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import type { TurnChangeSet } from "../../lib/turn-changes";
@@ -17,7 +18,7 @@ export function LazyTurnImages(props: { images: TurnImage[]; mid: string; sid: s
   if (!props.images.length) return null;
   return (
     <Suspense fallback={null}>
-      <TurnImagesBody {...props} />
+      <PartBoundary><TurnImagesBody {...props} /></PartBoundary>
     </Suspense>
   );
 }
@@ -27,7 +28,7 @@ export function LazyReplyPorts(props: { text: string; mid: string; sid: string; 
   if (!mayLink) return null;
   return (
     <Suspense fallback={null}>
-      <ReplyPortsBody {...props} />
+      <PartBoundary><ReplyPortsBody {...props} /></PartBoundary>
     </Suspense>
   );
 }
@@ -36,7 +37,7 @@ export function LazyTurnChanges(props: { changes: TurnChangeSet; mid: string; si
   if (!props.changes.files.length) return null;
   return (
     <Suspense fallback={null}>
-      <TurnChangesBody {...props} />
+      <PartBoundary><TurnChangesBody {...props} /></PartBoundary>
     </Suspense>
   );
 }

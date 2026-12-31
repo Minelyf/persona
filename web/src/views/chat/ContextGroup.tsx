@@ -1,5 +1,5 @@
+import { lazyPart } from "../LazyPart";
 import { Suspense, useState, type ReactNode } from "react";
-import { lazyPage } from "../../lib/lazy-page";
 import type { Context } from "../../lib/turns";
 import { cx } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
@@ -12,7 +12,7 @@ import type { ContextLinkProps } from "./ContextDetails";
 // shared fold's header (DisclosureHeader, DESIGN_SYSTEM 3.10.1): its own icon and count, the fold's chevron and motion.
 
 export const CONTEXT_ICONS: Record<string, IconName> = { instructions: "info", doc: "book", edit: "pencil", skill: "spark", repository: "git" };
-const ContextDetails = lazyPage(() => import("./ContextDetails").then((m) => m.ContextDetails));
+const ContextDetails = lazyPart(() => import("./ContextDetails").then((m) => m.ContextDetails), true);
 
 export type { ContextLinkClick, ContextLinkProps } from "./ContextDetails";
 

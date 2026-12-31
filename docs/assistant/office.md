@@ -8,7 +8,7 @@ Office file generation is delivered purely through the optional official `office
 
 The hub machine that runs the assistant does not necessarily have Node, pip / venv or LibreOffice (observed: Ubuntu lacks `ensurepip`, and Claude Code is a native binary).
 Approaches that depend on python-docx / python-pptx (lxml, which needs compiling) or Node's docx / pptxgenjs do not run there, and the environments on the various computers are not complete either.
-The official `office` extension (`extensions/office`, sharing its Go implementation with `server/extensions/office`) ships prebuilt standalone executables per platform with zero runtime dependencies.
+The official `office` extension (`extensions/office`) ships prebuilt standalone executables per platform with zero runtime dependencies.
 The generator writes Office Open XML directly and parses Markdown with goldmark (MIT). Anthropic's docx, pptx and xlsx skills inspired the self-check after writing, formulas in tables and consistent layout. No content was copied.
 
 ## skill (persona-office)
@@ -145,7 +145,7 @@ Excel and Numbers still recompute everything on open (`fullCalcOnLoad`).
 
 ## How it was verified
 
-- Unit tests in `server/extensions/office` and `extensions/office/internal/office`: every part's XML is valid; content, numbering, images, tables and formula values are all present; check can read them back.
+- Unit tests in `extensions/office/internal/office`: every part's XML is valid; content, numbering, images, tables and formula values are all present; check can read them back.
 - Synthetic samples cross-checked on macOS (2026-11-04):
   - QuickLook thumbnails: documents, every kind of slide, and workbook formula values all display correctly.
   - `textutil` reads the docx.

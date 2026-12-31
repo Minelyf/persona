@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,12 +17,10 @@ import (
 func TestOfficeMarketDelivery(t *testing.T) {
 	h, phone, _ := marketHub(t)
 	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS("../../extensions/office")); err != nil {
+	if err := os.CopyFS(dir, os.DirFS("../../../extensions/office")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(filepath.Join(dir, "manifest.json"), filepath.Join(dir, extension.ManifestFile)); err != nil {
-		t.Fatal(err)
-	}
+	setVersion(t, dir, "1.0.0")
 	platforms := []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"}
 	key := newMarketKey(t)
 	useOfficialMarket(t, "github:example/plugins", key.text)
@@ -35,7 +32,7 @@ func TestOfficeMarketDelivery(t *testing.T) {
 	publish := func(version string) {
 		t.Helper()
 		for _, platform := range platforms {
-			path := "assets/office-" + platform
+			path := "bin/office-" + platform
 			if strings.HasPrefix(platform, "windows-") {
 				path += ".exe"
 			}

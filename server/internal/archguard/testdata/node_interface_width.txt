@@ -120,7 +120,6 @@ agentexec/codex/codexdesktop.ProjectSnapshot      2
 agentexec/codex/codexhistory.StalePass            2
 agentexec/codex/codexspare.Port                   2
 agentexec/codex/codextakeover.PlanStore           2
-agentexec/codex/focusbox.Transport                2
 agentexec/modelpool.OutputSanitizer               2
 agentexec/termhost/herdr.BinaryDeps               2
 agentexec/termhost/orcahost.PinnedBox             2

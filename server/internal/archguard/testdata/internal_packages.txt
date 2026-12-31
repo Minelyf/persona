@@ -88,7 +88,6 @@ internal/assistant/channelimages legacy
 internal/assistant/channelpace legacy
 internal/assistant/channelroute legacy
 internal/assistant/checkpointfork legacy
-internal/assistant/checkup legacy
 internal/assistant/clientapps legacy
 internal/assistant/closeoutgate legacy
 internal/assistant/clubagentread legacy

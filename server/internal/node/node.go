@@ -46,7 +46,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
@@ -1875,10 +1874,20 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return n.restoreModel(ctx, p.SessionID)
 	}
 	if method == "session.focus" {
-		if focusbox.Available && os.Getenv("PERSONA_FOCUS_LAB_DIR") != "" {
-			if v, err := n.privateChat(p.SessionID).Control(params); err == nil {
-				return v, nil
-			}
+		var req struct {
+			Action string `json:"action"`
+		}
+		if json.Unmarshal(params, &req) == nil && req.Action == "status" && p.SessionID != "" {
+			return struct {
+				Session  string      `json:"session"`
+				Enabled  bool        `json:"enabled"`
+				Revision string      `json:"revision"`
+				Rows     [0]struct{} `json:"rows"`
+				Bound    bool        `json:"bound"`
+			}{
+				Session:  p.SessionID,
+				Revision: "unbound",
+			}, nil
 		}
 		return nil, refusal("codex_read_only", "Private outbox unavailable or changed.", nil)
 	}
@@ -2342,10 +2351,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return proto.SessionEchoStatus{State: check.state}, nil
 	case "session.send", proto.MethodSessionSendUnseen:
 		var opts sendOpts
-		parseErr := json.Unmarshal(params, &opts)
-		if result, handled, err := n.focusHold(method, p.SessionID, p.Text, opts, parseErr != nil || p.ContentTaint.Active() || p.ClearContentTaint || len(p.Images) > 0 || p.Interject || (p.Steer != nil && *p.Steer), params); handled {
-			return result, err
-		}
+		_ = json.Unmarshal(params, &opts)
 		// Every owner channel (Web/iOS/Android/channel) sends normal messages through
 		// session.send. A non-answer-again send clears any guard left by a lost answer_again
 		// result, including echo-dedup/unseen-retry returns (#33624 R3-B1).
@@ -3684,53 +3690,6 @@ func (n *Node) herdrVersion(ctx context.Context) string {
 }
 
 var sleepCtx = hooks.SleepContext
-
-func (n *Node) privateChat(id string) focusbox.Client {
-	src, ok := n.codexSource(id)
-	return focusbox.NewClient(id, src.home, src.thread, ok,
-		func() bool {
-			return n.sessionScope == nil && !n.codexBlocked(id) && rolloutUUID(src.thread) && codexDesktopChat(src)
-		},
-		func() bool { return n.hasSessionContentTaint(id) }).
-		WithHistory(func(home string) string {
-			return codexhistory.HistoryDBPath(home, codexNumberedDBGlob)
-		}, readSQLiteJSON).
-		WithQueue(func() string {
-			if !codexDesktopChat(codexSource{home: src.home, thread: src.thread, path: rolloutPath(src.home, src.thread)}) {
-				return ""
-			}
-			return codexdesktop.CodexDesktopQueueCLI(src.home)
-		},
-			func(ctx context.Context) bool { return n.codexDesktopQueuePaused(ctx, src) },
-			func(ctx context.Context, cli string) (focusbox.Call, func(), error) {
-				s, err := startCodexStdio(ctx, cli, src.home, os.TempDir())
-				if err != nil {
-					return nil, nil, err
-				}
-				return s.call, func() { s.close() }, nil
-			})
-}
-
-func (n *Node) focusHold(method, id, text string, o sendOpts, unsupported bool, params []byte) (any, bool, error) {
-	if os.Getenv("PERSONA_FOCUS_LAB_DIR") == "" {
-		return nil, false, nil
-	}
-	if focusbox.Available {
-		state, handled, err := n.privateChat(id).Intercept(o.ClientMsgID, text, func() bool {
-			return method == "session.send" && o.OwnerInput && ownerInputExact(params) && !unsupported && !o.Steer && !o.CompactIfFull && !o.SwitchNow && !o.ApplySwitch && o.RelayFrom == "" && o.OnceID == ""
-		})
-		if !handled {
-			return nil, false, nil
-		}
-		if err == nil && state == "unknown" {
-			return nil, true, uncertain(errors.New("Previous attempt unconfirmed. Check the private outbox before continuing."))
-		}
-		if err == nil && state != "cancelled" {
-			return map[string]any{"ok": true, "focus_state": state, "waits_on_computer": state == "held", "queued": state == "queued"}, true, nil
-		}
-	}
-	return nil, true, refusal("codex_read_only", "Private outbox unavailable or unsupported request. Nothing submitted.", nil)
-}
 
 // nodeConfigure is node.configure. The fields apply in the order below, one the call does not carry leaves its setting as
 // it is, and a failure stops the rest with the earlier ones applied.

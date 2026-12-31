@@ -8,9 +8,9 @@ import { ASSISTANT_PREFIXES } from "./assistant-prefixes";
 const source = (file: string) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8");
 
 describe("the assistant-pinned request paths", () => {
-  it("cover every route the execution and entity clients call", () => {
+  it("cover every route the execution clients call", () => {
     const paths = new Set<string>();
-    for (const file of ["../../lib/entity-links.ts", "../../lib/execution.ts", "../../modules/execution-pools/api.ts"]) {
+    for (const file of ["../../lib/execution.ts", "../../modules/execution-pools/api.ts"]) {
       for (const m of source(file).matchAll(/api<[^>]*>\(\s*[`"](\/[a-z-]+\/[^`"$?]*)/g)) paths.add(m[1]);
     }
     expect(paths.size).toBeGreaterThan(10);

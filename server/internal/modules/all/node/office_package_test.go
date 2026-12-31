@@ -14,15 +14,8 @@ var officeBuildFlags = []string{"build", "-mod=readonly"}
 func buildOfficeSkill(t *testing.T) string {
 	t.Helper()
 	source := t.TempDir()
-	if err := os.CopyFS(source, os.DirFS("../../../../extensions/office")); err != nil {
+	if err := os.CopyFS(source, os.DirFS("../../../../../extensions/office")); err != nil {
 		t.Fatal(err)
-	}
-	for from, to := range map[string]string{
-		"standalone.mod": "go.mod", "standalone.sum": "go.sum", "manifest.json": extension.ManifestFile,
-	} {
-		if err := os.Rename(filepath.Join(source, from), filepath.Join(source, to)); err != nil {
-			t.Fatal(err)
-		}
 	}
 	raw, err := os.ReadFile(filepath.Join(source, extension.ManifestFile))
 	if err != nil {
@@ -46,7 +39,7 @@ func buildOfficeSkill(t *testing.T) string {
 		t.Fatalf("no Office command for %s", extension.Platform())
 	}
 	binary := filepath.Join(source, programs["office"])
-	build := exec.CommandContext(t.Context(), "go", append(officeBuildFlags, "-o", binary, "./cmd/office")...)
+	build := exec.CommandContext(t.Context(), "go", append(officeBuildFlags, "-o", binary, ".")...)
 	build.Dir = source
 	build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
 	if output, err := build.CombinedOutput(); err != nil {

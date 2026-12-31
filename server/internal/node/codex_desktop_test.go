@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -338,21 +337,25 @@ func TestInterruptCodexSendsAnAppChatsStopToTheApp(t *testing.T) {
 		t.Fatal("no interrupt reached the App")
 	}
 }
-func TestPrivateOutboxDisabled(t *testing.T) {
-	if focusbox.Available {
-		t.Skip("requires a build without private outbox support")
-	}
+
+func TestSessionFocusReturnsUnboundStatusAndRefusesMutations(t *testing.T) {
 	n := &Node{}
-	t.Setenv("PERSONA_FOCUS_LAB_DIR", "")
-	if _, handled, err := n.focusHold("session.send", "s", "x", sendOpts{}, false, nil); handled || err != nil {
-		t.Fatal("ordinary send intercepted without a binding")
+	res, err := request(t, n, "session.focus", map[string]any{"session_id": "s1", "action": "status"})
+	if err != nil {
+		t.Fatalf("status request failed: %v", err)
 	}
-	t.Setenv("PERSONA_FOCUS_LAB_DIR", t.TempDir())
-	if _, handled, err := n.focusHold("session.send", "s", "x", sendOpts{}, false, nil); !handled || err == nil {
-		t.Fatal("configured privacy fell through to ordinary send")
+	if res["session"] != "s1" || res["revision"] != "unbound" || res["enabled"] != false || res["bound"] != false {
+		t.Fatalf("unexpected unbound status response: %v", res)
 	}
-	if _, err := request(t, n, "session.focus", map[string]any{"session_id": "s", "action": "status"}); err == nil {
-		t.Fatal("unsupported control reported success")
+	rows, ok := res["rows"].([]any)
+	if !ok || len(rows) != 0 {
+		t.Fatalf("expected empty rows array, got %T %v", res["rows"], res["rows"])
+	}
+	if _, err := request(t, n, "session.focus", map[string]any{"session_id": "s1", "action": "hold", "id": "m1", "text": "hi", "revision": "0"}); err == nil {
+		t.Fatal("mutation control unexpectedly succeeded")
+	}
+	if _, err := request(t, n, "session.focus", map[string]any{"action": "status"}); err == nil {
+		t.Fatal("status without session_id unexpectedly succeeded")
 	}
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrng } from "../../test/mbt-engine";
 import { PROBE_EVERY_MS, probeHub } from "./probes";
 
@@ -36,9 +36,19 @@ describe("probeHub visibility and lifecycle fencing", () => {
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
   };
 
+  beforeAll(async () => {
+    // Drain any real requestAnimationFrame scheduled during Vitest setup (e.g. Icon.tsx's post-paint
+    // `requestAnimationFrame(() => setTimeout(() => void loadLaterIcons(), 0))`), which would otherwise fire under
+    // real jsdom time during a later test's fake-timer window and enqueue an extraneous fake timer.
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(resolve, 0));
+      else setTimeout(resolve, 0);
+    });
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
-    // Drop any ambient timers queued during module/setup evaluation (e.g. Icon.tsx's post-paint preload RAF).
+    // Drop any ambient timers queued before this test started.
     vi.clearAllTimers();
     observers = [];
     visible = "visible";

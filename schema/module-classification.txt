@@ -54,8 +54,6 @@ module openai-speech
 module deepseek-speech
 module outbound-style
 module proposal-brief
-module deploy-health-check
-module deploy-release-file
 module captures
 # Module roots, standard extensions and portable driver clients.
 go server/extensions/briefing briefing
@@ -67,12 +65,9 @@ go server/extensions/imessage/... imessage
 go server/extensions/knowledge-history/... knowledge-history
 go server/extensions/lark/... lark
 go server/extensions/mail/... mail
-go server/extensions/office/... office
 go server/extensions/openai-speech openai-speech
 go server/extensions/outbound-style/... outbound-style
 go server/extensions/proposal-brief/... proposal-brief
-go server/extensions/deploy-health-check/... deploy-health-check
-go server/extensions/deploy-release-file/... deploy-release-file
 go server/extensions/recording/... recording
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
@@ -98,7 +93,6 @@ go sdk/go/textfmt core
 go sdk/go/wire core
 go server/cmd/briefing briefing
 go server/cmd/deepseek-speech deepseek-speech
-go server/cmd/focus-lab core
 go server/cmd/openai-speech openai-speech
 go server/cmd/password-wasm core
 go server/cmd/persona-carrier core
@@ -225,7 +219,6 @@ go server/internal/assistant/channelroute/routetest core
 go server/internal/chatsearch core
 go server/internal/chatsearch/searchtext core
 go server/internal/assistant/checkpointfork core
-go server/internal/assistant/checkup core
 go server/internal/assistant/coalesce core
 go server/internal/assistant/closeoutgate core
 go server/internal/assistant/codereview core
@@ -1080,8 +1073,6 @@ go server/internal/node/agentexec/codex/codexspare core
 go server/internal/node/agentexec/codex/codexstart core
 go server/internal/node/agentexec/codex/codextakeover core
 go server/internal/node/agentexec/codex/codexwrapper core
-go server/internal/node/agentexec/codex/focusbox core
-go server/internal/node/agentexec/codex/focusbox/outboxwire core
 go server/internal/node/agentexec/codex/traex core
 go server/internal/node/agentexec/cursor core
 go server/internal/node/agentexec/light core

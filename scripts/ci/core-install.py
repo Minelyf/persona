@@ -30,6 +30,7 @@ Needs Go, Docker (DOCKER names another client, e.g. a wrapper), git and Python 3
 import argparse
 import concurrent.futures
 import datetime
+import gzip
 import hashlib
 import http.server
 import json
@@ -60,10 +61,11 @@ CORE_TAG = "persona_core_only"
 ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine()]
 PLAT = f"linux-{ARCH}"
 MIN_SHM_FREE_BYTES = 2 * 1024 * 1024 * 1024
+MIN_STORED_GZIP_FREE_BYTES = 5 * 1024 * 1024 * 1024
 
 
 def _make_work_dir():
-    """Place the disposable ~500 MB package/site tree on /dev/shm when >= 2 GiB is free to avoid CI disk io_psi stalls."""
+    """Place the disposable package/site tree on /dev/shm when >= 2 GiB is free to avoid CI disk io_psi stalls."""
     shm = Path("/dev/shm")
     if shm.is_dir() and os.access(shm, os.W_OK | os.X_OK):
         try:
@@ -72,6 +74,29 @@ def _make_work_dir():
         except OSError:
             pass
     return Path(tempfile.mkdtemp(prefix="persona-core-install-"))
+
+
+def _default_gzip_level(work):
+    """Choose stored-gzip (-0) for this disposable loopback harness when >= 5 GiB is free, else -1."""
+    configured = os.environ.get("PERSONA_CI_GZIP_LEVEL")
+    if configured is not None and configured != "":
+        return configured
+    try:
+        if shutil.disk_usage(work).free >= MIN_STORED_GZIP_FREE_BYTES:
+            return "-0"
+    except OSError:
+        pass
+    return "-1"
+
+
+def _gzip_file(binary, level):
+    """Write `<binary>.gz` using RFC 1952 stored blocks for level 0/-0 or `gzip -n <level>` otherwise."""
+    if level in ("0", "-0"):
+        with open(binary, "rb") as fin, open(str(binary) + ".gz", "wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", compresslevel=0, mtime=0, fileobj=raw) as fout:
+                shutil.copyfileobj(fin, fout, 1 << 20)
+        return
+    must(["gzip", "-n", level, "-k", str(binary)], 300, "gzip")
 
 
 class Failed(Exception):
@@ -191,38 +216,38 @@ def build_packages(work, env, update_url):
     full_env = dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH)
     core_env = dict(env, LDFLAGS=ldflags)
 
-    # Build the full edition (publish.sh's go build line) first so every shared non-module Go package populates
-    # GOCACHE before core_edition.sh compiles the core-tagged binaries (running both `go build`s concurrently
-    # duplicates shared package compilation and increased build_packages from ~162s to ~213s in run 52925845915).
-    # Passing all ./cmd/<program> targets to one `go build -o <dir>/` invocation shares the Go package graph load and
-    # links every binary in parallel; full gzip/manifest then overlaps with core compilation.
+    # Warm shared non-module Go package exports in GOCACHE once (`go list -export -deps` compiles only uncached
+    # packages without linking any binary) so the subsequent concurrent full + core builds never duplicate shared
+    # compilation (as happened in run 52925845915) while overlapping the two ~40-60s link phases on multi-core CI.
+    # Each edition then packs as soon as its own binaries finish linking.
     stage = work / "full/stage"
     stage.mkdir(parents=True)
-    gzip_level = os.environ.get("PERSONA_CI_GZIP_LEVEL", "-1")
+    gzip_level = _default_gzip_level(work)
 
-    t_full_start = time.monotonic()
-    must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
+    t_warm_start = time.monotonic()
+    must(["go", "list", "-tags", tags, "-trimpath", "-export", "-deps",
           *(f"./cmd/{program}" for program in PROGRAMS)],
-         900, "build full edition programs", cwd=SERVER, env=full_env)
-    full_build_s = time.monotonic() - t_full_start
-    for program in PROGRAMS:
-        shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
+         900, "warm shared Go package exports", cwd=SERVER, env=full_env)
+    warm_s = time.monotonic() - t_warm_start
 
-    # Pack both editions in parallel: core_edition.sh pack verifies the core binaries and cross-checks full/bin
-    # (never modifying full), while pack_full gzips the full binaries and writes full/latest.json. Pass an empty
-    # full-manifest path only after pack_full writes full/latest.json; instead, pack_full overlaps with build_core,
-    # and once build_core finishes, pack_core runs right away with full already packed.
-    def pack_full():
+    def build_and_pack_full():
+        t0 = time.monotonic()
+        must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
+              *(f"./cmd/{program}" for program in PROGRAMS)],
+             900, "build full edition programs", cwd=SERVER, env=full_env)
+        build_s = time.monotonic() - t0
+        for program in PROGRAMS:
+            shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
         t1 = time.monotonic()
         binaries = sorted(full.iterdir())
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(binaries)) as gz_pool:
-            list(gz_pool.map(lambda binary: must(["gzip", "-n", gzip_level, "-k", str(binary)], 300, "gzip"), binaries))
+            list(gz_pool.map(lambda binary: _gzip_file(binary, gzip_level), binaries))
         host = str(full / f"personad-{PLAT}")
         # Informal CI install harness (v0.0.0-ci-* packages), not a release path:
         # it does not run `personad release policy-check` or publish.sh's gates.
         must([host, "release", "manifest", "--dir", str(full), "--version", version, "--build", build, "--commit", commit,
               "--out", str(full / "latest.json")], 300, "the full manifest", cwd=ROOT, env=env)
-        return time.monotonic() - t1
+        return build_s, time.monotonic() - t1
 
     def build_core():
         t0 = time.monotonic()
@@ -233,20 +258,20 @@ def build_packages(work, env, update_url):
 
     def pack_core():
         t_core_pack = time.monotonic()
-        # Use fast gzip compression inside this disposable local-loopback CI harness (default release packing keeps -9).
+        # Use fast/stored gzip compression inside this disposable local-loopback CI harness (release packing keeps -9).
         pack_env = dict(env, PERSONA_CORE_GZIP_LEVEL=gzip_level)
         must([str(ROOT / "scripts/release/core_edition.sh"), "pack", str(core), version, build, commit, "release", str(full)],
              600, "pack the core edition", cwd=ROOT, env=pack_env)
         return time.monotonic() - t_core_pack
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        pack_future = pool.submit(pack_full)
+        full_future = pool.submit(build_and_pack_full)
         core_future = pool.submit(build_core)
+        full_build_s, full_pack_s = full_future.result()
         core_build_s = core_future.result()
-        full_pack_s = pack_future.result()
     core_pack_s = pack_core()
-    print(f"build_packages timing: full_build={full_build_s:.1f}s full_pack={full_pack_s:.1f}s "
-          f"core_build={core_build_s:.1f}s core_pack={core_pack_s:.1f}s", flush=True)
+    print(f"build_packages timing: warm={warm_s:.1f}s full_build={full_build_s:.1f}s full_pack={full_pack_s:.1f}s "
+          f"core_build={core_build_s:.1f}s core_pack={core_pack_s:.1f}s gzip={gzip_level}", flush=True)
     # One flat directory, as the site serves it (hardlink .gz files instead of copying ~150 MB across the same fs).
     site = work / "site"
     (site / "dl").mkdir(parents=True)
@@ -334,7 +359,14 @@ def core_names(paths):
 
 
 def full_names(paths):
-    return [p for p in paths if p.startswith("/dl/") and not p.rsplit("/", 1)[-1].startswith("core-")]
+    # android.json is the edition-neutral mobile app manifest that the hub's background self-update loop
+    # (`UpdateFirstCheck = 1m`) polls beside core-latest.json; it is not a full-edition server artifact.
+    return [
+        p for p in paths
+        if p.startswith("/dl/")
+        and not p.rsplit("/", 1)[-1].startswith("core-")
+        and p.rsplit("/", 1)[-1] != "android.json"
+    ]
 
 
 # --- machines --------------------------------------------------------------------------------------------------------

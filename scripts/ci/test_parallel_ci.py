@@ -588,6 +588,9 @@ class ServerBuildSubLanesTests(unittest.TestCase):
         text = (ROOT / "scripts/ci/core-install.py").read_text(encoding="utf-8")
         self.assertIn("concurrent.futures.ThreadPoolExecutor", text)
         self.assertIn('*(f"./cmd/{program}" for program in PROGRAMS)', text)
+        self.assertIn("warm shared Go package exports", text)
+        self.assertIn("_default_gzip_level", text)
+        self.assertIn("_gzip_file", text)
         self.assertIn("prepare_containers", text)
         self.assertIn("core_edition.sh", text)
         self.assertIn("_make_work_dir", text)
@@ -595,6 +598,23 @@ class ServerBuildSubLanesTests(unittest.TestCase):
         self.assertIn("run_full_install_and_checks", text)
         self.assertIn("client_ip=core.ip", text)
         self.assertIn("client_ip=full.ip", text)
+
+    def test_core_install_stored_gzip_writes_valid_rfc1952_stream(self):
+        import gzip
+        spec = importlib.util.spec_from_file_location("core_install_gzip_test", ROOT / "scripts/ci/core-install.py")
+        ci_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ci_mod)
+        with tempfile.TemporaryDirectory(prefix="persona-core-gz-") as tmp_str:
+            src = Path(tmp_str) / "sample-bin"
+            payload = b"persona-core-install-stored-gzip-payload" * 1024
+            src.write_bytes(payload)
+            ci_mod._gzip_file(src, "-0")
+            gz_path = Path(str(src) + ".gz")
+            self.assertTrue(gz_path.exists())
+            with gzip.open(gz_path, "rb") as f:
+                self.assertEqual(f.read(), payload)
+            with mock.patch.dict(os.environ, {"PERSONA_CI_GZIP_LEVEL": "-9"}):
+                self.assertEqual(ci_mod._default_gzip_level(Path(tmp_str)), "-9")
 
     def test_server_vet_lpt_partition_covers_every_package_disjointly(self):
         spec = importlib.util.spec_from_file_location("server_vet_under_test", ROOT / "scripts/ci/server-vet.py")
@@ -645,6 +665,14 @@ class ServerBuildSubLanesTests(unittest.TestCase):
         self.assertEqual(site.since(0, client_ip="172.18.0.3"), ["/dl/core-personad-linux-amd64.gz", "/dl/core-SHA256SUMS"])
         self.assertEqual(site.since(0, client_ip="172.18.0.4"), ["/dl/personad-linux-amd64.gz", "/dl/SHA256SUMS"])
         self.assertEqual(len(site.since(0)), 4)
+        self.assertEqual(
+            ci_mod.full_names(["/dl/core-latest.json", "/dl/android.json", "/dl/core-SHA256SUMS"]),
+            [],
+        )
+        self.assertEqual(
+            ci_mod.full_names(["/dl/android.json", "/dl/personad-linux-amd64.gz"]),
+            ["/dl/personad-linux-amd64.gz"],
+        )
 
     def test_core_smoke_and_samples_skip_dwarf_and_overlap_postgres(self):
         smoke_text = (ROOT / "scripts/ci/core-only-smoke.py").read_text(encoding="utf-8")

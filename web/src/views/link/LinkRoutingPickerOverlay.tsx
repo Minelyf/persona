@@ -8,7 +8,7 @@ import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { getState, useStore } from "../../lib/store";
 import type { Machine } from "../../lib/types";
 import { linkRoutingBrowserID, linkRoutingProfileID, type BrowserInfo } from "../../lib/link-routing-wire";
-import { fetchMachineBrowsers, openLinkInAppBrowser, openRemoteLinkDetailed } from "../../lib/link-routing-execution";
+import { desktopPortTunnelAvailable, fetchMachineBrowsers, openLinkInAppOrTunnel, openRemoteLinkDetailed, tunnelPortForURL } from "../../lib/link-routing-execution";
 import { rememberLinkRoutingRule } from "../../lib/link-routing-store";
 import { classifyLinkURL, defaultTargetSelection, isLoopbackLinkURL, type LinkRoutingContext } from "../../lib/link-routing-engine";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
@@ -148,6 +148,7 @@ export function LinkRoutingPickerHost(
   const selectedMachine = onlineMachines.find((machine) => machine.id === machineId);
   const selectedMachineOnline = Boolean(selectedMachine);
   const inAppSupported = selectedMachine?.preview_url === true;
+  const tunnelHint = desktopPortTunnelAvailable() && tunnelPortForURL(request.url) !== undefined;
   const canOpen = Boolean(machineId) && selectedMachineOnline && !blocked && onlineMachines.length > 0 && (!inApp || inAppSupported);
 
   const open = async () => {
@@ -165,7 +166,7 @@ export function LinkRoutingPickerHost(
       const allowPrivate = classification === "private" || privateConfirmed;
       if (inApp) {
         if (!inAppSupported) return;
-        openLinkInAppBrowser({
+        await openLinkInAppOrTunnel({
           machineId: target.machineId,
           sourceMachineId: request.context.sourceMachineId || request.context.originMachineId,
           sourceSessionId: request.context.sessionId,
@@ -264,7 +265,9 @@ export function LinkRoutingPickerHost(
             {inApp && selectedMachine && !inAppSupported ? (
               <p className="text-xs text-orange">{t("link-routing.open_in_app_unavailable", { machine: selectedMachine.name })}</p>
             ) : inApp ? (
-              <p className="text-xs text-ink-3">{t("link-routing.open_in_app_hint", { machine: selectedMachine?.name ?? "" })}</p>
+              <p className="text-xs text-ink-3">
+                {t(tunnelHint ? "link-routing.open_in_app_tunnel_hint" : "link-routing.open_in_app_hint", { machine: selectedMachine?.name ?? "" })}
+              </p>
             ) : null}
           </div>
         )}

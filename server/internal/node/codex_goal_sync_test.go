@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,11 +42,7 @@ func (f *goalRPCFixture) respond(method string, p map[string]any) (any, bool) {
 		}
 		return map[string]any{"goal": map[string]any{"status": status}}, true
 	case "thread/goal/set":
-		params := map[string]any{}
-		for k, v := range p {
-			params[k] = v
-		}
-		f.sets = append(f.sets, params)
+		f.sets = append(f.sets, maps.Clone(p))
 		if f.failSet {
 			return &nodekit.CodexError{Code: -32600, Message: "no goal exists"}, true
 		}
@@ -155,21 +153,23 @@ func TestGoalReleaseSurvivesReload(t *testing.T) {
 	}
 }
 
+func TestCodexGoalWakeCheckWaitsForWriter(t *testing.T) {
+	n, f, _ := cxTerminalNode(t, proto.StatusIdle, "0.172.0", "gpt-a", "medium")
+	relabelPane(n, cxPane, cxID)
+	codexapptest.CheckGoalWakeWriter(t, cxID, n.execution().Writes(), n.codexGoalSync, f.trace,
+		func() { f.setScreen(cxPane, codexHooksReviewScreen) }, func() { relabelPane(n, cxPane, sidB) })
+}
+
 func TestCodexGoalWakeCheckRefusesTerminalDialogsWithoutTyping(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		screen string
-	}{
-		{"permission", screenFixture(t, "codex-0.163.0-exec-approval-120.txt")},
-		{"hooks review", codexHooksReviewScreen},
-		{"folder trust", codexTrustDialogs(t)["0.167"]},
+	for name, screen := range map[string]string{
+		"permission":   screenFixture(t, "codex-0.163.0-exec-approval-120.txt"),
+		"hooks review": codexHooksReviewScreen,
+		"folder trust": codexTrustDialogs(t)["0.167"],
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			n, f, _ := cxTerminalNode(t, proto.StatusIdle, "0.172.0", "gpt-a", "medium")
-			n.mu.Lock()
-			n.panes.Bind(n.paneGrants(), cxPane, cxID)
-			n.mu.Unlock()
-			f.setScreen(cxPane, tc.screen)
+			relabelPane(n, cxPane, cxID)
+			f.setScreen(cxPane, screen)
 			reply, err := n.codexGoalSync(context.Background(), assistantwire.GoalSyncParams{
 				SessionID: wireids.SessionID(cxID), Waiting: false, Generation: "wake-dialog", WakeCheck: true,
 			})

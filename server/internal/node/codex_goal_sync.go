@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/goalpause"
@@ -16,11 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Goal parking used to infer waiting from rollout reports and poll the manager every few seconds.
-// A failed terminal command was not remembered, so an unchanged active goal was retyped on every
-// pass. This file is the event-driven replacement: the manager names the wait generation, and the
-// node attempts that transition once. Only a pause this node owns is resumed, except by a live hub
-// wake, which resumes every pause its ledger does not record as the owner's own (goalpause, #33849).
+// Attempt each manager wait generation once. Only a live wake may also resume
+// unrecorded pauses, never the owner's own pause (goalpause, #33849).
 
 const codexGoalSyncTimeout = 30 * time.Second
 
@@ -118,8 +116,7 @@ func (n *Node) codexGoalSync(ctx context.Context, p assistantwire.GoalSyncParams
 	)), nil
 }
 
-// checkCodexGoalWakeInput distinguishes "no goal needs resuming" from "the terminal cannot accept a wake". It never
-// answers a trust, hooks, permission or usage dialog; the existing send policy owns those decisions.
+// Wait briefly for a prompt to finish, then check the bound pane without answering dialogs.
 func (n *Node) checkCodexGoalWakeInput(ctx context.Context, id string) error {
 	if _, _, err := n.codexOwnerCtx(ctx, id); err == nil {
 		return nil // app-server delivery does not type into the terminal
@@ -130,17 +127,20 @@ func (n *Node) checkCodexGoalWakeInput(ctx context.Context, id string) error {
 	if pane == "" {
 		return nil // engine/screenless sessions use their own send path
 	}
-	unlock, ok := n.execution().Writes().TryTake(id)
-	if !ok {
-		return errors.New("another message is being typed; wake delivery was not confirmed")
+	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	unlock, err := n.execution().Writes().Enter(wait, id)
+	cancel()
+	if err != nil {
+		return err
 	}
 	defer unlock()
+	if n.panes.View().Session(pane) != id || n.codexBlocked(id) {
+		return i18n.ErrEnglish("rpc-errors.conversation_retired")
+	}
 	return n.checkPaneFor(ctx, pane, "codex", sendOpts{})
 }
 
-// codexGoalErrorCode classifies a goal-sync failure into a stable wire code. The
-// decision table lives in codexhome; the node supplies the terminal sentinel,
-// the typed Codex error and the shared goal-pause text rules.
+// codexGoalErrorCode supplies node errors and pause rules to the wire classifier.
 func codexGoalErrorCode(err error) assistantwire.GoalSyncErrorCode {
 	return codexhome.GoalErrorCode(err, codexhome.NewGoalErrorPorts(
 		func(e error) bool { return errors.Is(e, errTerminalFinished) },

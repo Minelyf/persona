@@ -878,6 +878,9 @@ func (s *Service) assignPendingPlacementChecked(ctx context.Context, planID, con
 	stage1Fail := func(err error) (*placementAssignResult, placementrank.AssignFailureOutcome, error) {
 		return nil, placementrank.NewAssignFailureOutcome(false, false, false, false, requestCtx.Err() != nil, ctx.Err() != nil), err
 	}
+	stage1RefusalFail := func(err error) (*placementAssignResult, placementrank.AssignFailureOutcome, error) {
+		return nil, placementrank.NewAssignRefusalOutcome(false, requestCtx.Err() != nil, ctx.Err() != nil), err
+	}
 	stage1TimeoutFail := func(machine string, cause error) (*placementAssignResult, placementrank.AssignFailureOutcome, error) {
 		return nil, placementrank.NewAssignFailureOutcome(true, false, false, false, requestCtx.Err() != nil, ctx.Err() != nil), placementrank.AssignRPCError(stage1Ctx, machine, budget, cause)
 	}
@@ -998,7 +1001,7 @@ func (s *Service) assignPendingPlacementChecked(ctx context.Context, planID, con
 		if audit != nil {
 			audit.hit(m.ID, placementHerdrUnavailable, nil)
 		}
-		return stage1Fail(placementrank.NewHTTPError(http.StatusUnprocessableEntity, "engine_missing", i18n.Err(placementHerdrUnavailable), nil))
+		return stage1RefusalFail(placementrank.NewHTTPError(http.StatusUnprocessableEntity, "engine_missing", i18n.Err(placementHerdrUnavailable), nil))
 	}
 	if placementrank.AssignRPCError(stage1Ctx, m.ID, budget, nil) != nil {
 		return stage1TimeoutFail(m.ID, nil)

@@ -2,8 +2,6 @@ package node
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"maps"
 	"os"
@@ -175,8 +173,8 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 	if r == nil {
 		return
 	}
+	servers := codexhome.CanonicalServers(c.Servers, n.home, realPath)
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for _, id := range c.BlockedIDs {
 		if validID(id) && !slices.Contains(r.config.BlockedIDs, id) {
 			r.config.BlockedIDs = append(r.config.BlockedIDs, id)
@@ -214,24 +212,14 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 	r.config.Homes = slices.DeleteFunc(r.config.Homes, func(h string) bool {
 		return n.codexDirBlockedLocked(h) || n.codexTemporaryHome(h)
 	})
-	for _, s := range c.Servers {
-		raw := s.Home
-		s.Home = canonicalCodexHome(raw, n.home)
+	for idx, s := range servers {
 		if s.ID == "" || s.Home == "" || s.Endpoint == "" || n.codexDirBlockedLocked(s.Home) || n.codexTemporaryHome(s.Home) {
 			continue
 		}
-		if !strings.HasPrefix(s.ID, "discovered-") || !echo(raw, s.Home) {
+		if !strings.HasPrefix(s.ID, "discovered-") || !echo(c.Servers[idx].Home, s.Home) {
 			codexhome.ProtectHome(r.configuredHomes, r.autoHomes, s.Home)
 		}
-		i := slices.IndexFunc(r.config.Servers, func(v proto.CodexServer) bool { return v.ID == s.ID })
-		if i >= 0 {
-			r.config.Servers[i] = s
-		} else {
-			r.config.Servers = append(r.config.Servers, s)
-		}
-		if !slices.Contains(r.config.Homes, s.Home) {
-			r.config.Homes = append(r.config.Homes, s.Home)
-		}
+		codexhome.RegisterServer(&r.config, s)
 	}
 	r.config.Servers = slices.DeleteFunc(r.config.Servers, func(s proto.CodexServer) bool {
 		return n.codexDirBlockedLocked(s.Home) || n.codexTemporaryHome(s.Home)
@@ -243,6 +231,19 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 		if validID(id) && (r.exits == nil || !r.exits.IsExited(id)) {
 			r.config.Joined[id] = instance
 		}
+	}
+	var retired []*codexRemote
+	for _, id := range codexhome.MergeControlServers(&r.config) {
+		r.retryBook.Forget(id)
+		if remote := r.remotes[id]; remote != nil {
+			remote.queues.Retire()
+			delete(r.remotes, id)
+			retired = append(retired, remote)
+		}
+	}
+	r.mu.Unlock()
+	for _, remote := range retired {
+		remote.close()
 	}
 }
 
@@ -558,6 +559,7 @@ func (n *Node) discoverCodex() {
 		if home == "" || n.codexDirBlockedIn(home, nil) || n.codexTemporaryHome(home) {
 			continue
 		}
+		endpoint := codexhome.RegistryEndpoint(home, codexhome.ResolvedEndpoint(home, p.endpoint, codexhome.ControlEndpoint(home)))
 		r.mu.Lock()
 		if !n.codexDirBlockedLocked(home) {
 			if !slices.Contains(r.config.Homes, home) {
@@ -565,14 +567,7 @@ func (n *Node) discoverCodex() {
 				changed = true
 				r.autoHomes[home] = r.autoHomes[home] || !r.configuredHomes[home]
 			}
-			if endpoint := codexhome.ResolvedEndpoint(home, p.endpoint, codexhome.ControlEndpoint(home)); endpoint != "" {
-				sum := sha256.Sum256([]byte(home + "\x00" + endpoint))
-				id := "discovered-" + hex.EncodeToString(sum[:12])
-				if !slices.ContainsFunc(r.config.Servers, func(s proto.CodexServer) bool { return s.Home == home && s.Endpoint == endpoint }) {
-					r.config.Servers = append(r.config.Servers, proto.CodexServer{ID: id, Home: home, Endpoint: endpoint})
-					changed = true
-				}
-			}
+			changed = codexhome.DiscoverServer(&r.config, home, endpoint) || changed
 		}
 		r.mu.Unlock()
 	}
@@ -599,13 +594,8 @@ func (n *Node) discoverCodex() {
 		if p, err := codexdaemon.SocketPath(socket); err != nil {
 			continue
 		} else if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSocket != 0 {
-			endpoint := "unix://" + socket
 			r.mu.Lock()
-			if !slices.ContainsFunc(r.config.Servers, func(s proto.CodexServer) bool { return s.Endpoint == endpoint }) {
-				sum := sha256.Sum256([]byte(home + "\x00" + endpoint))
-				r.config.Servers = append(r.config.Servers, proto.CodexServer{ID: "discovered-" + hex.EncodeToString(sum[:12]), Home: home, Endpoint: endpoint})
-				changed = true
-			}
+			changed = codexhome.DiscoverServer(&r.config, home, "unix://"+socket) || changed
 			r.mu.Unlock()
 		}
 	}

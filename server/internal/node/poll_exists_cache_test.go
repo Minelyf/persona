@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -775,7 +776,7 @@ func TestSessionListPollExistsCache(t *testing.T) {
 	at := now.Add(time.Hour)
 	const count = 300
 	sources := make([]codexSource, 0, count)
-	paginated := make(map[string]codexAppThread, count)
+	paginated := make(map[string]appdb.Thread, count)
 	historyDir := n.codexAppHistoryDir()
 	dirs := map[string]bool{historyDir: true}
 	for i := range count {
@@ -787,13 +788,11 @@ func TestSessionListPollExistsCache(t *testing.T) {
 		path := filepath.Join(dir, "rollout-"+day.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
 		n.registerCanonicalCodex(home, id, path)
 		sources = append(sources, codexSource{home: home, thread: id, path: path})
-		paginated[id] = codexAppThread{ID: id, RolloutPath: path, Paginated: true}
+		paginated[id] = appdb.Thread{ID: id, RolloutPath: path, Paginated: true}
 		dirs[dir] = true
 	}
 	// Keep the fixture on the per-row list path. Each paginated App history projection is absent on disk.
-	n.codices.index.mu.Lock()
-	n.codices.index.homes = map[string]*codexHomeScan{home: {fresh: at, ok: true}}
-	n.codices.index.mu.Unlock()
+	primeCodexHome(n.codices.index, home, true, false, time.Hour)
 	list := func(pass *listRound) []proto.Session {
 		pass.rollouts.paginated[home] = paginated
 		return n.sessionListIn(context.Background(), false, pass)

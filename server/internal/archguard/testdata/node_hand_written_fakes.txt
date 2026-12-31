@@ -31,7 +31,6 @@ clipboard_test.go 4
 codex_bundled_test.go 1
 codex_catalog_test.go 2
 codex_desktop_effort_test.go 1
-codex_project_root_test.go 1
 codex_session_start_speed_test.go 1
 codex_start_effort_cli_test.go 6
 codex_start_test.go 9

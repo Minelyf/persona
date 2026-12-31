@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
@@ -41,10 +42,11 @@ const (
 )
 
 type codexRegistry struct {
-	mu                 sync.Mutex
-	index              codexHomeIndex
-	paneReads          codexPaneReads
-	assistantMisses    *lru[string, codexAssistantMiss]
+	mu              sync.Mutex
+	index           *codexhome.HomeIndex
+	assistantMisses *codexhome.AssistantMisses
+	paneReads       codexPaneReads
+
 	lastRows           map[string]proto.Session // immutable last observations, reused when their home is inaccessible
 	lastPaneRows       map[string]proto.Session // enriched last live pane rows, reused during grace-period rollout refreshes
 	listedHomes        map[string]int           // threads per home when a list last read it (codexhome.ListCoverage)
@@ -68,8 +70,8 @@ type codexRegistry struct {
 	byPanePID          map[string]int
 	byPanePIDStart     map[string]string
 	threads            map[string]codexSource
-	appThreadsGen      map[string]codexAppThreadsCursor // home → last codexAppDB snapshot registered into threads
-	rolloutSnaps       map[string]*rolloutSnapshot      // home → last rolloutSnapshot registered into threads
+	appThreadsGen      map[string]appdb.Cursor     // home → last codexAppDB snapshot registered into threads
+	rolloutSnaps       map[string]*rolloutSnapshot // home → last rolloutSnapshot registered into threads
 	archiveWatch       *codexask.ArchiveWatch
 	archivedQuestions  []proto.CodexSessionID
 	archivedThrough    map[proto.CodexSessionID]time.Time
@@ -108,7 +110,8 @@ type codexSource struct{ home, thread, path string }
 
 func newCodexRegistry() *codexRegistry {
 	return &codexRegistry{
-		assistantMisses: newLRU[string, codexAssistantMiss](4096),
+		assistantMisses: codexhome.NewAssistantMisses(),
+		index:           codexhome.NewHomeIndex(0, 0, 0),
 		threads:         map[string]codexSource{},
 		configuredHomes: map[string]bool{},
 		autoHomes:       map[string]bool{},
@@ -713,7 +716,7 @@ func (n *Node) runCodex(ctx context.Context) {
 }
 
 // registerRollouts registers the home index run's rollouts, with home resolved once for all of them.
-func (n *Node) registerRollouts(home string, run *codexHomeRun) {
+func (n *Node) registerRollouts(home string, run *codexhome.ScanRun) {
 	snap, ok := scanRolloutsSnapshot(home, nil, run)
 	if !ok || snap == nil || len(snap.rollouts) == 0 {
 		return
@@ -833,7 +836,8 @@ func (n *Node) codexSharedReadOnlyReason(home, endpoint string) string {
 // not read. Codex and TRAE share it.
 type rolloutRound struct {
 	fs    *listFS
-	index *codexHomeIndex
+	index *codexhome.HomeIndex
+	logf  func(string, ...any)
 	// unavailableHomes is the home whose index or filesystem reads were unavailable, and why.
 	unavailableHomes map[string]string
 	// refreshingHomes are homes where a rollout lookup may have used a completed snapshot.
@@ -841,7 +845,7 @@ type rolloutRound struct {
 	// rolloutSnapshots are completed rollouts pinned during a home index scan or cache contention.
 	rolloutSnapshots map[string]*rolloutSnapshot
 	// paginated is codexPaginatedThreads by home; each call globs and stats the home's App databases (#5970).
-	paginated map[string]map[string]codexAppThread
+	paginated map[string]map[string]appdb.Thread
 	// looks is the missLook by home that rolloutPathIn checks each thread with no rollout against.
 	looks map[string]*missLook
 	// titles pins the published title snapshot for each home used by this rebuild.
@@ -894,7 +898,8 @@ func (p *rolloutRound) files() *listFS {
 // readHomesOf has the rebuild read homes through n's index, when n keeps one.
 func (p *rolloutRound) readHomesOf(n *Node) {
 	if p != nil && n.codices != nil {
-		p.index = &n.codices.index
+		p.index = n.codices.index
+		p.logf = n.logf
 	}
 }
 
@@ -984,12 +989,12 @@ func (p *codexRound) archivedInDB(home, thread string) bool {
 	return maps[0][thread] || maps[1][thread]
 }
 
-func (p *rolloutRound) markHomeUnavailable(home string, failure codexHomeFailure) {
+func (p *rolloutRound) markHomeUnavailable(home string, failure codexhome.HomeFailure) {
 	if p == nil || home == "" || p.homeUnavailable(home) {
 		return
 	}
-	p.unavailableHomes[home] = failure.reason
-	p.index.logUnavailable(home, failure)
+	p.unavailableHomes[home] = failure.Reason()
+	logCodexHomeUnavailable(p.logf, p.index, home, failure)
 }
 
 func (p *rolloutRound) homeUnavailable(home string) bool {
@@ -1000,15 +1005,19 @@ func (p *rolloutRound) homeUnavailable(home string) bool {
 	return unavailable
 }
 
-func (p *rolloutRound) useRolloutRefresh(home string, refresh *rolloutRefresh) codexHomeFailure {
+func (p *rolloutRound) useRolloutRefresh(home string, refresh *rolloutRefresh) codexhome.HomeFailure {
 	if p == nil || refresh == nil {
-		return codexHomeFailure{reason: codexhome.ReasonCacheBusy}
+		return codexhome.NewHomeFailure(codexhome.ReasonCacheBusy)
 	}
-	if failure := p.index.rolloutSnapshotFailure(home, refresh); failure.reason != "" {
+	previousRows := -1
+	if refresh.previous != nil {
+		previousRows = len(refresh.previous.rollouts)
+	}
+	if failure := p.index.RolloutSnapshotFailure(home, refresh.started, previousRows, refresh.indexRun); failure.Reason() != "" {
 		return failure
 	}
 	p.markRefreshingRollouts(home, refresh.titles)
-	return codexHomeFailure{}
+	return codexhome.HomeFailure{}
 }
 
 func (p *rolloutRound) pinRolloutSnapshot(home string, snapshot *rolloutSnapshot, titles *codexhistory.TitleSnapshot) {
@@ -1157,9 +1166,9 @@ func (p *codexRound) appState(home string) *codexAppState {
 	return app
 }
 
-func (p *rolloutRound) appThreads(home string) map[string]codexAppThread {
+func (p *rolloutRound) appThreads(home string) map[string]appdb.Thread {
 	if p.refreshingRollouts(home) {
-		return cachedCodexApp(home).byID
+		return appdb.StateRows.Snapshot(home)
 	}
 	return codexAppThreads(home)
 }
@@ -1191,7 +1200,7 @@ func (p *rolloutRound) missLook(home string) *missLook {
 }
 
 // paginatedThreadOf is codexPaginatedThreadOf with each home's paginated threads looked up once per pass.
-func (p *rolloutRound) paginatedThreadOf(src codexSource) (codexAppThread, bool) {
+func (p *rolloutRound) paginatedThreadOf(src codexSource) (appdb.Thread, bool) {
 	if p == nil {
 		return codexPaginatedThreadOf(src)
 	}
@@ -1290,7 +1299,12 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		if ok, absent, failure := n.codexListHomeStatus(home, deadline, cdx.rolloutFacts()); !ok {
 			cdx.rolloutFacts().markHomeUnavailable(home, failure)
 		} else if !absent && cdx.questionArchives.Watching() && !cdx.rolloutFacts().refreshingRollouts(home) {
-			cdx.questionArchives.Database(seen, cachedCodexApp(home).questionArchives.Current(home == cfg.LegacyHome))
+			cdx.questionArchives.Database(seen, func() map[string]time.Time {
+				if a, ok := appdb.StateRows.Extra(home).(*codexdesktop.QuestionArchives); ok && a != nil {
+					return a.Current(home == cfg.LegacyHome)
+				}
+				return nil
+			}())
 		}
 	}
 	n.codices.mu.Lock()
@@ -1386,7 +1400,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		// before listedCodexSource/isAssistantSessionIn avoids per-row filesystem and assistant checks.
 		claim := pass.runtimeOf(src.thread)
 		if !claim.live {
-			if t, ok := codexAppThreadOfIn(src, cdx.rolloutFacts()); ok && t.origin().Guardian() {
+			if t, ok := codexAppThreadOfIn(src, cdx.rolloutFacts()); ok && codexdesktop.AppRowOrigin(t).Guardian() {
 				continue
 			}
 		}
@@ -1469,8 +1483,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 				if !ok {
 					t, ok = codexAppThreadOfIn(withoutGoneRollout(src, pass.files()), cdx.rolloutFacts())
 				}
-				if ok && t.updated().After(s.UpdatedAt) {
-					s.UpdatedAt = t.updated()
+				if ok && t.Updated().After(s.UpdatedAt) {
+					s.UpdatedAt = t.Updated()
 				}
 			}
 		} else if t, ok := codexAppThreadOfIn(src, cdx.rolloutFacts()); ok {
@@ -1478,7 +1492,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			if !n.codexAgentEligible(id, src.path, t.Cwd, n.listPolicy.KeepSnapshot(), allowAssistantChild) {
 				continue
 			}
-			s.Cwd, s.Title, s.UpdatedAt, s.Rev = t.Cwd, t.Title, t.updated(), t.UpdatedAtMs
+			s.Cwd, s.Title, s.UpdatedAt, s.Rev = t.Cwd, t.Title, t.Updated(), t.UpdatedAtMs
 		}
 		s.AgentName = filepath.Base(src.home)
 		if holder := liveRollouts[id]; holder != "" && heldRecently(m, src.path, pass.files()) {
@@ -1744,7 +1758,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
-	resolveCodexHierarchy(out)
+	codexhierarchy.ResolveSessions(out)
 	codexdesktop.SlotSessions(out)
 	codexhierarchy.ClearSpacesFor(out, n.codices.exits.IsExited)
 	saved := make(map[string]proto.Session, len(out)+len(suppressed))

@@ -427,7 +427,7 @@ func (n *Node) currentSessionActivity(id string, a host.Agent) (rev int64, updat
 	}
 	if a.Agent == traexAgent {
 		if t, ok := n.traexThread(id); ok {
-			if u := t.updated(); !u.IsZero() && (updatedAt.IsZero() || u.After(updatedAt)) {
+			if u := t.Updated(); !u.IsZero() && (updatedAt.IsZero() || u.After(updatedAt)) {
 				updatedAt = u
 			}
 		}

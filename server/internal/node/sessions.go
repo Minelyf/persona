@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhierarchy"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -318,7 +319,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	// Terminal-owned Codex parents were already seen before history was added: over the whole list, before any row goes.
 	n.linkCodexSidesIn(out, pass.rolloutFacts())
 	reparentClaimedAgy(out, agyClaims, agyRuntimeIDs)
-	resolveCodexHierarchy(out)
+	codexhierarchy.ResolveSessions(out)
 	// A conversation that moved between Claude Code and Codex is one row, the session running it now: the sessions it
 	// ran in before are left out (sessionexec/switchflow/move.go).
 	var earlier map[string]bool

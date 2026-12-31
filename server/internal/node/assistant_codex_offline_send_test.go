@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"log"
 	"os"
 	"path/filepath"
@@ -28,8 +29,7 @@ func clearOfflineCodexSources(n *Node) {
 	n.codices.mu.Unlock()
 	n.mu.Lock()
 	n.localTranscripts.Paths().Clear()
-	n.localTranscripts.Paths().Clear()
-	clear(n.oldCache)
+	n.opaqueLookup = nil // the next lookup starts a fresh private ledger
 	n.mu.Unlock()
 }
 
@@ -321,10 +321,10 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 			if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": next.id}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := requestCtx(t, ctx, n, "session.send", send); !errors.Is(err, errAssistantDirectoryUnverified) {
+			if _, err := requestCtx(t, ctx, n, "session.send", send); !errors.Is(err, codexhome.ErrAssistantDirectoryUnverified) {
 				t.Fatalf("send returned %v", err)
 			}
-			if _, err := requestCtx(t, ctx, n, "assistant.compact", map[string]any{"session_id": testThread}); !errors.Is(err, errAssistantDirectoryUnverified) {
+			if _, err := requestCtx(t, ctx, n, "assistant.compact", map[string]any{"session_id": testThread}); !errors.Is(err, codexhome.ErrAssistantDirectoryUnverified) {
 				t.Fatalf("compact returned %v", err)
 			}
 			n.codexNotified(p.Codex(), "turn/started", json.RawMessage(`{"turn":{"id":"confirmed-turn"}}`))
@@ -333,7 +333,7 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 			}
 			if _, err := requestCtx(t, ctx, n, "assistant.segment.interrupt", map[string]any{
 				"session_id": testThread, "expected_turn_id": "confirmed-turn", "expires_at": time.Now().Add(3 * time.Second),
-			}); !errors.Is(err, errAssistantDirectoryUnverified) {
+			}); !errors.Is(err, codexhome.ErrAssistantDirectoryUnverified) {
 				t.Fatalf("segment interrupt returned %v", err)
 			}
 			requireNoOfflineCodexFrames(t, trace)
@@ -357,7 +357,7 @@ func TestOfflineCodexAssistantColdOperationsRejectUnownedCwd(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			if _, err := request(t, n, method, map[string]any{
 				"session_id": testThread, "text": "continue", "origin_known": true,
-			}); !errors.Is(err, errAssistantDirectoryUnverified) {
+			}); !errors.Is(err, codexhome.ErrAssistantDirectoryUnverified) {
 				t.Fatalf("%s returned %v", method, err)
 			}
 			if st, _ := recordtest.Get(n.state, testThread); st.Cwd != "" {

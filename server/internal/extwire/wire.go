@@ -472,13 +472,34 @@ type LookPackage struct {
 	Files         map[string][]byte `json:"files"`
 }
 
+// LookItemJSON is the raw JSON bytes of one extension look manifest entry.
+type LookItemJSON []byte
+
+// MarshalJSON writes the look item JSON verbatim, or null when empty.
+func (j LookItemJSON) MarshalJSON() ([]byte, error) {
+	if len(j) == 0 {
+		return []byte("null"), nil
+	}
+	return json.RawMessage(j).MarshalJSON()
+}
+
+// UnmarshalJSON copies the raw look item JSON bytes.
+func (j *LookItemJSON) UnmarshalJSON(data []byte) error {
+	var raw json.RawMessage
+	if err := raw.UnmarshalJSON(data); err != nil {
+		return err
+	}
+	*j = LookItemJSON(raw)
+	return nil
+}
+
 // LookRef is one extension's validated look descriptor (metadata + content digest only, without inline file bytes).
 type LookRef struct {
-	Extension     string          `json:"extension"`
-	ExtensionName string          `json:"extension_name"`
-	Version       string          `json:"version"`
-	Item          json.RawMessage `json:"item"`
-	Digest        string          `json:"digest"`
+	Extension     string       `json:"extension"`
+	ExtensionName string       `json:"extension_name"`
+	Version       string       `json:"version"`
+	Item          LookItemJSON `json:"item"`
+	Digest        string       `json:"digest"`
 	// Tiered is true when the look ships a tiered persona.json so the hub can wake persona tier polling without
 	// pulling the bundle during report handling.
 	Tiered bool `json:"tiered,omitempty"`
@@ -489,7 +510,7 @@ type LookBundle struct {
 	Extension     string            `json:"extension"`
 	ExtensionName string            `json:"extension_name"`
 	Version       string            `json:"version"`
-	Item          json.RawMessage   `json:"item"`
+	Item          LookItemJSON      `json:"item"`
 	Digest        string            `json:"digest"`
 	Files         map[string][]byte `json:"files"`
 }

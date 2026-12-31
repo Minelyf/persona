@@ -70,7 +70,7 @@ func (f entryFilters) predicate(scoped bool) (func(kb.Entry) bool, error) {
 		if len(f.BodyState) > 0 {
 			switch x.Kind {
 			case kb.KindDoc, kb.KindMeeting, kb.KindEvent:
-				if !slices.Contains(f.BodyState, x.BodyState) {
+				if !slices.Contains(f.BodyState, string(x.BodyState)) {
 					return false
 				}
 			default:

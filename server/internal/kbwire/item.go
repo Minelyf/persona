@@ -31,7 +31,7 @@ type Item struct {
 	Revision int64  `json:"revision,omitempty"`
 	BodyHash string `json:"body_hash,omitempty"`
 	// BodyState describes availability separately from sync freshness. Older sources omit it.
-	BodyState           string    `json:"body_state,omitempty"`
+	BodyState           BodyState `json:"body_state,omitempty"`
 	BodyBytes           int       `json:"body_bytes,omitempty"`
 	BodyFetchedAt       time.Time `json:"body_fetched_at,omitzero"`
 	BodySourceUpdatedAt time.Time `json:"body_source_updated_at,omitzero"`

@@ -229,7 +229,7 @@ func (s *Service) botOpenID(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return info.OpenID, nil
+	return string(info.OpenID), nil
 }
 
 func waitTimer(ctx context.Context, d time.Duration) error {

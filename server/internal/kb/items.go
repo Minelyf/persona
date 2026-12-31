@@ -1342,7 +1342,7 @@ func itemEntryInZone(kind string, it *Item, zone *time.Location) Entry {
 		Updated:             it.At,
 		Seen:                it.Seen,
 		ModifiedAt:          it.ModifiedAt,
-		BodyState:           it.BodyState,
+		BodyState:           kbwire.BodyState(it.BodyState),
 		BodyBytes:           it.BodyBytes,
 		BodyFetchedAt:       it.BodyFetchedAt,
 		BodySourceUpdatedAt: it.sourceUpdated(),

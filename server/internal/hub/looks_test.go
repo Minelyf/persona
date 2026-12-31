@@ -141,8 +141,8 @@ func TestExtensionLookRefsPullCacheTieredAndPersistence(t *testing.T) {
 			lp.Files["persona.json"] = []byte(strings.Replace(string(lp.Files["persona.json"]), "https://nwverse.github.io/contribution/data/board.json", board.url(), 1))
 		}
 		d := extension.LookPackageDigest(lp.Files)
-		allRefs = append(allRefs, extwire.LookRef{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: lp.Item, Digest: d, Tiered: lp.Files["persona.json"] != nil})
-		bundles[lp.Extension+"/"+l.ID] = extwire.LookBundle{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: lp.Item, Digest: d, Files: lp.Files}
+		allRefs = append(allRefs, extwire.LookRef{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: extwire.LookItemJSON(lp.Item), Digest: d, Tiered: lp.Files["persona.json"] != nil})
+		bundles[lp.Extension+"/"+l.ID] = extwire.LookBundle{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: extwire.LookItemJSON(lp.Item), Digest: d, Files: lp.Files}
 	}
 	extTokensOf(t, h).on(extwire.HubLookBundle, func(raw json.RawMessage) (any, error) {
 		var p struct{ Extension, ID string }
@@ -214,8 +214,8 @@ func TestManagerHelloWithColdExtensionLookRefDoesNotDeadlock(t *testing.T) {
 	}
 	lp := lookReport(t, exampleLooksDir(t), "aurora")[0]
 	digest := extension.LookPackageDigest(lp.Files)
-	ref := extwire.LookRef{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: lp.Item, Digest: digest}
-	bundle := extwire.LookBundle{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: lp.Item, Digest: digest, Files: lp.Files}
+	ref := extwire.LookRef{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: extwire.LookItemJSON(lp.Item), Digest: digest}
+	bundle := extwire.LookBundle{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: extwire.LookItemJSON(lp.Item), Digest: digest, Files: lp.Files}
 	_ = st.PutSetting(ctx, extReportKey, extwire.Report{LookRefs: []extwire.LookRef{ref}})
 	_ = st.PutSetting(ctx, lookKey, lookChoice{ID: "aurora", UpdatedAt: time.Now().UTC()})
 	h.loadExtReport(ctx)

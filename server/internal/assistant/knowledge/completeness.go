@@ -16,7 +16,7 @@ func BodyInfo(x kb.Entry) string {
 	default:
 		return ""
 	}
-	it := kb.Item{Kind: x.Kind, BodyState: x.BodyState, BodyBytes: x.BodyBytes, BodyFetchedAt: x.BodyFetchedAt, BodySourceUpdatedAt: x.BodySourceUpdatedAt, ModifiedAt: x.ModifiedAt}
+	it := kb.Item{Kind: x.Kind, BodyState: string(x.BodyState), BodyBytes: x.BodyBytes, BodyFetchedAt: x.BodyFetchedAt, BodySourceUpdatedAt: x.BodySourceUpdatedAt, ModifiedAt: x.ModifiedAt}
 	return renderBodyInfo(it, true)
 }
 
@@ -127,7 +127,7 @@ func RecordingFormatter(e *kb.Engine, restricted bool) func(*kb.Detail) string {
 		docs := map[string]string{}
 		for _, link := range d.Links {
 			if link.Kind == kb.KindDoc && !DocSensitive(link.Sensitive, link.Category) {
-				docs[link.ID] = link.BodyState
+				docs[link.ID] = string(link.BodyState)
 			}
 		}
 		for _, ref := range m.References {

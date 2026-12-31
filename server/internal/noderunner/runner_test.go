@@ -623,8 +623,7 @@ func TestHandoverReplaysFinalOutputAfterExit(t *testing.T) {
 	m, done, cancel := startHost(t, 0)
 	defer cancel()
 	c := dial(t, m, 0)
-	hold := true
-	send(t, c, runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &hold})
+	send(t, c, runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: runnerproto.ReplayHoldKeep})
 	if e := next(t, c); e.Type != runnerproto.EventHeartbeat {
 		t.Fatal(e)
 	}
@@ -643,7 +642,6 @@ func TestHandoverReplaysFinalOutputAfterExit(t *testing.T) {
 	if e := next(t, reader); e.Type != "exit" {
 		t.Fatal(e)
 	}
-	hold = false
-	send(t, reader, runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &hold})
+	send(t, reader, runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: runnerproto.ReplayHoldRelease})
 	waitExit(t, done)
 }

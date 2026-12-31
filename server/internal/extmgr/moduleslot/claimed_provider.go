@@ -48,7 +48,7 @@ func ClaimedProvider(
 	status modapi.InstallationProviderStatus,
 	availability assistantwire.IntegrationAvailability,
 ) (assistantwire.IntegrationModuleProvider, assistantwire.IntegrationAvailability, bool) {
-	if status.Authority != modapi.ModuleOwnershipClaimed || !status.Matched || status.Provider == nil ||
+	if status.Authority != string(modapi.ModuleOwnershipClaimed) || !status.Matched || status.Provider == nil ||
 		status.Provider.StorageKey != storageKey ||
 		status.Provider.InstallationGeneration != installedAt.UTC().UnixMicro() {
 		return assistantwire.IntegrationModuleProvider{}, availability, false

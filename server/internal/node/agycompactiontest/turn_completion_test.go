@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -46,6 +47,15 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 }
 
 func TestAgyCompactionTurnCompletionPersistsReceiptAndStartsFreshTurns(t *testing.T) {
+	runAgyFixture(t, false)
+}
+
+func TestColdAssistantSendDefersResumeToKeptDelivery(t *testing.T) {
+	runAgyFixture(t, true)
+}
+
+func runAgyFixture(t *testing.T, coldAssistant bool) {
+	t.Helper()
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node.js is required for Antigravity runtime integration tests")
@@ -78,6 +88,9 @@ func TestAgyCompactionTurnCompletionPersistsReceiptAndStartsFreshTurns(t *testin
 
 	agyDir := filepath.Join(dir, "agy")
 	cwd := filepath.Join(dir, "work")
+	if coldAssistant {
+		cwd = filepath.Join(dir, ".persona", "assistant")
+	}
 	brainDir := filepath.Join(agyDir, "brain", rawID)
 	logsDir := filepath.Join(brainDir, ".system_generated", "logs")
 	cacheDir := filepath.Join(agyDir, "cache")
@@ -196,9 +209,15 @@ if (mode === 'runtime') {
         booted = true
         appendFileSync(process.env.FIXTURE_WORKERS_LOG, String(process.pid) + '\n')
       }
+      if (existsSync(transcriptPath + '.pause')) {
+        return onceFlag('.resume', () => send({ id: msg.id, result: { currentModeId: 'bypassPermissions' } }))
+      }
       return send({ id: msg.id, result: { currentModeId: 'bypassPermissions' } })
     }
     if (msg.method === 'session/prompt') {
+      if (existsSync(transcriptPath + '.pause')) {
+        appendFileSync(transcriptPath + '.prompts', JSON.stringify(msg.params.prompt) + '\n')
+      }
       const idx = promptIdx++
       const text = (msg.params?.prompt || []).filter((b) => b.type === 'text').map((b) => b.text || '').join('\n').trim()
       if (text.startsWith('/compact')) {
@@ -306,7 +325,7 @@ if (mode === 'runtime') {
 		"herdr_autostart":     false,
 		"herdr_autoinstall":   false,
 		"codex":               map[string]any{"discovery": false, "homes": []string{dir}},
-		"agy_idle_compaction": assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 10, ContextTokens: 200_000, AssistantIdleMinutes: 10, AssistantContextTokens: 200_000},
+		"agy_idle_compaction": assistantwire.AgyIdleCompaction{Enabled: !coldAssistant, IdleMinutes: 10, ContextTokens: 200_000, AssistantIdleMinutes: 10, AssistantContextTokens: 200_000},
 	}, nil)
 	mustCall("engine.use", map[string]any{"hosts": []string{}}, nil)
 
@@ -365,6 +384,57 @@ if (mode === 'runtime') {
 		row, ok := rowOf()
 		return ok && row.Status == proto.StatusDone && row.ContextTokens == 250_000
 	})
+
+	if coldAssistant {
+		flag(".pause")
+		const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+		p := map[string]any{
+			"session_id": sid, "client_msg_id": "cold-input", "text": "Check this image",
+			"images":       []proto.Image{{Mime: "image/png", Data: image}},
+			"origin_known": true, "owner_input": true, "recover_owner_input": true, "hub_input_at": time.Now().UTC(),
+		}
+		result := make(chan error, 1)
+		go func() { result <- call("session.send", p, nil) }()
+		var err error
+		waitUntil(t, 5*time.Second, "direct send returns before ACP resume", func() bool {
+			select {
+			case err = <-result:
+				return true
+			default:
+				if _, e := os.Stat(workersPath); e == nil {
+					flag(".resume")
+					<-result
+					t.Fatal("direct send blocked on session/resume before durable intake")
+				}
+				return false
+			}
+		})
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != assistantwire.CodeConversationBusy || !bytes.Contains(re.Data, []byte(`"delivered":"none"`)) {
+			t.Fatalf("direct send = %v, want a definite pre-write refusal", err)
+		}
+		// The devices manager strips the direct-device mark on a kept send.
+		delete(p, "owner_input")
+		go func() { result <- call("session.send", p, nil) }()
+		waitUntil(t, 5*time.Second, "kept send reaches resume", func() bool {
+			_, err := os.Stat(workersPath)
+			return err == nil
+		})
+		flag(".resume")
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		mustCall("session.send", p, nil)
+		waitUntil(t, 5*time.Second, "prompt recorded", func() bool {
+			data, _ := os.ReadFile(transcriptPath + ".prompts")
+			return len(data) > 0
+		})
+		data, err := os.ReadFile(transcriptPath + ".prompts")
+		if err != nil || bytes.Count(data, []byte("\n")) != 1 || !bytes.Contains(data, []byte("Check this image")) || !bytes.Contains(data, []byte(image)) {
+			t.Fatalf("expected one prompt with the original image, got %s (%v)", data, err)
+		}
+		return
+	}
 
 	// Trigger a non-standalone /compact through the real Node RPC path. The trailing instructions
 	// keep the maintenance prompt held (upstream #32955 only cancels a bare standalone compaction),

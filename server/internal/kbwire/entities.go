@@ -241,7 +241,7 @@ type Entry struct {
 	Tags                []string          `json:"tags,omitempty"`
 	Updated             time.Time         `json:"updated"`
 	Seen                time.Time         `json:"seen,omitzero"` // first discovery of the stored item
-	BodyState           string            `json:"body_state,omitempty"`
+	BodyState           BodyState         `json:"body_state,omitempty"`
 	BodyBytes           int               `json:"body_bytes,omitempty"`
 	BodyFetchedAt       time.Time         `json:"body_fetched_at,omitzero"`
 	BodySourceUpdatedAt time.Time         `json:"body_source_updated_at,omitzero"`

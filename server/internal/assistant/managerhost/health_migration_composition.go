@@ -86,7 +86,7 @@ func (f *healthMigrationManagerForwarder) DrainExtensions(
 	manager, err := f.manager()
 	if err != nil {
 		return extmgr.ExtensionDrainReport{AllSafe: false, Extensions: []extmgr.ExtensionDrainItem{{
-			ID: healthhost.ProviderID, Error: err.Error(),
+			ID: healthhost.ProviderID, Error: extwire.DrainErrorMessage(err.Error()),
 		}}}
 	}
 	return manager.DrainExtensions(ctx, req)
@@ -97,7 +97,7 @@ func (f *healthMigrationManagerForwarder) ResumeExtensions(
 	manager, err := f.manager()
 	if err != nil {
 		return extmgr.ExtensionDrainReport{AllSafe: false, Extensions: []extmgr.ExtensionDrainItem{{
-			ID: healthhost.ProviderID, Error: err.Error(),
+			ID: healthhost.ProviderID, Error: extwire.DrainErrorMessage(err.Error()),
 		}}}
 	}
 	return manager.ResumeExtensions(ctx, ids)
@@ -164,7 +164,7 @@ func (d healthMigrationDrain) DrainLegacyHealth(ctx context.Context) error {
 	if !report.AllSafe || !report.Drained {
 		for _, item := range report.Extensions {
 			if item.Error != "" {
-				return errors.New(item.Error)
+				return errors.New(string(item.Error))
 			}
 		}
 		return errors.New("health extension did not drain safely")
@@ -182,7 +182,7 @@ func (d healthMigrationDrain) ResumeLegacyHealth(ctx context.Context) error {
 		switch {
 		case item.ID != wireids.ExtensionID(healthhost.ProviderID):
 		case item.Error != "":
-			return errors.New(item.Error)
+			return errors.New(string(item.Error))
 		case !item.Result.Resumed:
 			return errors.New("health extension resume did not complete")
 		}

@@ -177,11 +177,10 @@ func TestUIDZeroRejectedAndUnsolicitedFetchFiltered(t *testing.T) {
 		wg.Wait()
 	}()
 
-	yes := true
 	if _, err := s.GetMessage(ctx, "uid-test", 0, "INBOX", 0); err == nil || !strings.Contains(err.Error(), "invalid uid") {
 		t.Fatalf("GetMessage(0) = %v, want invalid uid", err)
 	}
-	if err := s.SetFlags(ctx, "uid-test", 0, SetFlagsRequest{Seen: &yes}); err == nil || !strings.Contains(err.Error(), "invalid uid") {
+	if err := s.SetFlags(ctx, "uid-test", 0, SetFlagsRequest{Seen: FlagSet}); err == nil || !strings.Contains(err.Error(), "invalid uid") {
 		t.Fatalf("SetFlags(0) = %v, want invalid uid", err)
 	}
 	for _, bad := range [][]uint32{{0}, {1, 0}} {

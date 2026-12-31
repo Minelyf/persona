@@ -16,6 +16,7 @@ const (
 	MethodSessionsList    = "sessions.list"
 	MethodSessionsExists  = "sessions.exists"
 	MethodSessionWatch    = "session.watch"
+	MethodStateLoad       = "state.load"
 )
 
 var (

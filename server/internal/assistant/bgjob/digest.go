@@ -26,8 +26,8 @@ func DigestEntry(ctx context.Context, h Host, wake w.Wake, kind, to, web string)
 		return empty, false, !errors.Is(err, pgx.ErrNoRows)
 	}
 	if !j.Enabled || j.Shadow || j.SupervisorID != wake.Supervisor || j.IncidentSeq != wake.IncidentSeq ||
-		(j.AlertState != wake.AlertState &&
-			!(stallChain(j.AlertState) && stallChain(wake.AlertState))) {
+		(string(j.AlertState) != wake.AlertState &&
+			!(stallChain(string(j.AlertState)) && stallChain(wake.AlertState))) {
 		return empty, false, false
 	}
 	if muted(ctx, st) {
@@ -86,7 +86,7 @@ func DigestEntry(ctx context.Context, h Host, wake w.Wake, kind, to, web string)
 		}
 	}
 	if kind == Escalated {
-		detail += fmt.Sprintf(" Open for %d minutes. Supervisor notifications queued: %d.", int(time.Since(*j.IncidentOpenedAt).Minutes()), j.NotifyCount)
+		detail += fmt.Sprintf(" Open for %d minutes. Supervisor notifications queued: %d.", int(time.Since(j.IncidentOpenedAt.Time()).Minutes()), j.NotifyCount)
 	}
 	title := j.Title
 	if title == "" {
@@ -106,22 +106,22 @@ func stallChain(state string) bool {
 func incidentDuration(j w.Job) (string, *time.Time) {
 	wording := "incident open for"
 	switch {
-	case j.AlertState == string(w.StateWaitingConfirmation) || j.ObservedState == w.StateWaitingConfirmation:
+	case j.AlertState == w.AlertStateWaitingConfirmation || j.ObservedState == w.StateWaitingConfirmation:
 		wording = "waiting for confirmation for"
-	case j.AlertState == "failed" || j.ObservedState == w.StateFailed:
+	case j.AlertState == w.AlertStateFailed || j.ObservedState == w.StateFailed:
 		wording = "failed for"
 	case j.ObservedState == w.StatePaused || j.ObservedState == w.StateUnavailable:
 		wording = "stopped for"
-	case j.AlertState == "stalled":
+	case j.AlertState == w.AlertStateStalled:
 		wording = "stalled for"
-	case j.AlertState == "probe_error":
+	case j.AlertState == w.AlertStateProbeError:
 		wording = "failing for"
-	case j.AlertState == "resting_overdue":
+	case j.AlertState == w.AlertStateRestingOverdue:
 		wording = "overdue for"
 	}
-	since := j.IncidentOpenedAt
-	if (wording == "stopped for" || wording == "failed for") && j.StoppedAt != nil {
-		since = j.StoppedAt
+	since := j.IncidentOpenedAt.Ptr()
+	if (wording == "stopped for" || wording == "failed for") && j.StoppedAt.IsSet() {
+		since = j.StoppedAt.Ptr()
 	}
 	return wording, since
 }

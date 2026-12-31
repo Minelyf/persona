@@ -64,7 +64,7 @@ func (h *Manager) claimedModuleContributes(id string) bool {
 func (h *Manager) ModuleProviderStatus(ctx context.Context) (modapi.InstallationProviderStatus, error) {
 	if h == nil || h.opts.ClaimedModule == nil {
 		// Older stores and unit-test doubles predate the authority row and retain the legacy behavior.
-		return modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipLegacy}, nil
+		return modapi.InstallationProviderStatus{Authority: string(modapi.ModuleOwnershipLegacy)}, nil
 	}
 	return h.moduleProviderStatus(ctx, h.opts.ClaimedModule)
 }
@@ -75,7 +75,7 @@ func (h *Manager) moduleProviderStatus(ctx context.Context, policy modapi.Claime
 	if err != nil {
 		return modapi.InstallationProviderStatus{}, err
 	}
-	status := modapi.InstallationProviderStatus{Authority: authority.State, Epoch: authority.Epoch}
+	status := modapi.InstallationProviderStatus{Authority: string(authority.State), Epoch: authority.Epoch}
 	if authority.State != modapi.ModuleOwnershipClaimed || h.extensions == nil {
 		return status, nil
 	}

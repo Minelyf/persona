@@ -33,12 +33,15 @@ type QRCode struct {
 	Rows []string `json:"rows"`
 }
 
+// PromptState is the opaque CSRF state token carried by an OAuth2 login prompt.
+type PromptState string
+
 // Prompt is where a sign-in stands: the step to fill in next, or Done.
 type Prompt struct {
-	State     string    `json:"state,omitempty"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	Step      string    `json:"step,omitempty"`
-	Fields    []Field   `json:"fields,omitempty"`
+	State     PromptState `json:"state,omitempty"`
+	ExpiresAt time.Time   `json:"expires_at,omitempty"`
+	Step      string      `json:"step,omitempty"`
+	Fields    []Field     `json:"fields,omitempty"`
 	// Kind is "" for fields to fill in, PromptDeviceCode for a code: UserCode to enter at URL, PromptQRCode for URL
 	// as a QR code to scan; for both the app sends the same step (no values) every Interval seconds until the answer
 	// is another step or Done.

@@ -166,9 +166,8 @@ func TestIMAPUIDValidityGuardsAndCompatibility(t *testing.T) {
 	}
 
 	// 2. Mismatched SetFlags must fail right after SELECT without issuing any UID STORE.
-	yes := true
 	storesBefore := storeCount.Load()
-	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: 76, Seen: &yes}); err == nil {
+	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: 76, Seen: FlagSet}); err == nil {
 		t.Fatal("SetFlags(stale validity) unexpectedly succeeded")
 	} else {
 		assertConflict(t, "SetFlags", err, 76, 77)
@@ -193,7 +192,7 @@ func TestIMAPUIDValidityGuardsAndCompatibility(t *testing.T) {
 	if got, err := s.GetMessage(ctx, "validity-guard", 1, "INBOX", math.MaxUint32); err != nil || got.Text != "hello body" {
 		t.Fatalf("GetMessage(MaxUint32) = %+v, %v", got, err)
 	}
-	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: math.MaxUint32, Seen: &yes}); err != nil {
+	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: math.MaxUint32, Seen: FlagSet}); err != nil {
 		t.Fatalf("SetFlags(MaxUint32): %v", err)
 	}
 	if storeCount.Load() != storesBefore+1 {
@@ -204,7 +203,7 @@ func TestIMAPUIDValidityGuardsAndCompatibility(t *testing.T) {
 	}
 
 	// 5. Omitted (0) uid_validity remains backward compatible for SetFlags and FetchAttachment.
-	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", Seen: &yes}); err != nil {
+	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", Seen: FlagSet}); err != nil {
 		t.Fatalf("SetFlags(omitted): %v", err)
 	}
 	if _, data, err := s.FetchAttachment(ctx, "validity-guard", 1, "INBOX", attID, MaxAttachmentBytes); err != nil || string(data) != "doc-payload" {
@@ -221,7 +220,7 @@ func TestIMAPUIDValidityGuardsAndCompatibility(t *testing.T) {
 	} else {
 		assertConflict(t, "GetMessage(server=0)", err, 77, 0)
 	}
-	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: 77, Seen: &yes}); err == nil {
+	if err := s.SetFlags(ctx, "validity-guard", 1, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: 77, Seen: FlagSet}); err == nil {
 		t.Fatal("SetFlags(pinned validity against server 0) succeeded")
 	} else {
 		assertConflict(t, "SetFlags(server=0)", err, 77, 0)

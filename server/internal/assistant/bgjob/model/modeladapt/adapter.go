@@ -21,13 +21,16 @@ func Registration(j w.Job) w.Job {
 	if j.ManagementMode == "" {
 		j.ManagementMode = "manual"
 	}
-	j.DedupKey = model.DedupKey(model.ParseProbe(j.ProbeKind, j.ProbeTarget), model.ParseSelector(p.JobKey, p.Source, p.Tool)).Wire()
+	j.DedupKey = model.DedupKey(model.ParseProbe(string(j.ProbeKind), j.ProbeTarget), model.ParseSelector(p.JobKey, p.Source, p.Tool)).Wire()
 	j.Title = model.ParseText(j.Title).Wire()
 	j.AckNote = model.ParseText(j.AckNote).Wire()
 	return j
 }
 
-func after(a, b *time.Time) bool  { return a != nil && (b == nil || a.After(*b)) }
+func afterOpt(a, b w.OptionalTime) bool { return a.IsSet() && (!b.IsSet() || a.Time().After(b.Time())) }
+func afterPtrOpt(a *time.Time, b w.OptionalTime) bool {
+	return a != nil && (!b.IsSet() || a.After(b.Time()))
+}
 func seconds(n int) time.Duration { return time.Duration(n) * time.Second }
 
 // Observe uses the manager observation time, never a future probe timestamp.
@@ -54,7 +57,7 @@ func ObserveWithRate(j w.Job, s w.JobSnapshot, degraded, hold, workAdvanced bool
 func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdvanced bool) w.Job {
 	now := j.UpdatedAt
 	previousObserved := j.ObservedState
-	j.LastPolledAt = &now
+	j.LastPolledAt = w.TimeAt(now)
 	j.NextPollAt = now.Add(seconds(j.PollIntervalSec))
 	if s.State == w.StateUnknown && s.ReasonCode == "idle" {
 		j.IdleTicks++
@@ -66,31 +69,31 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 	}
 	s.Cursor = model.ParseText(s.Cursor).Wire()
 	progress := model.ParseProgress(s.Cursor != "" && s.Cursor != j.LastCursor,
-		(after(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now)) || workAdvanced, j.RequireCursorMove)
-	if j.CursorChangedAt == nil || progress.Advanced() {
-		j.CursorChangedAt = &now
+		(afterPtrOpt(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now)) || workAdvanced, j.RequireCursorMove)
+	if !j.CursorChangedAt.IsSet() || progress.Advanced() {
+		j.CursorChangedAt = w.TimeAt(now)
 	}
 	if s.Cursor != "" {
 		j.LastCursor = s.Cursor
 	}
-	if after(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now) {
-		j.LastProgressAt = s.ProgressAt
+	if afterPtrOpt(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now) {
+		j.LastProgressAt = w.TimePtr(s.ProgressAt)
 	}
-	if after(s.ApprovedAt, j.ApprovedAt) && !s.ApprovedAt.After(now) {
-		j.ApprovedAt = s.ApprovedAt
+	if afterPtrOpt(s.ApprovedAt, j.ApprovedAt) && !s.ApprovedAt.After(now) {
+		j.ApprovedAt = w.TimePtr(s.ApprovedAt)
 	}
 	// A legal rest or disabled provider does not consume the next step budget.
-	if s.State == w.StateRunning && (j.ObservedState == w.StateResting || j.ObservedState == w.StateUnavailable || j.ObservedState == w.StateUnknown) && j.AlertState == "healthy" {
-		j.CursorChangedAt = &now
+	if s.State == w.StateRunning && (j.ObservedState == w.StateResting || j.ObservedState == w.StateUnavailable || j.ObservedState == w.StateUnknown) && j.AlertState == w.AlertStateHealthy {
+		j.CursorChangedAt = w.TimeAt(now)
 	}
 	j.ObservedState = s.State
 	if s.State == w.StateUnavailable && s.ResumeAt == nil {
 		// An extension probe failure carries no schedule of its own. Keep the
 		// last known rest window so an outage before an expected resume stays
 		// healthy until that window and its step grace have actually elapsed.
-		s.ResumeAt = j.ResumeAt
+		s.ResumeAt = j.ResumeAt.Ptr()
 	}
-	j.ResumeAt = s.ResumeAt
+	j.ResumeAt = w.TimePtr(s.ResumeAt)
 	j.Summary = model.ParseText(s.Summary).Wire()
 	j.ActionHint = model.ParseText(s.ActionHint).Wire()
 	until := int64(0)
@@ -103,53 +106,52 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 			until = -int64(j.StepTimeoutSec) - 1
 		}
 	}
-	observation := model.ParseObservation(string(s.State), j.AlertState, s.ResumeAt != nil, progress.Advanced())
-	window := model.ParseWindow(int64(now.Sub(*j.CursorChangedAt).Seconds()), until, j.StepTimeoutSec, j.MaxRestSec)
-	alert := model.Decide(observation, window).Wire()
+	observation := model.ParseObservation(string(s.State), string(j.AlertState), s.ResumeAt != nil, progress.Advanced())
+	window := model.ParseWindow(int64(now.Sub(j.CursorChangedAt.Time()).Seconds()), until, j.StepTimeoutSec, j.MaxRestSec)
+	alert := w.AlertState(model.Decide(observation, window).Wire())
 	expected := s.Expected || s.ReasonCode == "intentional_stop"
 	switch {
 	case expected:
-		j.StoppedAt = nil
+		j.StoppedAt = w.OptionalTime{}
 	case s.State == w.StateRunning || s.State == w.StateResting || s.State == w.StateCompleted:
-		j.StoppedAt = nil
+		j.StoppedAt = w.OptionalTime{}
 	case s.State == w.StateUnavailable:
 		// Arm the timer for a line that was running or legitimately resting.
 		// A resting line's expected resume bounds the healthy part of the
 		// outage in unavailableStalled below.
 		if previousObserved == w.StateRunning || previousObserved == w.StateResting {
 			since := now
-			if previousObserved == w.StateResting && j.ResumeAt != nil {
+			if previousObserved == w.StateResting && j.ResumeAt.IsSet() {
 				// Count only the interval after the advertised rest window;
 				// healthy scheduled rest must not become "stopped for" time.
-				since = *j.ResumeAt
+				since = j.ResumeAt.Time()
 			}
-			j.StoppedAt = &since
+			j.StoppedAt = w.TimeAt(since)
 		}
 	case s.Since != nil && !s.Since.After(now):
-		j.StoppedAt = s.Since
-	case j.StoppedAt == nil:
-		since := now
-		j.StoppedAt = &since
+		j.StoppedAt = w.TimePtr(s.Since)
+	case !j.StoppedAt.IsSet():
+		j.StoppedAt = w.TimeAt(now)
 	}
 	if expected {
 		// An explicit owner/administrator stop is a legal terminal state, not
 		// an incident.
-		alert = "healthy"
+		alert = w.AlertStateHealthy
 		s.ReasonCode = "intentional_stop"
 	} else if s.State == w.StateUnavailable && (!inGrace || stallEpisode(j.AlertState)) && unavailableStalled(j, now) {
 		// A runtime that disappeared after the line was running is not the
 		// same as a disabled provider. Latch the incident until a real sample
 		// returns; the persisted stop interval survives a manager restart.
-		alert = "stalled"
+		alert = w.AlertStateStalled
 	}
 	rateActive := (rateDegraded || rateHold) && s.State == w.StateRunning && !expected
 	if rateActive {
 		// Throughput degradation uses the existing stalled episode, reminders,
 		// acknowledgement and escalation machinery. Its diagnostic subtype is
 		// kept separately so the stable episode identity does not change.
-		alert = "stalled"
+		alert = w.AlertStateStalled
 	}
-	if s.State == w.StateResting && alert == "healthy" && s.ResumeAt != nil && s.ResumeAt.After(now) {
+	if s.State == w.StateResting && alert == w.AlertStateHealthy && s.ResumeAt != nil && s.ResumeAt.After(now) {
 		j.NextPollAt = now.Add(min(max(5*time.Minute, seconds(j.PollIntervalSec)), s.ResumeAt.Sub(now)))
 	}
 	reason := model.ParseText(s.ReasonCode).Wire()
@@ -159,9 +161,9 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 		// resting-overdue transitions instead of resetting its escalation
 		// clock. The newest classification is retained separately.
 		reason = j.ReasonCode
-	} else if alert == "stalled" || alert == "resting_overdue" {
+	} else if alert == w.AlertStateStalled || alert == w.AlertStateRestingOverdue {
 		if s.State != w.StateUnavailable {
-			reason = alert
+			reason = string(alert)
 		} else if reason == "" {
 			reason = "unavailable"
 		}
@@ -177,21 +179,21 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 			reason = "throughput_degraded"
 		}
 	}
-	episode := model.ParseEpisode(episodePrior, alert, j.ReasonCode, reason)
+	episode := model.ParseEpisode(string(episodePrior), string(alert), j.ReasonCode, reason)
 	if episode.Changed() {
-		if j.IncidentOpenedAt != nil && episode.Recovers() {
-			j.CursorChangedAt = &now
+		if j.IncidentOpenedAt.IsSet() && episode.Recovers() {
+			j.CursorChangedAt = w.TimeAt(now)
 		}
-		j.IncidentKey, j.IncidentOpenedAt = "", nil
-		j.NotifyCount, j.LastNotifiedAt, j.EscalatedAt = 0, nil, nil
-		j.AckedAt, j.AckUntil, j.AckNote = nil, nil, ""
+		j.IncidentKey, j.IncidentOpenedAt = "", w.OptionalTime{}
+		j.NotifyCount, j.LastNotifiedAt, j.EscalatedAt = 0, w.OptionalTime{}, w.OptionalTime{}
+		j.AckedAt, j.AckUntil, j.AckNote = w.OptionalTime{}, w.OptionalTime{}, ""
 		if episode.Opens() {
 			j.IncidentSeq++
 			// Escalation and notification cadence use the real episode start.
 			// StoppedAt is separate display/timer evidence and is never
 			// backdated into IncidentOpenedAt.
-			j.IncidentOpenedAt = &now
-			j.IncidentKey = model.ParseIncident(string(j.ID), alert, reason, j.IncidentSeq).Wire()
+			j.IncidentOpenedAt = w.TimeAt(now)
+			j.IncidentKey = model.ParseIncident(string(j.ID), string(alert), reason, j.IncidentSeq).Wire()
 		}
 	}
 	if latest == "" {
@@ -210,41 +212,41 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 	return j
 }
 
-func stallEpisode(state string) bool {
-	return state == "stalled" || state == "resting_overdue"
+func stallEpisode(state w.AlertState) bool {
+	return state == w.AlertStateStalled || state == w.AlertStateRestingOverdue
 }
 
 func unavailableStalled(j w.Job, now time.Time) bool {
 	if stallEpisode(j.AlertState) {
 		return true
 	}
-	if j.StoppedAt == nil {
+	if !j.StoppedAt.IsSet() {
 		return false
 	}
 	step := time.Duration(j.StepTimeoutSec) * time.Second
-	if j.ResumeAt != nil && now.Before(j.ResumeAt.Add(step)) {
+	if j.ResumeAt.IsSet() && now.Before(j.ResumeAt.Time().Add(step)) {
 		// An unavailable observation before the advertised resume is not a
 		// broken chain yet; a late resume still gets the normal step grace.
 		return false
 	}
-	return now.Sub(*j.StoppedAt) >= step
+	return now.Sub(j.StoppedAt.Time()) >= step
 }
 
 func Plan(j w.Job, main, parent string, private bool) Record {
 	now := j.UpdatedAt
 	route := model.ParseRoute(string(j.SupervisorID), parent, main, private)
-	snooze := j.AckUntil != nil && now.Before(*j.AckUntil)
-	ack := after(j.AckedAt, j.IncidentOpenedAt) && j.AckUntil == nil
-	handled := model.ParseResponse(ack, after(j.ApprovedAt, j.IncidentOpenedAt), j.IncidentOpenedAt == nil, snooze).Handled()
+	snooze := j.AckUntil.IsSet() && now.Before(j.AckUntil.Time())
+	ack := afterOpt(j.AckedAt, j.IncidentOpenedAt) && !j.AckUntil.IsSet()
+	handled := model.ParseResponse(ack, afterOpt(j.ApprovedAt, j.IncidentOpenedAt), !j.IncidentOpenedAt.IsSet(), snooze).Handled()
 	r := Record{Hidden: route.Hidden(), Target: model.EscalationTarget(route).Wire(), Handled: handled}
 	if handled || j.Shadow || !j.Enabled {
 		return r
 	}
 	elapsed := int64(0)
-	if j.LastNotifiedAt != nil {
-		elapsed = int64(now.Sub(*j.LastNotifiedAt).Seconds())
+	if j.LastNotifiedAt.IsSet() {
+		elapsed = int64(now.Sub(j.LastNotifiedAt.Time()).Seconds())
 	}
 	r.Notify = model.ParseReminder(j.NotifyCount, elapsed).Due()
-	r.Escalate = route.Escalates() && j.NotifyCount > 0 && j.EscalatedAt == nil && !now.Before(j.IncidentOpenedAt.Add(seconds(j.EscalateAfterSec)))
+	r.Escalate = route.Escalates() && j.NotifyCount > 0 && !j.EscalatedAt.IsSet() && !now.Before(j.IncidentOpenedAt.Time().Add(seconds(j.EscalateAfterSec)))
 	return r
 }

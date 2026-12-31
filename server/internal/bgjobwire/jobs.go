@@ -4,11 +4,146 @@
 package bgjobwire
 
 import (
+	"bytes"
+	"database/sql/driver"
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+// ProbeKind identifies how the background job manager probes a supervised job.
+type ProbeKind string
+
+const (
+	ProbeKindBuiltin           ProbeKind = "builtin"
+	ProbeKindExtensionRPC      ProbeKind = "extension_rpc"
+	ProbeKindExtensionReadTool ProbeKind = "extension_read_tool"
+)
+
+// Valid reports whether k is one of the known probe kinds.
+func (k ProbeKind) Valid() bool {
+	return k == ProbeKindBuiltin || k == ProbeKindExtensionRPC || k == ProbeKindExtensionReadTool
+}
+
+// AlertState is the supervisor's health classification for a background job.
+type AlertState string
+
+const (
+	AlertStateHealthy             AlertState = "healthy"
+	AlertStateStalled             AlertState = "stalled"
+	AlertStateRestingOverdue      AlertState = "resting_overdue"
+	AlertStateWaitingConfirmation AlertState = "waiting_confirmation"
+	AlertStatePaused              AlertState = "paused"
+	AlertStateFailed              AlertState = "failed"
+	AlertStateProbeError          AlertState = "probe_error"
+	AlertStateCompleted           AlertState = "completed"
+)
+
+// Valid reports whether s is a known AlertState.
+func (s AlertState) Valid() bool {
+	switch s {
+	case AlertStateHealthy, AlertStateStalled, AlertStateRestingOverdue,
+		AlertStateWaitingConfirmation, AlertStatePaused, AlertStateFailed,
+		AlertStateProbeError, AlertStateCompleted:
+		return true
+	}
+	return false
+}
+
+// OptionalTime is a nullable timestamp carried on Job rows and JSON projections.
+// The zero value represents SQL NULL / JSON null (and is omitted when tagged omitzero).
+type OptionalTime struct {
+	t   time.Time
+	set bool
+}
+
+// TimeAt wraps t as a present OptionalTime.
+func TimeAt(t time.Time) OptionalTime { return OptionalTime{t: t, set: true} }
+
+// TimePtr wraps p as an OptionalTime (nil becomes the zero value).
+func TimePtr(p *time.Time) OptionalTime {
+	if p == nil {
+		return OptionalTime{}
+	}
+	return OptionalTime{t: *p, set: true}
+}
+
+// IsSet reports whether o holds a timestamp.
+func (o OptionalTime) IsSet() bool { return o.set }
+
+// IsZero reports whether o is unset, which omitzero leaves out of JSON.
+func (o OptionalTime) IsZero() bool { return !o.set }
+
+// Time returns the wrapped timestamp (zero time when unset).
+func (o OptionalTime) Time() time.Time { return o.t }
+
+// Ptr returns a pointer copy of the wrapped timestamp, or nil when unset.
+func (o OptionalTime) Ptr() *time.Time {
+	if !o.set {
+		return nil
+	}
+	v := o.t
+	return &v
+}
+
+// Equal reports whether o is set and represents the same instant as t.
+func (o OptionalTime) Equal(t time.Time) bool { return o.set && o.t.Equal(t) }
+
+// Same reports whether o and other are both unset or represent the same instant.
+func (o OptionalTime) Same(other OptionalTime) bool {
+	if !o.set || !other.set {
+		return o.set == other.set
+	}
+	return o.t.Equal(other.t)
+}
+
+// MarshalJSON writes the timestamp in RFC3339Nano, or null when unset.
+func (o OptionalTime) MarshalJSON() ([]byte, error) {
+	if !o.set {
+		return []byte("null"), nil
+	}
+	return json.Marshal(o.t)
+}
+
+// UnmarshalJSON decodes a JSON timestamp string or null into OptionalTime.
+func (o *OptionalTime) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		*o = OptionalTime{}
+		return nil
+	}
+	var t time.Time
+	if err := json.Unmarshal(data, &t); err != nil {
+		return err
+	}
+	*o = OptionalTime{t: t, set: true}
+	return nil
+}
+
+// Value implements driver.Valuer so pgx encodes unset OptionalTime as SQL NULL.
+func (o OptionalTime) Value() (driver.Value, error) {
+	if !o.set {
+		return nil, nil
+	}
+	return o.t, nil
+}
+
+// Scan implements sql.Scanner so pgx decodes SQL NULL and timestamptz columns.
+func (o *OptionalTime) Scan(src any) error {
+	if src == nil {
+		*o = OptionalTime{}
+		return nil
+	}
+	switch v := src.(type) {
+	case time.Time:
+		*o = OptionalTime{t: v, set: true}
+		return nil
+	default:
+		return fmt.Errorf("bgjobwire.OptionalTime: cannot scan %T", src)
+	}
+}
 
 type JobState string
 
@@ -105,7 +240,7 @@ type Job struct {
 	SupervisorID        SupervisorID   `json:"supervisor_id"`
 	TodoID              wireids.TodoID `json:"todo_id"`
 	Title               string         `json:"title"`
-	ProbeKind           string         `json:"probe_kind"`
+	ProbeKind           ProbeKind      `json:"probe_kind"`
 	ProbeTarget         string         `json:"probe_target"`
 	ProbeSpec           ProbeSpec      `json:"probe_spec"`
 	PollIntervalSec     int            `json:"poll_interval_sec"`
@@ -119,31 +254,31 @@ type Job struct {
 	IncidentSeq         int            `json:"incident_seq"`
 	Revision            int64          `json:"revision"`
 	IdleTicks           int            `json:"idle_ticks"`
-	ApprovedAt          *time.Time     `json:"approved_at"`
+	ApprovedAt          OptionalTime   `json:"approved_at"`
 	ActionHint          string         `json:"action_hint"`
 	ObservedState       JobState       `json:"observed_state"`
-	AlertState          string         `json:"alert_state"`
+	AlertState          AlertState     `json:"alert_state"`
 	ReasonCode          string         `json:"reason_code"`
 	Summary             string         `json:"summary"`
-	LastProgressAt      *time.Time     `json:"last_progress_at"`
+	LastProgressAt      OptionalTime   `json:"last_progress_at"`
 	LastCursor          string         `json:"last_cursor"`
-	CursorChangedAt     *time.Time     `json:"cursor_changed_at"`
-	ResumeAt            *time.Time     `json:"resume_at"`
-	LastPolledAt        *time.Time     `json:"last_polled_at"`
+	CursorChangedAt     OptionalTime   `json:"cursor_changed_at"`
+	ResumeAt            OptionalTime   `json:"resume_at"`
+	LastPolledAt        OptionalTime   `json:"last_polled_at"`
 	NextPollAt          time.Time      `json:"next_poll_at"`
 	ConsecutiveProbeErr int            `json:"consecutive_probe_err"`
 	IncidentKey         string         `json:"incident_key"`
-	IncidentOpenedAt    *time.Time     `json:"incident_opened_at"`
-	LastNotifiedAt      *time.Time     `json:"last_notified_at"`
+	IncidentOpenedAt    OptionalTime   `json:"incident_opened_at"`
+	LastNotifiedAt      OptionalTime   `json:"last_notified_at"`
 	NotifyCount         int            `json:"notify_count"`
-	AckedAt             *time.Time     `json:"acked_at"`
-	AckUntil            *time.Time     `json:"ack_until"`
+	AckedAt             OptionalTime   `json:"acked_at"`
+	AckUntil            OptionalTime   `json:"ack_until"`
 	AckNote             string         `json:"ack_note"`
-	EscalatedAt         *time.Time     `json:"escalated_at"`
-	CompletedNotifiedAt *time.Time     `json:"completed_notified_at"`
+	EscalatedAt         OptionalTime   `json:"escalated_at"`
+	CompletedNotifiedAt OptionalTime   `json:"completed_notified_at"`
 	CreatedAt           time.Time      `json:"created_at"`
 	UpdatedAt           time.Time      `json:"updated_at"`
-	StoppedAt           *time.Time     `json:"stopped_at,omitempty"`
+	StoppedAt           OptionalTime   `json:"stopped_at,omitzero"`
 	// ManagementMode is manual for interactive registrations, adopted for an
 	// existing row claimed by desired-state reconciliation, and managed for a
 	// row the reconciler created. Empty on rows written by older managers.

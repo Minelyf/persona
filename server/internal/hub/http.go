@@ -2649,7 +2649,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		h.onAppPing(c, data)
 	case "terminal_subscribe":
 		if c.role != roleFull && paneAddress(msg.SessionID) { // a shell by pane: full devices only (panes.go)
-			c.sendJSON(map[string]any{"type": "terminal", "machine_id": msg.MachineID, "session_id": msg.SessionID, "error": "forbidden: a terminal opened by pane needs a full device"})
+			c.sendJSON(proto.TerminalErrorEvent{Type: proto.TerminalEventType, MachineID: wireids.MachineID(msg.MachineID), SessionID: wireids.SessionID(msg.SessionID), Message: "forbidden: a terminal opened by pane needs a full device"})
 			return
 		}
 		if c.role != roleFull && msg.Control != nil { // driving a terminal is typing into it: an answer-only device only watches

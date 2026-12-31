@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -546,7 +547,7 @@ func (h *Manager) authRoutes(api *http.ServeMux, full func(f func(w http.Respons
 				return
 			}
 			prompt := pr.Prompt
-			prompt.State = string(wp.State)
+			prompt.State = connectorwire.PromptState(wp.State)
 			prompt.ExpiresAt = time.Now().Add(3 * time.Minute)
 			if !wp.ExpiresAt.IsZero() && wp.ExpiresAt.Before(prompt.ExpiresAt) {
 				prompt.ExpiresAt = wp.ExpiresAt
@@ -577,7 +578,7 @@ func (h *Manager) authRoutes(api *http.ServeMux, full func(f func(w http.Respons
 					}
 					converted := authPromptFromWire(result)
 					out := converted.Prompt
-					out.State = string(result.State)
+					out.State = connectorwire.PromptState(result.State)
 					out.ExpiresAt = result.ExpiresAt
 					if out.Done {
 						if cur := ps().reg.Snapshot(id); cur != nil && ps().authProc(cur) == proc && ps().auth.epochOf(id) == epoch {

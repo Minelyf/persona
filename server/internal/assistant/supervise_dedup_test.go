@@ -282,7 +282,7 @@ func (*supervisedJobStore) SupervisorJobs(context.Context, bgjobwire.SupervisorI
 }
 func (st *supervisedJobStore) SupervisedJob(ctx context.Context, id bgjobwire.JobID) (bgjobwire.Job, error) {
 	at := time.Now().Add(-time.Hour)
-	j := bgjobwire.Job{ID: id, Title: string(id), SupervisorID: "conv1", Enabled: true, AlertState: "failed", IncidentOpenedAt: &at, IncidentSeq: 1}
+	j := bgjobwire.Job{ID: id, Title: string(id), SupervisorID: "conv1", Enabled: true, AlertState: "failed", IncidentOpenedAt: bgjobwire.TimeAt(at), IncidentSeq: 1}
 	_, err := st.Setting(ctx, string(id), &j)
 	return j, err
 }

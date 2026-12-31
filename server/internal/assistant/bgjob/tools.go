@@ -73,11 +73,11 @@ func (o options) apply(j *w.Job) error {
 		if j.OwnerBinding != "" {
 			j.SupervisorID = w.SupervisorID(j.OwnerBinding)
 		}
-		if previous != j.SupervisorID && j.IncidentOpenedAt != nil {
+		if previous != j.SupervisorID && j.IncidentOpenedAt.IsSet() {
 			// Match reconciler ownership transfer: preserve the episode and ack,
 			// but make its current reminder due once to the new supervisor.
 			j.NotifyCount = 0
-			j.LastNotifiedAt = nil
+			j.LastNotifiedAt = w.OptionalTime{}
 		}
 	}
 	if o.Require != nil {
@@ -123,8 +123,8 @@ func (m Module) call(ctx context.Context, name string, args json.RawMessage) (st
 		if _, err := rand.Read(id[:]); err != nil {
 			return "", err
 		}
-		j = w.Job{ID: w.JobID("bgj_" + hex.EncodeToString(id[:])), SupervisorID: c.Session, ProbeKind: a.Kind, ProbeTarget: a.Target, ProbeSpec: a.Spec,
-			PollIntervalSec: 60, StepTimeoutSec: 900, MaxRestSec: 86400, EscalateAfterSec: 1800, RequireCursorMove: true, Enabled: true, ObservedState: w.StateUnknown, AlertState: "healthy", CreatedAt: now, UpdatedAt: now}
+		j = w.Job{ID: w.JobID("bgj_" + hex.EncodeToString(id[:])), SupervisorID: c.Session, ProbeKind: w.ProbeKind(a.Kind), ProbeTarget: a.Target, ProbeSpec: a.Spec,
+			PollIntervalSec: 60, StepTimeoutSec: 900, MaxRestSec: 86400, EscalateAfterSec: 1800, RequireCursorMove: true, Enabled: true, ObservedState: w.StateUnknown, AlertState: w.AlertStateHealthy, CreatedAt: now, UpdatedAt: now}
 		if err := a.apply(&j); err != nil {
 			return "", err
 		}
@@ -200,13 +200,13 @@ func (m Module) call(ctx context.Context, name string, args json.RawMessage) (st
 				Note  string     `json:"note"`
 				Seq   *int       `json:"incident_seq"`
 			}
-			if decode(args, &a) != nil || j.IncidentOpenedAt == nil || a.Seq != nil && *a.Seq != j.IncidentSeq {
+			if decode(args, &a) != nil || !j.IncidentOpenedAt.IsSet() || a.Seq != nil && *a.Seq != j.IncidentSeq {
 				return "", errors.New("incident_not_current")
 			}
 			if a.Until != nil && (!a.Until.After(now) || a.Until.After(now.Add(24*time.Hour))) {
 				return "", errInvalid
 			}
-			j.AckedAt, j.AckUntil, j.AckNote = &now, a.Until, a.Note
+			j.AckedAt, j.AckUntil, j.AckNote = w.TimeAt(now), w.TimePtr(a.Until), a.Note
 			if a.Until != nil && a.Until.Before(j.NextPollAt) {
 				j.NextPollAt = *a.Until
 			}

@@ -33,7 +33,7 @@ func (c *Component) warnings(ctx context.Context) []map[string]any {
 		if !valid {
 			continue
 		}
-		if h.State == connectorwire.SyncDisabled || h.State == connectorwire.SyncHealthy && (h.Pending == nil || *h.Pending == 0) && (h.Livelock == nil || !*h.Livelock) && (h.Coverage14d == nil || *h.Coverage14d >= 1) {
+		if h.State == connectorwire.SyncDisabled || h.State == connectorwire.SyncHealthy && (h.Pending == nil || *h.Pending == 0) && !h.Livelock.Or(false) && (h.Coverage14d == nil || *h.Coverage14d >= 1) {
 			continue
 		}
 		var lag any

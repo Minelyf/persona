@@ -188,7 +188,7 @@ type claimedUpgradeOptions struct {
 	manifest func(*extension.Manifest)
 	record   func(*extension.Record)
 	target   func(*modapi.ClaimedInstallationTarget)
-	state    string
+	state    modapi.ModuleOwnershipState
 	spaceID  string
 }
 

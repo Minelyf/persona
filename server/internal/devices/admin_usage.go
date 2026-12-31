@@ -385,8 +385,8 @@ func (d *Devices) adminUsageRoutes(mux *http.ServeMux) {
 				if err != nil {
 					return u, list, err
 				}
-				for k, v := range map[string]any{"name": next.Name, "type": next.Type, "url": next.URL} {
-					if err := entry.Set(k, v); err != nil {
+				for _, kv := range [][2]string{{"name", next.Name}, {"type", next.Type}, {"url", next.URL}} {
+					if err := entry.Set(kv[0], kv[1]); err != nil {
 						return u, list, err
 					}
 				}

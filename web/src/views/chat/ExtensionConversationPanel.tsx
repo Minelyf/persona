@@ -1,4 +1,4 @@
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { Suspense, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "../../i18n";
 import {
@@ -17,8 +17,8 @@ import { Icon } from "../../ui/icons";
 import { PanelHeader } from "../../ui/PanelHeader";
 import "./ExtensionConversationPanel.css";
 
-const LazyArchive = lazyImport(() => import("./ReadOnlyChatView").then((m) => m.ReadOnlyChatView));
-const LazyChatView = lazyImport(() => import("../shell/chat/ChatView").then((m) => m.ChatView));
+const LazyArchive = lazy(() => import("./ReadOnlyChatView").then((m) => m.ReadOnlyChatView));
+const LazyChatView = lazy(() => import("../shell/chat/ChatView").then((m) => m.ChatView));
 
 type ActionKind = "sendDraft" | "startNew" | "reconnect" | "retry";
 type Feedback = { tone: "info" | "error"; message: string };

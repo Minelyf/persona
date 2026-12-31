@@ -5,7 +5,7 @@
 // with a copy button and the picked model where known. The quiet name alone is not drawn when the reply's cost card
 // names the model (#28697, reply-card.ts), nor while its bar has not said yet whether there is one; the switch and the
 // warning say what the card does not, and stay.
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { Suspense, useCallback, useContext, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { replyModelName, type ReplyModel } from "../../lib/model-change";
@@ -16,7 +16,7 @@ import { ReplyCardContext } from "./reply-card";
 
 export const REPLY_MODEL_ROW_BASE = "touch-hit -mx-1 inline-flex max-w-full min-w-0 items-center gap-1 rounded-chip px-1 text-submeta whitespace-nowrap text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink-2";
 
-const ReplyModelDetail = lazyImport(() => import("./ReplyModelDetail").then((m) => m.default), true);
+const ReplyModelDetail = lazy(() => import("./ReplyModelDetail").then((m) => m.default), true);
 
 /** What the label says: the answering model's name, the switch it followed, or that it was not the model picked. */
 export function replyModelText(model: ReplyModel): string {

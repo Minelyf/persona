@@ -81,8 +81,8 @@ export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>
   return Object.assign(LazyPart, { preload: Part.preload, ready: Part.ready });
 }
 
-// React.lazy keeps rejected promises forever. Use the same retryable loader for imports while keeping
-// these imports out of loadPages(), just as before.
-export function lazyImport<P extends object>(load: () => Promise<ComponentType<P>>, requested = false) {
+// React.lazy caches a rejection forever. Keep the lazy import visible to the UI placement checks and
+// outside the loadPages() registry, with a fresh attempt when the boundary remounts the part.
+export function lazy<P extends object>(load: () => Promise<ComponentType<P>>, requested = false) {
   return lazyPart(load, requested, false);
 }

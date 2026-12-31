@@ -1,12 +1,12 @@
 // The outer command plane beside a chat: the direction leader's concurrent pipeline strip, or the full role rail on a
 // standalone Agent page. Main and direction Assistant conversations now surface their live collapsible pipeline capsule
 // and dock sheet through MainPipelineDock in Tasks.tsx; this slot stays for standalone Agent pages and optional strips.
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { Suspense } from "react";
 import { useStore } from "../../lib/store";
 
-const DirectionPipelineStrip = lazyImport(() => import("../assistant/DirectionPipelineStrip").then((m) => m.default));
-const RolePipelineRail = lazyImport(() => import("../assistant/RolePipelineRail").then((m) => m.default));
+const DirectionPipelineStrip = lazy(() => import("../assistant/DirectionPipelineStrip").then((m) => m.default));
+const RolePipelineRail = lazy(() => import("../assistant/RolePipelineRail").then((m) => m.default));
 
 export default function ChatPipelineSlot({ mid, sid, assistant, main, chrome, direction, manager }: {
   mid: string;

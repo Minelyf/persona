@@ -1,6 +1,6 @@
 // One folded execution summary while running or completed; manual expansion reveals its complete trace (#2602): with
 // intermediate narration and flat action groups, with one rail and one latest-text slot (#10247).
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { type ComponentProps, memo, type ReactElement, type ReactNode, type RefObject, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { childMachineOf, childSessionOf, isChildSessionStep } from "../../lib/child-cards";
 import { useSessionLive, useSessionLiveRetry } from "../../lib/live";
@@ -63,15 +63,15 @@ function TaskCardGroup(props: ComponentProps<typeof import("./TaskCard").TaskCar
 }
 
 // Subagent cards load when their row is drawn, including standalone collaboration rows.
-const SubagentCard = lazyImport(() => import("./SubagentCard").then((m) => m.SubagentCard));
+const SubagentCard = lazy(() => import("./SubagentCard").then((m) => m.SubagentCard));
 // the header with the plan's chip after it loads with the plan, off the first screen
-const PlanHead = lazyImport(() => import("./PlanCard").then((m) => m.PlanHead));
+const PlanHead = lazy(() => import("./PlanCard").then((m) => m.PlanHead));
 // Thought rows too (#5155), with their emphasis parser: only an opened summary draws them.
-const ThinkingRow = lazyImport(() => import("./ThinkingRow").then((m) => m.ThinkingRow));
+const ThinkingRow = lazy(() => import("./ThinkingRow").then((m) => m.ThinkingRow));
 // A child session's card (#5120) the same way: drawn only once the work summary it sits in is opened.
-const ChildSessionCard = lazyImport(() => import("./ChildSessionCard").then((m) => m.ChildSessionCard));
+const ChildSessionCard = lazy(() => import("./ChildSessionCard").then((m) => m.ChildSessionCard));
 // A Codex visualization fragment (#10321) the same way: its runtime is a lazy chunk off the first screen.
-const VisualizationCard = lazyImport(() => import("./VisualizationCard").then((m) => m.default));
+const VisualizationCard = lazy(() => import("./VisualizationCard").then((m) => m.default));
 
 export interface WorkProps {
   mid: string;

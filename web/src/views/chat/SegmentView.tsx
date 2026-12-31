@@ -1,5 +1,5 @@
-import { lazyImport } from "../LazyPart";
-import { type CSSProperties, Fragment, lazy, memo, type ReactNode, type RefObject, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy } from "../LazyPart";
+import { type CSSProperties, Fragment, lazy as reactLazy, memo, type ReactNode, type RefObject, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { clock } from "../../lib/format";
 import type { stripCloseout as stripCloseoutText } from "../../lib/closeout-text";
@@ -83,16 +83,16 @@ import {
 
 // a finished reply's Sources row (#9132) and per-turn memory capsule: share one lazy chunk, loaded only when used
 const loadTurnSources = () => import("./TurnSources");
-const TurnSources = lazyImport(() => loadTurnSources().then((m) => m.TurnSources));
-const TurnMemoryInjections = lazyImport(() => loadTurnSources().then((m) => m.TurnMemoryInjections));
+const TurnSources = lazy(() => loadTurnSources().then((m) => m.TurnSources));
+const TurnMemoryInjections = lazy(() => loadTurnSources().then((m) => m.TurnMemoryInjections));
 // Source messages load when the transcript contains an automatic or relayed input.
-const RewindSlot = lazyImport(() => import("./RewindSlot").then((m) => m.RewindSlot));
-const SourceMessage = lazyImport(() => import("./SourceMessage").then((m) => m.SourceMessage));
+const RewindSlot = lazy(() => import("./RewindSlot").then((m) => m.RewindSlot));
+const SourceMessage = lazy(() => import("./SourceMessage").then((m) => m.SourceMessage));
 // botmux sessions as in Lark: only a botmux session's chat needs them
-const BotmuxPart = lazyImport(() => import("./BotmuxMessages").then((m) => m.default));
+const BotmuxPart = lazy(() => import("./BotmuxMessages").then((m) => m.default));
 // Out-of-band tool views (UI v12 route maps, etc.): lazy-loaded only when a turn carries Fold.tool_views or tool_result.tool_views
-const ToolViews = lazyImport(() => import("./ToolViews").then((m) => m.TurnToolViews));
-const InlineUserBubble = lazy(() => import("./InlineUserBubble").catch(() => ({ default: ({ render }: { render: () => ReactNode }) => render() })));
+const ToolViews = lazy(() => import("./ToolViews").then((m) => m.TurnToolViews));
+const InlineUserBubble = reactLazy(() => import("./InlineUserBubble").catch(() => ({ default: ({ render }: { render: () => ReactNode }) => render() })));
 
 /** A folded message: ten lines high, scrolling inside (the chat scrolls on at its top and end). */
 const FOLDED = "max-h-[10lh] overflow-y-auto";

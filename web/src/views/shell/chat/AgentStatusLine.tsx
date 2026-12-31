@@ -1,4 +1,4 @@
-import { lazyImport } from "../../LazyPart";
+import { lazy } from "../../LazyPart";
 import { Fragment, Suspense, useContext, type ReactNode } from "react";
 import { t } from "../../../i18n";
 import { countUse } from "../../../lib/ui-placement-activation";
@@ -21,7 +21,7 @@ import {
 } from "../../chat/composer-status-bar-placements";
 import { ContextMeter, hasSessionTokenUsage } from "../../chat/ContextMeter";
 
-const RefinedAgentStatusLine = lazyImport(() =>
+const RefinedAgentStatusLine = lazy(() =>
   import("./RefinedAgentStatusLine").then((m) => m.RefinedAgentStatusLine),
 );
 

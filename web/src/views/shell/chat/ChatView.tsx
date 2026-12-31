@@ -1,5 +1,5 @@
 // One conversation: an agent in herdr on one of your computers, or a Persona assistant conversation.
-import { lazyImport as lazy, lazyPart } from "../../LazyPart";
+import { lazy, lazyPart } from "../../LazyPart";
 import { countUse, withUse, wrapUseItem } from "../../../lib/ui-placement-activation";
 import { tagGroupCapsuleStyle } from "../../../lib/extension-ui-colors";
 import { useHeaderConversationGroups } from "../../chat/use-header-conversation-groups";

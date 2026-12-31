@@ -1,5 +1,5 @@
 // Context bodies (including selected-skill metadata) load only when the existing disclosure opens.
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { Suspense, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { clickLink, contextTextLabel, linkHref } from "../../lib/link-more";
 import { useLinkManager } from "../../lib/manager-choice";
@@ -11,7 +11,7 @@ import { t } from "../../i18n";
 import { contextLabel, CONTEXT_ICONS } from "./ContextGroup";
 import { hasSystemEventSummary } from "./system-event-summary";
 
-const SystemEventSummaryText = lazyImport(() => import("./SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard").then((m) => m.default));
 
 export type ContextLinkClick = (
   event: ReactMouseEvent<HTMLAnchorElement>,

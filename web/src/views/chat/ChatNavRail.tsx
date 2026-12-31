@@ -1,4 +1,4 @@
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { filterInternalReviewInputs, indexedNavTicks, navRailTicks, overlayPinnedTicks } from "../../lib/nav-rail";
 import { overlayLocalHighlights } from "../../lib/nav-rail-highlights";
@@ -16,8 +16,8 @@ import { buildTurnStarControl, type TurnStarControl } from "./timeline-star";
 import { useInputPreviews } from "./useInputPreviews";
 import { useUserInputs } from "./useUserInputs";
 
-const QuestionMarksHost = lazyImport(() => import("./QuestionMarksHost").then((m) => m.default));
-const TimelineHighlightsDrawer = lazyImport(() => import("./TimelineHighlightsDrawer").then((m) => m.TimelineHighlightsDrawer), true);
+const QuestionMarksHost = lazy(() => import("./QuestionMarksHost").then((m) => m.default));
+const TimelineHighlightsDrawer = lazy(() => import("./TimelineHighlightsDrawer").then((m) => m.TimelineHighlightsDrawer), true);
 
 
 /** The rail shows from the third message of your own: with one or two there is nothing to move between, and a lone mark

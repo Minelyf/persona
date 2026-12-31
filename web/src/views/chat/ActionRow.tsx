@@ -1,7 +1,7 @@
 // One tool call in a work group (cindy's AgentActionRow): [status][verb][what it worked on][+N -N][›]. A command and
 // the like open in place (what went in, what came out, in full); an edit folds its diff under it, closed at first, and
 // a button on the row opens its whole change in the changes side panel (#32362); a read opens the file in the side panel.
-import { lazyImport, lazyPart, PartBoundary } from "../LazyPart";
+import { lazy, lazyPart, PartBoundary } from "../LazyPart";
 import { lazyPage } from "../../lib/lazy-page";
 import { Fragment, memo, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useExpanded } from "./expanded";
@@ -60,7 +60,7 @@ const StepDetail = lazyPart(() => import("./StepDetail").then((m) => m.StepDetai
 const DiffBlocks = lazyPage(() => import("./DiffBlocks").then((m) => m.DiffBlocks));
 const AnsiOutput = lazyPage(() => import("./AnsiOutput").then((m) => m.AnsiOutput));
 // L3 per-step attribution badges load lazily only when a step with telemetry is expanded (#13054).
-const StepTelemetry = lazyImport(() => import("./StepTelemetry").then((m) => m.StepTelemetry));
+const StepTelemetry = lazy(() => import("./StepTelemetry").then((m) => m.StepTelemetry));
 
 /** The row's chrome, shared with the thought rows (ThinkingRow.tsx) so a mixed list reads as one (cindy's
  *  activityRowChrome): radius, padding, the hover lift. On a touch screen a row is a finger tall (40). */

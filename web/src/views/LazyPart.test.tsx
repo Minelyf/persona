@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { reloadIfStaleBuild } from "../lib/chunk-recovery";
 import { toast } from "../ui/atoms";
-import { lazyImport, lazyPart, RETRY_MS } from "./LazyPart";
+import { lazy, lazyPart, RETRY_MS } from "./LazyPart";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,7 +68,7 @@ it("keeps a draft mounted, notifies once and still checks for a new build after 
 
 it("retries a default export without an online event, keeping passive failures quiet", async () => {
   const load = vi.fn(async () => ({ default: () => <div>Response</div> })).mockRejectedValueOnce(offline);
-  const Answer = lazyImport(() => load().then((m) => m.default));
+  const Answer = lazy(() => load().then((m) => m.default));
   await act(async () => root.render(<Chat><Answer /></Chat>));
   expect(host.textContent).toBe("draft");
   await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_MS); });

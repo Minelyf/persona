@@ -1,4 +1,4 @@
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { Suspense } from "react";
 import { countUse } from "../../lib/ui-placement-activation";
 import type { ReplyTranslation } from "../../lib/reply-translation";
@@ -7,7 +7,7 @@ import { Icon } from "../../ui/icons";
 import { loadTranslationView } from "./reply-translation-view";
 
 // How a shown translation draws (Bilingual or Translation only), beside the button while it shows.
-const ModeMenu = lazyImport(() => loadTranslationView().then((m) => m.ReplyTranslationModeMenu));
+const ModeMenu = lazy(() => loadTranslationView().then((m) => m.ReplyTranslationModeMenu));
 
 export function ReplyTranslationButton({ translation, touch }: { translation: ReplyTranslation; touch?: boolean }) {
   const on = translation.shown;

@@ -13,7 +13,7 @@
 // While the chat picks messages to forward at once (#3838, Forward to's Select messages…), a message with a Forward has a
 // checkbox over it (Picking.tsx PickRow, which comes with Forward to): a click anywhere on it picks it or unpicks it, the
 // tick before it; its menus and bars are off. Not picking, the row is drawn as it always was.
-import { lazyImport } from "../../LazyPart";
+import { lazy } from "../../LazyPart";
 import { MESSAGE_REACT, projectMessageReactions } from "../../chat/message-reaction-placements";
 import { Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { withUse, wrapUseItem } from "../../../lib/ui-placement-activation";
@@ -48,20 +48,20 @@ import { lazyDialog, lazyOverlay } from "../../LazyOverlay";
 // Keep the reply controls in a separate chunk, with a reserved row while they load under a finished reply.
 let replyControls: typeof import("./ReplyBar") | undefined;
 const replyBar = () => import("./ReplyBar").then((module) => (replyControls = module));
-const StarAvailability = lazyImport(() => replyBar().then((m) => m.StarAvailability));
-const MessageMarks = lazyImport(() => replyBar().then((m) => m.MessageMarks));
-const ReplyBar = lazyImport(() => replyBar().then((m) => m.ReplyBar));
-const TouchReplyBar = lazyImport(() => replyBar().then((m) => m.TouchReplyBar));
-const SideBarExtraButton = lazyImport(() => replyBar().then((m) => m.SideBarExtraButton));
+const StarAvailability = lazy(() => replyBar().then((m) => m.StarAvailability));
+const MessageMarks = lazy(() => replyBar().then((m) => m.MessageMarks));
+const ReplyBar = lazy(() => replyBar().then((m) => m.ReplyBar));
+const TouchReplyBar = lazy(() => replyBar().then((m) => m.TouchReplyBar));
+const SideBarExtraButton = lazy(() => replyBar().then((m) => m.SideBarExtraButton));
 const SelectMessageText = lazyDialog(() => replyBar().then((m) => m.SelectMessageText));
 const MessageMenu = lazyOverlay(() => replyBar().then((m) => m.MessageMenu));
 // A reply's translation in place of it, and what is said under it, with the translation code: loaded once one is
 // asked for. Bilingual draws through the reply's own Markdown (MarkdownOverride), which stays mounted.
-const ReplyTranslationView = lazyImport(() => loadTranslationView().then((m) => m.default), true);
-const ReplyTranslationStatus = lazyImport(() => loadTranslationView().then((m) => m.ReplyTranslationStatus));
+const ReplyTranslationView = lazy(() => loadTranslationView().then((m) => m.default), true);
+const ReplyTranslationStatus = lazy(() => loadTranslationView().then((m) => m.ReplyTranslationStatus));
 // "+ Add to outline" (#38708, `core/message.add-to-outline`, hidden until placed): its code loads once it is placed.
-const MessageReactionForm = lazyImport(() => import("../../chat/MessageReactions").then(m => m.MessageReactionForm), true);
-const MessageOutlineSlot = lazyImport(() => import("../../chat/MessageOutlineSlot").then((m) => m.MessageOutlineSlot));
+const MessageReactionForm = lazy(() => import("../../chat/MessageReactions").then(m => m.MessageReactionForm), true);
+const MessageOutlineSlot = lazy(() => import("../../chat/MessageOutlineSlot").then((m) => m.MessageOutlineSlot));
 
 
 /** The actions of one message; empty when there is nothing to act on. */

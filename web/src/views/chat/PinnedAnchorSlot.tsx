@@ -1,11 +1,11 @@
 // Lightweight first-screen gate for per-conversation pinned reading anchors (#25420):
 // loads PinnedAnchorBar lazily only when the active conversation actually has at least one pin.
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { memo, Suspense, type ReactNode } from "react";
 import { useMessagePins, type MessagePin } from "../../lib/message-pin-store";
 import type { ReturnPosition } from "./PinnedAnchorBar";
 
-const PinnedAnchorBar = lazyImport(() => import("./PinnedAnchorBar").then((m) => m.default));
+const PinnedAnchorBar = lazy(() => import("./PinnedAnchorBar").then((m) => m.default));
 
 export interface PinnedAnchorSlotProps {
   mid: string;

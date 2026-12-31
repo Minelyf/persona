@@ -1,6 +1,6 @@
 // Lightweight first-screen gate for Conversation Topics: loads the bar and drawer chunk only when the hub
 // advertises `conversation_topics` (or a non-default manager conversation is open), keeping cold startup lean.
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { memo, Suspense, useEffect, useState } from "react";
 import { useConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
 import { otherManager } from "../../lib/manager-choice";
@@ -8,7 +8,7 @@ import { hubHas, useStore } from "../../lib/store";
 import type { DisplayLayout } from "../display-placement-edits";
 
 const CONVERSATION_TOPICS_FEATURE = "conversation_topics";
-const ConversationTopicsBar = lazyImport(() => import("./ConversationTopicsBar").then((m) => m.default));
+const ConversationTopicsBar = lazy(() => import("./ConversationTopicsBar").then((m) => m.default));
 
 export interface ConversationTopicsSlotProps {
   layout?: DisplayLayout;

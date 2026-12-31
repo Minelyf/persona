@@ -1,6 +1,6 @@
 // PeerMessage and LoopTick: rare non-plain user messages (teammate messages and /loop ticks) kept in their own
 // after-paint chunk so FoldedReport and their rendering code stay off the first screen.
-import { lazyImport } from "../LazyPart";
+import { lazy } from "../LazyPart";
 import { Suspense } from "react";
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
@@ -13,7 +13,7 @@ import { useFullText } from "./FullText";
 import { hasSystemEventSummary } from "./system-event-summary";
 import { keepLineBreaks } from "../shell/chat/Messages";
 
-const SystemEventSummaryText = lazyImport(() => import("./SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard").then((m) => m.default));
 
 // Its words are Markdown like an answer: agents write Markdown, and the hub turns a teammate's JSON status notes into it.
 // A single line break stays one, as in the message it was (iOS: markdownSoftBreakMode(.lineBreak)).

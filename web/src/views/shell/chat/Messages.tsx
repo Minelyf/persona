@@ -1,6 +1,6 @@
 // Messages that are not plain bubbles (iOS MergedUserBubble / PeerMessage / LoopTickRow): a finished exchange's several
 // messages in one bubble, a message another Claude session sent, and a /loop waking the agent again.
-import { lazyImport } from "../../LazyPart";
+import { lazy } from "../../LazyPart";
 import { openTask } from "../../../lib/handoff";
 import { Suspense, useState } from "react";
 import { clock } from "../../../lib/format";
@@ -23,7 +23,7 @@ import { useFullText } from "../../chat/FullText";
 import { t } from "../../../i18n";
 import { hasSystemEventSummary } from "../../chat/system-event-summary";
 
-const SystemEventSummaryText = lazyImport(() => import("../../chat/SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("../../chat/SystemEventSummaryCard").then((m) => m.default));
 
 export function MergedBubble({ msg, mid, sid, lineId }: { msg: UserMessage; mid: string; sid: string; lineId?: string }) {
   const parts = msg.parts ?? [msg.text];

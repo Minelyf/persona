@@ -381,7 +381,7 @@ describe("atomic conversation group writes", () => {
     patchAssistant({ recent_task_chats: false, settings_revision: "rev-1" });
     expect(resolveMenuGroupAction(initialAction, taskChat, read, "b")).toEqual({ hold: "task" });
 
-    // Task hold takes precedence over pinned hold when both apply on liveProfile.
+    // A pinned task chat is still held while recent_task_chats is off.
     patchAssistant({
       recent_task_chats: false,
       settings_revision: "rev-3",
@@ -414,7 +414,7 @@ describe("atomic conversation group writes", () => {
     }), "b");
     expect("context" in dirResolved).toBe(true);
 
-    // When recent_task_chats stays true across a revision bump, moving the task chat succeeds; pinning it returns pinned hold.
+    // When recent_task_chats stays true across a revision bump, moving the task chat succeeds.
     remote = { ...remote, recent_task_chats: true, settings_revision: "rev-7", pinned_conversations: [] };
     await refreshAssistant();
     fetcher.mockClear();
@@ -444,21 +444,24 @@ describe("atomic conversation group writes", () => {
     const pinAction = capture()!;
     const pinProfile = getState().assistant!;
     patchAssistant({ settings_revision: "rev-10", pinned_conversations: [{ conversation_id: "c-task", machine_id: "hub" }] });
-    const pinResolved = resolveMenuGroupAction(pinAction, pinProfile.conversations[0], () => ({
-      profile: pinProfile,
-      groups: conversationGroups(pinProfile),
-      chats: pinProfile.conversations,
-    }), "b");
-    expect("context" in pinResolved).toBe(true);
-
-    // Hidden Pinned section lets pinned chats join groups during rebind too.
-    const hiddenPinResolved = resolveMenuGroupAction(pinAction, pinProfile.conversations[0], () => ({
-      profile: pinProfile,
-      groups: conversationGroups(pinProfile),
-      chats: pinProfile.conversations,
-      holdOptions: { showPinnedSection: false },
-    }), "b");
-    expect("context" in hiddenPinResolved).toBe(true);
+    const operationIds = new Set([pinAction.opId]);
+    for (const holdOptions of [undefined, { showPinnedSection: false }]) {
+      const resolved = resolveMenuGroupAction(pinAction, pinProfile.conversations[0], () => ({
+        profile: pinProfile,
+        groups: conversationGroups(pinProfile),
+        chats: pinProfile.conversations,
+        holdOptions,
+      }), "b");
+      if ("hold" in resolved) throw new Error(`Unexpected hold with Pinned ${holdOptions ? "hidden" : "visible"}: ${resolved.hold}`);
+      expect(resolved.chat.session_id).toBe("c-task");
+      expect(resolved.context.profile).toBe(getState().assistant);
+      expect(resolved.context.settingsRevision).toBe("rev-10");
+      expect(resolved.context.expected).toEqual([a, b]);
+      expect(resolved.context.opId).toBeTruthy();
+      expect(operationIds.has(resolved.context.opId)).toBe(false);
+      operationIds.add(resolved.context.opId);
+      expect(writes()).toHaveLength(1);
+    }
   });
 
   it("rebinds derived spawned chat moves and removals only while the live group is visible", async () => {

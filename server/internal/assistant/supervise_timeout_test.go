@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans/orphantest"
 	"github.com/nwverse/persona/server/internal/db"
@@ -149,9 +150,7 @@ func TestSupervisorTimeoutMovesOnlyAgedStructuredMessage(t *testing.T) {
 	if s.queuedFor("conv1") > 0 {
 		drainQueuedDigest(t, s, f)
 	}
-	s.relays.mu.Lock()
-	side := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv2")...)
-	s.relays.mu.Unlock()
+	side := queuedRelays(s, "conv2")
 	failSupervisionIf(t, len(side) != 2 || side[0] != prefix || side[1].Text != "fresh", "unrelated queue entries changed: %+v", side)
 	got := strings.Join(f.notices(), "\n")
 	failSupervisionIf(t, !strings.Contains(got, "signal=decide") || strings.Contains(got, "fresh interruption"), "wrong digest escalated: %q", got)
@@ -173,9 +172,7 @@ func TestSupervisorTimeoutLeavesInformationalSignalsWithSupervisor(t *testing.T)
 		drainQueuedDigest(t, s, f)
 	}
 	failSupervisionIf(t, s.queuedFor("conv2") != 1, "informational signal left supervisor")
-	s.relays.mu.Lock()
-	kept, _ := decodeDigestSignals(queueIn(s.relays.st.Queue, "conv2")[0].Signals)
-	s.relays.mu.Unlock()
+	kept, _ := decodeDigestSignals(queuedRelays(s, "conv2")[0].Signals)
 	got := strings.Join(f.notices(), "\n")
 	failSupervisionIf(t, len(kept) != 1 || kept[0].Kind != sigReport || kept[0].Report != upReportProgress || !strings.Contains(got, "signal=decide") || strings.Contains(got, "informational progress"), "remaining=%+v got=%q", kept, got)
 	s.drainHeldRelays(context.Background(), time.Now())
@@ -234,7 +231,7 @@ func TestUsageLimitHeldEscalationPrivacyAndFailedStart(t *testing.T) {
 	for _, tc := range []struct {
 		name, space, launcher                       string
 		masked, failStart, errGet, noTodo, freshDec bool
-	}{{"private failed start", "priv-dir", "", true, true, false, false, false}, {"unreadable space", "", "", true, false, true, false, false}, {"public direction", "", "", false, false, false, false, false}, {"backup launcher", "", "backup", false, false, false, false, false}, {"failed start done nil sup", "", "", false, true, false, false, false}, {"todo-less owner words", "", "", false, false, false, true, false}, {"fresh decision age", "", "", false, false, false, false, true}} {
+	}{{"private failed start", "priv-dir", "", true, true, false, false, false}, {"unreadable space", "", "", true, false, true, false, false}, {"public direction", "", "", false, false, false, false, false}, {"backup launcher", "", "backup", false, false, false, false, false}, {"failed start done nil sup", "", "", false, true, false, false, false}, {"todo-less owner words", "", "", false, false, false, true, false}, {"fresh decision age", "", "", false, false, false, false, true}, {"confirmed 503", "", "backup", false, false, false, false, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, todo := queuedSideOrphanOn(t, &memStore{})
 			spaceSupervised(s, "priv-dir", "space-lead")
@@ -256,16 +253,19 @@ func TestUsageLimitHeldEscalationPrivacyAndFailedStart(t *testing.T) {
 			s.relays.mu.Unlock()
 			requireSupervisionOK(t, err)
 			limited := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Space: tc.space, UpdatedAt: now.Add(-40 * time.Minute), TurnError: "usage limit reached", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset}
+			if tc.name == "confirmed 503" {
+				setSettings(t, s, func(v *Settings) { v.Leaders = []string{"conv2"} })
+				limited.Launcher, limited.TurnError, limited.TurnErrorResetsAt = "primary", "HTTP 503 Service Unavailable", nil
+				limited.TurnErrorKind, limited.TurnErrorCode = proto.TurnErrorTransient, proto.TurnErrorUpstreamUnavailable
+				s.models().RecordHealth(t.Context(), "server", limited.Launcher, models.HealthResult{Kind: models.ErrKindUpstream, Err: limited.TurnError, At: limited.UpdatedAt})
+				failSupervisionIf(t, !s.directRelayBlocked(t.Context(), "server", limited, true, "conv2", relayMsg{Tool: superviseTool, Interject: true}), "sent supervision directly during a confirmed outage")
+			}
 			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}, limited)
 			if tc.errGet {
-				f.answerNode(DeviceSessionGet, func(_ string, _ json.RawMessage) (any, error) {
-					return nil, errors.New("synthetic space lookup failed")
-				})
+				f.answerNode(DeviceSessionGet, func(string, json.RawMessage) (any, error) { return nil, errors.New("synthetic space lookup failed") })
 			}
 			s.drainHeldRelays(context.Background(), now)
-			s.relays.mu.Lock()
-			esc, kept := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv1")...), append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv2")...)
-			s.relays.mu.Unlock()
+			esc, kept := queuedRelays(s, "conv1"), queuedRelays(s, "conv2")
 			if tc.noTodo || tc.freshDec {
 				failSupervisionIf(t, len(esc) != 0 || len(kept) != 1, "should stay queued: esc=%d kept=%d", len(esc), len(kept))
 				return

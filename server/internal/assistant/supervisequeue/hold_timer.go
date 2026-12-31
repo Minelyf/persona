@@ -10,7 +10,7 @@ import (
 type HoldTimers map[string]*HoldTimer
 
 // HoldCallbacks accounts for both pending timers and drains in progress.
-// It also tracks per-conversation continuous usage-limit hold start times.
+// It also tracks per-conversation continuous launcher hold start times.
 type HoldCallbacks struct {
 	closed     bool
 	active     sync.WaitGroup
@@ -19,7 +19,7 @@ type HoldCallbacks struct {
 }
 
 type limitWaitEntry struct {
-	sourceAt    time.Time
+	target      outageTarget
 	observedAt  time.Time
 	recoveredAt time.Time
 }

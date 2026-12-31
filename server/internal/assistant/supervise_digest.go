@@ -790,6 +790,7 @@ func digestRelayMsg(kept []superviseSignal, now time.Time) relayMsg {
 // Decide whether the destination requires queueing, including when its session is unavailable.
 func (s *Service) directRelayBlocked(ctx context.Context, machine string, c proto.Session, listed bool, to string, msg relayMsg) bool {
 	return !listed || c.Starting || s.logicalHistory().ConversationExecutionView(machine, to, c, false).SuppressDirectOrYield(msg.Interject || c.Status == proto.StatusWorking, func() bool { return s.convswitch().YieldsToPendingBatch(to) }) || supervisequeue.HoldForSession(&c, msg.Tool == superviseTool, msg.Continuation) ||
+		msg.Tool == superviseTool && s.leadOutage(ctx, machine, &c, s.relays.clock()).Held() ||
 		s.relayReplacing(to) || s.relayHasUnresolvedSupervision(to) || !msg.fromPerson() && s.refusalClosesRow(machine, c) || s.logicalHistory().DirectionClearInProgress(ctx, machine, to) ||
 		!msg.Interject && (c.Status == proto.StatusWorking || s.relayWaits(to, msg))
 }

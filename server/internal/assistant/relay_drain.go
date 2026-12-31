@@ -487,6 +487,7 @@ type relayRow struct {
 	placeholder       bool // the active physical segment is not in the node's session list yet
 	shut, yieldSwitch bool // shut suppresses a direct send; yieldSwitch marks no non-queue switch blocker
 	background        bool // the list used for this try showed background work
+	leadOutage        bool // confirmed before taking the relay lock
 	parkedQueue       bool // it is idle and still holds a parked non-relayed runtime queue
 }
 
@@ -506,6 +507,7 @@ func (s *Service) relayRows(ctx context.Context, machine string, list []proto.Se
 		ev := s.logicalHistory().ConversationExecutionViewWith(ctx, machine, id, c, false, pendingIx, false)
 		row.shut, row.yieldSwitch = ev.SuppressDirectSend(), !ev.SwitchBlocked()
 		row.closed = s.refusalClosesRow(machine, c)
+		row.leadOutage = s.leadOutage(ctx, machine, &c, s.relays.clock()).Held()
 		rows = append(rows, row)
 	}
 	return rows
@@ -555,7 +557,7 @@ func (r relayRow) Admit(queue []relayMsg, at int, now time.Time) (int, time.Dura
 	}
 	held := map[string]time.Duration{}
 	hold := supervisequeue.HoldForSessionInto(held, r.to, &r.c, queue[at].Tool == superviseTool, queue[at].Continuation, now)
-	return at, held[r.to], !hold
+	return at, held[r.to], !hold && !(r.leadOutage && queue[at].Tool == superviseTool)
 }
 func (r relayRow) Goes() { r.book.startInflight() }
 

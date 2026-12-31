@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // EscalationKey builds the deduplication key for a supervisor-unreachable escalation.
@@ -18,25 +19,37 @@ func EscalationKey(todo, kind, rawKey string, private bool) string {
 	return fmt.Sprintf("supervisor-unreachable@%s@%s@private-%x", todo, kind, sum[:6])
 }
 
+// EscalationDetail omits the supervisor identity and task detail for private notices.
+func EscalationDetail(to string, after time.Duration, kind, detail string, private bool, redacted string) string {
+	if private {
+		return redacted
+	}
+	return fmt.Sprintf("Its assigned supervisor conversation %s could not receive this supervision within %s; take over the worker's follow-up (%s: %s).", textfmt.Short(to), after, kind, textfmt.Clip(textfmt.OneLine(detail), 300))
+}
+
 // ObserveUsageLimit records when conversation id entered its current continuous
 // TurnErrorUsageLimit hold. Refreshes to UpdatedAt while already held do not reset
 // the hold start, and stale UpdatedAt values from before a recorded recovery are ignored.
 func (c *HoldCallbacks) ObserveUsageLimit(id string, limitUpdatedAt, now time.Time) time.Time {
+	return c.observeHold(id, outageTarget{}, limitUpdatedAt, now)
+}
+
+func (c *HoldCallbacks) observeHold(id string, target outageTarget, limitUpdatedAt, now time.Time) time.Time {
 	c.limitMu.Lock()
 	defer c.limitMu.Unlock()
 	if c.limitWaits == nil {
 		c.limitWaits = map[string]limitWaitEntry{}
 	}
 	cur, ok := c.limitWaits[id]
-	if ok && !cur.observedAt.IsZero() {
+	if ok && cur.target == target && !cur.observedAt.IsZero() {
 		return cur.observedAt
 	}
 	freshSource := !limitUpdatedAt.IsZero() && !limitUpdatedAt.After(now) &&
 		(cur.recoveredAt.IsZero() || limitUpdatedAt.After(cur.recoveredAt))
 	if freshSource {
-		cur = limitWaitEntry{sourceAt: limitUpdatedAt, observedAt: limitUpdatedAt, recoveredAt: cur.recoveredAt}
+		cur = limitWaitEntry{target: target, observedAt: limitUpdatedAt, recoveredAt: cur.recoveredAt}
 	} else {
-		cur = limitWaitEntry{observedAt: now, recoveredAt: cur.recoveredAt}
+		cur = limitWaitEntry{target: target, observedAt: now, recoveredAt: cur.recoveredAt}
 	}
 	c.limitWaits[id] = cur
 	return cur.observedAt

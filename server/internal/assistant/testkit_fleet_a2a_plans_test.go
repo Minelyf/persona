@@ -230,7 +230,6 @@ type a2aTestHub struct {
 	infoErr          error
 	infoWait         bool
 	infoCalls        []string
-	hiddenGet        map[string]bool // session.get answers ok=false while the node still lists the session
 }
 
 // unblock releases a send blockOn holds, once.
@@ -254,18 +253,6 @@ func (h *a2aTestHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawM
 			return nil, err
 		}
 		return json.Marshal(info)
-	}
-	if call.Method == DeviceSessionGet {
-		var p struct {
-			SessionID string `json:"session_id"`
-		}
-		_ = json.Unmarshal(call.Params, &p)
-		h.mu.Lock()
-		hidden := h.hiddenGet[p.SessionID]
-		h.mu.Unlock()
-		if hidden {
-			return json.RawMessage(`{"ok":false}`), nil
-		}
 	}
 	if call.Method == "session.a2a.send" {
 		h.mu.Lock()

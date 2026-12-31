@@ -121,3 +121,21 @@ func TestA2AExpireUnreachableReceipts(t *testing.T) {
 		t.Fatalf("aged pass: %+v updates=%d", task.Events, st.updates)
 	}
 }
+
+// A hub deletion can hide the original row, but cannot override a live logical root.
+func TestResolveReceiptRouteHubDeletion(t *testing.T) {
+	lookup := func(machine, session string) (proto.Session, bool) {
+		return proto.Session{MachineID: machine, SessionID: session}, true
+	}
+	deleted := func(machine string, row proto.Session) bool {
+		return machine == "box" && row.SessionID == "sender"
+	}
+	unchanged := func(m, s string) (string, string, bool) { return m, s, false }
+	if got := ResolveReceiptRoute("box", "sender", unchanged, lookup, deleted); got != (ReceiptRouteView{Hidden: true}) {
+		t.Fatalf("hub-deleted sender route = %+v", got)
+	}
+	switched := func(string, string) (string, string, bool) { return "other", "root", false }
+	if got := ResolveReceiptRoute("box", "sender", switched, lookup, deleted); got != (ReceiptRouteView{To: Ref{"other", "root"}}) {
+		t.Fatalf("switched sender route = %+v", got)
+	}
+}

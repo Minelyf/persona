@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
@@ -127,206 +126,12 @@ func (pgOkrPrompts) ToolPrompt(name string) (string, modapi.ToolSchema) {
 }
 func (pgOkrPrompts) Translate(_, key string, _ map[string]any) string { return key }
 
-type pgOkrRun struct {
-	key, requestID, runID string
-}
-
-// pgOkrSchedules is a concurrency-safe owned-schedule double. It drives the
-// real module consumer exactly as the core script slot does before the node
-// RPC; the record engine under test is real Postgres.
-type pgOkrSchedules struct {
-	mu        sync.Mutex
-	tasks     map[string]modapi.OwnedSchedule
-	enabled   map[string]bool
-	consumers map[string]modapi.ScheduleConsumer
-	runs      []pgOkrRun
-
-	inspectCalls int
-
-	entered chan struct{}
-	release chan struct{}
-	payload json.RawMessage
-
-	// armSignal is invoked by the first SetEnabled(true) from reconcile.
-	armSignal func()
-	// inspectHook lets the test wait for one background-job sweep without sleep.
-	inspectHook func()
-	trace       []string
-}
-
-func (p *pgOkrSchedules) soleKey() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for key := range p.tasks {
-		return key
-	}
-	return ""
-}
-
-func (p *pgOkrSchedules) note(format string, args ...any) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.trace = append(p.trace, fmt.Sprintf(format, args...))
-}
-
-func newPgOkrSchedules() *pgOkrSchedules {
-	return &pgOkrSchedules{
-		tasks:     map[string]modapi.OwnedSchedule{},
-		enabled:   map[string]bool{},
-		consumers: map[string]modapi.ScheduleConsumer{},
-	}
-}
-
-const pgOkrSlot = "okr-collection"
-
-func (p *pgOkrSchedules) RegisterSlot(slot string, consumer modapi.ScheduleConsumer) error {
-	p.note("RegisterSlot %s", slot)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.consumers[slot] = consumer
-	return nil
-}
-
-func (p *pgOkrSchedules) EnsureTask(_ context.Context, spec modapi.OwnedTaskSpec) (modapi.OwnedSchedule, error) {
-	p.note("EnsureTask %s", spec.Key)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if cur, ok := p.tasks[spec.Key]; ok {
-		return cur, nil
-	}
-	cur := modapi.OwnedSchedule{
-		OwnerKey: spec.Key, TaskID: modapi.OwnedScheduleID("task-" + spec.Key),
-		Generation: 1, Activation: 1, Approved: true,
-	}
-	p.tasks[spec.Key] = cur
-	return cur, nil
-}
-
-func (p *pgOkrSchedules) Inspect(_ context.Context, key string) (modapi.OwnedSchedule, error) {
-	p.note("Inspect %s", key)
-	if p.inspectHook != nil {
-		p.inspectHook()
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.inspectCalls++
-	cur, ok := p.tasks[key]
-	if !ok {
-		return modapi.OwnedSchedule{}, modapi.ErrScheduleNotEligible
-	}
-	cur.Enabled = p.enabled[key]
-	return cur, nil
-}
-
-func (p *pgOkrSchedules) SetEnabled(_ context.Context, key string, enabled bool) (modapi.OwnedSchedule, error) {
-	p.note("SetEnabled %s=%v", key, enabled)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	cur, ok := p.tasks[key]
-	if !ok {
-		return modapi.OwnedSchedule{}, modapi.ErrScheduleNotEligible
-	}
-	p.enabled[key] = enabled
-	cur.Enabled = enabled
-	p.tasks[key] = cur
-	if enabled && p.armSignal != nil {
-		p.armSignal()
-	}
-	return cur, nil
-}
-
-func (p *pgOkrSchedules) Retire(_ context.Context, key string, taskID modapi.OwnedScheduleID) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	cur, ok := p.tasks[key]
-	if !ok || cur.TaskID != taskID {
-		return modapi.ErrScheduleNotEligible
-	}
-	p.enabled[key] = false
-	cur.Enabled = false
-	p.tasks[key] = cur
-	return nil
-}
-
-func (p *pgOkrSchedules) AuthorizeCollector(_ context.Context, key string, spec modapi.CollectorSpec) (modapi.OwnedSchedule, error) {
-	p.note("Authorize %s", key)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	cur, ok := p.tasks[key]
-	if !ok {
-		cur = modapi.OwnedSchedule{OwnerKey: key, TaskID: modapi.OwnedScheduleID("task-" + key), Generation: 1, Activation: 1, Approved: true}
-	}
-	cur.Collector = modapi.CollectorGrant{
-		Approved: true, AllowManual: spec.AllowManual, Consumer: pgOkrSlot, Generation: cur.Generation,
-		Manifest: spec.Manifest,
-	}
-	p.tasks[key] = cur
-	return cur, nil
-}
-
-func (p *pgOkrSchedules) RunOwnedManual(ctx context.Context, key, requestID string) (modapi.OwnedManualRun, error) {
-	p.mu.Lock()
-	cur := p.tasks[key]
-	consumer := p.consumers[pgOkrSlot]
-	entered, release := p.entered, p.release
-	payload := p.payload
-	p.mu.Unlock()
-
-	runID := "run_" + fmt.Sprintf("%016x", hashOkrRequest(key, requestID))
-	occ := modapi.ScheduleOccurrence{
-		OwnerKey: key, TaskID: cur.TaskID,
-		RunID: modapi.ScheduleRunID(runID), RequestID: modapi.ManualRequestID(requestID),
-	}
-	if err := consumer.DispatchSchedule(ctx, occ); err != nil {
-		return modapi.OwnedManualRun{RunID: occ.RunID}, err
-	}
-	p.mu.Lock()
-	p.runs = append(p.runs, pgOkrRun{key: key, requestID: requestID, runID: runID})
-	p.mu.Unlock()
-
-	if entered != nil {
-		close(entered)
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return modapi.OwnedManualRun{RunID: occ.RunID}, ctx.Err()
-		}
-	}
-	if payload != nil {
-		artifact, ok := consumer.(modapi.ScheduleArtifactConsumer)
-		if !ok {
-			return modapi.OwnedManualRun{RunID: occ.RunID}, modapi.ErrScheduleUnavailable
-		}
-		if err := artifact.DispatchArtifact(ctx, occ, payload); err != nil {
-			return modapi.OwnedManualRun{RunID: occ.RunID}, err
-		}
-	}
-	return modapi.OwnedManualRun{RunID: occ.RunID}, nil
-}
-
-func hashOkrRequest(key, requestID string) uint64 {
-	// FNV is enough for a stable test run identity; the module derives its own.
-	var h uint64 = 1469598103934665603
-	for _, b := range []byte(key + "\x00" + requestID) {
-		h ^= uint64(b)
-		h *= 1099511628211
-	}
-	return h
-}
-
-// RunOwnedEvent is required by modapi.SchedulePort. Event-triggered OKR collection was removed; the module no
-// longer registers an event consumer, so the test double rejects every event run.
-func (p *pgOkrSchedules) RunOwnedEvent(context.Context, string, string, string, time.Time) (modapi.OwnedEventRun, error) {
-	return modapi.OwnedEventRun{}, modapi.ErrScheduleNotEligible
-}
-
 type pgOkrHost struct {
 	modapi.Host
-	mux       *http.ServeMux
-	records   modapi.RecordsPort
-	schedules *pgOkrSchedules
-	todos     modapi.TodoPort
-	jobs      map[string]func(context.Context) error
+	mux     *http.ServeMux
+	records modapi.RecordsPort
+	todos   modapi.TodoPort
+	jobs    map[string]func(context.Context) error
 }
 
 func (h *pgOkrHost) AddHubRoute(pattern string, handler http.HandlerFunc) error {
@@ -348,14 +153,11 @@ func (h *pgOkrHost) OwnerUtterances() modapi.OwnerUtterancePort { return nil }
 func (h *pgOkrHost) Tasks() modapi.TaskPort                     { return nil }
 func (h *pgOkrHost) Todos() modapi.TodoPort                     { return h.todos }
 func (h *pgOkrHost) Records() modapi.RecordsPort                { return h.records }
-func (h *pgOkrHost) Schedules() modapi.SchedulePort             { return h.schedules }
-func (h *pgOkrHost) Events() modapi.EventPort                   { return nil }
 
 type pgOkrEnv struct {
 	t         *testing.T
 	server    *httptest.Server
 	host      *pgOkrHost
-	schedules *pgOkrSchedules
 	direction string
 	tenure    string
 	key       string
@@ -372,7 +174,6 @@ func newPgOkrEnv(t *testing.T, name string) *pgOkrEnv {
 		ID: modapi.WorkspaceDirectionID(direction), TenureID: modapi.WorkspaceTenureID(tenure),
 	}}
 	config := &pgOkrConfig{dirs: dirs}
-	schedules := newPgOkrSchedules()
 	backend := kernel.NewRecordBackend("pg-okr-test", func() platform.Store { return database })
 	records := pgOkrSpaceRecords{
 		space: modapi.RecordSpace{
@@ -382,17 +183,16 @@ func newPgOkrEnv(t *testing.T, name string) *pgOkrEnv {
 		backend: backend,
 	}
 	host := &pgOkrHost{
-		mux:       http.NewServeMux(),
-		records:   records,
-		schedules: schedules,
-		todos:     &pgOkrTodos{config: config},
+		mux:     http.NewServeMux(),
+		records: records,
+		todos:   &pgOkrTodos{config: config},
 	}
 	if err := (taskworkspace.Module{}).Register(host); err != nil {
 		t.Fatalf("register module: %v", err)
 	}
 
 	env := &pgOkrEnv{
-		t: t, server: httptest.NewServer(host.mux), host: host, schedules: schedules,
+		t: t, server: httptest.NewServer(host.mux), host: host,
 		direction: direction, tenure: tenure, key: "b/" + direction + "/" + tenure, db: database,
 	}
 	t.Cleanup(env.server.Close)
@@ -477,16 +277,12 @@ func TestPostgresOkrLegacyRecordsRemainReadOnly(t *testing.T) {
 	}
 }
 
-// TestPostgresOkrCollectionEndpointsAndSlotRemoved proves the old OKR write
-// HTTP surface and the module schedule slot registration are gone. Schedule
-// execution isolation itself is covered in the assistant/schedule package;
-// here the module no longer registers a consumer or reconcile job.
-func TestPostgresOkrCollectionEndpointsAndSlotRemoved(t *testing.T) {
+// TestPostgresOkrCollectionEndpointsAndJobRemoved proves the old OKR write
+// HTTP surface and the reconcile background job are gone. Schedule execution
+// isolation itself is covered in the assistant/schedule package.
+func TestPostgresOkrCollectionEndpointsAndJobRemoved(t *testing.T) {
 	e := newPgOkrEnv(t, "removed")
 
-	if len(e.schedules.consumers) != 0 {
-		t.Fatalf("module registered schedule slots after retirement: %v", e.schedules.consumers)
-	}
 	if _, ok := e.host.jobs["okr-collection-reconcile"]; ok {
 		t.Fatal("okr-collection-reconcile job still registered")
 	}

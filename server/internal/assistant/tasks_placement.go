@@ -553,17 +553,17 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err != nil {
 		return "", "", err
 	}
-	if err := permconfirm.ValidateTaskPermissionStart(confirmation, t.Readonly, t.Permission, t.Capability, m.ID, m.Engine, permissionWorkspace(*t), t.backendHost(), resolved, fit); err != nil {
+	if err := permconfirm.ValidateTaskPermissionStart(confirmation, t.Readonly, t.Permission, t.Capability, m.ID, m.Engine, permconfirm.PermissionWorkspace(t.WorkspaceResolved, t.Machine, t.Cwd, t.Workspace), t.backendHost(), resolved, fit); err != nil {
+		return "", "", err
+	}
+	sourceCwd, sourceRunDir := t.Cwd, taskRunDir(*t)
+	if err := s.admitTaskWorkspace(ctx, t); err != nil {
 		return "", "", err
 	}
 	if t.ExecutionDecisionID != "" {
 		if err := s.checkExecutionStart(ctx, t, m, resolved, fit); err != nil {
 			return "", "", err
 		}
-	}
-	sourceCwd, sourceRunDir := t.Cwd, taskRunDir(*t)
-	if err := s.admitTaskWorkspace(ctx, t); err != nil {
-		return "", "", err
 	}
 	if t.usesPreparedWorkspace() || (t.Workspace != nil && t.Workspace.Mode == workspaceNew && t.WorkspaceResolved != nil && t.WorkspaceResolved.Created) {
 		defer func() {
@@ -837,7 +837,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err != nil {
 		return "", "", err
 	}
-	if err := permconfirm.CheckLaunchParams(t.ExecutionDecisionID, confirmation, sourceCwd, t.Permission, params); err != nil {
+	if err := permconfirm.CheckLaunchParams(t.ExecutionDecisionID, confirmation, t.Cwd, t.Permission, t.WorkspaceResolved, params); err != nil {
 		return "", "", err
 	}
 	if t.Ultracode != nil && *t.Ultracode {

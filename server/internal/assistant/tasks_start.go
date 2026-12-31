@@ -76,7 +76,7 @@ func (s *Service) checkQueuedStartDuplicate(ctx context.Context, t *PlanTask) er
 		if a.ReleasedAt != nil || a.DismissedAt != nil || a.SessionID == "" {
 			continue
 		}
-		row, stopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a)
+		row, stopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a, false)
 		if listErr == nil && stopped {
 			continue // a confirmed-stopped row or an authoritative absence; unknown/unreachable stays closed
 		}
@@ -930,28 +930,19 @@ func (s *Service) heldByStart(ctx context.Context, t Todo, taking bool) error {
 // example, an aged-out Antigravity session still on disk beyond the recent list cap, an away runtime, a known
 // no_transcript session, or an unreachable computer) stays fail-closed as not stopped.
 func (s *Service) todoAgentStopped(ctx context.Context, a TodoAgent) bool {
-	_, stopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a)
+	_, stopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a, false)
 	if stopped || listed || listErr != nil {
 		return stopped
 	}
 	return s.todoAgentConfirmedMissing(ctx, a)
 }
 
-// todoAgentStopPresence is todoAgentStopped plus listed: listed says a session list answered and some row names
-// a.SessionID as its own id or one of its aliases. Aliases matter for Antigravity: while an agy-<conversation> runs
-// in a terminal pane, the node lists the pane row and puts agy-<conversation> in its aliases, so matching the row id
-// alone would call a live Agent absent. A listed live session therefore stays fail-closed against a contradictory
-// stop answer; an id no row or alias names can still be settled by the computer's authoritative "no such session"
-// stop answer.
-func (s *Service) todoAgentStopPresence(ctx context.Context, a TodoAgent) (stopped, listed bool) {
-	_, stopped, listed, _ = s.todoAgentStopPresenceRow(ctx, a)
-	return stopped, listed
-}
-
 // todoAgentStopPresenceRow checks a's computer session list once, matching by SessionID or Aliases so an Antigravity
-// conversation running in a terminal pane under a pane row is still seen as live. Any live matching row wins, and among
+// conversation running in a terminal pane under a pane row is still seen as live (listed: some row names a.SessionID,
+// so a live one stays fail-closed against a contradictory stop answer). Any live matching row wins, and among
 // live matches a terminal-backed row takes precedence so continuation never routes a terminal pane to session.close.
-func (s *Service) todoAgentStopPresenceRow(ctx context.Context, a TodoAgent) (row proto.Session, stopped, listed bool, listErr error) {
+// forHandoff: the handoff stops the Agent, so a runtime-owned row is live whatever it last said (taskapp.AgentRowDone).
+func (s *Service) todoAgentStopPresenceRow(ctx context.Context, a TodoAgent, forHandoff bool) (row proto.Session, stopped, listed bool, listErr error) {
 	list, err := s.sessions(ctx, a.MachineID)
 	if errors.Is(err, ErrNoDevice) {
 		return proto.Session{}, true, false, nil
@@ -959,7 +950,7 @@ func (s *Service) todoAgentStopPresenceRow(ctx context.Context, a TodoAgent) (ro
 	if err != nil {
 		return proto.Session{}, false, false, err
 	}
-	row, stopped, listed = taskapp.StopPresenceRow(list, a.SessionID, switchStopped)
+	row, stopped, listed = taskapp.StopPresenceRowBy(list, a.SessionID, taskapp.AgentRowDone(switchStopped, forHandoff))
 	return row, stopped, listed, nil
 }
 
@@ -1137,13 +1128,13 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 			stopped = append(stopped, a)
 			continue
 		}
-		if _, ok := s.device(ctx, a.MachineID); !ok {
+		if d, ok := s.device(ctx, a.MachineID); !ok || !d.Reachable { // a listed but unreachable computer's rows are only cached
 			return nil, fmt.Errorf("continues: cannot confirm agent %s/%s stopped: its computer is unavailable", a.MachineID, a.SessionID)
 		}
 		readState := func(c context.Context) taskapp.ContinuedStopState {
 			return taskapp.ReadContinuedStopState(c, a.MachineID, a.SessionID, s.decoratedSession, s.session,
 				func(ctx context.Context) (proto.Session, bool, bool, error) {
-					return s.todoAgentStopPresenceRow(ctx, a)
+					return s.todoAgentStopPresenceRow(ctx, a, true)
 				}, s.queuedFor)
 		}
 		if err := taskapp.StopContinuedTaskAgent(ctx, todo.ID, a.MachineID, a.SessionID,
@@ -1160,8 +1151,13 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 				return s.probeUnlistedSession(c, a.MachineID, a.SessionID, false) == sessionPresenceMissing
 			},
 			func() { s.endSessionCards(a.MachineID, a.SessionID) },
-			func(target proto.Session, listed bool, listErr error) error {
-				return s.stopContinuedAgent(ctx, a, target, listed, listErr)
+			func(target proto.Session, listed bool, listErr error) error { // the list was read unlocked: hold its links while stopping
+				return taskapp.StopHeld(&s.todos.writing, todo.ID, taskapp.HeldNames(a.SessionID, target), func() bool {
+					t, ok := s.todos.resident(todo.ID) // a copy the book lacks has only its own links to go by
+					return !ok || activeAgentLinks(t.Agents).Contains(a.MachineID, a.SessionID, a.LinkedAt)
+				}, func(id string) string { return s.ActiveTodoOf(a.MachineID, id) }, func(ids []string) func() {
+					return s.idleArchiveAudit.fences.Acquire(taskapp.SessionKeys(s.canonical(a.MachineID), ids))
+				}, func() error { return s.stopContinuedAgent(ctx, a, target, listed, listErr) })
 			},
 			func(err error) bool { return taskapp.StopErrSaysSessionGone(err, a.SessionID) },
 			s.logf); err != nil {

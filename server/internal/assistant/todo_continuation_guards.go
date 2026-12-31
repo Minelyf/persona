@@ -194,7 +194,7 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 		} else if c, ok := s.session(ctx, a.MachineID, a.SessionID); ok {
 			sess, has = c, true
 		}
-		liveRow, isStopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a)
+		liveRow, isStopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a, false)
 		if listErr != nil {
 			return continuesAgentStateUnknownErr("assistant-tools.continues_agent_state_unknown", todo.ID, a.MachineID, a.SessionID, listErr)
 		}

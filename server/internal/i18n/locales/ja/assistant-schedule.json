@@ -17,7 +17,6 @@
   "task_state_changed": "タスクの状態メモが変更されました。編集画面を開き直して、もう一度お試しください。",
   "unsupported_mode": "このスケジュールの実行モードは利用できません。",
   "script_review_summary": "定期スクリプト「{title}」を {machine} の {directory} で実行することを承認しますか（出力形式：{output}）？",
-  "script_review_source_label": "スクリプト：",
   "script_approval_required": "この定期スクリプトの現在の内容・引数・作業ディレクトリ・実行コンピューター・スケジュールには本人の直接承認が必要です。",
   "script_manual_denied": "この定期スクリプトは手動実行が承認されていません。",
   "script_node_unsupported": "選択したコンピューターは定期スクリプト実行に対応していません。ノードを更新してから再試行してください。",

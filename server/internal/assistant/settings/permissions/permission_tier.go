@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -52,6 +53,12 @@ func ValidatePermissionTierToolWrite(raw json.RawMessage) (string, bool, error) 
 // PermissionTierCardText formats the owner confirmation card text for a persona_settings tier switch.
 func PermissionTierCardText(l i18n.Lang, before, after string) string {
 	return i18n.T(l, "assistant-settings_tool.change_permission_tier", i18n.Args{"before": before, "after": after})
+}
+
+// PermissionTierMigrationHint is the plain-language owner hint shown when a legacy mixed permission state needs one
+// explicit save to reconcile. It never contains internal permission or policy enum words.
+func PermissionTierMigrationHint(l i18n.Lang) string {
+	return i18n.T(l, assistantwire.PermissionTierMigrationHintKey)
 }
 
 // PermissionTierAppliedSummary describes the applied unified permission tier returned to persona_settings callers.

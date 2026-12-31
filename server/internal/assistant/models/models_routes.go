@@ -479,6 +479,7 @@ func (c *Component) ModelConfigRoutes() {
 		if tier := sv.WirePermissionTier(); tier != "" {
 			body["permission_tier"] = tier
 		}
+		addPermissionState(body, sv, c.RequestCtxLang(ctx))
 		apierr.WriteJSON(w, body)
 	})
 	detail := func(ctx context.Context, w http.ResponseWriter, r *http.Request) {
@@ -552,6 +553,7 @@ func (c *Component) ModelConfigRoutes() {
 		if tier := sv.WirePermissionTier(); tier != "" {
 			body["permission_tier"] = tier
 		}
+		addPermissionState(body, sv, c.RequestCtxLang(ctx))
 		apierr.WriteJSON(w, body)
 	}
 	c.host.Handle("GET /api/v1/model-config/purposes/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -779,4 +781,18 @@ func (c *Component) refuseModelEdit(ctx context.Context, w http.ResponseWriter, 
 		}
 	}
 	return effective, false
+}
+
+// addPermissionState projects the single server-derived permission and orchestration state on model-config responses.
+func addPermissionState(body map[string]any, sv SettingsView, lang i18n.Lang) {
+	state := sv.PermissionState()
+	body["permission_tier_explicit"] = state.PermissionTierExplicit
+	body["effective_tier"] = state.EffectiveTier
+	body["legacy_mixed"] = state.LegacyMixed
+	body["reconciliation_required"] = state.ReconciliationRequired
+	body["legacy_agent_mode"] = state.LegacyAgentMode
+	body["assistant_policy"] = state.AssistantPolicy
+	if state.ReconciliationRequired {
+		body["permission_tier_migration_hint"] = i18n.T(lang, assistantwire.PermissionTierMigrationHintKey)
+	}
 }

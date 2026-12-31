@@ -629,7 +629,7 @@ func (s *Service) taskAgentHoldsWorkspace(ctx context.Context, a TodoAgent) bool
 	if a.ReleasedAt != nil || a.DismissedAt != nil || a.StartError != "" {
 		return false
 	}
-	stopped, _ := s.todoAgentStopPresence(ctx, a)
+	_, stopped, _, _ := s.todoAgentStopPresenceRow(ctx, a, false)
 	return !stopped
 }
 

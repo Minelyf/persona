@@ -45,7 +45,6 @@
     "POST /api/v1/modules/task-workspace/triage/corrections"
   ],
   "background_jobs": ["owner-words-triage", "owner-words-progress"],
-  "schedules": [],
   "mcp_tools": [
     "workspace_directions",
     "workspace_profiles",

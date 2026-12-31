@@ -10,6 +10,9 @@
 # --skip-web (or PERSONA_DEPLOY_SKIP_WEB=1) skips building and uploading the web client during a hub deploy.
 # --reuse-dist (or PERSONA_DEPLOY_REUSE_DIST=1) reuses an existing web/dist/index.html instead of running npm run build
 # and skips the web offset/source-map preparation; the file must already exist.
+# --prebuilt-dir DIR or --prebuilt-dir=DIR (or PERSONA_DEPLOY_PREBUILT_DIR) stages verified prebuilt Go binaries and
+# web/dist from DIR (manifest.json + bin/ + web/dist/) instead of running local go build / npm run build. Every
+# binary's SHA-256 and `go version -m` vcs.revision/vcs.modified and web/dist's tree_digest must match HEAD.
 # --go-jobs N or --go-jobs=N (or PERSONA_DEPLOY_GO_JOBS) sets concurrent go build jobs (default: 5; 1 for serial).
 # --allow-client-incompat (or PERSONA_DEPLOY_ALLOW_CLIENT_INCOMPAT=1) passes --allow-client-incompat to the Hub's
 # staged `personad upgrade check` and blue-green `hub switch`: deploy proceeds even when registered phones/apps are
@@ -54,6 +57,7 @@ platform_filter=${PERSONA_DEPLOY_PLATFORMS:-}
 web_script=${PERSONA_DEPLOY_WEB_SCRIPT:-build}
 skip_web=${PERSONA_DEPLOY_SKIP_WEB:-0}
 reuse_dist=${PERSONA_DEPLOY_REUSE_DIST:-0}
+prebuilt_dir=${PERSONA_DEPLOY_PREBUILT_DIR:-}
 go_jobs=${PERSONA_DEPLOY_GO_JOBS:-5}
 allow_client_incompat=${PERSONA_DEPLOY_ALLOW_CLIENT_INCOMPAT:-0}
 invalid_platform() {
@@ -66,6 +70,10 @@ while [ $# -gt 0 ]; do
     --fast-web) web_script=build:development ;;
     --skip-web) skip_web=1 ;;
     --reuse-dist) reuse_dist=1 ;;
+    --prebuilt-dir)
+      [ $# -ge 2 ] || { echo "--prebuilt-dir needs a value" >&2; exit 2; }
+      prebuilt_dir=$2; shift ;;
+    --prebuilt-dir=*) prebuilt_dir=${1#*=} ;;
     --allow-client-incompat) allow_client_incompat=1 ;;
     --go-jobs)
       [ $# -ge 2 ] || { echo "--go-jobs needs a value" >&2; exit 2; }
@@ -319,7 +327,16 @@ if [ "${TARGETS[*]}" = web ]; then
     echo "deploy: --skip-web cannot be used with the web target" >&2
     exit 2
   fi
-  build_assets
+  if [ -n "$prebuilt_dir" ]; then
+    head_commit=$(git rev-parse HEAD 2>/dev/null || true)
+    python3 ../scripts/deploy/prebuilt_artifacts.py \
+      --bundle-dir "$prebuilt_dir" \
+      --commit "$head_commit" \
+      --require-web \
+      --dest-web ../web/dist || exit 1
+  else
+    build_assets
+  fi
   upload_web
   exit 0
 fi
@@ -1002,13 +1019,57 @@ build_go() {
   if [ "$#" -gt 0 ]; then printf '%s\n' "${PACKAGES[*]}" > "$1"; fi
 }
 
+stage_prebuilt() {
+  local plat p args=()
+  if [ -z "$COMMIT" ] || [[ "$COMMIT" == *-dirty ]]; then
+    echo "deploy: --prebuilt-dir requires a clean Git commit checkout" >&2
+    return 2
+  fi
+  prepare_build_outputs
+  if [ -n "$staged_hub" ]; then prepare_build_output "$staged_hub"; fi
+  PACKAGES=()
+  args=(--bundle-dir "$prebuilt_dir" --commit "$COMMIT" --dest-bin bin)
+  for plat in "${PLATFORMS[@]}"; do
+    for p in personad persona-node persona-manager persona-link; do
+      PACKAGES+=("$p-$plat")
+      args+=(--binary "$p-$plat")
+    done
+    if [[ "$plat" == linux-* ]]; then
+      PACKAGES+=("persona-sandbox-init-$plat")
+      args+=(--binary "persona-sandbox-init-$plat")
+    fi
+  done
+  for plat in ${WINDOWS_PLATFORMS[@]+"${WINDOWS_PLATFORMS[@]}"}; do
+    for p in personad persona-node; do
+      PACKAGES+=("$p-$plat.exe")
+      args+=(--binary "$p-$plat.exe")
+    done
+  done
+  if [ -n "$staged_hub" ]; then
+    args+=(--binary "${staged_hub#bin/}")
+  fi
+  if [[ " ${TARGETS[*]} " == *" $HUB "* ]] && [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then
+    args+=(--require-web --dest-web ../web/dist)
+  fi
+  python3 ../scripts/deploy/prebuilt_artifacts.py "${args[@]}" || return 1
+  adhoc_identifiers bin
+}
+
 # The web client goes with the hub unless --skip-web is set. Node-only deploys need just the Go builds.
 if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
   hub_plat=$(machine_platform "$HUB") || exit 2
   staged_hub="bin/persona-hub-$hub_plat"
-  build_assets
+  if [ -n "$prebuilt_dir" ]; then
+    stage_prebuilt || exit $?
+  else
+    build_assets
+  fi
 else
-  build_go
+  if [ -n "$prebuilt_dir" ]; then
+    stage_prebuilt || exit $?
+  else
+    build_go
+  fi
 fi
 
 sign_staged_darwin_builds || exit 2

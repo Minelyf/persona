@@ -41,8 +41,8 @@ func (p WorkspaceMergeProof) CanonicalDelivery() bool {
 		// Node and extension providers own their URL layout; the hub cannot
 		// infer the change number from the path (docs/extensions/repository-providers.md).
 		// Valid already enforced strict repository containment and URL
-		// structure. The exact stored link and number are matched against the
-		// delivery repository set in ConfirmedWorkspaceDeliveryMerge.
+		// structure; the exact stored link and number are matched against the
+		// current delivery repository set when reclaim claims the evidence.
 		return true
 	}
 	link, err := NormalizeLink(p.Repository, LinkInput{URL: p.PRURL})

@@ -395,6 +395,10 @@ func (h *resumeFakeHub) DeviceCall(_ context.Context, p assistant.DeviceCall) (j
 		_ = json.Unmarshal(b, &m)
 		h.sends = append(h.sends, m)
 		return json.RawMessage(`{"ok":true}`), nil // as a node answers a message it handed over; {} is no receipt
+	case "session.stop": // a node's stop receipt (#12475: an answer without it is no stop)
+		return json.RawMessage(`{"stopped":true}`), nil
+	case "session.close":
+		return json.RawMessage(`{"ok":true}`), nil
 	case "session.info":
 		var m map[string]any
 		b, _ := json.Marshal(p.Params)

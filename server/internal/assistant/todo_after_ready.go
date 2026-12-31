@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/delivered"
+	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/task/afterwake"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
@@ -26,16 +26,10 @@ import (
 
 func (s *Service) observeWorkspaceMerge(ctx context.Context, todo string, status stages.TodoPRStatus) {
 	proof := status.MergeProof
-	if status.State != "merged" || proof == nil || (status.URL != proof.PRURL && !(todobook.CiPRURL.MatchString(status.URL) && taskapp.NormalizePRURL(status.URL) == proof.PRURL)) {
+	if status.State != "merged" || proof == nil || !todobook.MergeProofURLMatches(status.URL, proof.PRURL) {
 		return
 	}
-	store, _ := s.store().(schedule.MergeProofStore)
-	schedule.NewMergeManager(s.managerIdentity, store, s.todos.reclaimWake.Notify, s.logf).Observe(ctx, todo, *proof)
-}
-func (s *Service) mergeDirection(ctx context.Context, todoID string) (string, bool) {
-	todo, _ := s.todoNow(todoID)
-	directionID, _, ok := s.directionForTodo(ctx, todo)
-	return directionID, ok && directionID != ""
+	managedworkspace.SaveWorkspaceDeliveryMerge(ctx, s.store(), s.managerIdentity(), todo, *proof, &s.todos.reclaimWake, s.logf)
 }
 
 // prExclusions combines explicit non-delivery roles with removal receipts. Receipts and saved URLs use the same

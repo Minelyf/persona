@@ -200,7 +200,7 @@ INSERT INTO conversation_items(machine_id,session_id,item_id,seq,position,payloa
 			t.Errorf("%s lacks %q", name, want)
 		}
 	}
-	for _, word := range strings.Fields(`manifest.json SHA-256 about.md memory/ settings.json models.json ui-layout.json routines-watches.json credentials-todo.md open-todos.json INVENTORY.md extensions/manifest.json conflicts confirmation native .search kb_search`) {
+	for _, word := range strings.Fields(`manifest.json SHA-256 about.md memory/ settings.json models.json ui-layout.json routines-watches.json credentials-todo.md open-todos.json INVENTORY.md extensions/manifest.json conflicts confirmation native .search kb_search assistant.permission_tier explicit`) {
 		if !strings.Contains(files["README.md"], word) {
 			t.Errorf("guide lacks %q", word)
 		}

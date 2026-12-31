@@ -115,16 +115,14 @@ func (p *spyWordsPort) CorrectOwnerUtterance(context.Context, modapi.OwnerUttera
 
 type customHost struct {
 	modapi.Host
-	mux       *http.ServeMux
-	tasks     modapi.TaskPort
-	todos     modapi.TodoPort
-	words     modapi.OwnerUtterancePort
-	jobs      map[string]func(context.Context) error
-	settings  []modapi.Setting
-	tools     []modapi.MCPTool
-	records   modapi.RecordsPort
-	schedules modapi.SchedulePort
-	events    modapi.EventPort
+	mux      *http.ServeMux
+	tasks    modapi.TaskPort
+	todos    modapi.TodoPort
+	words    modapi.OwnerUtterancePort
+	jobs     map[string]func(context.Context) error
+	settings []modapi.Setting
+	tools    []modapi.MCPTool
+	records  modapi.RecordsPort
 }
 
 func (h *customHost) AddSetting(s modapi.Setting) error {
@@ -151,9 +149,7 @@ func (h *customHost) AddHubRoute(pattern string, handler http.HandlerFunc) error
 	h.mux.HandleFunc(pattern, handler)
 	return nil
 }
-func (h *customHost) Records() modapi.RecordsPort    { return h.records }
-func (h *customHost) Schedules() modapi.SchedulePort { return h.schedules }
-func (h *customHost) Events() modapi.EventPort       { return h.events }
+func (h *customHost) Records() modapi.RecordsPort { return h.records }
 
 func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 	var calls atomic.Int64

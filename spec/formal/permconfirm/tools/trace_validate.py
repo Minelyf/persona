@@ -213,6 +213,29 @@ def tamper_selftest(traces, states, edges, starts):
     else:
         check("ReplaySame before a recorded decision rejected", False, "no candidate trace")
 
+    # 5b. Forged read-only continuation state: a read-only role may not start
+    # in the old existing workspace or outside its approved writable target.
+    readonly_traces = [(p, r) for p, r in full.items()
+                       if r and r[0].get("scenario") == "readonly_role_pre_resolved_grant_start"]
+    if readonly_traces:
+        p, recs = readonly_traces[0]
+        m = clone(recs)
+        m[-1]["state"]["startWs"] = "existing"
+        ok, reason, _, _ = validate_file(m, states, edges, starts)
+        check("forged read-only start in old workspace rejected", not ok, reason)
+        m = clone(recs)
+        offer_idx = next((i for i, rw in enumerate(m)
+                          if "Offer" in (rw.get("actions") or [])), None)
+        if offer_idx is not None:
+            m[offer_idx]["state"]["targetWs"] = "existing"
+            ok, reason, _, _ = validate_file(m, states, edges, starts)
+            check("forged read-only offer pinned to old workspace rejected", not ok, reason)
+        else:
+            check("forged read-only offer pinned to old workspace rejected", False, "no Offer checkpoint")
+    else:
+        check("forged read-only start in old workspace rejected", False, "no readonly trace")
+        check("forged read-only offer pinned to old workspace rejected", False, "no readonly trace")
+
     # 6. Every loaded trace must reject a nonexistent action name.
     for path, recs in full.items():
         m = clone(recs)

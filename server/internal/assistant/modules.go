@@ -13,7 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
@@ -72,7 +71,7 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 	s.webPublish.port = webpublishadapt.Bind(webPublishHost{s, s, s, s}, func() any { return s.ext }, s.appCall).WithExternalReviews(func(ctx context.Context) bool { return s.moduleKernel(ctx).Loaded("external-review") })
 	s.moduleChanges.SetPublish(func(ctx context.Context, sw ModuleSwitch) error {
 		before := s.moduleRuntime.Current()
-		return s.moduleRuntime.PublishSettled(sw, func(toolsChanged bool) {
+		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {
 			if ext, ok := s.ext.(interface{ SyncModules(moduleswitch.Set) }); ok {
 				ext.SyncModules(s.moduleRuntime.Current().Switch())
 			}
@@ -86,7 +85,7 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 			if hub, ok := s.currentHub().(interface{ PublishManagerStatus() }); ok {
 				hub.PublishManagerStatus()
 			}
-		}, schedule.RetireRemovedOwnedModules(ctx, s.schedule, s.logf))
+		})
 	})
 	s.moduleChanges.Routes(s.handle, s.managerIdentity, settingsHost{s, s})
 	s.moduleRuntime.Load(mods, off, s.modulePorts(), reservedCoreToolNames(), s.moduleRoute, s.logf)

@@ -216,7 +216,8 @@ else
 fi
 
 for p in ReadyStarted ConfirmedStarted UnknownRefusal DriftedRecovered \
-         RecordedGrant StaleGrantAfterDrift GrantStarted; do
+         RecordedGrant StaleGrantAfterDrift GrantStarted \
+         ReadonlyOfferPreResolved ReadonlyGrantStarted; do
   plog="$PROBE_LOGD/probe_${p}.log"
   set +e
   run_tlc "$plog" "cfg/probe_${p}.cfg"
@@ -237,7 +238,7 @@ if [[ -s "$GRAPH_DOT" ]]; then
       2>&1 | tee "$LOGD/graph-check.log"
   GC_RC=${PIPESTATUS[0]}
   set -e
-  if [[ $GC_RC -ne 0 ]]; then bad "graph exit/probe proof failed"; else ok "every state has an exit and all 7 probes verify"; fi
+  if [[ $GC_RC -ne 0 ]]; then bad "graph exit/probe proof failed"; else ok "every state has an exit and all 9 probes verify"; fi
 fi
 
 ###############################################################################
@@ -253,6 +254,35 @@ elif grep -q "Invariant AllSafe is violated" "$ABL_LOG"; then
   ok "ablation violates AllSafe with StrictRev=FALSE (rc=$ABL_RC)"
 else
   bad "ablation failed but did not report AllSafe violation (see $ABL_LOG)"
+fi
+cleanup_tlc_artifacts
+
+say "Gate 3b: pre-resolution ablation must violate AllSafe"
+ABL_PRE_LOG="$LOGD/ablate_pre_resolve.log"
+set +e
+run_tlc "$ABL_PRE_LOG" cfg/ablate_pre_resolve.cfg
+ABL_PRE_RC=$?
+set -e
+if [[ $ABL_PRE_RC -eq 0 ]]; then
+  bad "pre-resolution ablation unexpectedly passed: StrictPreResolve=FALSE still safe"
+elif grep -q "Invariant AllSafe is violated" "$ABL_PRE_LOG"; then
+  ok "pre-resolution ablation violates AllSafe with StrictPreResolve=FALSE (rc=$ABL_PRE_RC)"
+else
+  bad "pre-resolution ablation failed but did not report AllSafe violation (see $ABL_PRE_LOG)"
+fi
+cleanup_tlc_artifacts
+
+say "Gate 3c: read-only grant liveness must hold under weak fairness"
+LIVE_LOG="$LOGD/liveness.log"
+set +e
+run_tlc "$LIVE_LOG" cfg/liveness.cfg
+LIVE_RC=$?
+set -e
+if [[ $LIVE_RC -ne 0 ]] || ! grep -q "No error has been found" "$LIVE_LOG"; then
+  bad "liveness gate failed: a read-only role grant must have a legal continuation start (see $LIVE_LOG)"
+  tail -20 "$LIVE_LOG" >&2 || true
+else
+  ok "liveness: every recorded read-only grant eventually starts its approved target"
 fi
 cleanup_tlc_artifacts
 
@@ -307,8 +337,8 @@ if command -v go >/dev/null 2>&1; then
   FRESH_COUNT="$(find "$FRESH_TRACES" -name '*.jsonl' | wc -l | tr -d ' ')"
   if [[ $GO_RC -ne 0 ]]; then
     bad "permconfirm trace test failed (see $LOGD/go-trace-permconfirm.log)"
-  elif [[ "$FRESH_COUNT" -lt 9 ]]; then
-    bad "expected >=9 regenerated trace files, found $FRESH_COUNT"
+  elif [[ "$FRESH_COUNT" -lt 10 ]]; then
+    bad "expected >=10 regenerated trace files, found $FRESH_COUNT"
   else
     ok "regenerated $FRESH_COUNT real permconfirm trace files from current Go code"
     set +e

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -233,5 +235,155 @@ func TestStopErrSaysSessionGoneLegacyForm(t *testing.T) {
 	}
 	if !LegacyAgyPaneID("agy-ab12cd34") || LegacyAgyPaneID("agy-11111111-2222-3333-4444-555555555555") || LegacyAgyPaneID(ompID) {
 		t.Fatal("LegacyAgyPaneID must accept a short agy pane id and reject companion uuid / non-agy ids")
+	}
+}
+
+// #12475: a continuation's predecessor row is done on its cached status only when a terminal or the assistant owns it.
+// A runtime's interrupted, offline or archived row is its last report, which a disconnected runtime keeps while its
+// Agent runs on; and any live row naming the id (an alias included) wins over a stopped one.
+func TestAgentRowDoneTakesNoRuntimeAtItsWord(t *testing.T) {
+	rt := func(status string, archived bool) proto.Session {
+		return proto.Session{SessionID: "chat", SourceKind: proto.SourceRuntime, Status: status, Archived: archived}
+	}
+	pane := func(status string, archived bool) proto.Session {
+		return proto.Session{SessionID: "chat", PaneID: "%1", Status: status, Archived: archived}
+	}
+	for _, tc := range []struct {
+		row              proto.Session
+		handoff, general bool // done for a handoff that stops it, and for every other reader
+	}{
+		{rt(proto.StatusWorking, false), false, false},
+		{rt(proto.StatusIdle, false), false, false},
+		{rt(proto.StatusInterrupted, false), false, true},
+		{rt(proto.StatusOffline, false), false, true},
+		{rt(proto.StatusIdle, true), false, true},
+		{pane(proto.StatusWorking, false), false, false},
+		{pane(proto.StatusInterrupted, false), true, true},
+		{pane(proto.StatusOffline, false), true, true},
+		{pane(proto.StatusIdle, true), true, true},
+	} {
+		for _, forHandoff := range []bool{true, false} {
+			want := tc.general
+			if forHandoff {
+				want = tc.handoff
+			}
+			if got := AgentRowDone(testSwitchStopped, forHandoff)(tc.row); got != want {
+				t.Errorf("%s %s archived=%v forHandoff=%v: done %v, want %v", tc.row.SourceKind, tc.row.Status, tc.row.Archived, forHandoff, got, want)
+			}
+		}
+	}
+	offlineFork := proto.Session{SessionID: "agy-offline-fork", Status: proto.StatusOffline}
+	offlineFork.SetAliases([]string{"agy-deadbeef"})
+	live := proto.Session{SessionID: "agy-deadbeef", Status: proto.StatusWorking}
+	if row, stopped, listed := StopPresenceRowBy([]proto.Session{offlineFork, live}, "agy-deadbeef", AgentRowDone(testSwitchStopped, false)); !listed || stopped || row.SessionID != live.SessionID {
+		t.Fatalf("a stopped alias sorted first hid the live row: %+v stopped=%v listed=%v", row, stopped, listed)
+	}
+	if _, stopped, listed := StopPresenceRowBy([]proto.Session{rt(proto.StatusOffline, false)}, "chat", AgentRowDone(testSwitchStopped, true)); !listed || stopped {
+		t.Fatalf("a handoff took an offline runtime row as stopped: stopped=%v listed=%v", stopped, listed)
+	}
+}
+
+// A predecessor is let go only on the node's receipt: ok from session.close, a stopped answer (false: it had stopped
+// already) from session.stop. An answer without it, or an interrupt-only runtime whose row says offline, is unconfirmed.
+func TestStopContinuedAgentNeedsTheReceipt(t *testing.T) {
+	closeable := true
+	closer := proto.Session{SessionID: "chat", SourceKind: proto.SourceRuntime, Status: proto.StatusWorking,
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Close: &closeable}}
+	interruptOnly := proto.Session{SessionID: "chat", SourceKind: proto.SourceRuntime, Status: proto.StatusOffline,
+		Capabilities: &proto.SessionCapabilities{Read: true, Interrupt: true}}
+	pane := proto.Session{SessionID: "chat", PaneID: "%1", Status: proto.StatusWorking, Capabilities: &proto.SessionCapabilities{Terminal: true}}
+	canClose := func(c proto.Session) bool {
+		return c.Capabilities != nil && c.Capabilities.Close != nil && *c.Capabilities.Close
+	}
+	for _, tc := range []struct {
+		name, method string
+		row          proto.Session
+		answer       string
+		confirmed    bool
+	}{
+		{"close ok", "session.close", closer, `{"ok":true}`, true},
+		{"close without receipt", "session.close", closer, `{}`, false},
+		{"close ok false", "session.close", closer, `{"ok":false}`, false},
+		{"stop stopped", "session.stop", pane, `{"stopped":true}`, true},
+		{"stop already stopped", "session.stop", pane, `{"stopped":false}`, true},
+		{"stop without receipt", "session.stop", pane, `{}`, false},
+		{"offline interrupt-only runtime", "", interruptOnly, ``, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var methods []string
+			call := func(_ context.Context, _, method string, _, out any) error {
+				methods = append(methods, method)
+				return json.Unmarshal([]byte(tc.answer), out)
+			}
+			err := StopContinuedAgent(t.Context(), "box", "chat", tc.row, true, nil, "session.stop", "session.close", canClose, call)
+			if tc.confirmed != (err == nil) || !tc.confirmed && !errors.Is(err, ErrStopUnconfirmed) {
+				t.Fatalf("err %v, want confirmed=%v", err, tc.confirmed)
+			}
+			if tc.method != "" && (len(methods) != 1 || methods[0] != tc.method) || tc.method == "" && len(methods) != 0 {
+				t.Fatalf("calls %v, want %q", methods, tc.method)
+			}
+		})
+	}
+}
+
+// StopHeld checks ownership of every name the stop can reach and fences them all under the write lock, then stops with
+// the lock free and the fences held, and lets them go whatever the stop answered. An Agent whose link or any of whose
+// names (an alias's pane id included, #12475) changed hands is not stopped and takes no fence.
+func TestStopHeldHoldsEveryNameOnlyForTheStop(t *testing.T) {
+	pane := proto.Session{SessionID: "agy-w1-p1"}
+	pane.SetAliases([]string{"agy-11111111-2222-4333-8444-555555555555", "agy-w1-p1"})
+	names := HeldNames("agy-11111111-2222-4333-8444-555555555555", pane)
+	if !slices.Equal(names, []string{"agy-11111111-2222-4333-8444-555555555555", "agy-w1-p1"}) {
+		t.Fatalf("held names %v", names)
+	}
+	var writing sync.Mutex
+	held := map[string]int{}
+	fence := func(ids []string) func() {
+		if writing.TryLock() {
+			t.Error("the fence was taken without the write lock")
+			writing.Unlock()
+		}
+		for _, id := range ids {
+			held[id]++
+		}
+		return func() {
+			for _, id := range ids {
+				held[id]--
+			}
+		}
+	}
+	mine := func(string) string { return "" }
+	for _, stopErr := range []error{nil, errors.New("runtime_away")} {
+		err := StopHeld(&writing, "todo_a", names, func() bool { return true }, mine, fence, func() error {
+			if !writing.TryLock() {
+				t.Error("the stop ran with the write lock held")
+			} else {
+				writing.Unlock()
+			}
+			if held[names[0]] != 1 || held[names[1]] != 1 {
+				t.Errorf("the stop ran with fences %v", held)
+			}
+			return stopErr
+		})
+		if !errors.Is(err, stopErr) || held[names[0]] != 0 || held[names[1]] != 0 {
+			t.Fatalf("err %v (want %v), fences left %v", err, stopErr, held)
+		}
+	}
+	for name, tc := range map[string]struct {
+		linked bool
+		owner  func(string) string
+	}{
+		"link gone":        {false, mine},
+		"alias pane taken": {true, func(id string) string { return map[string]string{"agy-w1-p1": "todo_b"}[id] }},
+		"link id taken":    {true, func(id string) string { return map[string]string{names[0]: "todo_b"}[id] }},
+	} {
+		err := StopHeld(&writing, "todo_a", names, func() bool { return tc.linked }, tc.owner, fence, func() error {
+			t.Errorf("%s: stopped an Agent that changed hands", name)
+			return nil
+		})
+		if !errors.Is(err, ErrAgentChangedHands) || held[names[0]] != 0 || held[names[1]] != 0 || !writing.TryLock() {
+			t.Fatalf("%s: err %v, fences %v", name, err, held)
+		}
+		writing.Unlock()
 	}
 }

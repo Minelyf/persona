@@ -334,6 +334,9 @@ func (h *workTurn1Hub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 		case h.stopCh <- call.Device + "/" + args.SessionID:
 		default:
 		}
+		if call.Method == "session.stop" {
+			return json.RawMessage(`{"stopped":true}`), nil // a node's stop receipt (#12475)
+		}
 		return json.RawMessage(`{"ok":true}`), nil
 	default:
 		return json.RawMessage(`{}`), nil

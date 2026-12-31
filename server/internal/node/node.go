@@ -564,13 +564,9 @@ type Node struct {
 
 	// dialogWait: first messages waiting for the dialog that kept them out to be answered (firstprompt.go).
 	dialogWait sync.WaitGroup
-	// media: the screen-share module's per-node live-video / Phone Screen / RFB-login service (screenport). It is nil
-	// in a build without the module; screenMedia() additionally returns nil when the hub switched it off, so a live
-	// screen then runs as the plain relayed 5900 stream. The login registry, busy count and Phone Screen sessions now
-	// live in internal/modules/screen-share/nodescreen behind this port.
+	// Native media owns login, video and Phone Screen helpers. Only native RFB can authorize them.
 	media screenport.Media
-	// links: the screen sessions (#6398, screenlink): a live screen whose phone asked for one has its RFB and video
-	// streams as channels of one session, so they can move between routes without losing a byte.
+	// Screen sessions (#6398) share the same transport for native and owner-selected RFB sources.
 	links machineops.ScreenLinks
 	// inputs: pixel scrolling (#7775, machineops/inputhelper): on a Mac, each paired 5900 stream is read for the phone's scroll
 	// records, which go to Persona Input. The RFB record parser is the screen-share module's InputWrap; without it the
@@ -758,9 +754,7 @@ func New(version string, args ...any) (*Node, error) {
 	}
 	// Persona Screen/Phone Screen wiring (the macOS video helper starter, Phone Screen cluster and leftover restore)
 	// happens inside the screen-share module's Service.New when this is macOS; the node core only supplies the host.
-	// Screen sessions (#6398), from the screen-share module (internal/node/screenport): with direct routes, a listener
-	// on this computer's LAN and Tailscale addresses, only while a session is live, and never when the macOS firewall
-	// would ask about it. Without the module a live screen is the plain relayed stream.
+	// Screen sessions (#6398) own direct routes only while live. Without the module the relay stays plain.
 	if newLinks := screenport.New(); newLinks != nil {
 		n.links.Set(newLinks(n.logger.Printf))
 	}
@@ -879,7 +873,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	n.tunnels = n.newTunnels()
 	defer n.tunnels.Close()
 	defer n.preview.Close()
-	defer n.endScreenLinks()
+	defer n.links.Set(nil)
 	defer n.streams.CloseAll()
 	defer n.mfUploads.AbortAll()
 	defer n.archiveStreams.CloseAll()
@@ -3861,6 +3855,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 		n.mu.Lock()
 		if n.machineID != c.MachineID {
 			n.terms.RevokeOutput()
+			n.links.SetMachine(wireids.MachineID(c.MachineID))
 			n.machineID = c.MachineID
 		}
 		n.mu.Unlock()

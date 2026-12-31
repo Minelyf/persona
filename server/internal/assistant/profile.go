@@ -131,7 +131,7 @@ func (s *Service) assistantRel() string {
 func (s *Service) modelSettings(ctx context.Context) models.SettingsView {
 	v := s.settings(ctx)
 	return models.NewSettingsView(v.MachineID, v.Main, v.mainRouteMachine(), v.Launcher, v.Permissions.DefaultMode(), v.Fallbacks.SavedLaunchers(), v.Features.On(featurechannel.FeatureCollaborationRoles())).
-		WithPermissionTier(v.Permissions.SavedTier(), v.Permissions.Tier()).
+		WithPermissionTier(v.Permissions.SavedTier(), v.Permissions.Tier()).WithPermissionState(v.Permissions.State(v.ParkWatchAutoApprove)).
 		WithMainCompactWindow(v.MainCompact.Window()).
 		WithCompactTracked(func(machine, sid string) bool {
 			return s.compactRole(ctx, v, machine, sid) != "" || s.supervisionRoleOf(ctx, sid).IsLeader()
@@ -1218,15 +1218,15 @@ type assistantView struct {
 
 	AutoFreshSegment *assistantwire.AutoFreshSegmentSettings `json:"auto_fresh_segment,omitempty"`
 	// StartRequestedTasks is in effect, like MainTasksQuiet.
-	StartRequestedTasks             bool     `json:"start_requested_tasks"`
-	HerdrTerminalReclaim            bool     `json:"herdr_terminal_reclaim"`
-	HerdrTerminalGraceMinutes       int      `json:"herdr_terminal_grace_minutes"`
-	TaskWorkspacePreference         string   `json:"task_workspace_preference"`
-	AgentReplyWakeDefault           string   `json:"agent_reply_wake_default"`
-	ReadonlyMode                    string   `json:"readonly_mode"`
-	ExtensionInstructionsMode       string   `json:"extension_instructions_mode"`
-	PermissionTier                  string   `json:"permission_tier"`
-	PermissionTierExplicit          bool     `json:"permission_tier_explicit,omitempty"`
+	StartRequestedTasks       bool   `json:"start_requested_tasks"`
+	HerdrTerminalReclaim      bool   `json:"herdr_terminal_reclaim"`
+	HerdrTerminalGraceMinutes int    `json:"herdr_terminal_grace_minutes"`
+	TaskWorkspacePreference   string `json:"task_workspace_preference"`
+	AgentReplyWakeDefault     string `json:"agent_reply_wake_default"`
+	ReadonlyMode              string `json:"readonly_mode"`
+	ExtensionInstructionsMode string `json:"extension_instructions_mode"`
+	PermissionTier            string `json:"permission_tier"`
+	assistantwire.PermissionStateView
 	PermissionTiers                 []string `json:"permission_tiers,omitempty"`
 	OrchestrationPolicy             string   `json:"orchestration_policy"`
 	OrchestrationPolicyNotice       string   `json:"orchestration_policy_notice,omitempty"` // model_led_retired: model_led was moved to guided
@@ -1500,7 +1500,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ReadonlyMode:                    v.Permissions.Readonly(),
 		ExtensionInstructionsMode:       v.Instructions.Mode(),
 		PermissionTier:                  v.Permissions.Tier(),
-		PermissionTierExplicit:          v.Permissions.SavedTier() != "",
+		PermissionStateView:             v.Permissions.StateView(s.lang(ctx), v.ParkWatchAutoApprove),
 		PermissionTiers:                 dispatchcap.PermissionTierStrings(),
 		OrchestrationPolicy:             v.Permissions.Policy(),
 		OrchestrationPolicyNotice:       s.modelLedRetiredNotice(),

@@ -227,3 +227,46 @@ func TestTierAndPolicyWritesStayInSync(t *testing.T) {
 		}
 	})
 }
+
+func TestPermissionStateFlagsLegacyMixedAndReconciliation(t *testing.T) {
+	// The #46202 drift: legacy bypassPermissions + guided + no explicit tier stays fail-closed and flagged.
+	mixed := state("", proto.ModeBypass, OrchestrationGuided, nil)
+	got := mixed.State(nil)
+	if got.PermissionTierExplicit || got.EffectiveTier != dispatchcap.TierDefault || got.AssistantPolicy != OrchestrationGuided ||
+		!got.LegacyMixed || !got.ReconciliationRequired || got.LegacyAgentMode != proto.ModeBypass {
+		t.Fatalf("mixed state = %+v", got)
+	}
+	// Projection hides the stored legacy fields for runtime readers, but State still reports the stored explicit tier
+	// and the drift against the legacy fields.
+	projected := state(dispatchcap.TierDefault, proto.ModeBypass, OrchestrationGuided, nil).Projected()
+	if st := projected.State(nil); !st.PermissionTierExplicit || st.EffectiveTier != dispatchcap.TierDefault || !st.ReconciliationRequired {
+		t.Fatalf("projected explicit drift state = %+v", st)
+	}
+	// Fresh install is clean and needs no reconciliation.
+	if fresh := state("", "", "", nil).State(nil); fresh.PermissionTierExplicit || fresh.EffectiveTier != dispatchcap.TierDefault ||
+		fresh.LegacyMixed || fresh.ReconciliationRequired || fresh.AssistantPolicy != OrchestrationGuided {
+		t.Fatalf("fresh state = %+v", fresh)
+	}
+	// An aligned explicit full-access tier is explicit, autonomous, and requires no reconciliation.
+	yes := true
+	full := state(dispatchcap.TierFullAccess, proto.ModeBypass, OrchestrationAutonomous, &yes).State(&yes)
+	if !full.PermissionTierExplicit || full.EffectiveTier != dispatchcap.TierFullAccess || full.AssistantPolicy != OrchestrationAutonomous ||
+		full.LegacyMixed || full.ReconciliationRequired || full.LegacyAgentMode != proto.ModeBypass {
+		t.Fatalf("aligned full state = %+v", full)
+	}
+}
+
+func TestPermissionTierMigrationHintIsPlainLanguage(t *testing.T) {
+	forbidden := []string{"default", "acceptEdits", "auto", "bypassPermissions", "guided", "autonomous", "model_led"}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		hint := PermissionTierMigrationHint(lang)
+		if strings.TrimSpace(hint) == "" {
+			t.Fatalf("empty hint for %s", lang)
+		}
+		for _, word := range forbidden {
+			if strings.Contains(strings.ToLower(hint), strings.ToLower(word)) {
+				t.Fatalf("hint for %s leaks internal enum word %q: %q", lang, word, hint)
+			}
+		}
+	}
+}

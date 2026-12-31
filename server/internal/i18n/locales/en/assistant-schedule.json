@@ -17,7 +17,6 @@
   "task_state_changed": "The task state note has changed. Reopen the editor and try again.",
   "unsupported_mode": "This schedule’s execution mode is unavailable.",
   "script_review_summary": "Approve scheduled script “{title}” on {machine} in {directory} (output: {output})?",
-  "script_review_source_label": "Script:",
   "script_approval_required": "This scheduled script requires your direct approval for its current program, arguments, directory, computer and schedule.",
   "script_manual_denied": "This scheduled script was not approved for manual runs.",
   "script_node_unsupported": "The selected computer does not support scheduled script execution. Update the node and try again.",

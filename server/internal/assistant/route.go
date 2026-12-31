@@ -213,7 +213,6 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 
 // endDirection takes leader id out of assistant.leaders and hands its open tasks back to main.
 func (s *Service) endDirection(ctx context.Context, id string) (bool, error) {
-	defer s.moduleRuntime.CommitWrite()() // fence the seat-ending CAS against ownership record commits
 	var ended bool
 	if _, err := s.updateSettingsSaveChecked(ctx, func(v *Settings) error {
 		ended = convpins.End(&v.Leaders, id)

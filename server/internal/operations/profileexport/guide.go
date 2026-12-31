@@ -13,9 +13,13 @@ destination assistant which projects, topics and habits you want to keep.
   byte length and SHA-256 before using it. The manifest does not hash itself.
 - profile/about.md is your About me text and instructions, when present.
 - profile/memory/ contains locally available Auto Memory notes, if any.
-- profile/settings.json pairs portable preferences with descriptions.
-- profile/models.json lists defaults, purpose overrides, profiles and tiers.
-  Old computer names, launchers and model IDs are hints, not destinations.
+- profile/settings.json pairs portable preferences with descriptions. When
+  assistant.permission_tier is present, it is the authoritative permission
+  level. Restore it first through the destination settings; do not write
+  default_permission_mode or orchestration_policy separately before it.
+  profile/models.json keeps the legacy default_permission_mode field only for
+  compatibility with older readers, and old computer names, launchers and model
+  IDs are hints, not destinations.
 - profile/ui-layout.json holds navigation, placements, appearance, agent list
   preferences, board settings and module choices.
 - profile/routines-watches.json describes schedules, watches, places, inbox
@@ -46,8 +50,12 @@ read as a snapshot; files can change while the export runs.
    anything. Never ask for a password or token in chat.
 3. Use Persona's native settings, memory, to-do, knowledge and extension tools
    or APIs for the approved changes. Do not overwrite a database or copy runtime
-   directories. Let the owner sign in through settings. Leave schedules and
-   watches off until their targets and timing have been confirmed.
+   directories. Let the owner sign in through settings. Restore permissions in
+   this order: if assistant.permission_tier is present, treat it as the
+   authoritative level and ask the owner to confirm it; never first write
+   default_permission_mode or orchestration_policy separately. Restoring full
+   access always needs the owner's explicit confirmation in Persona. Leave
+   schedules and watches off until their targets and timing have been confirmed.
 4. Restore approved knowledge through the destination's knowledge tools. The
    running manager indexes changed files on its next knowledge pass. If needed,
    restart the destination manager to trigger a fresh scan. Never copy .search;

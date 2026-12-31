@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -390,4 +391,62 @@ func CursorModeForTier(tier string) string {
 		return res.Mode()
 	}
 	return proto.ModeDefault
+}
+
+// ResolveGlobalPermissionState derives the unified permission state from persisted fields. It never escalates a
+// legacy default_permission_mode=bypassPermissions with guided orchestration and no explicit permission_tier: that
+// mixed state stays effective default/guided, is flagged legacy_mixed and reconciliation_required, and keeps the
+// legacy agent mode visible. A stored explicit tier with derived fields out of lockstep also requires reconciliation.
+func ResolveGlobalPermissionState(explicitTier, legacyDefaultMode, legacyOrchestrationPolicy string, reversible, parkWatch *bool) assistantwire.PermissionState {
+	explicit, explicitOK := ParsePermissionTier(explicitTier)
+	effective := ResolveGlobalTier(explicitTier, legacyDefaultMode, legacyOrchestrationPolicy)
+	policy := EffectiveOrchestrationPolicy(explicitTier, legacyOrchestrationPolicy)
+	legacyMode := legacyAgentPermissionMode(legacyDefaultMode)
+	trimmedExplicit := strings.TrimSpace(explicitTier)
+	modeSet, policySet := strings.TrimSpace(legacyDefaultMode) != "", strings.TrimSpace(legacyOrchestrationPolicy) != ""
+	legacyMixed := false
+	if trimmedExplicit == "" {
+		eff := DeriveGlobalEffects(effective)
+		if modeSet && (legacyMode == "" || NormalizePermissionTier(legacyDefaultMode) != eff.DefaultPermissionMode()) {
+			legacyMixed = true
+		}
+		if policySet && normalizedOrchestrationPolicy(legacyOrchestrationPolicy) != eff.OrchestrationPolicy() {
+			legacyMixed = true
+		}
+	}
+	inSync := false
+	if explicitOK {
+		eff := DeriveGlobalEffects(explicit)
+		inSync = strings.TrimSpace(legacyDefaultMode) == eff.DefaultPermissionMode() &&
+			normalizedOrchestrationPolicy(legacyOrchestrationPolicy) == eff.OrchestrationPolicy() &&
+			reversible != nil && *reversible == eff.AutoApproveReversibleSettings() &&
+			parkWatch != nil && *parkWatch == eff.ParkWatchAutoApprove()
+	}
+	reconciliation := legacyMixed || trimmedExplicit != "" && !explicitOK || explicitOK && !inSync
+	return assistantwire.PermissionState{
+		PermissionTierExplicit: explicitOK,
+		EffectiveTier:          assistantwire.PermissionTier(effective),
+		LegacyMixed:            legacyMixed,
+		ReconciliationRequired: reconciliation,
+		LegacyAgentMode:        legacyMode,
+		AssistantPolicy:        assistantwire.AssistantOrchestrationPolicy(policy),
+	}
+}
+
+func normalizedOrchestrationPolicy(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "autonomous") {
+		return "autonomous"
+	}
+	return "guided"
+}
+
+func legacyAgentPermissionMode(raw string) assistantwire.LegacyAgentPermissionMode {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return assistantwire.LegacyAgentModeNone
+	}
+	if !slices.Contains(proto.PermissionModes, value) {
+		return assistantwire.LegacyAgentModeNone
+	}
+	return assistantwire.LegacyAgentPermissionMode(value)
 }

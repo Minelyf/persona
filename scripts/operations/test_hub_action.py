@@ -460,6 +460,41 @@ class ServingReceiptTests(unittest.TestCase):
             self.assertTrue((state / "web/assets/main-v1.js").is_file())
             self.assertTrue(action.installed_web_matches(built_no_assets, state / "web"))
 
+    def test_prebuilt_dir_flag_and_env_are_forwarded_to_deploy_sh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "state"
+            state.mkdir()
+            worktree = root / "worktree"
+            prebuilt = root / "prebuilt-bundle"
+            prebuilt.mkdir()
+            self._write_web_tree(worktree / "web/dist", {"index.html": "ok"})
+            seen = []
+
+            def fake_call(cmd, cwd=None):
+                seen.append(cmd)
+                self._run_web_swap(Path(cwd) / "web/dist", state)
+                return 0
+
+            with patch.dict(os.environ, {"PERSONA_OPERATION_DEPLOY_LOCKED": "1"}, clear=False), \
+                    patch.object(action, "state_root", return_value=state), \
+                    patch.object(action.subprocess, "call", side_effect=fake_call), \
+                    patch.object(action, "verify", return_value={"commit": COMMIT, "confirmed": True}), \
+                    patch.object(sys, "argv", ["hub_action.py", "deploy", "--commit", COMMIT,
+                                               "--worktree", str(worktree), "--machine", "hub",
+                                               "--prebuilt-dir", str(prebuilt)]):
+                self.assertEqual(action.main(), 0)
+            self.assertEqual(seen[-1][1:], ["scripts/deploy/deploy.sh", "--prebuilt-dir", str(prebuilt), "hub"])
+
+            with patch.dict(os.environ, {"PERSONA_OPERATION_DEPLOY_LOCKED": "1",
+                                         "PERSONA_DEPLOY_PREBUILT_DIR": str(prebuilt)}, clear=False), \
+                    patch.object(action, "state_root", return_value=state), \
+                    patch.object(action.subprocess, "call", side_effect=fake_call), \
+                    patch.object(sys, "argv", ["hub_action.py", "web", "--commit", COMMIT,
+                                               "--worktree", str(worktree)]):
+                self.assertEqual(action.main(), 0)
+            self.assertEqual(seen[-1][1:], ["scripts/deploy/deploy.sh", "--prebuilt-dir", str(prebuilt), "web"])
+
 
 if __name__ == "__main__":
     unittest.main()

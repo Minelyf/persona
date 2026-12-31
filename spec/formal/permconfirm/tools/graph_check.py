@@ -34,7 +34,7 @@ FIELD_RE = re.compile(r"^/\\\s+([A-Za-z_]+)\s*=\s*(.*)$")
 REQUIRED_ACTIONS = {
     "Preview", "Drift",
     "SubmitAccepted", "SubmitRefused", "Apply", "StartPass", "StartRefused",
-    "Offer", "AnswerStale", "AnswerDefault", "AnswerInvalid", "RecordGrant",
+    "Offer", "ReadonlyComplete", "AnswerStale", "AnswerDefault", "AnswerInvalid", "RecordGrant",
     "ReplaySame", "ReplayMismatch", "GrantStartPass", "GrantStartRefused",
     "Finish",
 }
@@ -53,6 +53,13 @@ PROBES = {
     "StaleGrantAfterDrift": lambda s: s.get("records") == 1 and s.get("rev") == 2
     and s.get("grantRev") == 1,
     "GrantStarted": lambda s: s.get("grantStarted") is True and s.get("grantRev") == 1,
+    "ReadonlyOfferPreResolved": lambda s: s.get("roleCap") == "readonly"
+    and s.get("readonlyDone") is True and s.get("offerRev") == 1
+    and s.get("targetRole") == "writable" and s.get("targetWs") == "isolated",
+    "ReadonlyGrantStarted": lambda s: s.get("roleCap") == "readonly"
+    and s.get("grantStarted") is True and s.get("grantRole") == "writable"
+    and s.get("grantWs") == "isolated" and s.get("startRole") == "writable"
+    and s.get("startWs") == "isolated",
 }
 
 

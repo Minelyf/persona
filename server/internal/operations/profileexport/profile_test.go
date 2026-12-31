@@ -80,3 +80,29 @@ func TestCredentialBoundaries(t *testing.T) {
 		t.Fatalf("bad projection: %s", raw)
 	}
 }
+
+func TestPermissionTierExportAndRestoreGuide(t *testing.T) {
+	profile := newProfile()
+	profile.setting("assistant", map[string]any{
+		"permission_tier":         "acceptEdits",
+		"default_permission_mode": "acceptEdits",
+		"orchestration_policy":    "guided",
+		"launcher":                "claude",
+	})
+	entry, ok := profile.preferences["assistant.permission_tier"].(map[string]any)
+	if !ok || entry["value"] != "acceptEdits" || entry["description"] == "" {
+		t.Fatalf("authoritative permission_tier missing from settings export: %+v", profile.preferences)
+	}
+	defaults, _ := profile.models["defaults"].(map[string]any)
+	if defaults["default_permission_mode"] != "acceptEdits" {
+		t.Fatalf("legacy default_permission_mode not kept in models export: %+v", profile.models)
+	}
+	if _, ok := profile.preferences["assistant.orchestration_policy"]; !ok {
+		t.Fatalf("orchestration policy preference missing: %+v", profile.preferences)
+	}
+	for _, want := range []string{"assistant.permission_tier", "authoritative", "default_permission_mode", "orchestration_policy", "explicit confirmation"} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("restore guide lacks %q", want)
+		}
+	}
+}

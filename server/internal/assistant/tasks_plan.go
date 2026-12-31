@@ -1225,15 +1225,14 @@ func hasDeferredPermissions(p *TaskPlan) bool {
 	return p.State == planStarted && slices.ContainsFunc(p.Tasks, func(t PlanTask) bool { return t.PermissionDeferred })
 }
 func (t PlanTask) on(machine string) PlanTask { t.Machine = machine; return t } // t placed on machine
-func permissionWorkspace(t PlanTask) string {
-	return permconfirm.PermissionWorkspace(t.WorkspaceResolved, t.Machine, t.Cwd, t.Workspace)
-}
 func (s *Service) executionOffer(ctx context.Context, todo Todo) *assistantwire.TodoExecutionPermission {
 	pred, ok := s.todoPredecessor(ctx, todo)
 	if !ok || !pred.executionNeedsApproval() || pred.agent.SessionID != lastAgent(todo).SessionID {
 		return nil
 	}
-	preview := s.previewTaskPermission(ctx, PlanTask{Machine: pred.agent.MachineID, Cwd: pred.cwd(), Supervisor: supervisorOf(todo), TodoID: todo.ID}, "", false, false)
+	preview := s.previewTaskPermission(ctx, permconfirm.PreResolveOffer(ctx, s.models(), pred.tier, PlanTask{Machine: pred.agent.MachineID, Cwd: pred.cwd(), Supervisor: supervisorOf(todo), TodoID: todo.ID}, func(t PlanTask, tier, mode string) PlanTask {
+		return PlanTask{Machine: t.Machine, Cwd: permconfirm.OfferCwd(mode, t.Cwd), Supervisor: t.Supervisor, TodoID: t.TodoID, Tier: tier, ReservedTodoID: todo.ID, Workspace: &TaskWorkspace{Mode: mode}}
+	}, func(t *PlanTask) bool { return s.resolveTaskWorkspace(ctx, t) == nil }), "", false, false)
 	var scope string
 	if brief, exists := s.tbriefs.OfTodo(s, todo.ID); exists {
 		scope = brief.ScopeRevision().UTC().String()
@@ -1250,10 +1249,10 @@ func (s *Service) checkExecutionMode(ctx context.Context, todo Todo, ask *accept
 }
 func (s *Service) bindExecutionGrant(ctx context.Context, t *PlanTask, grant db.TodoDecisionRow) error {
 	machine, _ := s.machineByName(ctx, cmp.Or(t.Machine, grant.SourceMachine))
-	if err := permconfirm.BindWorkspace(grant, machine.Home, machine.HomeReal, t.Launcher, t.Host, t.Tier, taskRunDir(*t), t.Machine, t.Permission, t.Capability, s.sameMachine, &t.Cwd, &t.Workspace); err != nil {
+	if err := permconfirm.BindWorkspace(grant, machine.Home, machine.HomeReal, t.Launcher, t.Host, t.Tier, taskRunDir(*t), t.Machine, t.Permission, t.Capability, s.sameMachine, &t.Cwd, &t.Workspace, permconfirm.GrantRoleReadonly(ctx, s.models(), grant), t.WorkspaceResolved); err != nil {
 		return err
 	}
-	permconfirm.BindGrantFields(grant, &t.Machine, &t.MachinePolicy, &t.Tier, &t.Launcher, &t.ExecutionDecisionID, &t.PermissionSource, &t.Permission, &t.CallerPermission, &t.ReadonlyOwnerApproved, &t.preservePermission, machineFixed)
+	permconfirm.BindGrantFields(grant, permconfirm.GrantRoleReadonly(ctx, s.models(), grant), &t.Machine, &t.MachinePolicy, &t.Tier, &t.Launcher, &t.ExecutionDecisionID, &t.PermissionSource, &t.Permission, &t.CallerPermission, &t.ReadonlyOwnerApproved, &t.preservePermission, machineFixed)
 	return nil
 }
 func (s *Service) checkExecutionStart(ctx context.Context, t *PlanTask, m Device, r assistantwire.ResolvedLaunchWire, fit models.StartAgent) error {
@@ -1263,7 +1262,7 @@ func (s *Service) checkExecutionStart(ctx context.Context, t *PlanTask, m Device
 	}
 	pred, _ := s.todoPredecessor(ctx, todo)
 	grant, ok := s.continuationExecution(ctx, todo, pred)
-	if err := permconfirm.ValidateExecutionStart(t.Readonly, t.Permission, m.ID, m.Engine, t.Machine, t.ExecutionDecisionID, r, fit, grant, ok); err != nil {
+	if err := permconfirm.ValidateExecutionStart(t.Readonly, t.Permission, m.ID, m.Engine, t.Machine, t.ExecutionDecisionID, r, fit, grant, ok, permconfirm.GrantRoleReadonly(ctx, s.models(), grant)); err != nil {
 		return err
 	}
 	return s.bindExecutionGrant(ctx, t, grant)
@@ -1274,7 +1273,7 @@ func (s *Service) checkExecutionStart(ctx context.Context, t *PlanTask, m Device
 // row's allowed modes are all its target accepts (permconfirm.EvaluateResolvedPermission); skipDefaults: no start defaults.
 func (s *Service) previewTaskPermission(ctx context.Context, t PlanTask, requested string, support, skipDefaults bool) (p assistantwire.TaskPermissionPreview) {
 	requested = strings.TrimSpace(requested)
-	p = assistantwire.TaskPermissionPreview{Requested: requested, Source: "device", Reason: "unverified", AllowedModes: []string{}, Machine: t.Machine, Workspace: permissionWorkspace(t), RoleHandle: t.Tier, Launcher: t.Launcher, Host: t.Host, Model: t.Model}
+	p = assistantwire.TaskPermissionPreview{Requested: requested, Source: "device", Reason: "unverified", AllowedModes: []string{}, Machine: t.Machine, Workspace: permconfirm.PermissionWorkspace(t.WorkspaceResolved, t.Machine, t.Cwd, t.Workspace), RoleHandle: t.Tier, Launcher: t.Launcher, Host: t.Host, Model: t.Model}
 	defer func() {
 		p.Revision = permconfirm.Revision([]any{p, t.Title, t.Prompt, t.Cwd, t.Workspace, t.Capability, t.Continues, t.ExecutionDecisionID})
 	}()
@@ -1306,7 +1305,7 @@ func (s *Service) previewTaskPermission(ctx context.Context, t PlanTask, request
 		if err := s.resolveTaskWorkspaceForDispatch(ctx, &t, false); err != nil {
 			return p
 		}
-		p.Workspace = permissionWorkspace(t)
+		p.Workspace = permconfirm.PermissionWorkspace(t.WorkspaceResolved, t.Machine, t.Cwd, t.Workspace)
 	}
 	managed := func() bool {
 		var cfg string
@@ -1709,7 +1708,7 @@ func (t *PlanTask) checkReplacementParams(params map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return permconfirm.CheckLaunchParams(t.ExecutionDecisionID, target, taskRunDir(*t), t.Permission, params)
+	return permconfirm.CheckLaunchParams(t.ExecutionDecisionID, target, taskRunDir(*t), t.Permission, t.WorkspaceResolved, params)
 }
 
 // Some runtimes omit the native mode. Interrupt a contradictory receipt

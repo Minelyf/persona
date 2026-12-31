@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,40 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// ownerMarker encodes the retained top-level owner object exactly as the
+// retired module slot persisted it, including fields a future build may add.
+func ownerMarker(fields map[string]any) *json.RawMessage {
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		panic(err)
+	}
+	return (*json.RawMessage)(&raw)
+}
+
+func legacyOwnerMarker(key string) *json.RawMessage {
+	return ownerMarker(map[string]any{
+		"module": "task-workspace", "slot": "okr-collection", "key": key,
+		"direction": "dir-1", "generation": 1,
+	})
+}
+
+// jsonEqual compares the raw owner object bytes semantically (field order is
+// irrelevant to the stored object, but no field may be dropped or changed).
+func jsonEqual(t *testing.T, got, want *json.RawMessage) bool {
+	t.Helper()
+	if got == nil || want == nil {
+		return got == want
+	}
+	var g, w any
+	if err := json.Unmarshal(*got, &g); err != nil {
+		t.Fatalf("decode owner: %v", err)
+	}
+	if err := json.Unmarshal(*want, &w); err != nil {
+		t.Fatalf("decode want owner: %v", err)
+	}
+	return reflect.DeepEqual(g, w)
+}
 
 // legacyOwnerTask builds the persisted shape of a retired OKR collection
 // task. emptyKey models old rows whose owner object lacks the key field;
@@ -24,13 +59,7 @@ func legacyOwnerTask(id, key string, withScript bool) Task {
 		EveryMinutes: 60,
 		Enabled:      true,
 		At:           time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC),
-		Owner: &taskOwner{
-			Module:     "task-workspace",
-			Slot:       "okr-collection",
-			Key:        key,
-			Direction:  "dir-1",
-			Generation: 1,
-		},
+		Owner:        legacyOwnerMarker(key),
 	}
 	if withScript {
 		t.Mode = proto.TaskModeScript
@@ -50,11 +79,11 @@ func TestLegacyOwnerMarkerPresenceIsTheOnlyRule(t *testing.T) {
 	if (Task{}).hasModuleOwner() {
 		t.Fatal("missing owner must not isolate")
 	}
-	var nullOwner *taskOwner
+	var nullOwner *json.RawMessage
 	if (Task{Owner: nullOwner}).hasModuleOwner() {
 		t.Fatal("JSON null owner must not isolate")
 	}
-	emptyObject := Task{Owner: &taskOwner{}}
+	emptyObject := Task{Owner: ownerMarker(map[string]any{})}
 	if !emptyObject.hasModuleOwner() {
 		t.Fatal("present owner object (even empty) must isolate")
 	}
@@ -104,9 +133,8 @@ func TestLegacyOwnerTasksNeverExecuteOrAdvance(t *testing.T) {
 			if !ok || !kept.At.Equal(before.At) || kept.Enabled != before.Enabled || kept.LastRun.IsZero() == false {
 				t.Fatalf("owner task mutated by planning: %+v (before %+v)", kept, before)
 			}
-			if kept.Owner == nil || kept.Owner.Key != before.Owner.Key || kept.Owner.Module != before.Owner.Module ||
-				kept.Owner.Direction != before.Owner.Direction || kept.Owner.Generation != before.Owner.Generation {
-				t.Fatalf("owner marker altered: %+v", kept.Owner)
+			if !jsonEqual(t, kept.Owner, before.Owner) {
+				t.Fatalf("owner marker altered: kept=%s before=%s", kept.Owner, before.Owner)
 			}
 
 			result := c.runTaskOnce(tc.task, now, now, false, false, 0, nil)
@@ -249,6 +277,17 @@ func TestLegacyOwnerTasksHiddenEverywhere(t *testing.T) {
 func TestLegacyOwnerTaskSurvivesRoutineWriteBackAndRestart(t *testing.T) {
 	ctx := t.Context()
 	owner := legacyOwnerTask("ot_keep", "b/k", false)
+	// The tombstone must carry events_from and any field a future build added,
+	// byte-for-byte through ordinary list write-back and the store reload.
+	owner.Owner = ownerMarker(map[string]any{
+		"module":      "task-workspace",
+		"slot":        "okr-collection",
+		"key":         "b/k",
+		"direction":   "dir-1",
+		"generation":  1,
+		"events_from": "2026-12-01T00:00:00Z",
+		"future":      map[string]any{"kept": true},
+	})
 	ordinary := Task{ID: "morning", Title: "Morning", Prompt: "old", Repeat: RepeatDaily, Time: "09:00", Enabled: true}
 
 	f := newFakeHubST().withMachine()
@@ -261,10 +300,11 @@ func TestLegacyOwnerTaskSurvivesRoutineWriteBackAndRestart(t *testing.T) {
 		t.Fatalf("routine write-back: %d %s", rec.Code, rec.Body.String())
 	}
 	kept, ok := taskByID(c, owner.ID)
-	if !ok || kept.Title != owner.Title || !kept.At.Equal(owner.At) || kept.Owner == nil ||
-		kept.Owner.Key != owner.Owner.Key || kept.Owner.Slot != owner.Owner.Slot ||
-		kept.Owner.Direction != owner.Owner.Direction {
+	if !ok || kept.Title != owner.Title || !kept.At.Equal(owner.At) || !jsonEqual(t, kept.Owner, owner.Owner) {
 		t.Fatalf("owner task not preserved by routine write-back: %+v", kept)
+	}
+	if !strings.Contains(string(*kept.Owner), `"events_from"`) || !strings.Contains(string(*kept.Owner), `"future"`) {
+		t.Fatalf("owner tombstone lost events_from/future fields: %s", kept.Owner)
 	}
 	edited, ok := taskByID(c, ordinary.ID)
 	if !ok || edited.Prompt != "new" || edited.Time != "08:30" {
@@ -287,8 +327,7 @@ func TestLegacyOwnerTaskSurvivesRoutineWriteBackAndRestart(t *testing.T) {
 			found = &reloaded.Tasks[i]
 		}
 	}
-	if found == nil || found.Owner == nil || found.Owner.Key != owner.Owner.Key ||
-		found.Owner.Module != owner.Owner.Module || found.At != owner.At {
+	if found == nil || !jsonEqual(t, found.Owner, owner.Owner) || !found.At.Equal(owner.At) {
 		t.Fatalf("owner marker lost after restart: %+v", found)
 	}
 }
@@ -319,7 +358,7 @@ func TestScriptReauthorizationRejectsOwnerTask(t *testing.T) {
 		sc := c.LoadSchedule(ctx)
 		sc.Mu.Lock()
 		if i := sc.IndexLocked(race.ID); i >= 0 {
-			sc.Tasks[i].Owner = &taskOwner{Module: "task-workspace", Slot: "okr-collection", Key: "b/k"}
+			sc.Tasks[i].Owner = ownerMarker(map[string]any{"module": "task-workspace", "slot": "okr-collection", "key": "b/k"})
 		}
 		sc.Mu.Unlock()
 		yes := true
@@ -367,5 +406,48 @@ func TestOrdinaryTasksStillScheduledShownAndRunnable(t *testing.T) {
 	}
 	if h.rpcCalls.Load() != 1 {
 		t.Fatalf("ordinary script execution reached node %d times, want 1", h.rpcCalls.Load())
+	}
+}
+
+// TestLegacyOwnerTaskWithValidScriptGrantStillNeverExecutes pins the strongest
+// tombstone case: a retired module task carrying a valid owner-approved script
+// grant is frozen by the top-level owner marker before grant or dispatch.
+func TestLegacyOwnerTaskWithValidScriptGrantStillNeverExecutes(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	c, h, dir := newScriptScheduleHarness(t, "node-1")
+
+	script := sampleScriptTask(dir, proto.ScriptExitOnly, true, "true")
+	script.ID = "owner-valid-script"
+	if _, err := c.AuthorizeScriptTask(ctx, "node-1", "owner-chat", script); err != nil {
+		t.Fatal(err)
+	}
+
+	// The approval is valid for the script scope, but the task now carries the
+	// retired top-level owner marker.
+	sc := c.LoadSchedule(ctx)
+	sc.Mu.Lock()
+	if i := sc.IndexLocked(script.ID); i >= 0 {
+		sc.Tasks[i].Owner = ownerMarker(map[string]any{
+			"module": "task-workspace", "slot": "okr-collection", "key": "b/k",
+		})
+	}
+	sc.Mu.Unlock()
+
+	stored, ok := taskByID(c, script.ID)
+	if !ok {
+		t.Fatal("authorized task missing after owner marker")
+	}
+	result := c.runTaskOnce(stored, now, now, false, false, 0, nil)
+	if !result.handled || result.err != nil || result.run.ID != "" {
+		t.Fatalf("validly approved owner task executed: handled=%v err=%v run=%+v", result.handled, result.err, result.run)
+	}
+	if h.rpcCalls.Load() != 0 {
+		t.Fatalf("owner task reached the node %d times, want 0", h.rpcCalls.Load())
+	}
+
+	if stored.Owner == nil || stored.Script == nil || stored.Script.Approval == nil ||
+		stored.Script.Approval.Digest == "" {
+		t.Fatalf("valid approval was stripped or task lost: %+v", stored)
 	}
 }

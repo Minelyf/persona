@@ -46,8 +46,7 @@ func (s *Service) modulePorts() modapi.Ports {
 		Todos:           briefTodoPort{s: s},
 		Prompts:         briefPromptPort{},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}, ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
-		Records:         schedule.NewOwnedRecordBackend(schedule.NewOwnedServices(s.schedule, &s.moduleRuntime, workspaceConfigPort{s: s}), kernel.NewRecordBackend(s.managerIdentity(), s.currentStore)),
-		Schedules:       schedule.NewOwnedScheduleBackend(schedule.NewOwnedServices(s.schedule, &s.moduleRuntime, workspaceConfigPort{s: s})),
+		Records:         kernel.NewRecordBackend(s.managerIdentity(), s.currentStore),
 	}
 }
 func (s *Service) newBriefing(resolve briefingadapt.Resolve) *briefingadapt.Runner {
@@ -217,9 +216,7 @@ type briefTodoPort struct{ s *Service }
 func (p briefTodoPort) InventoryLoaded() bool             { return p.s.todosLoaded() }
 func (p briefTodoPort) Personal() modapi.PersonalTodoPort { return personalTodoPort{s: p.s} }
 func (p briefTodoPort) WorkspaceConfig() modapi.WorkspaceConfigPort {
-	authority := kernel.NewWorkspaceLeadAuthority(workspaceConfigPort{s: p.s}, p.s.sameMachine)
-	store, _ := p.s.store().(schedule.MergeProofStore)
-	return schedule.NewMergeConfig(authority, store, p.s.mergeDirection)
+	return kernel.NewWorkspaceLeadAuthority(workspaceConfigPort{s: p.s}, p.s.sameMachine)
 }
 
 func (p briefTodoPort) Attention(ctx context.Context) assistantwire.Attention {

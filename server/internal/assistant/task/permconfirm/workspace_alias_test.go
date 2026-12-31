@@ -24,7 +24,7 @@ func bindAlias(t *testing.T, granted string, in aliasTarget) (cwd, existing stri
 	original := &assistantwire.TaskWorkspace{Mode: assistantwire.WorkspaceModeExisting, Existing: in.existing}
 	workspace := original
 	same := func(a, b string) bool { return a == b }
-	err = permconfirm.BindWorkspace(grant, in.home, in.real, in.launcher, "", "", in.runDir, in.machine, "", "", same, &cwd, &workspace)
+	err = permconfirm.BindWorkspace(grant, in.home, in.real, in.launcher, "", "", in.runDir, in.machine, "", "", same, &cwd, &workspace, false, nil)
 	if err != nil {
 		if !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) || cwd != in.cwd || workspace != original || original.Existing != in.existing {
 			t.Fatalf("refusal changed the task: cwd=%q workspace=%+v err=%v", cwd, workspace, err)

@@ -342,46 +342,6 @@ func TestNewWithPortsServesPrompts(t *testing.T) {
 	}
 }
 
-func TestScheduleSlotRequiresRegistration(t *testing.T) {
-	module := full("legacy")
-	module.info.Schedules = []string{"facts"}
-	loaded := New([]modapi.Module{module}, nil, t.Logf)
-	if loaded.Loaded("legacy") || !strings.Contains(loaded.Skipped("legacy"), `schedule slot "facts" is not registered`) {
-		t.Fatalf("declared slot without consumer: loaded=%v skipped=%q", loaded.Loaded("legacy"), loaded.Skipped("legacy"))
-	}
-}
-
-type slotConsumer struct {
-	called int
-}
-
-func (c *slotConsumer) DispatchSchedule(context.Context, modapi.ScheduleOccurrence) error {
-	c.called++
-	return nil
-}
-
-func TestScheduleSlotIsServedToRegisteredConsumer(t *testing.T) {
-	consumer := &slotConsumer{}
-	module := fake{info: info("slotted", "x.slotted"), reg: func(h modapi.Host) error {
-		if err := h.AddSetting(setting("x.slotted")); err != nil {
-			return err
-		}
-		return h.Schedules().RegisterSlot("facts", consumer)
-	}}
-	module.info.Schedules = []string{"facts"}
-	loaded := New([]modapi.Module{module}, nil, t.Logf)
-	if !loaded.Loaded("slotted") {
-		t.Fatalf("module not loaded: %q", loaded.Skipped("slotted"))
-	}
-	got, ok := loaded.ScheduleConsumer("slotted", "facts")
-	if !ok || got != modapi.ScheduleConsumer(consumer) {
-		t.Fatalf("consumer = %v, ok=%v", got, ok)
-	}
-	if _, ok := loaded.ScheduleConsumer("slotted", "other"); ok {
-		t.Fatal("undeclared slot reported live")
-	}
-}
-
 // AddMCPTool's refusals keep their wording whatever shape the tool value has (#15397): a tool the manifest does not
 // name, a tool with no handler (modapi.Tool with a nil run gives one), a tool added twice.
 func TestAddMCPToolRefusalsKeepTheirText(t *testing.T) {

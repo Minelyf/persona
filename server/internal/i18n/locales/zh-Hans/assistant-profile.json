@@ -47,5 +47,6 @@
   "feature_removed": "{id} 已不再是单独的功能，不能再开关。",
   "feature_not_per_manager": "{id} 不能按整个助手选择：它在各台设备上或助手的配置里选择。",
   "feature_set_through_ui_labs": "请用 {id} 自己的实验室设置来更改。",
-  "feature_set_twice": "请求里 {id} 设置了两次，请只发一次。"
+  "feature_set_twice": "请求里 {id} 设置了两次，请只发一次。",
+  "permission_tier_migration_hint": "你保存的权限设置来自旧版本，需要确认一次。请检查当前权限等级并保存，以完成更新。"
 }

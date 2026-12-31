@@ -379,7 +379,7 @@ func mergeContributions(extension []assistantwire.CapabilityContribution, module
 		"hub_routes": module.HubRoutes, "mcp_tools": module.MCPTools, "prompt_sections": module.PromptSections,
 		"settings": module.Settings, "shell_places": module.ShellPlaces, "chat_card_kinds": module.ChatCardKinds,
 		"composer_actions": module.ComposerActions, "chat_accessories": module.ChatAccessories, "background_jobs": module.BackgroundJobs,
-		"schedules": module.Schedules, "db_migrations": module.DBMigrations, "i18n_namespaces": module.I18nNamespaces,
+		"db_migrations": module.DBMigrations, "i18n_namespaces": module.I18nNamespaces,
 		"node_programs": module.NodePrograms, "channel_kinds": module.ChannelKinds, "frame_handlers": module.FrameHandlers,
 		"push_categories": module.PushCategories,
 	}

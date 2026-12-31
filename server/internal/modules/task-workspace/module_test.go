@@ -50,21 +50,16 @@ func (p *testTodoPort) WorkspaceHistory(_ context.Context, q modapi.WorkspaceHis
 
 type testHost struct {
 	modapi.Host
-	mux       *http.ServeMux
-	tasks     testTaskPort
-	todos     testTodoPort
-	words     modapi.OwnerUtterancePort
-	jobs      map[string]func(context.Context) error
-	settings  []modapi.Setting
-	tools     []modapi.MCPTool
-	routes    []string
-	records   modapi.RecordsPort
-	schedules modapi.SchedulePort
-	events    modapi.EventPort
+	mux      *http.ServeMux
+	tasks    testTaskPort
+	todos    testTodoPort
+	words    modapi.OwnerUtterancePort
+	jobs     map[string]func(context.Context) error
+	settings []modapi.Setting
+	tools    []modapi.MCPTool
+	routes   []string
+	records  modapi.RecordsPort
 }
-
-func (h *testHost) Schedules() modapi.SchedulePort { return h.schedules }
-func (h *testHost) Events() modapi.EventPort       { return h.events }
 
 func (h *testHost) AddSetting(s modapi.Setting) error {
 	h.settings = append(h.settings, s)
@@ -336,10 +331,7 @@ func TestOKRManifestKeepsOnlyTheReadBoard(t *testing.T) {
 	if !slices.Equal(info.RecordCollections, wantCollections) {
 		t.Fatalf("record_collections = %v, want %v", info.RecordCollections, wantCollections)
 	}
-	// The frozen collections stay declared; the retired schedule slot and reconcile job are gone.
-	if len(info.Schedules) != 0 {
-		t.Fatalf("schedules = %v, want none", info.Schedules)
-	}
+	// The frozen collections stay declared and the reconcile job is gone.
 	if wantJobs := []string{"owner-words-triage", "owner-words-progress"}; !slices.Equal(info.BackgroundJobs, wantJobs) {
 		t.Fatalf("background_jobs = %v, want %v", info.BackgroundJobs, wantJobs)
 	}

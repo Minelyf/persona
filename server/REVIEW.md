@@ -15,7 +15,9 @@ shared product truth and must keep every client deriving the same answer.
 
 - **permconfirm** (`server/internal/assistant/task/permconfirm`): the permission preview revision must equal
   the revision actually applied. Stale, missing, unknown or expired outcomes and ceiling checks fail closed;
-  a single decision is recorded once and never silently approved or replayed.
+  a single decision is recorded once and never silently approved or replayed. A read-only collaboration role's
+  execution offer pre-resolves a writable role and isolated workspace before the owner card; the continuation
+  starts only on that approved target and never narrows full access or widens an unapproved scope.
 - **rolepipeline** (`server/internal/assistant/rolepipeline`): handoffs and succession carry explicitly
   confirmed capability and mode; stage transitions persist typed outcomes before delivery, concurrent
   review and redelivery stay idempotent, failed stages return to a blocked or recoverable state, and

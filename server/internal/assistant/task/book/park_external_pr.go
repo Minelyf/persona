@@ -130,6 +130,19 @@ func (o ExternalPRObservation) Detail(r *TaskReview) string {
 
 var CiPRURL = lazyre.New(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)\b`)
 
+// MergeProofURLMatches reports whether an observed PR status URL names the
+// same change as a persisted merge proof. An exact URL matches directly; CI
+// reports may use the canonical pull URL while carrying a normalized status
+// URL, which is accepted only for the exact GitHub pull URL shape CiPRURL
+// recognizes. Other URL variants stay non-matching so a /files or subpath
+// observation cannot attach to a different proof.
+func MergeProofURLMatches(statusURL, proofURL string) bool {
+	if statusURL == proofURL {
+		return true
+	}
+	return CiPRURL.MatchString(statusURL) && taskapp.NormalizePRURL(statusURL) == proofURL
+}
+
 // OtherReviewCandidate also admits plain web links so a Node adapter can confirm their kind.
 func OtherReviewCandidate(url string) bool {
 	return repository.OtherReviewLink(url) || repository.CheckLinkInput(repository.LinkInput{URL: url}) == nil

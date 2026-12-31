@@ -288,32 +288,106 @@ func CheckExecutionMode(ctx context.Context, ownerCard, byDefault bool, check, o
 	return WithVerifiedOffer(ctx, current), nil
 }
 
+// RoleReadonly reports whether handle names a read-only collaboration role. A missing catalog, unknown role or
+// failed lookup fails closed (false).
+func RoleReadonly(ctx context.Context, modelSvc *models.Component, handle string) bool {
+	if modelSvc == nil || strings.TrimSpace(handle) == "" {
+		return false
+	}
+	_, tier, found, err := modelSvc.RolePolicy(ctx, handle)
+	return err == nil && found && tier.Readonly
+}
+
+// GrantRoleReadonly reports whether grant was recorded from a read-only collaboration role.
+func GrantRoleReadonly(ctx context.Context, modelSvc *models.Component, grant db.TodoDecisionRow) bool {
+	return RoleReadonly(ctx, modelSvc, grant.ExecutionRole)
+}
+
 // ValidateExecutionGrant ensures a continuation task still matches the exact assignment approved on the card.
-func ValidateExecutionGrant(grant db.TodoDecisionRow, launcher, host, tier, cwd, runDir string, sameMachine bool, hasMachine bool, permission, capability string, wsNonNone, wsExisting bool, wsExistingPath string) error {
+// A grant recorded from a read-only role may rebind to a writable role and an isolated workspace: that role cannot
+// run writable work and the old directory belongs to the read-only run. Every other target field stays pinned.
+func ValidateExecutionGrant(grant db.TodoDecisionRow, launcher, host, tier, cwd, runDir string, sameMachine bool, hasMachine bool, permission, capability string, wsNonNone, wsExisting bool, wsExistingPath string, readonlyGrant, isolatedWorkspace bool) error {
+	roleRebind := readonlyGrant && tier != grant.ExecutionRole
+	workspaceRebind := isolatedWorkspace && (readonlyGrant || cwd != grant.ExecutionWorkspace || runDir != grant.ExecutionWorkspace)
 	if grant.ExecutionWorkspace == "" || !proto.NodeAbs(grant.ExecutionWorkspace) ||
 		grant.ExecutionLauncher == "" || grant.ExecutionAgent == "" ||
 		launcher != "" && launcher != grant.ExecutionLauncher ||
 		host != "" && host != grant.ExecutionHost ||
-		tier != "" && tier != grant.ExecutionRole ||
-		cwd != grant.ExecutionWorkspace || runDir != grant.ExecutionWorkspace ||
+		!roleRebind && tier != "" && tier != grant.ExecutionRole ||
+		!workspaceRebind && (cwd != grant.ExecutionWorkspace || runDir != grant.ExecutionWorkspace) ||
 		hasMachine && !sameMachine ||
 		permission != "" && permission != grant.ExecutionMode ||
 		capability != "" && capability != dispatchcap.ModeRequiredCeiling(grant.ExecutionMode) {
 		return ErrExecutionPermissionChanged
 	}
-	if wsNonNone && (!wsExisting || wsExistingPath != grant.ExecutionWorkspace) {
+	if !workspaceRebind && wsNonNone && (!wsExisting || wsExistingPath != grant.ExecutionWorkspace) {
 		return ErrExecutionPermissionChanged
 	}
 	return nil
 }
 
+// CheckAdmittedWorkspace verifies that the admitted workspace path equals the authorized target: the execution
+// grant's workspace for a continuation bound to an execution decision, else the confirmed preview workspace. Every
+// bound task fails closed when the admitted path is missing, not absolute, or differs from the authorized target.
+func CheckAdmittedWorkspace(execDecisionID string, confirmation *assistantwire.TaskPermissionPreview, resolved *assistantwire.TaskWorkspaceResolved, grant db.TodoDecisionRow, grantOK bool) error {
+	if execDecisionID == "" && confirmation == nil {
+		return nil
+	}
+	if resolved == nil || !proto.NodeAbs(resolved.Path) {
+		return ErrExecutionPermissionChanged
+	}
+	if execDecisionID != "" {
+		if !grantOK || grant.ExecutionWorkspace == "" || !proto.NodeAbs(grant.ExecutionWorkspace) ||
+			resolved.Path != grant.ExecutionWorkspace {
+			return ErrExecutionPermissionChanged
+		}
+		if confirmation != nil && confirmation.Workspace != "" && confirmation.Workspace != grant.ExecutionWorkspace {
+			return ErrExecutionPermissionChanged
+		}
+		return nil
+	}
+	if confirmation.Workspace == "" || !proto.NodeAbs(confirmation.Workspace) || resolved.Path != confirmation.Workspace {
+		return ErrExecutionPermissionChanged
+	}
+	return nil
+}
+
+// OfferCwd returns the offer workspace cwd for mode: a scratch offer has no repository cwd.
+func OfferCwd(mode, cwd string) string {
+	if mode == assistantwire.WorkspaceModeScratch {
+		return ""
+	}
+	return cwd
+}
+
+// PreResolveOffer returns the plan task for a read-only collaboration role's execution offer: it pre-resolves a
+// writable role with a new isolated worktree, falling back to a scratch workspace, and keeps base when none resolves.
+func PreResolveOffer[T any](ctx context.Context, modelSvc *models.Component, role string, base T, prepare func(base T, tier, mode string) T, resolve func(*T) bool) T {
+	if !RoleReadonly(ctx, modelSvc, role) {
+		return base
+	}
+	name, _, found, err := modelSvc.WritableRole(ctx)
+	if err != nil || !found {
+		return base
+	}
+	for _, mode := range []string{assistantwire.WorkspaceModeNew, assistantwire.WorkspaceModeScratch} {
+		cand := prepare(base, name, mode)
+		if resolve(&cand) {
+			return cand
+		}
+	}
+	return base
+}
+
 // ValidateExecutionStart verifies a continuation launch against its recorded owner decision grant.
-func ValidateExecutionStart(readonly bool, permission, machineID, machineEngine, taskMachine, execDecisionID string, launch assistantwire.ResolvedLaunchWire, fit models.StartAgent, grant db.TodoDecisionRow, grantOK bool) error {
+// A read-only grant never starts the read-only role itself: the target must resolve to a writable capability and
+// mode, and a writable role may replace the recorded read-only role while every other target field stays pinned.
+func ValidateExecutionStart(readonly bool, permission, machineID, machineEngine, taskMachine, execDecisionID string, launch assistantwire.ResolvedLaunchWire, fit models.StartAgent, grant db.TodoDecisionRow, grantOK bool, readonlyGrant bool) error {
 	if !SupportsConfirmedMode(machineEngine, launch, fit, permission) || readonly ||
 		machineID != taskMachine || launch.Capability == "readonly" || launch.LegacyMode != permission {
 		return ErrExecutionPermissionChanged
 	}
-	if !grantOK || grant.ID != execDecisionID || grant.ExecutionMode != permission || grant.ExecutionRole != launch.Preset ||
+	if !grantOK || grant.ID != execDecisionID || grant.ExecutionMode != permission || !readonlyGrant && grant.ExecutionRole != launch.Preset ||
 		grant.ExecutionLauncher != cmp.Or(launch.LegacyLauncher, launch.Runtime) || grant.ExecutionAgent != fit.Agent ||
 		grant.ExecutionHost != cmp.Or(launch.Host, machineEngine) {
 		return ErrExecutionPermissionChanged
@@ -396,12 +470,17 @@ func MatchesWorkerMode(permission, capability, actual string, live bool) bool {
 }
 
 // CheckLaunchParams verifies that final launch parameters preserve the confirmed cwd and permission mode.
-func CheckLaunchParams(execDecisionID string, p *assistantwire.TaskPermissionPreview, sourceCwd, taskPerm string, params map[string]any) error {
-	if execDecisionID != "" && (params["cwd"] != sourceCwd || params["permission_mode"] != taskPerm) {
+func CheckLaunchParams(execDecisionID string, p *assistantwire.TaskPermissionPreview, sourceCwd, taskPerm string, resolved *assistantwire.TaskWorkspaceResolved, params map[string]any) error {
+	if execDecisionID != "" && (resolved == nil || !proto.NodeAbs(resolved.Path) || params["cwd"] != sourceCwd || params["cwd"] != resolved.Path || params["permission_mode"] != taskPerm) {
 		return ErrExecutionPermissionChanged
 	}
-	if p != nil && (params["cwd"] != p.Workspace || params["permission_mode"] != p.Effective) {
-		return ErrExecutionPermissionChanged
+	if p != nil {
+		if err := CheckAdmittedWorkspace("", p, resolved, db.TodoDecisionRow{}, false); err != nil {
+			return err
+		}
+		if params["cwd"] != p.Workspace || params["permission_mode"] != p.Effective {
+			return ErrExecutionPermissionChanged
+		}
 	}
 	return nil
 }

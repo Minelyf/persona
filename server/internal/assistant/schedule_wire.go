@@ -34,7 +34,6 @@ func (s *Service) schedule() *schedule.Component {
 	}
 	host := scheduleHost{s, s, s, s, s}
 	c := schedule.NewWithFeatures(host, scheduleBriefing{s}, s.pageRoutine(), s.pushRoutine,
-		schedule.WithOwnedSlotResolver(schedule.OwnedSlotResolver(&s.moduleRuntime)),
 		schedule.WithWaits(cardWaits{s}, &s.questions, s.fleetOn),
 		schedule.WithConversationWaits(host),
 		schedule.WithDirectionSource(host),

@@ -43,9 +43,6 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	if t.hasModuleOwner() {
 		return taskAttemptResult{task: t, handled: true}
 	}
-	if t.owned() {
-		return c.runOwnedSlotOnce(t, due, now, manual, retried, dispatch)
-	}
 	if t.scriptMode() {
 		return c.runScriptTaskOnce(t, due, now, manual, retried, dispatch)
 	}

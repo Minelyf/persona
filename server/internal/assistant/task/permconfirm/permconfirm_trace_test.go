@@ -63,6 +63,15 @@ type permTraceState struct {
 	GrantMode        string `json:"grantMode"`
 	GrantByDefault   bool   `json:"grantByDefault"`
 	GrantStarted     bool   `json:"grantStarted"`
+	RoleCap          string `json:"roleCap"`
+	Workspace        string `json:"workspace"`
+	ReadonlyDone     bool   `json:"readonlyDone"`
+	TargetRole       string `json:"targetRole"`
+	TargetWs         string `json:"targetWs"`
+	GrantRole        string `json:"grantRole"`
+	GrantWs          string `json:"grantWs"`
+	StartRole        string `json:"startRole"`
+	StartWs          string `json:"startWs"`
 }
 
 type permTraceCheckpoint struct {
@@ -136,6 +145,7 @@ type permFixture struct {
 	taskPerm  string
 	taskCap   string
 	requested string
+	workspace string
 }
 
 func permReadyFixture() permFixture {
@@ -171,15 +181,25 @@ func permUnsupportedFixture() permFixture {
 // permPreview resolves one task through the real permconfirm preview policy
 // and computes its revision the way previewTaskPermission does.
 func permPreview(fx permFixture, salt string) assistantwire.TaskPermissionPreview {
+	workspace := fx.workspace
+	if workspace == "" {
+		workspace = "/code/app"
+	}
 	p := assistantwire.TaskPermissionPreview{
 		Requested: fx.requested, Source: "device", Reason: "unverified", AllowedModes: []string{},
-		Machine: "box", Workspace: "/code/app",
+		Machine: "box", Workspace: workspace,
 	}
 	permconfirm.FillTarget(&p, "box", "", fx.launch, fx.fit)
 	permconfirm.EvaluateResolvedPermission(&p, "box", "", fx.launch, fx.fit, false, false, false, fx.taskPerm, fx.taskCap,
 		"", "", fx.requested, "", nil, func() string { return proto.ModeDefault }, func() bool { return false })
-	p.Revision = permconfirm.Revision([]any{p, "title", "prompt", "/code/app", salt})
+	p.Revision = permconfirm.Revision([]any{p, "title", "prompt", workspace, salt})
 	return p
+}
+
+func permPreResolvedFixture() permFixture {
+	fx := permReadyFixture()
+	fx.workspace = "/wt/app/task-todo_1"
+	return fx
 }
 
 func permReview(t *testing.T, row assistantwire.TaskPermissionPreview) (permconfirm.PlanReview, []assistantwire.TaskPermissionPreview) {
@@ -243,11 +263,18 @@ func newPermTraceDriver(t *testing.T, scenario string) *permTraceDriver {
 	return &permTraceDriver{
 		t:           t,
 		rec:         newPermTraceRecorder(t, scenario),
-		state:       permTraceState{Rev: 1},
+		state:       permTraceState{Rev: 1, RoleCap: "writable", Workspace: "existing"},
 		revTokens:   map[string]int{},
 		nextRev:     1,
 		offerTokens: map[string]int{},
 	}
+}
+
+func permTraceWorkspace(path string) string {
+	if strings.HasPrefix(path, "/wt/") {
+		return "isolated"
+	}
+	return "existing"
 }
 
 func (d *permTraceDriver) registerPreviewRevision(rev string) int {
@@ -373,7 +400,7 @@ func permStartCheck(kept *assistantwire.TaskPermissionPreview, deferred bool, pe
 	if err := permconfirm.ValidateTaskPermissionStart(kept, false, permission, fx.taskCap, "box", "", kept.Workspace, "", fx.launch, fx.fit); err != nil {
 		return err
 	}
-	return permconfirm.CheckLaunchParams("", kept, kept.Workspace, permission, map[string]any{
+	return permconfirm.CheckLaunchParams("", kept, kept.Workspace, permission, &assistantwire.TaskWorkspaceResolved{Machine: "box", Path: kept.Workspace}, map[string]any{
 		"cwd": kept.Workspace, "permission_mode": permission,
 	})
 }
@@ -406,8 +433,19 @@ func (d *permTraceDriver) offer(t *testing.T, preview assistantwire.TaskPermissi
 	}
 	d.offerTokens[offer.Revision] = d.state.Rev
 	d.state.OfferRev = d.state.Rev
+	d.state.TargetRole = "writable"
+	d.state.TargetWs = permTraceWorkspace(offer.Workspace)
 	d.rec.step(t, permTraceOffer, d.state)
 	return offer
+}
+
+func (d *permTraceDriver) readonlyComplete(t *testing.T) {
+	t.Helper()
+	if d.state.RoleCap != "readonly" || d.state.ReadonlyDone {
+		t.Fatalf("ReadonlyComplete not enabled in state %+v", d.state)
+	}
+	d.state.ReadonlyDone = true
+	d.rec.step(t, "ReadonlyComplete", d.state)
 }
 
 func (d *permTraceDriver) registerOffer(t *testing.T, offer *assistantwire.TodoExecutionPermission, tok int) {
@@ -457,7 +495,7 @@ func (d *permTraceDriver) recordGrant(t *testing.T, mode, revision string, offer
 	if permconfirm.VerifiedOffer(verified) == nil {
 		t.Fatal("CheckExecutionMode attached no verified offer")
 	}
-	row := db.TodoDecisionRow{ID: "dec_1", GrantsExecute: true}
+	row := db.TodoDecisionRow{ID: "dec_1", GrantsExecute: true, SourceMachine: "box"}
 	permconfirm.ApplyDecisionProvenance(verified, &row)
 	tok := d.offerTokens[revision]
 	if tok == 0 {
@@ -468,6 +506,8 @@ func (d *permTraceDriver) recordGrant(t *testing.T, mode, revision string, offer
 	d.state.RecordedAtRev = d.state.Rev
 	d.state.GrantMode = permTraceMode(row.ExecutionMode)
 	d.state.GrantByDefault = false
+	d.state.GrantRole = "writable"
+	d.state.GrantWs = d.state.TargetWs
 	d.rec.step(t, permTraceRecordGrant, d.state)
 	return row, verified
 }
@@ -488,9 +528,9 @@ func (d *permTraceDriver) replay(t *testing.T, mode, recordedMode string) {
 func (d *permTraceDriver) grantStart(t *testing.T, row db.TodoDecisionRow, fx permFixture) {
 	t.Helper()
 	err := permconfirm.ValidateExecutionGrant(row, fx.launch.LegacyLauncher, fx.launch.Host, row.ExecutionRole,
-		row.ExecutionWorkspace, row.ExecutionWorkspace, true, true, "", "", false, false, "")
+		row.ExecutionWorkspace, row.ExecutionWorkspace, true, true, "", "", false, false, "", false, false)
 	if err == nil {
-		err = permconfirm.ValidateExecutionStart(false, row.ExecutionMode, "box", "", "box", row.ID, fx.launch, fx.fit, row, true)
+		err = permconfirm.ValidateExecutionStart(false, row.ExecutionMode, "box", "", "box", row.ID, fx.launch, fx.fit, row, true, false)
 	}
 	if err != nil {
 		if !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
@@ -500,6 +540,27 @@ func (d *permTraceDriver) grantStart(t *testing.T, row db.TodoDecisionRow, fx pe
 		return
 	}
 	d.state.GrantStarted = true
+	d.state.StartRole = d.state.GrantRole
+	d.state.StartWs = d.state.GrantWs
+	d.rec.step(t, permTraceGrantStartPass, d.state)
+}
+
+// grantStartRebind drives a pre-resolved writable grant switching from the old
+// read-only workspace to the approved isolated workspace.
+func (d *permTraceDriver) grantStartRebind(t *testing.T, row db.TodoDecisionRow, fx permFixture) {
+	t.Helper()
+	cwd := "/code/app"
+	workspace := &assistantwire.TaskWorkspace{Mode: assistantwire.WorkspaceModeNew}
+	if err := permconfirm.BindWorkspace(row, "/home/me", "", fx.launch.LegacyLauncher, fx.launch.Host, row.ExecutionRole,
+		cwd, "box", row.ExecutionMode, "full", func(a, b string) bool { return a == b }, &cwd, &workspace, false, nil); err != nil {
+		t.Fatalf("pre-resolved isolated workspace bind: %v", err)
+	}
+	if err := permconfirm.ValidateExecutionStart(false, row.ExecutionMode, "box", "", "box", row.ID, fx.launch, fx.fit, row, true, false); err != nil {
+		t.Fatalf("pre-resolved execution start: %v", err)
+	}
+	d.state.GrantStarted = true
+	d.state.StartRole = "writable"
+	d.state.StartWs = "isolated"
 	d.rec.step(t, permTraceGrantStartPass, d.state)
 }
 
@@ -758,6 +819,44 @@ func TestPermConfirmTraceExport(t *testing.T) {
 		d.grantStart(t, decisionRow, driftFx)
 		if d.state.GrantStarted {
 			t.Fatalf("stale grant start state = %+v", d.state)
+		}
+	})
+
+	t.Run("readonly_role_pre_resolved_grant_start", func(t *testing.T) {
+		fx := permReadyFixture()
+		row := permPreview(fx, "task-ro")
+		rev, fresh := permReview(t, row)
+		d := newPermTraceDriver(t, "readonly_role_pre_resolved_grant_start")
+		d.state.RoleCap, d.state.Workspace = "readonly", "existing"
+		d.freshPreview(t, row)
+		d.observePreview(t, row)
+		kept, deferred := d.submit(t, rev, cloneRows(fresh))
+		if kept == nil || deferred {
+			t.Fatalf("read-only task apply = %+v deferred=%v", kept, deferred)
+		}
+		d.start(t, kept, deferred, fx)
+		if !d.state.Started {
+			t.Fatalf("read-only task start state = %+v", d.state)
+		}
+		d.readonlyComplete(t)
+
+		targetFx := permPreResolvedFixture()
+		targetRow := permPreview(targetFx, "task-ro")
+		_, targetFresh := permReview(t, targetRow)
+		if targetFresh[0].RoleHandle != "dev" || targetFresh[0].Workspace != targetFx.workspace || targetFresh[0].Reason != "" {
+			t.Fatalf("pre-resolved target preview = %+v", targetFresh[0])
+		}
+		offer := d.offer(t, targetFresh[0])
+		if offer.RoleHandle != "dev" || offer.Workspace != targetFx.workspace || offer.Mode != proto.ModeBypass {
+			t.Fatalf("pre-resolved offer = %+v", offer)
+		}
+		decisionRow, _ := d.recordGrant(t, proto.ModeBypass, offer.Revision, offer, offer)
+		if decisionRow.ExecutionRole != "dev" || decisionRow.ExecutionWorkspace != targetFx.workspace {
+			t.Fatalf("pre-resolved grant = %+v", decisionRow)
+		}
+		d.grantStartRebind(t, decisionRow, targetFx)
+		if !d.state.GrantStarted || d.state.StartWs != "isolated" {
+			t.Fatalf("read-only grant start state = %+v", d.state)
 		}
 	})
 }

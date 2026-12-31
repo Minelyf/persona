@@ -47,5 +47,6 @@
   "feature_removed": "{id} は独立した機能ではなくなったため、オン・オフできません。",
   "feature_not_per_manager": "{id} はアシスタント全体では選べません。各デバイスまたはアシスタントの設定で選びます。",
   "feature_set_through_ui_labs": "{id} は専用の Labs 設定で変更してください。",
-  "feature_set_twice": "リクエストで {id} が 2 回指定されています。1 回だけ送ってください。"
+  "feature_set_twice": "リクエストで {id} が 2 回指定されています。1 回だけ送ってください。",
+  "permission_tier_migration_hint": "保存された権限設定は以前のバージョンの形式です。一度確認する必要があります。現在の権限レベルを確認して保存し、更新を完了してください。"
 }

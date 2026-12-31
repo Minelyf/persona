@@ -75,18 +75,18 @@ func TestValidateExecutionGrantAndStart(t *testing.T) {
 		ExecutionLauncher:  "claude",
 		ExecutionHost:      "herdr",
 	}
-	if err := permconfirm.ValidateExecutionGrant(grant, "claude", "herdr", "different", "/code/app", "/code/app", true, true, "", "", false, false, ""); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+	if err := permconfirm.ValidateExecutionGrant(grant, "claude", "herdr", "different", "/code/app", "/code/app", true, true, "", "", false, false, "", false, false); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
 		t.Fatalf("changed role accepted: %v", err)
 	}
-	if err := permconfirm.ValidateExecutionGrant(grant, "claude", "herdr", "dev", "/code/app", "/code/app", true, true, proto.ModeDefault, "", false, false, ""); err != nil {
+	if err := permconfirm.ValidateExecutionGrant(grant, "claude", "herdr", "dev", "/code/app", "/code/app", true, true, proto.ModeDefault, "", false, false, "", false, false); err != nil {
 		t.Fatalf("matching grant refused: %v", err)
 	}
 	launch := assistantwire.ResolvedLaunchWire{Preset: "dev", LegacyLauncher: "claude", Host: "herdr", LegacyMode: proto.ModeDefault}
 	fit := models.StartAgent{Agent: "claude", Snapshot: "claude", Source: "zshrc"}
-	if err := permconfirm.ValidateExecutionStart(false, proto.ModeDefault, "box", "herdr", "box", "dec_1", launch, fit, grant, true); err != nil {
+	if err := permconfirm.ValidateExecutionStart(false, proto.ModeDefault, "box", "herdr", "box", "dec_1", launch, fit, grant, true, false); err != nil {
 		t.Fatalf("matching execution start refused: %v", err)
 	}
-	if err := permconfirm.ValidateExecutionStart(false, proto.ModeBypass, "box", "herdr", "box", "dec_1", launch, fit, grant, true); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+	if err := permconfirm.ValidateExecutionStart(false, proto.ModeBypass, "box", "herdr", "box", "dec_1", launch, fit, grant, true, false); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
 		t.Fatalf("mismatched mode accepted: %v", err)
 	}
 }
@@ -415,8 +415,9 @@ func TestWorkerPermissionAfterPlanApproval(t *testing.T) {
 func TestCheckLaunchParamsPinsWorkspaceAndMode(t *testing.T) {
 	const checkout, source = "/managed/checkout", "/repo"
 	target := &assistantwire.TaskPermissionPreview{Workspace: checkout, Effective: proto.ModeDefault}
+	resolved := &assistantwire.TaskWorkspaceResolved{Machine: "box", Path: checkout}
 	params := map[string]any{"cwd": checkout, "permission_mode": proto.ModeDefault}
-	if err := permconfirm.CheckLaunchParams("", target, source, proto.ModeDefault, params); err != nil {
+	if err := permconfirm.CheckLaunchParams("", target, source, proto.ModeDefault, resolved, params); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ decision, cwd, mode string }{
@@ -427,7 +428,7 @@ func TestCheckLaunchParamsPinsWorkspaceAndMode(t *testing.T) {
 		{"", checkout, proto.ModeBypass},
 	} {
 		params["cwd"], params["permission_mode"] = tc.cwd, tc.mode
-		if err := permconfirm.CheckLaunchParams(tc.decision, target, source, proto.ModeDefault, params); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+		if err := permconfirm.CheckLaunchParams(tc.decision, target, source, proto.ModeDefault, resolved, params); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
 			t.Fatalf("accepted drift %+v: %v", tc, err)
 		}
 	}

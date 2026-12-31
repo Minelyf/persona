@@ -221,7 +221,7 @@ func (s *Service) readonlyOverlapBlocked(ctx context.Context, taskIndex int, tas
 	parked := todo.Supervision != nil && todo.Supervision.StateOf(todo) == todobook.ReviewParked
 	approved := false
 	if todo.ClosedForGood() {
-		_, approved = s.readonlyWriteApproval(ctx, todo.ID)
+		_, approved = s.readonlyWriteApproval(ctx, todo.ID, true)
 	}
 	if dispatchmatch.ReadonlyParkedDistinctSatisfied(todo.ID, todo.DoneAt != nil, parked, reasons, ownerOverlapOverrideReason) ||
 		dispatchmatch.ReadonlyGateSatisfied(todo.ID, todo.DoneAt != nil, reasons, ownerStarts(ctx) || ownerView, ownerOverlapOverrideReason) ||
@@ -254,7 +254,7 @@ func (s *Service) admitReadonlyReviews(ctx context.Context, admit *taskapp.Reado
 			if !todo.ClosedForGood() || !readonly {
 				continue
 			}
-			if _, approved := s.readonlyWriteApproval(ctx, id); approved {
+			if _, approved := s.readonlyWriteApproval(ctx, id, true); approved {
 				continue
 			}
 		}

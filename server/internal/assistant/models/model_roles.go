@@ -276,6 +276,35 @@ func (c *Component) activeTiers(ctx context.Context, profile *ModelProfile, role
 	return profile, nil
 }
 
+// WritableRole returns the collaboration role an execution continuation should pre-resolve when its predecessor ran
+// on a read-only role: the effective default role when writable, otherwise the first writable non-supervision role by
+// handle. A missing catalog, unreadable profile or catalog without a writable role returns found false.
+func (c *Component) WritableRole(ctx context.Context) (name string, tier ModelTier, found bool, err error) {
+	profile, err := c.ActiveTiers(ctx)
+	if err != nil || profile == nil {
+		return "", ModelTier{}, false, err
+	}
+	try := func(handle string) (string, ModelTier, bool) {
+		own, ok := profile.LookupTier(handle)
+		if !ok || profile.Tiers[own].Readonly {
+			return "", ModelTier{}, false
+		}
+		return own, profile.Tiers[own], true
+	}
+	if own, tier, ok := try(EffectiveDefaultRole(profile.Tiers, string(profile.DefaultRole))); ok {
+		return own, tier, true, nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(profile.Tiers)) {
+		if id == "" || id == SuperviseRole {
+			continue
+		}
+		if own, tier, ok := try(id); ok {
+			return own, tier, true, nil
+		}
+	}
+	return "", ModelTier{}, false, nil
+}
+
 // RolePolicy returns the role a dispatch would use, by name or alias, and its tier contract (its read-only hard
 // constraint, delegation mode and role-level permission default). An empty handle names the effective default role
 // when collaboration roles are enabled; with the experiment off an unnamed dispatch uses the Agents binding rather

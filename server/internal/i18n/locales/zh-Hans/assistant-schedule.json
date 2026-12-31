@@ -17,7 +17,6 @@
   "task_state_changed": "任务状态笔记已更新。请重新打开编辑器后再试。",
   "unsupported_mode": "此定时任务的执行方式暂不可用。",
   "script_review_summary": "允许定时脚本「{title}」在 {machine} 的 {directory} 中运行（输出模式：{output}）吗？",
-  "script_review_source_label": "脚本：",
   "script_approval_required": "此定时脚本的程序内容、参数、工作目录、执行电脑或计划配置未获本人授权，需要重新确认。",
   "script_manual_denied": "此定时脚本未获准手动触发运行。",
   "script_node_unsupported": "所选电脑暂不支持定时脚本执行，请升级节点后重试。",

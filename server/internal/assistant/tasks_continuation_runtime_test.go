@@ -153,18 +153,18 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 func TestContinuationStopsAndReleasesOtherNonClaudeRuntimes(t *testing.T) {
 	t.Run("closeable_runtimes", func(t *testing.T) {
 		for _, tc := range []struct {
-			name, agent, instance, sid string
+			name, agent, instance, sid, status string // #12475: a runtime's cached interrupted or offline is no stop
 		}{
-			{"paseo", "paseo", "paseo", "paseo-agent-42"},
-			{"opencode", "opencode", "opencode", "opencode-ses-9"},
-			{"t3code", "t3code", "t3code", "t3code-thr-7"},
+			{"paseo", "paseo", "paseo", "paseo-agent-42", proto.StatusWorking},
+			{"opencode", "opencode", "opencode", "opencode-ses-9", proto.StatusInterrupted},
+			{"t3code", "t3code", "t3code", "t3code-thr-7", proto.StatusOffline},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				e := newThreadEnv(t, nil)
 				closeable := true
 				e.sessions("box", proto.Session{
 					SessionID: tc.sid, Agent: tc.agent, SourceKind: proto.SourceRuntime, SourceInstanceID: tc.instance,
-					Status:       proto.StatusWorking,
+					Status:       tc.status,
 					Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Close: &closeable},
 				})
 				putTodo(e.s, Todo{ID: "todo_rt", Title: "Runtime task", Origin: "m1",

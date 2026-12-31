@@ -132,6 +132,16 @@ func TestModelConfigReadsEachSettingOnce(t *testing.T) {
 	}
 }
 
+// modelConfigBody adds the unified permission state fields the model-config routes project from the server settings.
+func modelConfigBody(s *Component, ctx context.Context, body map[string]any) map[string]any {
+	sv := s.host.Settings(ctx)
+	if tier := sv.WirePermissionTier(); tier != "" {
+		body["permission_tier"] = tier
+	}
+	addPermissionState(body, sv, s.host.Lang(ctx))
+	return body
+}
+
 // The memo changes how often the settings are read, not what the pages say: both bodies are byte for byte what
 // the same reads straight from the store give.
 func TestModelConfigMemoChangesNoAnswer(t *testing.T) {
@@ -150,7 +160,7 @@ func TestModelConfigMemoChangesNoAnswer(t *testing.T) {
 		}
 		purposes = append(purposes, p)
 	}
-	if got, want := modelRequest(s, "GET", "", "").Body.String(), jsonBody(t, map[string]any{"purposes": purposes, "providers": providers, "default_permission_mode": s.host.Settings(ctx).defaultPermissionMode}); got != want {
+	if got, want := modelRequest(s, "GET", "", "").Body.String(), jsonBody(t, modelConfigBody(s, ctx, map[string]any{"purposes": purposes, "providers": providers, "default_permission_mode": s.host.Settings(ctx).defaultPermissionMode})); got != want {
 		t.Fatalf("GET model-config changed with the memo:\n got %s\nwant %s", got, want)
 	}
 	for _, id := range append(ids, "inbox.draft", "translate") {
@@ -163,7 +173,7 @@ func TestModelConfigMemoChangesNoAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		p.Inheritance = s.purposeInheritance(s.withInheritanceSnapshot(ctx), p, evaluated, providers)
-		if got, want := modelRequest(s, "GET", id, "").Body.String(), jsonBody(t, map[string]any{"purpose": p, "providers": providers, "default_permission_mode": s.host.Settings(ctx).defaultPermissionMode}); got != want {
+		if got, want := modelRequest(s, "GET", id, "").Body.String(), jsonBody(t, modelConfigBody(s, ctx, map[string]any{"purpose": p, "providers": providers, "default_permission_mode": s.host.Settings(ctx).defaultPermissionMode})); got != want {
 			t.Fatalf("GET purposes/%s changed with the memo:\n got %s\nwant %s", id, got, want)
 		}
 	}

@@ -174,3 +174,31 @@ type pointerFold struct{ saved **bool }
 
 func (f pointerFold) SavedFold() *bool  { return *f.saved }
 func (f pointerFold) SaveFold(on *bool) { *f.saved = on }
+
+// The portable settings copy boundary stays limited to the five boolean preferences: permissions, approvals,
+// grants, credentials, routing and paths never travel between assistants.
+func TestSettingsCopyKeysStayFiveBooleanPreferences(t *testing.T) {
+	want := []assistantwire.SettingsCopyKey{
+		assistantwire.CopyIdleAutoCompact,
+		assistantwire.CopyMainBackgroundFolded,
+		assistantwire.CopyMainTasksQuiet,
+		assistantwire.CopyRecentTaskChats,
+		assistantwire.CopySupervisedTasksQuietUnread,
+	}
+	if len(portableKeys) != len(want) {
+		t.Fatalf("portableKeys has %d entries, want %d: %v", len(portableKeys), len(want), portableKeys)
+	}
+	for i, key := range want {
+		if portableKeys[i] != key {
+			t.Fatalf("portableKeys[%d] = %q, want %q", i, portableKeys[i], key)
+		}
+	}
+	for _, key := range portableKeys {
+		lower := strings.ToLower(string(key))
+		for _, forbidden := range []string{"permission", "approval", "grant", "credential", "secret", "token", "mode", "tier", "policy"} {
+			if strings.Contains(lower, forbidden) {
+				t.Fatalf("portable key %q leaks a non-preference boundary", key)
+			}
+		}
+	}
+}

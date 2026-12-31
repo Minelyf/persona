@@ -219,6 +219,9 @@ type SettingsView struct {
 	permissionTier string
 	// resolvedPermissionTier is the effective three-tier permission level always projected to clients.
 	resolvedPermissionTier string
+	// permissionState is the single server-derived permission and orchestration state projected on /model-config.
+	permissionState    assistantwire.PermissionState
+	permissionStateSet bool
 	// limitFallbacks are the launchers a usage limit falls back to, as saved (CleanLimitFallbacks cleans them).
 	limitFallbacks []string
 
@@ -259,6 +262,21 @@ func (v SettingsView) WirePermissionTier() string {
 		return v.resolvedPermissionTier
 	}
 	return v.permissionTier
+}
+
+// WithPermissionState carries the single server-derived permission and orchestration state projected on /model-config.
+func (v SettingsView) WithPermissionState(state assistantwire.PermissionState) SettingsView {
+	v.permissionState, v.permissionStateSet = state, true
+	return v
+}
+
+// PermissionState returns the unified permission state, deriving a conservative state when the host supplied only
+// the legacy permission tier and default mode fields.
+func (v SettingsView) PermissionState() assistantwire.PermissionState {
+	if v.permissionStateSet {
+		return v.permissionState
+	}
+	return dispatchcap.ResolveGlobalPermissionState(v.permissionTier, v.defaultPermissionMode, "", nil, nil)
 }
 
 // WithMainCompactWindow returns a copy of v carrying the global assistant.main_compact_window value.

@@ -31,6 +31,9 @@ INVARIANTS = [
     "I5_SingleDecisionRecorded",
     "I6_GrantRecordedAtRevision",
     "I7_GrantStartMatchesRecorded",
+    "I8_ReadonlyRoleStartsApprovedWritableTarget",
+    "I9_ReadonlyOfferPreResolvesTarget",
+    "I10_GrantMatchesPreResolvedTarget",
 ]
 
 # Each mutation changes exactly one guard/definition. ``old`` must occur
@@ -101,9 +104,42 @@ MUTANTS = [
         "new": "GrantStartRevisionOK == TRUE",
         "expect_kills": ["I7_GrantStartMatchesRecorded"],
     },
+    {
+        "id": "M9_readonly_offer_pins_readonly_role",
+        "title": "Offer pins the read-only role instead of pre-resolving a writable role",
+        "target": "I9_ReadonlyOfferPreResolvesTarget",
+        "old": '  /\ targetRole\' = IF (roleCap = "readonly" /\ ~StrictPreResolve) THEN roleCap ELSE "writable"',
+        "new": '  /\ targetRole\' = roleCap',
+        "expect_kills": ["I9_ReadonlyOfferPreResolvesTarget"],
+    },
+    {
+        "id": "M10_readonly_offer_pins_old_workspace",
+        "title": "Offer pins the old existing workspace instead of an isolated workspace",
+        "target": "I9_ReadonlyOfferPreResolvesTarget",
+        "old": '  /\ targetWs\' = IF (roleCap = "readonly" /\ StrictPreResolve) THEN "isolated" ELSE workspace',
+        "new": "  /\ targetWs' = workspace",
+        "expect_kills": ["I9_ReadonlyOfferPreResolvesTarget"],
+    },
+    {
+        "id": "M11_record_unapproved_target_workspace",
+        "title": "RecordGrant records the old workspace instead of the pre-resolved target",
+        "target": "I10_GrantMatchesPreResolvedTarget",
+        "old": "  /\ grantWs' = targetWs",
+        "new": "  /\ grantWs' = workspace",
+        "expect_kills": ["I10_GrantMatchesPreResolvedTarget"],
+    },
+    {
+        "id": "M12_grant_start_uses_unapproved_workspace",
+        "title": "GrantStartPass starts in the old workspace instead of the approved target",
+        "target": "I8_ReadonlyRoleStartsApprovedWritableTarget",
+        "old": "  /\ startWs' = grantWs",
+        "new": "  /\ startWs' = workspace",
+        "expect_kills": ["I8_ReadonlyRoleStartsApprovedWritableTarget"],
+    },
 ]
 
 CFG_TEMPLATE = """CONSTANTS StrictRev = TRUE
+StrictPreResolve = TRUE
 INIT Init
 NEXT Next
 INVARIANT {inv}

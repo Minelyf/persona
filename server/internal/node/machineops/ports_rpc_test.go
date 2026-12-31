@@ -1,13 +1,18 @@
 package machineops
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/node/screenport"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/streams"
 	"pgregory.net/rapid"
 )
 
@@ -123,4 +128,100 @@ func TestRapidScreenLinksSerializesAdmissionAndEndAll(t *testing.T) {
 			rt.Fatalf("opens = %d, want %d", got, wantOpens)
 		}
 	})
+}
+
+// The approval is a host decision for one configured machine. A stale cleanup
+// must not revoke the next grant, even when it uses the same dial function.
+func TestScreenProviderSelection(t *testing.T) {
+	var g ScreenLinks
+	on := func() bool { return true }
+	dial := func(context.Context) (net.Conn, error) { t.Fatal("unexpected dial"); return nil, nil }
+	if _, ok := g.BindProvider(on, "chosen", dial); ok {
+		t.Fatal("bound without a transport")
+	}
+	g.Set(&blockingLinks{})
+	if _, ok := g.BindProvider(on, "chosen", dial); ok {
+		t.Fatal("bound before the authenticated handoff")
+	}
+	g.SetMachine("other")
+	if _, ok := g.BindProvider(on, "chosen", dial); ok {
+		t.Fatal("unselected node advertised a source")
+	}
+	g.SetMachine("chosen")
+	if _, ok := g.BindProvider(func() bool { return false }, "chosen", dial); ok {
+		t.Fatal("bound while disabled")
+	}
+	stop, ok := g.BindProvider(on, "chosen", dial)
+	if !ok {
+		t.Fatal("selected node refused")
+	}
+	if _, ok := g.BindProvider(on, "chosen", dial); ok {
+		t.Fatal("second provider displaced the first")
+	}
+	g.EndAll()
+	if g.provider != nil {
+		t.Fatal("disable retained the binding")
+	}
+	release, ok := g.BindProvider(on, "chosen", dial)
+	if !ok {
+		t.Fatal("fresh selection refused")
+	}
+	stop()
+	if g.provider == nil {
+		t.Fatal("stale stop revoked the new provider")
+	}
+	release()
+	if g.provider != nil {
+		t.Fatal("stop retained the binding")
+	}
+	g.Set(nil)
+	if _, ok := g.BindProvider(on, "chosen", dial); ok {
+		t.Fatal("disconnected node advertised a source")
+	}
+}
+
+func TestScreenProviderRevokedDuringDial(t *testing.T) {
+	var g ScreenLinks
+	raw := &blockingLinks{}
+	g.Set(raw)
+	g.SetMachine("chosen")
+	on := func() bool { return true }
+	mux := streams.New(func(string, any) error { return nil })
+	t.Cleanup(mux.CloseAll)
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	entered := make(chan struct{})
+	stop, ok := g.BindProvider(on, "chosen", func(ctx context.Context) (net.Conn, error) {
+		close(entered)
+		<-ctx.Done()
+		return conn, nil // a late success cannot become a link or a plain stream
+	})
+	if !ok {
+		t.Fatal("bind refused")
+	}
+	d := NewPortDialer(nil, mux, &g, on, nil, nil, nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.Dial(t.Context(), []byte(`{"id":"late","port":5900,"pair":"pair","link":true}`))
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("provider did not start")
+	}
+	stop()
+	select {
+	case err := <-done:
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != "session_gone" || mux.Len() != 0 || raw.opened.Load() != 0 {
+			t.Fatalf("revoked dial = %v, streams = %d, opens = %d", err, mux.Len(), raw.opened.Load())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("revocation did not cancel the dial")
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("late connection not closed: %v", err)
+	}
 }

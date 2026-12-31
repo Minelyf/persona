@@ -47,7 +47,7 @@ func databaseFixture(t *testing.T, seed string) string {
 
 const seedProfile = `
 INSERT INTO settings(key,value) VALUES
- ('assistant','{"notes":"About the owner","machine_id":"old-computer","launcher":"local","timezone":"UTC","main":"omitted-session"}'),
+ ('assistant','{"notes":"About the owner","machine_id":"old-computer","launcher":"local","timezone":"UTC","main":"omitted-session","permission_tier":"acceptEdits","default_permission_mode":"acceptEdits","orchestration_policy":"guided"}'),
  ('assistant.tasks','[{"title":"Briefing","repeat":"daily","session_id":"omitted-session","last_error":"omitted-error"}]'),
  ('assistant.directions','{"omitted-session":{"name":"Gardening","notes":"Plant herbs"}}'),
  ('assistant.places','[{"name":"Park","latitude":1,"longitude":2}]'),
@@ -91,7 +91,7 @@ func TestReadOnlyProfile(t *testing.T) {
 	if strings.Contains(string(data), "omitted-") {
 		t.Fatal("credential or runtime state in profile")
 	}
-	for _, name := range []string{"Shop", "Home", "high", "2030-01-01", "Kitchen", "Gardening", "Briefing", "Park", "Group receipts", "Seasonal news", "Watch seeds", "garden-login", "calendar", "me@example.com", "Model provider", "green"} {
+	for _, name := range []string{"Shop", "Home", "high", "2030-01-01", "Kitchen", "Gardening", "Briefing", "Park", "Group receipts", "Seasonal news", "Watch seeds", "garden-login", "calendar", "me@example.com", "Model provider", "green", "assistant.permission_tier", "default_permission_mode"} {
 		if !strings.Contains(string(data), name) {
 			t.Errorf("missing %q", name)
 		}

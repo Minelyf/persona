@@ -172,23 +172,23 @@ func TestStopContinuedTaskAgentsDoesNotForgiveCompanionUUIDLegacyText(t *testing
 	})
 }
 
-// When a stopped alias row sorts before the live exact row for one id, presence must still report the
-// agent as not stopped: any live matching row wins.
-func TestTodoAgentStopPresenceLiveRowWinsOverStoppedAlias(t *testing.T) {
-	const id = "agy-deadbeef"
-	e := newTodoEnv(t, nil)
-	stoppedAlias := proto.Session{SessionID: "agy-offline-fork", Status: proto.StatusOffline}
-	stoppedAlias.SetAliases([]string{id})
-	liveExact := proto.Session{SessionID: id, Status: proto.StatusWorking}
-	e.sessions("server", stoppedAlias, liveExact)
-	a := TodoAgent{MachineID: "server", SessionID: id}
-
-	stopped, listed := e.s.todoAgentStopPresence(context.Background(), a)
-	if !listed {
-		t.Fatal("listed = false, want true")
-	}
-	if stopped {
-		t.Fatal("stopped = true with a live exact row, want false (any live match wins)")
+func TestStopContinuedTaskAgentsRechecksTheOwnerAndTheComputer(t *testing.T) { // #12475
+	e, pane, lists := newTodoEnv(t, nil), proto.Session{SessionID: "agy-w1-p1", Status: proto.StatusWorking}, 0
+	pane.SetAliases([]string{"agy-11111111-2222-4333-8444-555555555555"}) // the pane carries the linked companion id
+	e.sessions("server", pane)
+	putTodo(e.s, Todo{ID: "todo_a", Agents: []TodoAgent{{MachineID: "server", SessionID: "agy-11111111-2222-4333-8444-555555555555"}}})
+	putTodo(e.s, Todo{ID: "todo_b"}) // takes the pane's own id during the lookup: only the recheck of every name can see it
+	e.f.beforeNodeCall(DeviceSessionsList, func(ctx context.Context, _ DeviceCall) error {
+		if lists++; lists == 2 { // after the companion pre-check's read, before the stop's
+			return e.s.linkTodoAgent(ctx, "todo_b", "server", "agy-w1-p1", "", "", "agy")
+		}
+		return nil
+	})
+	_, moved := e.s.stopContinuedTaskAgents(t.Context(), todoNow(e.s, "todo_a"))
+	e.f.setMachineDown(e.s, "server", true) // listed but unreachable: its rows are only cached, so nothing is stopped
+	_, down := e.s.stopContinuedTaskAgents(t.Context(), todoNow(e.s, "todo_b"))
+	if !strings.Contains(fmt.Sprint(moved), "changed hands") || !strings.Contains(fmt.Sprint(down), "its computer is unavailable") || len(stopCallIDs(e)) != 0 || e.s.idleCloseFenceActive("server", "agy-w1-p1") {
+		t.Fatalf("moved: %v; unreachable: %v; stops %v", moved, down, stopCallIDs(e))
 	}
 }
 

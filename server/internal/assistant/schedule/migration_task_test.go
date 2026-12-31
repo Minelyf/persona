@@ -55,7 +55,7 @@ func TestMigrationTaskSelectionAndRebindPath(t *testing.T) {
 		{name: "module owned", task: func() Task {
 			task := migrationTestTask("owned")
 			task.ExecutionMachineID = source
-			task.Owner = &taskOwner{Module: "health", Key: "sleep"}
+			task.Owner = ownerMarker(map[string]any{"module": "health", "key": "sleep"})
 			return task
 		}(), want: migrationTaskNotSelected},
 	}
@@ -169,7 +169,7 @@ func TestMigrationInspectOwnChatAndSelection(t *testing.T) {
 	unselected.SessionID = "conversation-3"
 	owned := migrationTestTask("owned")
 	owned.ExecutionMachineID = "source-machine"
-	owned.Owner = &taskOwner{Module: "health", Key: "sleep"}
+	owned.Owner = ownerMarker(map[string]any{"module": "health", "key": "sleep"})
 
 	c, _ := newMigrationTestComponent(t, []Task{
 		explicit, conversation, ownChat, disabled, other, unselected, owned,

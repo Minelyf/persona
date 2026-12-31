@@ -18,3 +18,9 @@ apply-provenance	internal/assistant/task/permconfirm/context.go	func ApplyDecisi
 replay-mode	internal/assistant/task/permconfirm/context.go	func CheckReplayExecutionMode	refuses a replay that asks for a different execution mode
 execution-grant	internal/assistant/task/permconfirm/policy.go	func ValidateExecutionGrant	validates a continuation against the recorded owner decision grant
 execution-start	internal/assistant/task/permconfirm/policy.go	func ValidateExecutionStart	validates a continuation launch against the recorded owner decision grant
+execution-offer-pre-resolve	internal/assistant/tasks_plan.go	func \(s \*Service\) executionOffer	pre-resolves a writable role and isolated workspace for a read-only role's execution offer
+writable-role	internal/assistant/models/model_roles.go	func \(c \*Component\) WritableRole	selects the writable collaboration role for a read-only continuation offer
+role-readonly	internal/assistant/task/permconfirm/policy.go	func RoleReadonly	reports whether a role handle names a read-only collaboration role
+grant-role-readonly	internal/assistant/task/permconfirm/policy.go	func GrantRoleReadonly	reports whether a grant was recorded from a read-only role
+bind-workspace	internal/assistant/task/permconfirm/continuation.go	func BindWorkspace	binds a continuation to the grant workspace or an approved isolated workspace
+bind-grant-fields	internal/assistant/task/permconfirm/apply.go	func BindGrantFields	writes a verified execution grant while keeping a rebindable writable role

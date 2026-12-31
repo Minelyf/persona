@@ -104,11 +104,11 @@ func TestRapidExecutionOfferToStart(t *testing.T) {
 			permconfirm.ApplyDecisionProvenance(verified, &row)
 			launch := r
 			launch.LegacyMode, launch.Capability = mode, dispatchcap.ModeRequiredCeiling(mode)
-			if err := permconfirm.ValidateExecutionStart(false, mode, "box", proto.EngineHerdr, "box", row.ID, launch, fit, row, true); err != nil {
+			if err := permconfirm.ValidateExecutionStart(false, mode, "box", proto.EngineHerdr, "box", row.ID, launch, fit, row, true, false); err != nil {
 				rt.Fatalf("grant %+v failed to start on %+v: %v", row, fit, err)
 			}
 			row.ExecutionHost += "-changed"
-			if err := permconfirm.ValidateExecutionStart(false, mode, "box", proto.EngineHerdr, "box", row.ID, launch, fit, row, true); err == nil {
+			if err := permconfirm.ValidateExecutionStart(false, mode, "box", proto.EngineHerdr, "box", row.ID, launch, fit, row, true, false); err == nil {
 				rt.Fatal("accepted host drift")
 			}
 		}

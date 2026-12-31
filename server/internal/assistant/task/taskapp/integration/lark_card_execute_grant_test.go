@@ -586,6 +586,10 @@ func (h *larkGrantHub) DeviceCall(_ context.Context, call w.DeviceCall) (json.Ra
 		return json.RawMessage(`{"ok":true}`), nil
 	case w.DeviceSessionRename, w.DeviceSessionRenameTabIfCurrent:
 		return json.RawMessage(`{"ok":true}`), nil
+	case "session.stop": // a node's stop receipt (#12475: an answer without it is no stop)
+		return json.RawMessage(`{"stopped":true}`), nil
+	case "session.close":
+		return json.RawMessage(`{"ok":true}`), nil
 	default:
 		return json.RawMessage(`{}`), nil
 	}

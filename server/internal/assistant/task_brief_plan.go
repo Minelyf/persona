@@ -24,7 +24,7 @@ func briefRequiredForPolicy(t *PlanTask, modelLed bool) (string, error) {
 	return taskapp.CheckPlanBrief(t.Title, &t.Goal, &t.ContinuesWhy, t.Continues != "", t.DoneWhen, t.Readonly, modelLed)
 }
 
-func (s *Service) readonlyWriteApproval(ctx context.Context, id string) (time.Time, bool) {
+func (s *Service) readonlyWriteApproval(ctx context.Context, id string, includeScoped bool) (time.Time, bool) {
 	st, ok := s.store().(interface {
 		ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error)
 	})
@@ -51,7 +51,7 @@ func (s *Service) readonlyWriteApproval(ctx context.Context, id string) (time.Ti
 	if todo, ok := s.todoNow(id); ok && readonlyAt.IsZero() {
 		readonlyAt = taskapp.ReadonlyAgentsFallback(len(todo.Agents), func(i int) (string, time.Time) { return todo.Agents[i].Source, todo.Agents[i].LinkedAt })
 	}
-	return taskapp.OwnerReadonlyApproval(rows, readonlyAt)
+	return taskapp.OwnerReadonlyApproval(rows, readonlyAt, includeScoped)
 }
 
 func (s *Service) openSuccessor(id string) (Todo, bool) {
@@ -126,7 +126,7 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 	if t.ReadonlyScopeChange, err = taskapp.CheckReadonlyReuse(id, why, t.CallerPermission, t.Capability); err == nil && t.ReadonlyScopeChange {
 		t.ReadonlyOwnerApproved = ownerStarts(ctx)
 		if !t.ReadonlyOwnerApproved {
-			_, t.ReadonlyOwnerApproved = s.readonlyWriteApproval(ctx, id)
+			_, t.ReadonlyOwnerApproved = s.readonlyWriteApproval(ctx, id, false)
 		}
 		if t.ReadonlyOwnerApproved {
 			t.ReadonlyScopeChange = false
@@ -179,7 +179,7 @@ func (s *Service) freshReadonlyContinuation(ctx context.Context, machine, conver
 	}
 	return taskapp.AllowReadonlyContinuation(s.autonomousCaller(ctx, machine, conversation).Allowed() && !s.sessionSpacePolicyBlocked(ctx, machine, conversation),
 		pred.agent.MachineID == t.Machine, s.planSupervisorOrchestrates(ctx, machine, conversation, []PlanTask{*t}), todobook.TodoHasActiveAgent(todo),
-		func() (proto.Session, bool, bool, error) { return s.todoAgentStopPresenceRow(ctx, pred.agent) }, func() bool { return s.trustedInternalCaller(ctx, machine, conversation) })
+		func() (proto.Session, bool, bool, error) { return s.todoAgentStopPresenceRow(ctx, pred.agent, false) }, func() bool { return s.trustedInternalCaller(ctx, machine, conversation) })
 }
 
 // planBriefs gives each task of a plan from conversation (on machine) its brief as it will be kept, for the card to

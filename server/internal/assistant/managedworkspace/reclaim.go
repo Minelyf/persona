@@ -20,6 +20,37 @@ type reclaimStore interface {
 	TakeWorkspaceMergeProbes(context.Context, taskworkspace.ReclaimCandidate) ([]string, error)
 }
 
+// MergeProofStore is the manager repository's post-commit delivery-fact surface.
+type MergeProofStore interface {
+	SaveWorkspaceDeliveryMerge(ctx context.Context, manager, todo string, proof taskworkspace.MergeProof) (changed bool, err error)
+}
+
+// SaveWorkspaceDeliveryMerge persists a terminal merge observation and wakes
+// workspace reclaim only when the evidence changed. The proof is saved as
+// observed: the canonical-delivery confirmation gate belongs to the retired
+// module event confirmation and must not filter evidence writes.
+func SaveWorkspaceDeliveryMerge(
+	ctx context.Context,
+	st platform.Store,
+	managerID, todoID string,
+	proof taskworkspace.MergeProof,
+	wake *ReclaimWake,
+	logf func(format string, args ...any),
+) {
+	store, ok := st.(MergeProofStore)
+	if !ok || store == nil {
+		return
+	}
+	changed, err := store.SaveWorkspaceDeliveryMerge(ctx, managerID, todoID, proof)
+	if err != nil {
+		if logf != nil {
+			logf("task %s: save workspace merge evidence: %v", todoID, err)
+		}
+	} else if changed && wake != nil {
+		wake.Notify()
+	}
+}
+
 // ReclaimWake coalesces task, PR and policy changes while a pass is running.
 type ReclaimWake struct {
 	once sync.Once

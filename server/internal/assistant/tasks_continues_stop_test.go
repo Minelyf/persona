@@ -96,7 +96,7 @@ func TestStopContinuedTaskAgentsNoTerminalCloseFallback(t *testing.T) {
 			{"codex_read_only", &rpc.Error{Code: "codex_read_only", Message: "read-only session"}},
 			{"agent_busy", &rpc.Error{Code: "agent_busy", Message: "agent is busy"}},
 			{"plain_non_rpc_error", errors.New("close failed")},
-			{"not_found_while_listed_live", &rpc.Error{Code: codeSessionNotFound, Message: "session not found"}},
+			{"not_found_while_listed_live", &rpc.Error{Code: codeSessionNotFound, Message: "session not found"}}, {"close_without_receipt", nil}, // #12475
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

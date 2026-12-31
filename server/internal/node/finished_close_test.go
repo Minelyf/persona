@@ -232,45 +232,45 @@ func TestFinishedHerdrTerminalRunningDuringReclaimQueryKeepsPane(t *testing.T) {
 }
 
 func TestFinishedHerdrTerminalSavesTailBeforeClose(t *testing.T) {
-	n, f, _ := keptAgent(t)
-	n.dir = t.TempDir()
-	f.setScreen("w1:p1", "terminal tail")
-	t0 := time.Now()
-	rounds(t, n, t0, 0, testGrace)
-	calls := f.trace("pane.read", "tab.close", "pane.close")
-	if len(calls) < 2 || !strings.Contains(calls[len(calls)-1], ".close") ||
-		!slices.ContainsFunc(calls[:len(calls)-1], func(call string) bool {
-			return strings.Contains(call, `"source":"recent"`)
-		}) {
-		t.Fatalf("expected recent tail read before close: %v", calls)
-	}
-	files, err := filepath.Glob(filepath.Join(n.dir, "finished-terminal-tails", "*.txt"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("expected one tail file: %v, %v", files, err)
-	}
-	got, err := os.ReadFile(files[0])
-	if err != nil || !strings.Contains(string(got), "terminal tail") {
-		t.Fatalf("unexpected tail %q: %v", got, err)
-	}
-}
-
-// What a finished terminal still shows is lost with its pane: while the tail cannot be saved, the pane stays.
-func TestFinishedHerdrTerminalKeepsPaneWhenTailSaveFails(t *testing.T) {
-	n, f, _ := keptAgent(t)
-	n.dir = t.TempDir()
-	f.setScreen("w1:p1", "terminal tail")
-	inTheWay := filepath.Join(n.dir, "finished-terminal-tails")
-	writeFile(t, inTheWay, "")
-	t0 := time.Now()
-	staysOpen(t, n, f, t0, 0, testGrace)
-	if !slices.ContainsFunc(f.trace("pane.read"), func(call string) bool { return strings.Contains(call, `"source":"recent"`) }) {
-		t.Fatal("the round never came to saving the tail")
-	}
-	if err := os.Remove(inTheWay); err != nil {
-		t.Fatal(err)
-	}
-	if got := rounds(t, n, t0, 2*testGrace); len(got[0]) != 1 {
-		t.Fatalf("with the tail saved the round closed %q", got)
+	for failure, attempts := range map[string]int{"none": 1, "read": 2, "write": 2} {
+		t.Run(failure, func(t *testing.T) {
+			n, f, _ := keptAgent(t)
+			dir, t0 := filepath.Join(n.dir, "finished-terminal-tails"), time.Now()
+			f.setScreen("w1:p1", "terminal tail")
+			f.after(func(c herdrCall) {
+				if c.Method == "tab.close" || c.Method == "pane.close" {
+					files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+					if err != nil || len(files) != 1 || readFile(t, files[0]) != "terminal tail" {
+						t.Errorf("expected one saved tail at close: %v, %v", files, err)
+					}
+				}
+			})
+			staysOpen(t, n, f, t0, 0)
+			switch failure {
+			case "read":
+				f.handle("pane.read", func(p map[string]any) any {
+					if p["source"] == "recent" {
+						return herdrFail{Code: "internal", Message: "scrollback unavailable"}
+					}
+					return map[string]any{"read": map[string]any{"text": "terminal tail"}}
+				})
+				staysOpen(t, n, f, t0, testGrace)
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("unexpected storage after failed read: %v", err)
+				}
+				f.handle("pane.read", nil)
+			case "write":
+				writeFile(t, dir, "")
+				staysOpen(t, n, f, t0, testGrace)
+				mustNoErr(t, os.Remove(dir))
+			}
+			got := rounds(t, n, t0, time.Duration(attempts)*testGrace)
+			calls := f.trace("pane.read", "tab.close", "pane.close")
+			if !slices.Equal(got[0], []string{"w1:p1"}) || len(f.trace("tab.close", "pane.close")) != 1 ||
+				!strings.Contains(calls[len(calls)-1], ".close") || strings.Count(strings.Join(calls, "\n"), `"source":"recent"`) != attempts {
+				t.Fatalf("expected recent tail read before close: %v, %v", got, calls)
+			}
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -12,6 +13,11 @@ import (
 )
 
 var errUnsupportedTaskMode = i18n.Err("assistant-schedule.unsupported_mode")
+
+// ErrOwnedTask is returned when a generic task or script-authorization API
+// targets a task carrying the retained top-level module owner marker. The
+// task is invisible to generic views, so HTTP callers normally see not found.
+var ErrOwnedTask = errors.New("task belongs to a module schedule slot")
 
 // The original task collection defaults to Agent definitions. Reject unknown
 // modes before a prompt, a model or a session can be selected.

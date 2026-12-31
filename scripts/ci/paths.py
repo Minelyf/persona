@@ -682,6 +682,11 @@ def _prune_shallow_via_alternate_mirror(mirror_repo):
         shallow_path.write_text("\n".join(remaining) + "\n", encoding="utf-8")
     else:
         shallow_path.unlink(missing_ok=True)
+    print(
+        f"paths: pruned {pruned} shallow boundary commit(s) via local alternate mirror {mirror_repo} "
+        f"({len(remaining)} remaining)",
+        file=sys.stderr,
+    )
     return True
 
 
@@ -699,6 +704,8 @@ def _try_fetch_from_local_mirror(mirror_repo, *refspecs, unshallow=False):
     cmd.append(str(mirror_repo))
     cmd.extend(refspecs)
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if result.returncode == 0:
+        print(f"paths: fetched {', '.join(refspecs)} via local mirror {mirror_repo}", file=sys.stderr)
     return result.returncode == 0
 
 
@@ -805,8 +812,11 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
         except subprocess.CalledProcessError:
             pass
 
-    if mirror_repo is not None and (not _has_merge_base(base_oid) or (full_range and _range_hits_shallow(base_oid))):
-        _try_heal_history_via_mirror(mirror_repo, mirror_is_alternate, base_oid, base)
+    if mirror_repo is not None:
+        if mirror_is_alternate and _is_shallow_repo():
+            _prune_shallow_via_alternate_mirror(mirror_repo)
+        elif not mirror_is_alternate and (not _has_merge_base(base_oid) or (full_range and _range_hits_shallow(base_oid))):
+            _try_heal_history_via_mirror(mirror_repo, False, base_oid, base)
 
     if not _has_merge_base(base_oid):
         # Deepen both ends in bounded steps before falling back to single-ref unshallow.

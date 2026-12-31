@@ -17,10 +17,11 @@ import (
 
 // ports are the kernel's ports as package assistant gives them, on a mux of the test's own.
 type ports struct {
-	mux      *http.ServeMux
-	patterns []string
-	full     bool
-	bodies   int
+	mux        *http.ServeMux
+	patterns   []string
+	full       bool
+	bodies     int
+	broadcasts []string
 }
 
 func (p *ports) Install(r seam.Route) { r.Accept(p) }
@@ -35,14 +36,20 @@ func (p *ports) Write(w http.ResponseWriter, _, _ error) {
 }
 func (p *ports) Report(*http.Request, defect.Defect) {}
 
-// settings is an empty settings store: what saved's searches read and write.
+func (p *ports) Broadcast(_ context.Context, b assistantwire.Broadcast) {
+	p.broadcasts = append(p.broadcasts, string(b.Message))
+}
+
+// settings is an empty settings store: it accepts writes without keeping them.
 type settings struct{}
 
 func (settings) Setting(context.Context, string, any) (bool, error)               { return false, nil }
 func (settings) CompareSetting(context.Context, string, int64, any) (bool, error) { return true, nil }
+func (settings) PutSetting(context.Context, string, any) error                    { return nil }
 
-func store() any                                 { return settings{} }
-func events(context.Context, map[string]any)     {}
+func prompts() saved.PromptStore                 { return settings{} }
+func revisions() saved.RevisionedSettings        { return settings{} }
+func events() seam.Broadcaster                   { return nil }
 func raised(t *testing.T, want string, f func()) { t.Helper(); defer caught(t, want); f() }
 
 func caught(t *testing.T, want string) {
@@ -53,8 +60,9 @@ func caught(t *testing.T, want string) {
 }
 
 func TestNewModuleRefusesANilDependency(t *testing.T) {
-	raised(t, "saved.NewModule: the store is nil", func() { saved.NewModule(nil, events) })
-	raised(t, "saved.NewModule: the events are nil", func() { saved.NewModule(store, nil) })
+	raised(t, "saved.NewModule: the prompt store is nil", func() { saved.NewModule(nil, revisions, events) })
+	raised(t, "saved.NewModule: the revision store is nil", func() { saved.NewModule(prompts, nil, events) })
+	raised(t, "saved.NewModule: the events are nil", func() { saved.NewModule(prompts, revisions, nil) })
 	raised(t, "saved.Module.Register: a Module comes from NewModule", func() {
 		p := &ports{mux: http.NewServeMux()}
 		seam.NewRegistry(p, p, p, p).Register(saved.Module{})
@@ -66,7 +74,7 @@ func TestNewModuleRefusesANilDependency(t *testing.T) {
 func TestModuleServesSavedRoutesThroughTheKernel(t *testing.T) {
 	p := &ports{mux: http.NewServeMux()}
 	reg := seam.NewRegistry(p, p, p, p)
-	reg.Register(saved.NewModule(store, events))
+	reg.Register(saved.NewModule(prompts, revisions, events))
 	reg.Seal()
 	want := []string{
 		"GET /api/v1/assistant/saved-prompts", "POST /api/v1/assistant/saved-prompts",
@@ -102,3 +110,56 @@ func TestModuleServesSavedRoutesThroughTheKernel(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("broken body") }
+
+// Pin the bytes at the broadcast boundary, including map key order and the quoted revision.
+func TestSavedEventGoldens(t *testing.T) {
+	for _, tc := range []struct{ path, body, want string }{
+		{"/api/v1/assistant/saved-prompts", `{"name":"Review","text":"Review this"}`, `{"type":"assistant_saved_prompts"}`},
+		{"/api/v1/saved-agent-searches", `{"revision":"0","action":"add","name":"Review","query":"is:error"}`, `{"revision":"1","type":"saved_agent_searches"}`},
+		{"/api/v1/assistant/starred", `{"machine_id":"laptop","session_id":"review","item_id":"first","conversation":"agent","role":"assistant","text":"Review this"}`, `{"type":"assistant_starred"}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			p := &ports{mux: http.NewServeMux(), full: true}
+			reg := seam.NewRegistry(p, p, p, p)
+			reg.Register(saved.NewModule(prompts, revisions, func() seam.Broadcaster { return p }))
+			reg.Seal()
+			rec := httptest.NewRecorder()
+			p.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+			if rec.Code != http.StatusOK || !slices.Equal(p.broadcasts, []string{tc.want}) {
+				t.Fatalf("POST returned %d %s, broadcasts %q, want exactly %q", rec.Code, rec.Body, p.broadcasts, tc.want)
+			}
+		})
+	}
+}
+
+func TestSavedPortsFollowStoreAndHubChanges(t *testing.T) {
+	p := &ports{mux: http.NewServeMux(), full: true}
+	reg := seam.NewRegistry(p, p, p, p)
+	var promptStore saved.PromptStore
+	var revisionStore saved.RevisionedSettings
+	var hub seam.Broadcaster
+	reg.Register(saved.NewModule(func() saved.PromptStore { return promptStore },
+		func() saved.RevisionedSettings { return revisionStore }, func() seam.Broadcaster { return hub }))
+	reg.Seal()
+	check := func(method, path, body string, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		p.mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != want {
+			t.Fatalf("%s %s returned %d %s, want %d", method, path, rec.Code, rec.Body, want)
+		}
+	}
+	const promptsPath = "/api/v1/assistant/saved-prompts"
+	const searchesPath = "/api/v1/saved-agent-searches"
+	check("GET", promptsPath, "", http.StatusServiceUnavailable)
+	check("GET", "/api/v1/assistant/starred", "", http.StatusServiceUnavailable)
+	promptStore = settings{}
+	check("POST", promptsPath, `{"name":"Review","text":"Review this"}`, http.StatusOK)
+	check("GET", searchesPath, "", http.StatusServiceUnavailable)
+	revisionStore = settings{}
+	hub = p
+	check("POST", searchesPath, `{"revision":"0","action":"add","name":"Review","query":"is:error"}`, http.StatusOK)
+	if len(p.broadcasts) != 1 {
+		t.Fatalf("got %q, want one broadcast after connecting", p.broadcasts)
+	}
+}

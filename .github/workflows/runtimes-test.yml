@@ -11,17 +11,21 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 6
       matrix:
         include:
           - shard: antigravity-1
             runs-on: persona-linux-heavy
             jobs: '1'
-            test_concurrency: '4'
+            test_concurrency: '3'
           - shard: antigravity-2
             runs-on: persona-linux-heavy
             jobs: '1'
-            test_concurrency: '4'
+            test_concurrency: '3'
+          - shard: antigravity-3
+            runs-on: persona-linux-heavy
+            jobs: '1'
+            test_concurrency: '3'
           - shard: opencode-1
             runs-on: persona-linux-fast
             jobs: '1'

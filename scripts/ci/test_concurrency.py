@@ -112,7 +112,7 @@ class ConcurrencyTests(unittest.TestCase):
         for filename, job, maximum, size in [('server-test.yml', 'server', 8, 8),
                                               ('android-test.yml', 'android', 23, 23),
                                               ('scripts-tests.yml', 'scripts', 8, 8),
-                                              ('runtimes-test.yml', 'runtimes', 5, 5)]:
+                                              ('runtimes-test.yml', 'runtimes', 6, 6)]:
             with self.subTest(filename=filename):
                 strategy = workflow(filename)['jobs'][job]['strategy']
                 self.assertEqual(int(strategy['max-parallel']), maximum)
@@ -121,8 +121,11 @@ class ConcurrencyTests(unittest.TestCase):
         runtimes_entries = workflow('runtimes-test.yml')['jobs']['runtimes']['strategy']['matrix']['include']
         self.assertEqual(
             [entry['shard'] for entry in runtimes_entries],
-            ['antigravity-1', 'antigravity-2', 'opencode-1', 'opencode-2', 'sdk-and-integrations'],
+            ['antigravity-1', 'antigravity-2', 'antigravity-3', 'opencode-1', 'opencode-2', 'sdk-and-integrations'],
         )
+        for entry in runtimes_entries:
+            if entry['shard'].startswith('antigravity-'):
+                self.assertLessEqual(int(entry['test_concurrency']), 3)
         server_build = workflow('server-test.yml')['jobs']['build']['strategy']
         self.assertEqual(int(server_build['max-parallel']), 29)
         self.assertEqual(server_build['fail-fast'], 'false')

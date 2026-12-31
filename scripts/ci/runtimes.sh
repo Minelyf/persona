@@ -6,8 +6,9 @@ source "$(dirname "$0")/common.sh"
 #
 # Optional first argument (or CI_RUNTIMES_SHARD):
 #   all                  - run everything (default, local & unsharded callers)
-#   antigravity-1        - integrations/antigravity install+check:build + LPT test shard 1/2
-#   antigravity-2        - integrations/antigravity install+check:build + LPT test shard 2/2
+#   antigravity-1        - integrations/antigravity install+check:build + LPT test shard 1/3
+#   antigravity-2        - integrations/antigravity install+check:build + LPT test shard 2/3
+#   antigravity-3        - integrations/antigravity install+check:build + LPT test shard 3/3
 #   opencode-1           - pinned OpenCode 1.19.6 native contracts (fake model)
 #   opencode-2           - pinned OpenCode 2.5.1 native contracts (fake model)
 #   sdk-and-integrations - TypeScript SDK + all integrations/* except antigravity
@@ -17,10 +18,10 @@ source "$(dirname "$0")/common.sh"
 # load-sensitive timers (such as rapid SIGTERM startup waits and ACP worker recycle windows).
 shard="${1:-${CI_RUNTIMES_SHARD:-all}}"
 case "$shard" in
-  all|antigravity-1|antigravity-2|opencode-1|opencode-2|sdk-and-integrations)
+  all|antigravity-1|antigravity-2|antigravity-3|opencode-1|opencode-2|sdk-and-integrations)
     ;;
   *)
-    printf 'runtimes: unknown shard %s; expected all, antigravity-1, antigravity-2, opencode-1, opencode-2, or sdk-and-integrations\n' "$shard" >&2
+    printf 'runtimes: unknown shard %s; expected all, antigravity-1, antigravity-2, antigravity-3, opencode-1, opencode-2, or sdk-and-integrations\n' "$shard" >&2
     exit 2
     ;;
 esac
@@ -40,9 +41,10 @@ case "$test_concurrency" in
     ;;
 esac
 
-# Deterministically partition integrations/antigravity/test/*.test.js into N size-balanced disjoint shards
-# using Longest Processing Time first (LPT) over line counts (tie-broken by filename). Every file belongs
-# to exactly one shard so the union of antigravity-1 and antigravity-2 is 100% of test/*.test.js.
+# Deterministically partition integrations/antigravity/test/*.test.js into N duration-balanced disjoint shards
+# using Longest Processing Time first (LPT) over measured CI weights (falling back to line count for new or
+# small files, tie-broken by filename). Every file belongs to exactly one shard so the union of
+# antigravity-1..3 is 100% of test/*.test.js.
 select_antigravity_shard_files() {
   local shard_index="$1" shard_total="$2"
   python3 - "$shard_index" "$shard_total" <<'PY'
@@ -53,20 +55,64 @@ total = int(sys.argv[2])
 if total < 1 or index < 1 or index > total:
     raise SystemExit(f"invalid shard {index}/{total}")
 
+# Measured CI durations (seconds) for the heaviest Antigravity test files so LPT balances real wall-clock
+# load instead of line count (for example, desktop.test.js is ~9k lines / ~12s while queue-handoff.test.js
+# is ~8k lines / ~155s and node-program.test.js is ~100 lines / ~31s).
+KNOWN_WEIGHTS = {
+    "test/queue-handoff.test.js": 155,
+    "test/stream.test.js": 56,
+    "test/rewind.test.js": 47,
+    "test/node-program.test.js": 31,
+    "test/stale-models.test.js": 28,
+    "test/stale-working.test.js": 26,
+    "test/acp-cancel.test.js": 25,
+    "test/mcp-preload-recovery.test.js": 25,
+    "test/account-switch.test.js": 24,
+    "test/history-rotation.test.js": 23,
+    "test/quiet-settle.test.js": 20,
+    "test/list-cache.test.js": 19,
+    "test/models.test.js": 18,
+    "test/cut-reconcile-and-summary-cache.test.js": 17,
+    "test/history-tip-reset.test.js": 17,
+    "test/turn-errors.test.js": 16,
+    "test/usage-runtime.test.js": 15,
+    "test/assistant-acp.test.js": 14,
+    "test/desktop.test.js": 12,
+    "test/models-discovery.test.js": 12,
+    "test/status.test.js": 12,
+    "test/transcript-read-perf.test.js": 12,
+    "test/inbox-policy.test.js": 11,
+    "test/summary-behind-retention.test.js": 10,
+    "test/channel-pool.test.js": 9,
+    "test/prepared-session.test.js": 9,
+    "test/cache-thrash-and-stat-storm.test.js": 8,
+    "test/compact.test.js": 8,
+    "test/shared-acp-idle.test.js": 8,
+    "test/acp-background-lifecycle.test.js": 7,
+    "test/companion-perf-paging-and-cache.test.js": 7,
+    "test/fork.test.js": 7,
+    "test/incremental-sync-append.test.js": 6,
+    "test/huge-active-session-perf.test.js": 5,
+    "test/orca-worker.test.js": 5,
+    "test/plan.test.js": 5,
+    "test/profile-oauth.test.js": 5,
+}
+
 files = sorted(glob.glob("integrations/antigravity/test/*.test.js"))
 weighted = []
 for path in files:
     rel = os.path.relpath(path, "integrations/antigravity")
     with open(path, "rb") as fh:
         lines = sum(1 for _ in fh)
-    weighted.append((lines, rel))
+    weight = KNOWN_WEIGHTS.get(rel, max(1, (lines + 199) // 200))
+    weighted.append((weight, lines, rel))
 
-weighted.sort(key=lambda item: (-item[0], item[1]))
+weighted.sort(key=lambda item: (-item[0], -item[1], item[2]))
 loads = [0] * total
 buckets = [[] for _ in range(total)]
-for lines, rel in weighted:
+for weight, _lines, rel in weighted:
     target = min(range(total), key=lambda i: (loads[i], i))
-    loads[target] += lines
+    loads[target] += weight
     buckets[target].append(rel)
 
 for rel in sorted(buckets[index - 1]):
@@ -86,19 +132,19 @@ case "$shard" in
       node scripts/ci/opencode-contract.mjs --version 2.5.1
     exit 0
     ;;
-  antigravity-1|antigravity-2)
+  antigravity-1|antigravity-2|antigravity-3)
     shard_num="${shard#antigravity-}"
     ci_run 'Antigravity runtime TypeScript install, typecheck and build check' 300 \
       bash -c 'cd integrations/antigravity && npm ci --no-audit --no-fund && npm run check:build'
     shard_files=()
     while IFS= read -r rel_file; do
       [ -n "$rel_file" ] && shard_files+=("$rel_file")
-    done < <(select_antigravity_shard_files "$shard_num" 2)
+    done < <(select_antigravity_shard_files "$shard_num" 3)
     if [ "${#shard_files[@]}" -eq 0 ]; then
-      printf 'runtimes: antigravity shard %s/2 selected 0 test files\n' "$shard_num" >&2
+      printf 'runtimes: antigravity shard %s/3 selected 0 test files\n' "$shard_num" >&2
       exit 1
     fi
-    ci_run "integrations/antigravity tests (shard ${shard_num}/2)" 300 \
+    ci_run "integrations/antigravity tests (shard ${shard_num}/3)" 300 \
       bash -c 'cd integrations/antigravity && conc="$1"; shift; node --test "--test-concurrency=$conc" "$@"' \
       bash "$test_concurrency" "${shard_files[@]}"
     exit 0

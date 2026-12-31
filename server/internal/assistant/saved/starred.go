@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -144,7 +145,7 @@ func (in *StarInput) validate() error {
 	return nil
 }
 
-func loadStars(ctx context.Context, st revisionedSettings) (starCollection, error) {
+func loadStars(ctx context.Context, st RevisionedSettings) (starCollection, error) {
 	var doc starCollection
 	_, err := st.Setting(ctx, StarredKey, &doc)
 	return doc, err
@@ -156,8 +157,8 @@ func loadStars(ctx context.Context, st revisionedSettings) (starCollection, erro
 func (b *starBook) change(ctx context.Context, apply func(*starCollection) (bool, error)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	st, ok := b.h.Store().(revisionedSettings)
-	if !ok {
+	st := b.h.Revisions()
+	if st == nil {
 		return errStarStore
 	}
 	for range 8 {
@@ -176,7 +177,7 @@ func (b *starBook) change(ctx context.Context, apply func(*starCollection) (bool
 			return errStarStore
 		}
 		if ok {
-			b.h.Event(ctx, map[string]any{"type": "assistant_starred"})
+			b.h.Event(ctx, assistantwire.StarredEvent{Type: assistantwire.StarredChanged})
 			return nil
 		}
 	}
@@ -271,8 +272,8 @@ func writeStarError(w http.ResponseWriter, err error) {
 }
 
 func (b *starBook) list(w http.ResponseWriter, r *http.Request) {
-	st, ok := b.h.Store().(revisionedSettings)
-	if !ok {
+	st := b.h.Revisions()
+	if st == nil {
 		writeStarError(w, errStarStore)
 		return
 	}

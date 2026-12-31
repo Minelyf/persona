@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -43,15 +44,15 @@ func (s *starTestStore) CompareSetting(_ context.Context, key string, rev int64,
 	return true, nil
 }
 
-func newStarTestBook(store any) (*starBook, *http.ServeMux, *[]string) {
+func newStarTestBook(store RevisionedSettings) (*starBook, *http.ServeMux, *[]string) {
 	mux := http.NewServeMux()
 	var events []string
 	b := &starBook{h: Host{
-		Store:   func() any { return store },
-		Event:   func(_ context.Context, e map[string]any) { events = append(events, e["type"].(string)) },
-		Handle:  func(pattern string, fn http.HandlerFunc) { mux.HandleFunc(pattern, fn) },
-		Full:    func(r *http.Request) bool { return r.Header.Get("Role") == "full" },
-		BodyErr: func(w http.ResponseWriter, _ error, _ error) { w.WriteHeader(413) },
+		Revisions: func() RevisionedSettings { return store },
+		Event:     func(_ context.Context, e assistantwire.Event) { events = append(events, e.EventType()) },
+		Handle:    func(pattern string, fn http.HandlerFunc) { mux.HandleFunc(pattern, fn) },
+		Full:      func(r *http.Request) bool { return r.Header.Get("Role") == "full" },
+		BodyErr:   func(w http.ResponseWriter, _ error, _ error) { w.WriteHeader(413) },
 	}}
 	b.routes()
 	return b, mux, &events

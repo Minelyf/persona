@@ -411,6 +411,7 @@ func (l *link) monitor(ctx context.Context, cancel context.CancelCauseFunc, c *C
 			Machine:     c.Machine,
 			Trust:       c.Trust,
 			Token:       c.Token,
+			Access:      c.Access,
 			SSH:         c.SSH,
 			Proxy:       c.Proxy,
 			ProxyFirst:  c.ProxyFirst,
@@ -423,7 +424,7 @@ func (l *link) monitor(ctx context.Context, cancel context.CancelCauseFunc, c *C
 	}
 	probeCfg := func() Config {
 		snap := currentCfg()
-		return Config{Hub: snap.Hub, FP: snap.FP, FPNext: snap.FPNext, Trust: snap.Trust, Token: snap.Token}
+		return Config{Hub: snap.Hub, FP: snap.FP, FPNext: snap.FPNext, Trust: snap.Trust, Token: snap.Token, Access: snap.Access}
 	}
 	var beating, checking bool
 	defer func() {
@@ -775,7 +776,7 @@ func (l *link) updatePairing(path, token string, change func(*Config)) bool {
 
 func (c *Config) sameActivePairing(other *Config) bool {
 	return c.Hub == other.Hub && c.Machine == other.Machine && PinsIntersect(c.FP, c.FPNext, other.FP, other.FPNext) &&
-		c.Trust == other.Trust && c.Token == other.Token && c.SSH.Equal(other.SSH)
+		c.Trust == other.Trust && c.Token == other.Token && c.Access == other.Access && c.SSH.Equal(other.SSH)
 }
 
 // A changed pairing, tunnel or effective proxy policy ends the old link. Transient read errors keep it up.

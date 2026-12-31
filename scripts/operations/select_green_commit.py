@@ -113,6 +113,7 @@ REQUIRED_JOBS = (
     "core / Shared Rust core",
     "runtimes / Runtime integrations and TypeScript SDK (antigravity-1)",
     "runtimes / Runtime integrations and TypeScript SDK (antigravity-2)",
+    "runtimes / Runtime integrations and TypeScript SDK (antigravity-3)",
     "runtimes / Runtime integrations and TypeScript SDK (opencode-1)",
     "runtimes / Runtime integrations and TypeScript SDK (opencode-2)",
     "runtimes / Runtime integrations and TypeScript SDK (sdk-and-integrations)",

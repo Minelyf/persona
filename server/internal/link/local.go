@@ -52,6 +52,8 @@ type Config struct {
 	Via     []Entry  `json:"via,omitempty"`
 	Mode    string   `json:"mode,omitempty"` // ModeActive (also when empty: files from before passive mode) or ModePassive
 	Passive *Passive `json:"passive,omitempty"`
+
+	Access serviceToken `json:"access,omitzero"`
 }
 
 // The two modes (docs/operations/link.md "Passive mode").

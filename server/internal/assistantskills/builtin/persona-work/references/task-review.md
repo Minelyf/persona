@@ -58,6 +58,7 @@
 
 ## `parked`
 
+- Parking does not interrupt a running Agent. For external waits, `task_review` refuses to park if any Agent is still executing a turn, has background or queued work, or cannot be confirmed idle.
 - For queryable external status (config, releases, CI, PRs, approvals), prefer read-only `evidence.watch` (`kind: watch`). Example: `watch: {machine: "computer", command: "gh run view 42 --json status", trigger: "changed"}`.
 - To accept a timed recheck if the watch needs approval, set `recheck_url_if_approval_required` to the job's source URL and give an explicit `until`. The receipt has `watch_fallback: "approval_required"` and the recheck time.
 

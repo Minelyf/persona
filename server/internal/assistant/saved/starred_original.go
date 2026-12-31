@@ -60,8 +60,8 @@ func (b *starBook) resolveAdd(ctx context.Context, in *StarInput) string {
 		}
 		return ""
 	}
-	st, ok := b.h.Store().(revisionedSettings)
-	if !ok {
+	st := b.h.Revisions()
+	if st == nil {
 		return ""
 	}
 	doc, err := loadStars(ctx, st)

@@ -191,9 +191,9 @@ fi
 exec {real_node!r} "$@"
 """,
             )
-            env["CI_RUNTIMES_TEST_CONCURRENCY"] = "4"
+            env["CI_RUNTIMES_TEST_CONCURRENCY"] = "3"
             seen_agy_files = []
-            for shard in ("antigravity-1", "antigravity-2", "opencode-1", "opencode-2", "sdk-and-integrations"):
+            for shard in ("antigravity-1", "antigravity-2", "antigravity-3", "opencode-1", "opencode-2", "sdk-and-integrations"):
                 (tmp / "calls.log").write_text("", encoding="utf-8")
                 proc = subprocess.run(
                     [host_bash.bash(), str(tmp / "scripts/ci/runtimes.sh"), shard],
@@ -205,13 +205,13 @@ exec {real_node!r} "$@"
                 )
                 self.assertEqual(proc.returncode, 0, f"shard={shard}\n{proc.stdout}\n{proc.stderr}")
                 calls = (tmp / "calls.log").read_text().splitlines()
-                if shard in ("antigravity-1", "antigravity-2"):
+                if shard in ("antigravity-1", "antigravity-2", "antigravity-3"):
                     self.assertIn("antigravity:run check:build", calls)
                     self.assertNotIn("ts:ci --no-audit --no-fund", calls)
                     test_calls = [c for c in calls if c.startswith("node-test:antigravity:")]
                     self.assertEqual(len(test_calls), 1, calls)
                     parts = test_calls[0].split(":")[-1].split()
-                    self.assertEqual(parts[:2], ["--test", "--test-concurrency=4"])
+                    self.assertEqual(parts[:2], ["--test", "--test-concurrency=3"])
                     seen_agy_files.extend(parts[2:])
                 elif shard == "opencode-1":
                     self.assertEqual(calls, ["opencode:--version 1.19.6"])
@@ -222,7 +222,7 @@ exec {real_node!r} "$@"
                     self.assertIn("bun:test", calls)
                     self.assertNotIn("antigravity:run check:build", calls)
                     for pkg in ("alpha", "beta", "gamma"):
-                        self.assertIn(f"{pkg}:test -- --test-concurrency=4", calls)
+                        self.assertIn(f"{pkg}:test -- --test-concurrency=3", calls)
                     self.assertFalse(any(c.startswith("antigravity:test") for c in calls), calls)
                     self.assertFalse(any(c.startswith("opencode:") for c in calls), calls)
             expected_agy = [

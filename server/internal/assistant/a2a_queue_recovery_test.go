@@ -9,9 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -277,92 +274,5 @@ func TestA2AIdleNotificationBypassesBusyPollLease(t *testing.T) {
 	})
 	if len(h.sentCalls()) != 1 {
 		t.Fatalf("idle request was not delivered exactly once: %+v", h.sentCalls())
-	}
-}
-
-// a2aFinishedWithReceipt is a task child completed for parent, its completion receipt still queued for parent.
-func a2aFinishedWithReceipt(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, parent a2aCaller, child a2aRef) (*a2aTask, int) {
-	t.Helper()
-	task, err := s.a2aStart(t.Context(), st, cfg, parent, child, "request", "", "Work.", true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	task = a2aProcessOne(t, s, st, cfg, task.ID)
-	task, err = s.a2aMutate(t.Context(), st, cfg, a2aSessionCaller(child), task.ID, func(task *a2aTask) (bool, error) {
-		return a2aReport(task, child, "done", a2aComplete, "Finished.")
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return task, len(task.Events) - 1
-}
-
-// A finished task whose sender A2A no longer allows (here its computer left the A2A list) bounds its completion
-// receipt to one confirmation window instead of leaving it queued forever (#29537); a sender allowed again in time
-// still takes it.
-func TestA2AFinishedTaskReceiptForRefusedSender(t *testing.T) {
-	for _, aged := range []bool{false, true} {
-		s, h, st, cfg, parent, child := a2aFixture(t)
-		task, i := a2aFinishedWithReceipt(t, s, st, cfg, parent, child)
-		refused := cfg
-		refused.Machines = []string{child.Machine}
-		task = a2aProcessOne(t, s, st, refused, task.ID)
-		if e := task.Events[i]; e.Delivery != a2aQueued || e.WaitingSince.IsZero() {
-			t.Fatalf("refused sender did not start the receipt's window: %+v", e)
-		}
-		if aged {
-			task.Events[i].WaitingSince = time.Now().Add(-a2aConfirmFor - time.Minute)
-			if err := s.a2aSave(t.Context(), st, task); err != nil {
-				t.Fatal(err)
-			}
-			if task = a2aProcessOne(t, s, st, refused, task.ID); task.Events[i].Delivery != a2aExpired || task.State != a2aComplete {
-				t.Fatalf("aged receipt for a refused sender stayed active: %+v", task)
-			}
-			continue
-		}
-		setStatus(h.fakeHub, parent.Ref.Machine, parent.Ref.Session, proto.StatusDone)
-		a2aProcessOne(t, s, st, cfg, task.ID) // clears the clock
-		if task = a2aProcessOne(t, s, st, cfg, task.ID); task.Events[i].Delivery != a2aDelivered || !task.Events[i].WaitingSince.IsZero() {
-			t.Fatalf("sender allowed again did not take its receipt: %+v", task.Events[i])
-		}
-	}
-}
-
-// A sender whose conversation switched to a new segment is hidden by session.get under its old physical id while its
-// node still lists it: the receipt goes to the conversation's public root, which delivers to the active segment,
-// instead of staying queued with no window (#29537).
-func TestA2AReceiptForSenderSessionGetHides(t *testing.T) {
-	s, h, st, cfg, parent, child := a2aFixture(t)
-	ctx, sender := t.Context(), parent.Ref
-	task, i := a2aFinishedWithReceipt(t, s, st, cfg, parent, child)
-	if err := st.AdoptConversation(ctx, sender.Machine, "caller-root", "one", "codex", "h1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.BeginConversationSwitch(ctx, sender.Machine, "caller-root", db.ConversationSwitch{OperationID: "op", ExpectedEpoch: 1, SourceSegment: "one", Request: json.RawMessage(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	seg := logwire.Segment{ID: "two", MachineID: sender.Machine, SessionID: sender.Session, Engine: "codex", SourceHistory: "h2", Launcher: "codex"}
-	if err := st.PrepareConversationSegment(ctx, sender.Machine, "caller-root", "op", seg, db.SegmentRoute{}, 2); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ActivateConversationSegment(ctx, sender.Machine, "caller-root", "op", 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ResolveConversationSwitch(ctx, sender.Machine, "caller-root", "op", "accepted", ""); err != nil {
-		t.Fatal(err)
-	}
-	s.logicalHistory().LogicalChanged()
-	h.mu.Lock()
-	h.hiddenGet = map[string]bool{sender.Session: true}
-	h.sessions[sender.Machine] = append(h.sessions[sender.Machine], proto.Session{SessionID: "caller-root", Status: proto.StatusDone, Agent: "codex"})
-	h.mu.Unlock()
-	setStatus(h.fakeHub, sender.Machine, sender.Session, proto.StatusDone)
-	task = a2aProcessOne(t, s, st, cfg, task.ID)
-	if e := task.Events[i]; e.Delivery != a2aDelivered && e.Delivery != a2aSending || !e.WaitingSince.IsZero() {
-		t.Fatalf("receipt for a switched sender was not sent to its root: %+v", e)
-	}
-	sent := h.sentCalls()
-	if len(sent) == 0 || sent[len(sent)-1].Device != sender.Machine || !strings.Contains(string(sent[len(sent)-1].Params), sender.Session) {
-		t.Fatalf("receipt did not reach the active segment: %+v", sent)
 	}
 }

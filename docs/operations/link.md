@@ -362,6 +362,29 @@ location /<prefix>/ {
 obtain this computer's link credentials and connect hub streams to its resident node. This is the same as accessing the web app in a browser: better than plaintext, weaker than pinning. The proxy-to-hub hop is plaintext and must be on a trusted network (same machine or LAN).
 Prefer the hub's own TLS and fingerprint when possible; when hub TLS is enabled, pairing links always carry `fp` and won't use system trust.
 
+### Cloudflare Access service tokens
+
+If [Cloudflare Access](network.md#behind-cloudflare-access) protects the reverse proxy, configure the service token
+on the computer **before pairing**. Use a pairing link with system trust. Leave this setting empty for ordinary hubs.
+
+Supply the client ID on the first line and the secret on the second through a pipe or a private file.
+For example, with a file readable only by you, run
+
+```sh
+persona-link access set https://gateway.example CF-Access < service-token.txt
+persona-link access
+```
+
+Use the HTTPS origin alone, including any nonstandard port. Keep the path prefix in the pairing link.
+The header prefix `CF-Access` selects `CF-Access-Client-Id` and `CF-Access-Client-Secret`. Link adds these headers
+only to that origin's pairing request, health probes and control and stream WebSocket upgrades. It checks the
+certificate and hostname, rejects redirects and keeps Persona's pairing and device authentication. Pinned
+connections and passive mode never send the service token.
+
+Link stores one token in the private `link.json` (0600) across pairings. The command shows only the origin.
+Repeat `set` with new input to rotate it, or run `persona-link access clear` to remove it. Active Link reconnects
+on its next configuration check. Revoke the old token at the gateway separately.
+
 ## Outbound proxy
 
 A computer that reaches the internet only through an HTTP(S) proxy (common on company networks) can still use active mode: persona-link reaches the hub with an HTTP `CONNECT` through that proxy (#10659). Passive mode, the hub and the manager are unchanged.

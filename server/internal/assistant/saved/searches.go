@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -45,9 +46,9 @@ type SearchResponse struct {
 	CanWrite bool          `json:"can_write"`
 }
 
-// Both reads and writes require durable revision support. A test/older store with
+// RevisionedSettings supports durable revisions for both reads and writes. A store with
 // only PutSetting must not advertise a collection that would lose concurrent edits.
-type revisionedSettings interface {
+type RevisionedSettings interface {
 	Setting(context.Context, string, any) (bool, error)
 	CompareSetting(context.Context, string, int64, any) (bool, error)
 }
@@ -227,14 +228,14 @@ func parseSavedSearchMutation(raw []byte) (savedAgentSearchMutation, error) {
 	return m, nil
 }
 
-func (b *searchBook) store() (revisionedSettings, error) {
-	st, ok := b.h.Store().(revisionedSettings)
-	if !ok || st == nil {
+func (b *searchBook) store() (RevisionedSettings, error) {
+	st := b.h.Revisions()
+	if st == nil {
 		return nil, savedSearchUnsupported
 	}
 	return st, nil
 }
-func readSavedSearches(ctx context.Context, st revisionedSettings) (SearchDocument, error) {
+func readSavedSearches(ctx context.Context, st RevisionedSettings) (SearchDocument, error) {
 	doc := SearchDocument{Searches: []AgentSearch{}}
 	var raw json.RawMessage
 	exists, err := st.Setting(ctx, SearchesKey, &raw)
@@ -354,7 +355,7 @@ func applySavedSearch(before SearchDocument, m savedAgentSearchMutation, now tim
 	}
 	return next, nil
 }
-func (b *searchBook) change(ctx context.Context, st revisionedSettings, m savedAgentSearchMutation) (SearchDocument, error) {
+func (b *searchBook) change(ctx context.Context, st RevisionedSettings, m savedAgentSearchMutation) (SearchDocument, error) {
 	before, err := readSavedSearches(ctx, st)
 	if err != nil {
 		return before, err
@@ -370,7 +371,7 @@ func (b *searchBook) change(ctx context.Context, st revisionedSettings, m savedA
 	if !saved {
 		return before, savedSearchConflict
 	}
-	b.h.Event(ctx, map[string]any{"type": "saved_agent_searches", "revision": strconv.FormatInt(next.Revision, 10)})
+	b.h.Event(ctx, assistantwire.SavedAgentSearchesEvent{Type: assistantwire.SavedAgentSearchesChanged, Revision: strconv.FormatInt(next.Revision, 10)})
 	return next, nil
 }
 func writeSavedSearchError(w http.ResponseWriter, err error) {

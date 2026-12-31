@@ -333,7 +333,7 @@ func runActive(ctx context.Context, o Options, rep *reporter, b backoff) {
 			}
 			// Ignore the link's own name and endpoint writes. Sample the stamp before rechecking the pairing.
 			now := stampOf(o.Path)
-			if f, err := Read(o.Path); err != nil || (f.Token == c.Token && f.SSH.Equal(c.SSH) && f.Proxy == c.Proxy &&
+			if f, err := Read(o.Path); err != nil || (f.Token == c.Token && f.Access == c.Access && f.SSH.Equal(c.SSH) && f.Proxy == c.Proxy &&
 				f.ProxyAlways == c.ProxyAlways && f.ProxyFirst == c.ProxyFirst) {
 				was = now
 			}
@@ -489,10 +489,10 @@ func hubProbe(c *Config) func(context.Context) bool {
 			return
 		}
 		client := hubClient(c, route, nil)
-		client.Transport.(*http.Transport).DisableKeepAlives = true
 		for _, ep := range eps {
 			req, err := http.NewRequest(http.MethodGet, ep.URL+healthPath, nil)
 			if err == nil && req.URL.Scheme == "https" && req.URL.Host != "" {
+				req.Close = true   // probe a fresh connection on every attempt
 				req.URL.User = nil // health probes must never carry a candidate's credentials
 				targets = append(targets, target{client, req})
 			}
@@ -664,6 +664,7 @@ func PairWithSSH(ctx context.Context, raw, machine, name, path string, ssh *SSH,
 	if existing, err := Read(path); err == nil {
 		c.Proxy, c.ProxyAlways = existing.Proxy, existing.ProxyAlways
 		c.ProxyFirst = existing.ProxyFirst
+		c.Access = existing.Access
 		c.SSH = existing.SSH
 	}
 	if c.Machine != "" && machine != "" && machine != c.Machine {
@@ -761,6 +762,8 @@ func PairWithSSH(ctx context.Context, raw, machine, name, path string, ssh *SSH,
 		keep.Endpoints = append(manual, c.Endpoints...)
 		keep.Proxy, keep.ProxyAlways = old.Proxy, old.ProxyAlways // the computer's network setting, not the pairing's
 		keep.ProxyFirst = old.ProxyFirst
+		keep.Access = old.Access // the operator may have rotated or cleared it during redemption
+		c.Access = keep.Access
 		if err := keep.setSSH(cmp.Or(ssh, old.SSH)); err != nil {
 			return err
 		}

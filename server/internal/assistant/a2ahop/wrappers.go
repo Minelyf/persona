@@ -39,6 +39,20 @@ func (s *Engine) probeUnlistedSession(ctx context.Context, machine, id string, m
 	return sessionPresence{absent: s.d.ProbeUnlistedSession(ctx, machine, id, matchPrefix).Absent}
 }
 
+// ResolveReceiptRoute prefers a live logical root. For an unchanged destination,
+// session.get can also hide a listed row behind a newer hub deletion note.
+func ResolveReceiptRoute(machine, session string, logicalRoute func(string, string) (string, string, bool),
+	nodeSession func(string, string) (proto.Session, bool), hiddenByDeletion func(string, proto.Session) bool) ReceiptRouteView {
+	rootMachine, rootSession, hidden := logicalRoute(machine, session)
+	if rootMachine != machine || rootSession != session {
+		return ReceiptRouteView{To: Ref{Machine: rootMachine, Session: rootSession}}
+	}
+	if row, ok := nodeSession(machine, session); !hidden && ok {
+		hidden = hiddenByDeletion(machine, row)
+	}
+	return ReceiptRouteView{Hidden: hidden}
+}
+
 // receiptRoute is where a receipt for to goes, and whether session.get hides to for good (ReceiptRouteView).
 func (s *Engine) receiptRoute(to Ref) (Ref, bool) {
 	v := s.d.ReceiptRoute(to.Machine, to.Session)

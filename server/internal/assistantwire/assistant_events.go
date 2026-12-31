@@ -48,3 +48,39 @@ type AssistantViewEvent struct {
 	Type         AssistantViewEventType `json:"type"`
 	View         wire.AssistantView     `json:"view"`
 }
+
+// Event is an assistant notification published to apps through the kernel.
+type Event interface {
+	EventType() string
+}
+
+type SavedPromptsEventType string
+
+const SavedPromptsChanged SavedPromptsEventType = "assistant_saved_prompts"
+
+type SavedPromptsEvent struct {
+	Type SavedPromptsEventType `json:"type"`
+}
+
+func (e SavedPromptsEvent) EventType() string { return string(e.Type) }
+
+type SavedAgentSearchesEventType string
+
+const SavedAgentSearchesChanged SavedAgentSearchesEventType = "saved_agent_searches"
+
+type SavedAgentSearchesEvent struct {
+	Revision string                      `json:"revision"`
+	Type     SavedAgentSearchesEventType `json:"type"`
+}
+
+func (e SavedAgentSearchesEvent) EventType() string { return string(e.Type) }
+
+type StarredEventType string
+
+const StarredChanged StarredEventType = "assistant_starred"
+
+type StarredEvent struct {
+	Type StarredEventType `json:"type"`
+}
+
+func (e StarredEvent) EventType() string { return string(e.Type) }

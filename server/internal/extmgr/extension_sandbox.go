@@ -357,7 +357,7 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 	g := p.Record.Granted
 	// The addresses its settings name are read at each start (and again when the settings change: settingsTargets).
 	ruleNow := func() egress.Rule {
-		return egress.Rule{Hosts: slices.Clone(g.Network), Hub: g.FullHub() || len(g.Hub) > 0, Targets: ps.settingsTargets(id),
+		return egress.Rule{Hosts: slices.Clone(g.Network), Hub: g.FullHub() || len(g.Hub) > 0 || p.Manifest.InvokeHTTP(), Targets: ps.settingsTargets(id),
 			Owner: ps.ownerTargets(p.Record.StorageKey())}
 	}
 

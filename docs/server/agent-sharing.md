@@ -613,6 +613,17 @@ ends up empty after omissions are refused as `source_incomplete`, and empty
 selections are rejected (`400 invalid_selection`) rather than creating an empty
 share link.
 
+For ordinary app input on nodes advertising `share_input_tag.v1`, the manager
+includes a per-submission tag in the existing message-source context. The model
+and raw transcript can see the tag. The private projection returns it only for
+an independently eligible user record. Within the same session incarnation,
+one matching delivered receipt supplies the sanitized original, identity and
+publication sequence. The native record supplies the display position. A
+pending pair waits for settlement, and an ambiguous match stops projection.
+The public message omits the tag and the sanitizer masks echoes. Older nodes
+and historical receipts lack this evidence. Only untagged pairs retain the
+legacy text and time comparison, which can miss delayed inputs.
+
 Attribution seals a complete bounded source, binds administrator/source/
 incarnation/assignment, and reopens and verifies the exact checkpoint before an
 append-only attestation commits. Existing ownership is immutable. Replacement,

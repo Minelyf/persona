@@ -32,6 +32,7 @@ export interface RpgRoleStatusBadge {
   awaiting?: boolean;
   finished?: boolean;
   waiting?: boolean;
+  title?: string;
 }
 
 export function RpgRoleIcon({
@@ -93,7 +94,7 @@ export function RpgRoleIcon({
         </span>
       ) : status?.state ? (
         <span className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">
-          <StatusMark state={status.state} size="sm" awaiting={status.awaiting} finished={status.finished} waiting={status.waiting} />
+          <StatusMark state={status.state} size="sm" awaiting={status.awaiting} finished={status.finished} waiting={status.waiting} title={status.title} />
         </span>
       ) : null}
     </span>

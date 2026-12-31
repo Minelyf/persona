@@ -204,8 +204,13 @@ export interface ExportedPoint {
   version: number;
   description?: string;
   /**
+   * When true, a contribution may name its own HTTP endpoint with invoke_path and the point owner can POST to it
+   * through /api/v1/extensions/<contributor>/<invoke_path>. Default false; other points are unchanged.
+   */
+  invoke_http?: boolean;
+  /**
    * Each contribution's JSON Schema, in the configuration's subset (docs "Configuration: the form subset"); id is
-   * always there and required.
+   * always there and required. When invoke_http is true, require invoke_path as well.
    */
   schema?: unknown;
 }

@@ -45,6 +45,7 @@ import { askConfirm } from "../../../ui/confirm";
 import { PersonaProgressOrbit, StateTally, StatusMark } from "../../../ui/StatusMark";
 import { When } from "../../../ui/When";
 import { runningWorkflows, workflowLine, workflowShortLine } from "../../../lib/workflow-reads";
+import { waitClockTitle } from "../../../lib/background-wait-detail";
 import { ultracodeMarkShown } from "../../../lib/ultracode-reads";
 import { Rolling } from "../../../ui/Rolling";
 import { BrandMark } from "../../../ui/BrandMark";
@@ -124,6 +125,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   const directPending = waiting ?? main?.pending_interactions ?? 0;
   const pending = badge ?? background?.needs_you ?? directPending;
   const waits = main && !background?.running && isPureBackgroundWait(main);
+  const waitTitle = useStore((store) => (waits && main ? waitClockTitle(main, store.todos) : ""));
   const busy = background?.running || st === "working" && !waits;
   const treeEnabled = background !== undefined;
   const hint = directionHint(background, t);
@@ -133,7 +135,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   );
   const rowDisplay = useConversationRowDisplay();
   const result = directPending > 0 && main?.unseen_result && heldSeen(main, seenMark, Date.now()).unseen_result;
-  const description = [t("sidebar.persona_main"), (waits || busy && treeEnabled) && stateName(waits ? "bg_waiting" : "working"), result && t("sidebar.unseen_result")].filter(Boolean).join(" · ");
+  const description = [t("sidebar.persona_main"), (waits || busy && treeEnabled) && (waits ? waitTitle : stateName("working")), result && t("sidebar.unseen_result")].filter(Boolean).join(" · ");
   const onMenu = main && menuOf ? (anchor: HTMLElement, at?: MenuAt) => menuOf(main, anchor, at) : undefined;
   // words left unsent in the main conversation's box, once you are not in it (#5568): its hover card says them
   const draft = draftLine(useLeftDraft(main ? `${main.machine_id}/${main.session_id}` : null));
@@ -183,7 +185,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   if (row) {
     const classicTrailing = pending > 0
       ? <span aria-hidden className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-status-needs/12 px-1 text-label font-semibold text-status-needs-ink tabular-nums">{pending}</span>
-      : ownMark && <span aria-hidden className="flex shrink-0"><StatusMark state={ownMark} waiting={waits} /></span>;
+      : ownMark && <span aria-hidden={!waits || undefined} className="flex shrink-0"><StatusMark state={ownMark} waiting={waits} title={waitTitle || undefined} /></span>;
     const treeTrailing = hint
       ? <span className={cx("min-w-0 shrink-[20] truncate text-submeta tabular-nums", pending > 0 ? "font-medium text-status-needs-ink" : "text-ink-3")}>{hint}</span>
       : rowDisplay.timestamp && main?.updated_at && <When at={main.updated_at} placementId={NAV_CONVERSATION_ROW_TIMESTAMP} className="shrink-0 whitespace-nowrap text-submeta text-ink-3" />;
@@ -260,7 +262,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
         <span data-main-compact-badge aria-hidden className={cx("absolute -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-surface px-1 text-[10.5px] font-semibold text-status-needs-ink tabular-nums shadow-hairline", both ? "end-0" : "-end-1")}>{pending}</span>
       )}
       {compactMark && (
-        <span data-main-compact-status className={cx("absolute flex", both ? "bottom-0.5 end-0.5" : "-top-0.5 -end-0.5")}><StatusMark state={compactMark} waiting={waits} label={false} /></span>
+        <span data-main-compact-status className={cx("absolute flex", both ? "bottom-0.5 end-0.5" : "-top-0.5 -end-0.5")}><StatusMark state={compactMark} waiting={waits} label={Boolean(waits)} title={waitTitle || undefined} /></span>
       )}
     </a>
   );
@@ -686,6 +688,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const displayTitle = naming ? t("chat-chatview.auto_renaming") : label ?? title;
   const st = activityOf(s);
   const backgroundWait = isPureBackgroundWait(s);
+  const waitTitle = useStore((store) => (backgroundWait ? waitClockTitle(s, store.todos) : ""));
   // The mark draws the activity, which tells Unread, Just finished and Awaiting reply apart within `done`; an `error`
   // phase (a refused start, a usage limit, an interrupted session) has no activity of its own, so it draws the phase.
   const phase = stateOf(s);
@@ -818,6 +821,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       awaiting={leadActive ? false : awaiting}
       finished={leadActive ? false : finished}
       waiting={!leadActive && backgroundWait}
+      title={!leadActive && backgroundWait ? waitTitle : undefined}
     />
   );
   // an Agent's own row (not a Persona chat's): the one-line list of the phone's Compact List
@@ -834,7 +838,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const roleStatusBadge = result
     ? { result: true }
     : (unseen || st === "needs_you" || subtaskNeeds || actionableError || backgroundWait && !leadActive || (thin && (st === "unread" || awaiting || finished || phase === "error")))
-      ? { state: subtaskNeeds ? "needs_you" as const : phase === "error" ? "error" as const : st, awaiting, finished, waiting: backgroundWait }
+      ? { state: subtaskNeeds ? "needs_you" as const : phase === "error" ? "error" as const : st, awaiting, finished, waiting: backgroundWait, title: !leadActive && backgroundWait ? waitTitle : undefined }
       : undefined;
   const showTail = Boolean((!isConvRow || rowDisplay.secondaryHints) && !showSubtaskBadge && tail);
   const hasUrgentTail = Boolean((showTail && (keepTrailing || isConvRow)) || showSubtaskBadge);

@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/extpath"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
@@ -310,8 +311,8 @@ func TestTranscriptionNotForwardedToApps(t *testing.T) {
 	}
 	for rest, want := range map[string]bool{"/transcription/tx/info": true, "//transcription/x": true, "/a/../transcription/x": true,
 		"/transcription": true, "/Transcription/": true, "/transcriptions/x": false, "/echo/transcription/x": false, "/": false, "": false} {
-		if transcriptionPath(rest) != want {
-			t.Errorf("transcriptionPath(%q) != %v", rest, want)
+		if extpath.Under(rest, transcriptionPoint) != want {
+			t.Errorf("Under(%q, transcription) != %v", rest, want)
 		}
 	}
 

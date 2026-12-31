@@ -586,9 +586,10 @@ body {
 /* ── Persona additions ──────────────────────────────────── */
 /* The Unread / Just finished dot is the documented state color (DESIGN_SYSTEM.md "Agent state colors", StatusPalette
    .unread.dot, #27865): light --green is a text green, too dark to tell from the idle dot at mark size. Dark keeps
-   --green, which already reads clearly against --ink-3. */
-[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-arc: #bf600e; --status-unread: #218653; --status-idle: color-mix(in srgb, var(--ink-3) 78%, var(--canvas)); --neutral-bubble: #e8e8ed; --term-magenta: #8b31a3; --term-cyan: #0a6877; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
-[data-terminal-scheme="dark"], .dark { --status-arc: var(--status-working); --status-unread: var(--green); --status-idle: var(--ink-3); --neutral-bubble: #222226; --term-magenta: #d896ec; --term-cyan: #5ac3d1; --term-bg: #141517; --term-fg: #e6e7e9; }
+   --green, which already reads clearly against --ink-3. --status-waiting is a distinct amber-gold so the 12 px clock
+   stands cleanly apart from the grey idle dot in both schemes while staying quieter than the spinning working arc. */
+[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: #915400; --status-arc: #bf600e; --status-unread: #218653; --status-idle: color-mix(in srgb, var(--ink-3) 78%, var(--canvas)); --neutral-bubble: #e8e8ed; --term-magenta: #8b31a3; --term-cyan: #0a6877; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
+[data-terminal-scheme="dark"], .dark { --status-waiting: #dda152; --status-arc: var(--status-working); --status-unread: var(--green); --status-idle: var(--ink-3); --neutral-bubble: #222226; --term-magenta: #d896ec; --term-cyan: #5ac3d1; --term-bg: #141517; --term-fg: #e6e7e9; }
 
 /* Tones (#19395, src/ui/tone.ts): each scheme's neutral palette, chosen separately for light and dark. They apply to the
    page; terminals with their own scheme keep the base palettes above. --tone-canvas / --tone-page are what frosted glass

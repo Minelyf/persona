@@ -4,7 +4,7 @@
 // Where a service worker runs, it keeps these chunks with the shell it keeps (vite.config.ts names them in the page,
 // lib/sw-routes.ts afterPaintIn), so a page it opens offline has them too.
 import { Suspense, type ComponentProps, type ReactNode } from "react";
-import { lazyPage } from "../lib/lazy-page";
+import { lazyPage, lazyPage as lazy } from "../lib/lazy-page";
 import { onDemand } from "../lib/on-demand";
 import { lazyOverlay } from "./LazyOverlay";
 import { PartBoundary } from "./LazyPart";
@@ -67,7 +67,9 @@ const loadPeer = () => import("./chat/PeerMessages");
 const LazyPeerMessage = lazyPage<ComponentProps<typeof Peer.PeerMessage>>(() => loadPeer().then((m) => m.PeerMessage));
 const LazyLoopTick = lazyPage<ComponentProps<typeof Peer.LoopTick>>(() => loadPeer().then((m) => m.LoopTick));
 const loadForward = () => import("./chat/ForwardCard");
-const LazyForwardBars = lazyPage<ComponentProps<typeof Forward.ForwardBars>>(() => loadForward().then((m) => m.ForwardBars));
+// Use `lazy(() => import(...))` while keeping lazyPage's retry-on-failure and warm-render semantics so UI governance
+// (`web_host_guard`) statically tracks ForwardCard.tsx from the header reachability graph.
+const LazyForwardBars = lazy<ComponentProps<typeof Forward.ForwardBars>>(() => import("./chat/ForwardCard").then((m) => m.ForwardBars));
 const LazyForwardBlock = lazyPage<ComponentProps<typeof Forward.ForwardBlock>>(() => loadForward().then((m) => m.ForwardBlock));
 const LazyForwardCards = lazyPage<ComponentProps<typeof Forward.ForwardCards>>(() => loadForward().then((m) => m.ForwardCards));
 

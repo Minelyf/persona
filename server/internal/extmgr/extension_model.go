@@ -1,7 +1,6 @@
 package extmgr
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/contribsync"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -474,32 +474,22 @@ func (ps *extensions) modelChanged(ctx context.Context, c extension.Change) []*e
 		}
 	}
 	for _, id := range to {
-		if hp := ps.get(id); hp != nil && hp.proc != nil {
-			hp.contributionsMu.Lock()
-			curr := ps.reg.ContributionsToContext(ctx, id)
-			if !sameContributions(hp.contributions, curr) {
-				if err := hp.proc.Notify("extension.contributions_changed", map[string]any{"contributions_to_me": curr}); err == nil {
-					hp.contributions = curr
-				}
-			}
-			hp.contributionsMu.Unlock()
-		}
+		ps.notifyContributions(ctx, id)
 	}
 	return affected
 }
 
-// Registry snapshots have a stable extension/item order; nil and empty maps both mean no contributions.
-func sameContributions(a, b map[string][]extension.ExportedContribution) bool {
-	if len(a) != len(b) {
-		return false
+// notifyContributions sends the live-vs-delivered diff; the readiness call closes the initialize→attach gap.
+func (ps *extensions) notifyContributions(ctx context.Context, id string) {
+	hp := ps.get(id)
+	if hp == nil || hp.proc == nil {
+		return
 	}
-	for point, items := range a {
-		other, ok := b[point]
-		if !ok || !slices.EqualFunc(items, other, func(a, b extension.ExportedContribution) bool {
-			return a.Extension == b.Extension && bytes.Equal(a.Item, b.Item)
-		}) {
-			return false
-		}
+	hp.contributionsMu.Lock()
+	defer hp.contributionsMu.Unlock()
+	curr := ps.reg.ContributionsToContext(ctx, id)
+	if !contribsync.Same(hp.contributions, curr) &&
+		hp.proc.Notify("extension.contributions_changed", map[string]any{"contributions_to_me": curr}) == nil {
+		hp.contributions = curr
 	}
-	return true
 }

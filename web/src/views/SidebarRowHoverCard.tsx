@@ -24,6 +24,8 @@ import { plainMarkdown } from "../lib/plain-markdown";
 import { launcherTitle, useProviderNames } from "../lib/provider-names";
 import { exactTime, relativeTime } from "../lib/relative-time";
 import { draftLine, rowLine } from "../lib/row-line";
+import { resolveSessionWaitSummary } from "../lib/background-wait-detail";
+import { formatBackgroundWhat } from "./chat/background-what";
 import { modelLabel } from "../lib/session-models";
 import { stateName } from "../lib/state-labels";
 import { useSidebarConversationTreeEnabled } from "../lib/sidebar-conversation-tree";
@@ -230,18 +232,33 @@ function Launcher({ session, launcher, tool }: { session: Session; launcher: str
 
 function SessionDetails({ detail, row, placement }: { detail: Extract<RowHoverDetail, { session: Session }>; row: HTMLElement; placement: ProjectedSidebarHoverCard }) {
   const { session: s } = detail;
-  const { machine, ix, awaiting, finished } = useStore((store) => {
+  const { machine, ix, awaiting, finished, todos } = useStore((store) => {
     const runningMachineId = executionMachineId(s);
     const machine = runningMachineId ? machineWithHub(runningMachineId, store.machines) : "";
     const { ix: rowAsk } = rowCards(store.interactions, s.machine_id, s.session_id);
     const ix = detail.directionId && (rowAsk?.session_id !== s.session_id || rowAsk?.machine_id !== s.machine_id || rowAsk.mirror_of) ? undefined : rowAsk;
-    return { machine, ix, awaiting: awaitsReply(s, store.mutes), finished: justFinished(s, store.mutes) };
+    return { machine, ix, awaiting: awaitsReply(s, store.mutes), finished: justFinished(s, store.mutes), todos: backgroundWaiting(s) ? store.todos : undefined };
   });
   const state = s.view ? stateOf(s) : ix ? "needs_you" : !detail.directionId && detail.working ? "working" : stateOf(s);
   const waiting = backgroundWaiting(s);
   const status = state === "idle" && awaiting ? "awaits_reply" : state === "idle" && finished ? "just_finished" : state === "working" && waiting ? "bg_waiting" : state;
+  const waitDetail = useMemo(
+    () => (state === "working" && waiting ? resolveSessionWaitSummary(s, todos ?? []) : null),
+    [state, waiting, s, todos],
+  );
+  const waitText = waitDetail?.what
+    ? (waitDetail.supervised
+      ? waitDetail.text
+      : waitDetail.more > 0
+        ? t("lib-workflows.line_more", { line: formatBackgroundWhat(waitDetail.what).trim(), count: waitDetail.more + 1 })
+        : formatBackgroundWhat(waitDetail.what).trim())
+    : "";
   const draft = detail.draft ?? draftLine({ text: storedPageDraft(`${s.machine_id}/${s.session_id}`), quoted: false });
-  const line = draft ?? (s.view ? rowLine(s, ix) : ix && rowLine({ ...s, state: "needs_you" }, ix));
+  const rawLine = draft ?? (s.view ? rowLine(s, ix) : ix && rowLine({ ...s, state: "needs_you" }, ix));
+  const waitFallback = state === "working" && waiting ? (waitText || stateName("bg_waiting")) : "";
+  const line = !draft && waitFallback && (!rawLine || (s.view?.reason?.kind === "background" && s.view.reason.waiting))
+    ? { text: waitFallback }
+    : rawLine;
   const question = state === "needs_you" || awaiting ? replyAsk(s) : "";
   const preview = line ? `${line.lead ?? ""}${line.text}` : plainMarkdown(question || sessionPreview(s));
   const tool = s.agent || s.agent_label || s.agent_name || s.source_kind?.startsWith("codex_") ? sessionHarnessLabel(s) : "";

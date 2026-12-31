@@ -375,4 +375,90 @@ describe("sidebar row hover details", () => {
     await dwell();
     expect(preview()).toContain("Wait for Monday");
   });
+
+  it("explains concrete waiting commands and supervised tasks in the hover card and sidebar waiting clock", async () => {
+    const waitingBase: Session = {
+      ...session,
+      session_id: "bg_conv",
+      title: "Release tracking",
+      assistant: true,
+      status: "done",
+      state: "working",
+      background_working: true,
+      background_waiting: true,
+      view: { phase: "working", reason: { kind: "background", waiting: true }, rank: 20 },
+      last_text: "Previous assistant message",
+    };
+
+    // 1. Supervised waiting task without shell/monitor commands: hover card preview + clock tooltip both name the task and reason.
+    getState().todos = [{
+      id: "todo_bg_1",
+      title: "Merge upstream fix",
+      created_at: updated,
+      updated_at: updated,
+      phase: "waiting",
+      supervision: { supervisor: "bg_conv", state: "parked" },
+      wait: { kind: "pr_merge", waiting_on: "PR #501", since: updated },
+    }];
+    const supRow = render(<SessionRow {...common} s={waitingBase} k="j:bg_conv" to={{ name: "persona", sid: "bg_conv" }} showState={false} onMenu={() => {}} />);
+    const supClock = supRow.querySelector('[data-shape="wait"]');
+    expect(supClock?.getAttribute("title")).toBe(`${stateName("bg_waiting")} · Merge upstream fix · 等 PR 合并 · PR #501`);
+    enter(supRow);
+    await dwell();
+    expect(metadata()[t("sidebar-row-hover.status")]).toBe(stateName("bg_waiting"));
+    expect(preview()).toBe("Merge upstream fix · 等 PR 合并 · PR #501");
+    act(() => supRow.dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+
+    // 2. Shell/monitor command wait: hover card preview + clock tooltip name the command.
+    const cmdSession: Session = {
+      ...waitingBase,
+      session_id: "bg_cmd",
+      assistant: false,
+      background: [{ id: "m1", kind: "monitor", description: "Watch CI checks", command: "gh pr checks --watch" }],
+    };
+    const cmdRow = render(<SessionRow {...common} s={cmdSession} k="s:studio/bg_cmd" to={{ name: "session", mid: "studio", sid: "bg_cmd" }} onMenu={() => {}} />);
+    expect(cmdRow.querySelector('[data-shape="wait"]')?.getAttribute("title")).toBe(`${stateName("bg_waiting")} · Watch CI checks`);
+    enter(cmdRow);
+    await dwell();
+    expect(preview()).toBe("Watch CI checks");
+    act(() => cmdRow.dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+
+    // 3. Fallback when neither shell/monitor command nor waiting supervised task exists: stays readable with stateName("bg_waiting").
+    getState().todos = [];
+    const bareRow = render(<SessionRow {...common} s={waitingBase} k="j:bg_conv" to={{ name: "persona", sid: "bg_conv" }} showState={false} onMenu={() => {}} />);
+    expect(bareRow.querySelector('[data-shape="wait"]')?.getAttribute("title")).toBe(stateName("bg_waiting"));
+    enter(bareRow);
+    await dwell();
+    expect(preview()).toBe(stateName("bg_waiting"));
+    act(() => bareRow.dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+
+    // 4. Legacy hub without s.view and without wait detail still falls back to stateName("bg_waiting") rather than stale last_text,
+    // while an active draft keeps precedence.
+    const legacyWaiting: Session = { ...waitingBase, session_id: "bg_legacy", view: undefined };
+    const legacyRow = render(<SessionRow {...common} s={legacyWaiting} k="j:bg_legacy" to={{ name: "persona", sid: "bg_legacy" }} showState={false} onMenu={() => {}} />);
+    enter(legacyRow);
+    await dwell();
+    expect(preview()).toBe(stateName("bg_waiting"));
+    act(() => legacyRow.dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+
+    storePageDraft("studio/bg_legacy", "Draft takes precedence");
+    const legacyDraftRow = render(<SessionRow {...common} s={legacyWaiting} k="j:bg_legacy" to={{ name: "persona", sid: "bg_legacy" }} showState={false} onMenu={() => {}} />);
+    enter(legacyDraftRow);
+    await dwell();
+    expect(preview()).toContain("Draft takes precedence");
+    act(() => legacyDraftRow.dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+
+    // 5. Compact PersonaRow waiting clock preserves its detailed hover tooltip rather than inheriting the bare link title.
+    getState().todos = [{
+      id: "todo_main_wait",
+      title: "Wait for build sign-off",
+      created_at: updated,
+      updated_at: updated,
+      phase: "waiting",
+      supervision: { supervisor: "bg_conv", state: "parked" },
+      wait: { kind: "external_event", waiting_on: "Release CI", since: updated },
+    }];
+    const compactMain = render(<PersonaRow {...common} main={waitingBase} />);
+    expect(compactMain.querySelector('[data-shape="wait"]')?.getAttribute("title")).toBe(`${stateName("bg_waiting")} · Wait for build sign-off · 等外部进展 · Release CI`);
+  });
 });

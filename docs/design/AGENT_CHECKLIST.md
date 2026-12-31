@@ -50,8 +50,13 @@ Read this before changing a UI, interaction, setting or default. The product pri
   visible without opening anything; each pending request has one home, and every place that collects requests shows the same
   number; primary screens use the session's title and plain state words, never raw model IDs, session IDs, paths or engine names;
   a large UI change needs a person to look at its screenshots (section 1.4).
-- **Say what you followed**: a PR that changes UI or interactions lists the principles and rules it followed, and for every
-  deviation the reason. Run the "UI change self-check" in `docs/design/DESIGN_SYSTEM.md` and put the result in the PR.
+- **[UI acceptance by platform](../review/ux-invariants.md#ui-acceptance-by-platform-p1)** applies to every affected
+  client, OS and form factor, including consumers of shared UI projections. Headless Linux cannot replace real OS/device
+  checks. Inspect and attach scrubbed light/dark screenshots per target in the PR body or comments, never in git.
+  Include before and after for existing UI and both CJK and Latin for typography, spacing or copy changes.
+  Block merge (P1) if verification or screenshots are missing, even when a device is unavailable.
+- **Say what you followed**. List the principles and rules followed and explain deviations. Include the
+  "UI change self-check" from `docs/design/DESIGN_SYSTEM.md` in the PR. A follow-up issue cannot replace UI evidence.
 - **Spec and code change together**: a new component, token or interaction pattern updates `docs/design/DESIGN_SYSTEM.md` in the same PR.
 - **Zero-blackout send and queue continuity**: follow `docs/design/PRINCIPLES.md` ("7. Fast, local-first and stateful") and `docs/design/DESIGN_SYSTEM.md` ("4.3 Feedback and haptics") so every send has one owner surface at a time, survives queue-to-turn handoff before echo without blackout or duplication, and separates explicit withdrawal from server dequeue.
 

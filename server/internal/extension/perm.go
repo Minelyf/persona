@@ -234,9 +234,12 @@ func digestWithWebBundles(m *Manifest, pages []webBundleCapability) string {
 		// shortcut (nil for extensions without one, so every other digest stays byte-identical). The old shortcuts
 		// surface alone never grants these.
 		QuickActions []quickActionConsent `json:"quick_actions,omitempty"`
+		// InvokeEndpoints: the point and HTTP path each contribution registers for invoke_http, so adding or changing
+		// an endpoint asks for consent again (nil without such a registration, leaving other digests byte-identical).
+		InvokeEndpoints []string `json:"invoke_endpoints,omitempty"`
 	}{m.Runtime != nil, m.Permissions.normalized(), m.Topics(), m.Surfaces(), m.NodeProgram().consent(), m.ToolsConsent(), sendsAsUserIDs(m), outboundSenderIDs(m),
 		sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages, uploadConsent(m), conversationPanels(m),
-		m.LarkTokenKinds(), m.DeploymentVerifierScopes(), quickActionConsents(m)})
+		m.LarkTokenKinds(), m.DeploymentVerifierScopes(), quickActionConsents(m), InvokeEndpointKeys(m)})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -514,6 +517,23 @@ func outboundSendersLine(l i18n.Lang, title string, list []ConnectorItem) Permis
 	}
 	return PermissionLine{Key: "outbound_send", Title: title,
 		Detail: permissionText(l, "outbound_send_detail", i18n.Args{"names": strings.Join(names, permissionText(l, "list_separator"))})}
+}
+
+// newInvokeEndpoints are m's registered invoke_http endpoints (point and path) that old did not have: adding a path
+// or changing an existing one is an addition that asks for consent again.
+func newInvokeEndpoints(old, m *Manifest) []string {
+	var was []string
+	if old != nil {
+		was = InvokeEndpointKeys(old)
+	}
+	var out []string
+	for _, e := range invokeEndpoints(m) {
+		key := e.point + "\x00" + e.path
+		if !slices.Contains(was, key) {
+			out = append(out, e.point+" "+e.path)
+		}
+	}
+	return out
 }
 
 // toolsLine is the tools as the install screen shows them.
@@ -795,6 +815,16 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 		out = append(out, PermissionLine{Key: "contributes_to", Title: permissionText(l, "contributes_title"),
 			Detail: permissionText(l, "contributes_detail", i18n.Args{"names": strings.Join(to, permissionText(l, "list_separator"))})})
 	}
+	if points := m.InvokeHTTPPoints(); len(points) > 0 {
+		// Shown as a capability of the point owner, but deliberately not part of the consent digest: the owner's
+		// token stays empty-scoped and the platform only lets registered endpoints through.
+		out = append(out, PermissionLine{Key: "invoke_http", Title: permissionText(l, "invoke_http_title"),
+			Detail: permissionText(l, "invoke_http_detail", i18n.Args{"points": strings.Join(points, permissionText(l, "list_separator"))})})
+	}
+	if endpoints := invokeEndpointTexts(m); len(endpoints) > 0 {
+		out = append(out, PermissionLine{Key: "invoke_endpoints", Title: permissionText(l, "invoke_endpoints_title"),
+			Detail: permissionText(l, "invoke_endpoints_detail", i18n.Args{"endpoints": strings.Join(endpoints, permissionText(l, "list_separator"))})})
+	}
 	if chans := m.Channels(); len(chans) > 0 {
 		var names []string
 		for _, c := range chans {
@@ -1028,6 +1058,10 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	if len(to) > 0 {
 		out = append(out, PermissionLine{Key: "contributes_to", Title: permissionText(l, "contributes_more_title"),
 			Detail: permissionText(l, "contributes_detail", i18n.Args{"names": strings.Join(to, permissionText(l, "list_separator"))})})
+	}
+	if endpoints := newInvokeEndpoints(old, m); len(endpoints) > 0 {
+		out = append(out, PermissionLine{Key: "invoke_endpoints", Title: permissionText(l, "invoke_endpoints_more_title"),
+			Detail: permissionText(l, "invoke_endpoints_detail", i18n.Args{"endpoints": strings.Join(endpoints, permissionText(l, "list_separator"))})})
 	}
 	if chans := newChannels(old, m); len(chans) > 0 {
 		var names []string

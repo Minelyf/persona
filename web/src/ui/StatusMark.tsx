@@ -29,7 +29,7 @@ export function markOf(state: StatusMarkState): { shape: MarkShape; color: strin
 /** The one place an agent's state is drawn: sidebar rows, the session header, the terminal tree, the palette, pane
  *  tabs, subagent cards. Sizes, glow and the arc's speed are tokens (styles.css, "status marks"); `sm` is for the
  *  dense rows. Reduced motion slows the arc (the busy-motion class, lib/busy-motion.ts), it does not stop it. */
-export function StatusMark({ state, size = "md", label = true, awaiting = false, finished = false, waiting = false, starting = false, neutral = false }: { state: StatusMarkState; size?: "sm" | "md"; label?: boolean; /** Seen and awaiting the user's reply (lib/agent-groups.ts awaitsReply); only drawn on an idle state. */ awaiting?: boolean; /** Just finished (lib/agent-groups.ts justFinished); only drawn on an idle state. */ finished?: boolean; /** Working only because background commands wait (lib/format.ts backgroundWaiting); only drawn on a working state. */ waiting?: boolean; /** A dispatched subtask is starting its agent (hollow orange ring); only drawn on a working state. */ starting?: boolean; /** Background work that is not asking anything (scheme A): neutral ink instead of the warm working color. */ neutral?: boolean }) {
+export function StatusMark({ state, size = "md", label = true, awaiting = false, finished = false, waiting = false, starting = false, neutral = false, title }: { state: StatusMarkState; size?: "sm" | "md"; label?: boolean; /** Seen and awaiting the user's reply (lib/agent-groups.ts awaitsReply); only drawn on an idle state. */ awaiting?: boolean; /** Just finished (lib/agent-groups.ts justFinished); only drawn on an idle state. */ finished?: boolean; /** Working only because background commands wait (lib/format.ts backgroundWaiting); only drawn on a working state. */ waiting?: boolean; /** A dispatched subtask is starting its agent (hollow orange ring); only drawn on a working state. */ starting?: boolean; /** Background work that is not asking anything (scheme A): neutral ink instead of the warm working color. */ neutral?: boolean; /** Optional hover explanation for the mark (used by waiting clocks to name the command or supervised task). */ title?: string }) {
   const reply = awaiting && state === "idle";
   const done = finished && state === "idle" && !reply;
   const start = starting && state === "working" && !waiting;
@@ -45,10 +45,11 @@ export function StatusMark({ state, size = "md", label = true, awaiting = false,
           : markOf(state);
   const style = { "--mark-color": color, ...(neutral && { color }) } as CSSProperties;
   const name = reply ? stateName("awaits_reply") : done ? stateName("just_finished") : bg ? stateName("bg_waiting") : start ? t("sidebar.subtask_starting") : STATE_LABEL[state];
-  const a11y = label ? ({ role: "img", "aria-label": name } as const) : ({ "aria-hidden": true } as const);
+  const waitTitle = bg ? (title?.trim() || name) : undefined;
+  const a11y = label ? ({ role: "img", "aria-label": waitTitle ?? name } as const) : ({ "aria-hidden": true } as const);
   if (shape === "wait") {
     return (
-      <span {...a11y} className="status-mark" data-shape={shape} data-state="bg_waiting" data-size={size} style={style}>
+      <span {...a11y} title={label ? waitTitle : undefined} className="status-mark" data-shape={shape} data-state="bg_waiting" data-size={size} style={style}>
         <Icon name="clock" stroke={2.2} />
       </span>
     );

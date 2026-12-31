@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -32,6 +33,38 @@ type messageSourceMetadata struct {
 	proto.MessageSource
 	Author  string `json:"author,omitempty"`
 	RelayID string `json:"relay_id,omitempty"`
+}
+
+// ShareInputText carries an opaque delivery tag in the existing owner envelope.
+// It grants no authority. Only the manager can match it to a receipt.
+func ShareInputText(text string, tag devicewire.ShareInputTag) string {
+	return messageSourceText(text, struct {
+		Author string                   `json:"author"`
+		Tag    devicewire.ShareInputTag `json:"share_input"`
+	}{"user", tag})
+}
+
+// CutShareInputTag accepts only a leading, canonical owner envelope. A quoted
+// block or an unrelated source must never be treated as a delivery tag.
+func CutShareInputTag(text string) (string, devicewire.ShareInputTag) {
+	if !strings.Contains(text, `"share_input"`) {
+		return text, ""
+	}
+	blocks, _ := compat.FindLeadingContextBlocks(text)
+	for _, b := range blocks {
+		if !sourceKindRe.MatchString(b.Attrs()) {
+			continue
+		}
+		var meta struct {
+			Tag devicewire.ShareInputTag `json:"share_input"`
+		}
+		if json.Unmarshal([]byte(text[b.OpenEnd():b.CloseAt()]), &meta) == nil && meta.Tag.Valid() &&
+			text[b.Start():b.End()] == strings.TrimSpace(ShareInputText("", meta.Tag)) {
+			return text[:b.Start()] + strings.TrimPrefix(text[b.End():], "\n"), meta.Tag
+		}
+		break
+	}
+	return text, ""
 }
 
 // MessageSourceText persists provenance in the native transcript, not a short-lived

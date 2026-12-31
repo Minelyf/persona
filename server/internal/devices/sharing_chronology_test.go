@@ -21,7 +21,7 @@ func TestShareReceiptInputIsInterleavedAndOrderingMetadataStaysPrivate(t *testin
 	d, store, s, _, caller := sharingConcurrencyFixture(t)
 	ctx := devicewire.WithCaller(context.Background(), caller)
 	for _, receipt := range []struct{ id, text string }{{"synthetic-first-input", "Synthetic first input"}, {"synthetic-second-input", "Synthetic second input"}} {
-		if err := store.PutShareSubmission(ctx, receipt.id, s.Owner.Machine, s.Owner.SessionID, s.Owner.Incarnation, "synthetic-digest", receipt.text); err != nil {
+		if err := store.PutShareSubmission(ctx, receipt.id, s.Owner.Machine, s.Owner.SessionID, s.Owner.Incarnation, "synthetic-digest", receipt.text, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.SettleShareSubmission(ctx, receipt.id, s.Owner.Machine, s.Owner.SessionID, "delivered"); err != nil {

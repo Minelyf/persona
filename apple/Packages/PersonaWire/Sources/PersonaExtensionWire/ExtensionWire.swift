@@ -340,15 +340,27 @@ public struct ExtensionExportedPoint: Codable, Hashable, Sendable {
     @DefaultEmpty public var id: String
     @LossyDefault public var version: Int
     @LossyOptional public var description: String?
+    /// When true, a contribution may name its own HTTP endpoint with invoke_path and the point owner can POST to it
+    /// through /api/v1/extensions/<contributor>/<invoke_path>. Default false; other points are unchanged.
+    @LossyOptional public var invokeHttp: Bool?
     /// Each contribution's JSON Schema, in the configuration's subset (docs "Configuration: the form subset"); id is
-    /// always there and required.
+    /// always there and required. When invoke_http is true, require invoke_path as well.
     @LossyOptional public var schema: JSONValue?
 
-    public init(id: String = "", version: Int = 0, description: String? = nil, schema: JSONValue? = nil) {
+    public init(id: String = "", version: Int = 0, description: String? = nil, invokeHttp: Bool? = nil, schema: JSONValue? = nil) {
         self._id = DefaultEmpty(wrappedValue: id)
         self._version = LossyDefault(wrappedValue: version)
         self._description = LossyOptional(wrappedValue: description)
+        self._invokeHttp = LossyOptional(wrappedValue: invokeHttp)
         self._schema = LossyOptional(wrappedValue: schema)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case version
+        case description
+        case invokeHttp = "invoke_http"
+        case schema
     }
 }
 

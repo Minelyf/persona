@@ -69,7 +69,14 @@ describe("folded counts", () => {
     expect(html).toContain(renderToStaticMarkup(<Icon name="clock" />).match(/<path d="[^"]+"/)![0]); // the clock's hands, as the chat's running bar has them
     const mark = renderToStaticMarkup(<StatusMark state="working" waiting />);
     expect(mark).toContain('aria-label="后台等待中"');
+    expect(mark).toContain('title="后台等待中"');
     expect(mark).not.toContain("busy");
+    const detailed = renderToStaticMarkup(<StatusMark state="working" waiting title="后台等待中 · Check deploy · 等 PR 合并" />);
+    expect(detailed).toContain('aria-label="后台等待中 · Check deploy · 等 PR 合并"');
+    expect(detailed).toContain('title="后台等待中 · Check deploy · 等 PR 合并"');
+    const quietWait = renderToStaticMarkup(<StatusMark state="working" waiting label={false} title="后台等待中 · Check deploy" />);
+    expect(quietWait).toContain('aria-hidden="true"');
+    expect(quietWait).not.toContain("title=");
     expect(renderToStaticMarkup(<StatusMark state="idle" waiting />)).toContain('data-shape="dot"'); // only a working state waits
 
     const starting = renderToStaticMarkup(<StatusMark state="working" starting />);

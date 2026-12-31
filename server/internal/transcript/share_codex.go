@@ -233,6 +233,7 @@ func projectCodexShare(ctx context.Context, data []byte, source, incarnation str
 						Identity:  identity,
 						FirstSeen: first,
 						Timestamp: l.Timestamp,
+						InputTag:  res.inputTag,
 						Message: devicewire.PublicShareMessage{
 							Role: devicewire.PublicShareRoleUser,
 							Text: res.text,

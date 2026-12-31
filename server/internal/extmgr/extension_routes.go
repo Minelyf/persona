@@ -15,6 +15,8 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/extpath"
+	"github.com/nwverse/persona/server/internal/extmgr/invokehttp"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -909,25 +911,42 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			return
 		}
 		id := r.PathValue("id")
-		var hp *hubExtension
-		if ps() != nil {
-			hp = ps().get(id)
+		plugins := ps()
+		if plugins == nil {
+			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)
+			return
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/api/v1/extensions/"+id)
+		caller := principalOf(r.Context())
+		hp := plugins.get(id)
+		invokeGate, tg := invokehttp.Begin(w, r, plugins.reg, caller.Role, caller.Extension, id, rest)
+		if invokeGate == invokehttp.Refused {
+			return
+		}
 		// /transcription/ and /meeting-audio/ are the manager's only: meeting audio never comes from an app.
 		_, leaf, voice := extwire.VoiceExtensionPath(r.URL.Path)
 		provider := voice && hp != nil && hp.started != nil && len(hp.started.Full.Items("voice")) > 0
-		if hp == nil || hp.proxy == nil || hp.proc == nil || strings.HasPrefix(rest, "/-/") || transcriptionPath(rest) || meetingAudioPath(rest) ||
-			provider && !ps().servesVoice(hp.id) {
+		if hp == nil || hp.proxy == nil || hp.proc == nil || strings.HasPrefix(rest, "/-/") || extpath.Under(rest, transcriptionPoint) || extpath.Under(rest, meetingAudioSegment) ||
+			provider && !plugins.servesVoice(hp.id) {
+			if invokehttp.ProgramFailure(w, invokeGate, id, nil) {
+				return
+			}
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)
 			return
 		}
 		end, err := hp.proc.BeginHTTP(r.Context())
 		if err != nil {
+			if invokehttp.ProgramFailure(w, invokeGate, id, err) {
+				return
+			}
 			writeExtensionResponseErr(w, r, http.StatusBadGateway, fmt.Errorf("plugin %s is not answering: %w", id, err))
 			return
 		}
 		defer end()
+		if invokeGate == invokehttp.PassAllow && !invokehttp.Started(w, r, plugins.reg, caller.Role, caller.Extension, tg,
+			plugins.get(id) == hp && hp.proc.Ready()) {
+			return
+		}
 		h.setCallerHeaders(r)
 		p, _ := r.Context().Value(principalKey{}).(principal)
 		if provider && leaf == "ws" && r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&

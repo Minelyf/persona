@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -98,11 +97,4 @@ func (ps *extensions) meetingAudioProvider(kind string) (hp *hubExtension, cid s
 		}
 	}
 	return hp, cid, extra
-}
-
-// meetingAudioPath says whether rest, a path on an extension's own HTTP side (the part after
-// /api/v1/extensions/<id>), is under /meeting-audio/: the manager's only, never the apps' forward.
-func meetingAudioPath(rest string) bool {
-	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+rest), "/"), "/")
-	return strings.EqualFold(first, meetingAudioSegment)
 }

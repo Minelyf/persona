@@ -411,3 +411,18 @@ func TestExtensionConnectorCatalogRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Before the manager builds its extension registry, extension HTTP routes answer 404 instead of panicking in the
+// invoke decision (the previous hp lookup guarded ps() == nil).
+func TestExtensionInvokeWithoutPluginsReturnsNotFound(t *testing.T) {
+	h := newTestManager(t)
+	api := http.NewServeMux()
+	h.extensionRoutes(api)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/extensions/sender/outbound/send", strings.NewReader(`{}`))
+	req = req.WithContext(withPrincipal(req.Context(), principal{Role: roleFull, Owner: true}))
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status %d body %s, want 404", w.Code, w.Body.String())
+	}
+}

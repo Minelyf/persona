@@ -86,6 +86,16 @@ func (f *fakeExt) on(method string, fn func(json.RawMessage) (any, error)) {
 	f.mu.Unlock()
 }
 
+// Asked returns a clone of the authorize records the hub asked of the fake manager.
+func (f *fakeExt) Asked() []extwire.Authorize {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
+}
+
+// ResetAsked clears the authorize records.
+func (f *fakeExt) ResetAsked() { f.mu.Lock(); defer f.mu.Unlock(); f.asked = nil }
+
 func (f *fakeExt) Hello(json.RawMessage) {}
 func (f *fakeExt) BusUp()                {}
 

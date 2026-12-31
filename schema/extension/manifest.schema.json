@@ -211,7 +211,8 @@
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
         "version": {"type": "integer", "minimum": 1},
         "description": {"type": "string"},
-        "schema": {"description": "Each contribution's JSON Schema, in the configuration's subset (docs \"Configuration: the form subset\"); id is always there and required."}
+        "invoke_http": {"description": "When true, a contribution may name its own HTTP endpoint with invoke_path and the point owner can POST to it through /api/v1/extensions/<contributor>/<invoke_path>. Default false; other points are unchanged.", "type": "boolean"},
+        "schema": {"description": "Each contribution's JSON Schema, in the configuration's subset (docs \"Configuration: the form subset\"); id is always there and required. When invoke_http is true, require invoke_path as well."}
       },
       "required": ["id", "version"]
     },

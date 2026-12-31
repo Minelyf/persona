@@ -592,6 +592,10 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 	}
 }
 func init() { xt.Use(newExtensionSocketHub, newHubServer, tokenDo, extTokensOf, (*fakeExt).issue) }
+func init() {
+	xt.UsePathProbe(newTestHub, newHubServer, tokenDo, extTokensOf, (*fakeExt).issue, (*fakeExt).Asked, (*fakeExt).ResetAsked)
+}
+func init() { xt.UseInvoke(newTestHub, newHubServer, invokeRealManager) }
 
 // newExtensionSocketHub is newTestHub with one computer, mac, owning session conv, so an extension's live-call report
 // names its own manager's machine and session.
@@ -604,5 +608,7 @@ func newExtensionSocketHub(t *testing.T) *Hub {
 	return h
 }
 
-func TestExtensionLiveCallsReportScope(t *testing.T)       { xt.ReportScope(t) }
-func TestExtensionEventSocketNeedsAgentsRead(t *testing.T) { xt.AgentsRead(t) }
+func TestExtensionLiveCallsReportScope(t *testing.T)        { xt.ReportScope(t) }
+func TestExtensionEventSocketNeedsAgentsRead(t *testing.T)  { xt.AgentsRead(t) }
+func TestExtensionAuthorizeSeesTheRelayedPath(t *testing.T) { xt.AuthorizePath(t) }
+func TestRealHubInvokeHTTPEmptyScopeOwner(t *testing.T)     { xt.InvokeHTTP(t) }

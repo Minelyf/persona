@@ -5758,7 +5758,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   // time's card, which under 470 px drops its tokens beside the pill (RunningSpeedCard.tsx SPARE)
   const running = chromePlacements.showRunningStatusBar && session && (dockBarShown || assistantSpeedShown || canStopBackgroundRound) ? (
     <Suspense fallback={null}>
-      <RunningStatusBar mid={mid} sid={sid} working={runningWorking} done={done} withdrawn={withdrawnTail}
+      <RunningStatusBar mid={mid} sid={sid} session={session} manager={skillManager} working={runningWorking} done={done} withdrawn={withdrawnTail}
         startedAt={runStart} clock={assistantSpeedShown ? false : barClock.current} plain={isAssistantMode}
         showSpeed={isAssistantMode ? assistantTokenSpeed : undefined}
         items={assistantSpeedShown ? tr.items : undefined}

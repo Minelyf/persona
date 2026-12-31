@@ -53,6 +53,9 @@ read-only: do not execute PR code, builds, tests or scripts.
 - **F1/F2 anti-rot and mechanics** When a repeated defect class merges, add a permanent ratchet, guard or
   two-line rule here or in the matching guide (#22564); prefer a mechanical check over prose and link the
   authoritative rule.
+- **UI evidence [P1]** Apply `docs/review/ux-invariants.md` even to pages exempt from control checks.
+  Request changes and block merge for any affected client, OS or form factor missing real rendering
+  verification or required light/dark PR screenshots. Headless Linux cannot replace real OS/device checks.
 - **New-FSM anti-rot [P1]** A PR introducing a concurrency protocol or critical UX state machine, or new
   transitions or invariants to one, must add or extend a matching executable verification artifact in the
   same PR: a TLA+ model (four anti-vacuity gates, `--tamper-selftest`), a model-based test, `rapid` or
@@ -71,7 +74,7 @@ Skip these (no defect is provable from the diff alone):
 Legitimate patterns (do not flag):
 
 - Real matching data fixtures marked `i18n-ignore`; additive branches kept for older hubs/clients.
-- Pure standalone business pages inside an audited `page_roots` root and outside its `exclude` list.
+- Pure standalone business pages inside audited `page_roots` and outside `exclude` (UI evidence still required).
 - FFI `unsafe` blocks covered by `native/app-core/scripts/test-c-abi.sh` with no concrete UB/lifetime defect.
 
 ### L1 / L2 / L3 layers (zero new hosted GitHub Actions CI)
@@ -88,13 +91,10 @@ correctness, concurrency, lifecycle, security, rolling-upgrade compatibility and
 
 ## 3. Colocated guides and ancestor overlay
 
-Review standards live beside the code they judge. This root guide is the shared standard; any directory
-may add a `REVIEW.md`. For a changed path apply the root plus every `REVIEW.md` in its ancestor chain
-(root -> shallow -> deep). Nearest guides add triggers and rules and never weaken an ancestor; a deeper
-guide relaxing one is itself a defect. Apply **every** matching guide: one diff can match several (a server
-card/projection change matches `server/REVIEW.md` and the UX invariants). Load all from the trusted base.
-
-Current anchors are examples, not a fixed routing table; new packages add their own `REVIEW.md`:
+Apply this guide and every ancestor `REVIEW.md` for each changed path, from root to leaf, all from the
+trusted base. Any directory may add a guide and rules. Flag any weakening of an ancestor.
+Apply all matching guides, including both server and UX rules for server cards and projections.
+The following examples show how guides overlap.
 
 - `native/app-core/REVIEW.md` covers the shared Rust core, runtime and FFI; `server/REVIEW.md` covers
   `server/**` (plus package-local guides deeper in the tree).
@@ -104,6 +104,5 @@ Current anchors are examples, not a fixed routing table; new packages add their 
   and source doc. Apply it to every web/apple/android/harmony/desktop/browser-extension/site surface and to
   card/projection/placement/navigation under `server/internal`.
 
-Old flat `docs/review/` guides are gone; `docs/review/ux-invariants.md` is the source. Every
-`REVIEW.md` is exempt from core tiering and protected by the trailing `persona-review-arbiters` block in
+Every `REVIEW.md` is exempt from core tiering and protected by the trailing `persona-review-arbiters` block in
 `.github/CODEOWNERS`.

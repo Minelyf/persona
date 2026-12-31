@@ -31,9 +31,11 @@ type fakePlugin struct {
 	manifest string
 	socket   string
 
-	initCount atomic.Int32
-	inits     chan map[string][]extension.ExportedContribution
-	events    chan map[string][]extension.ExportedContribution
+	initCount   atomic.Int32
+	inits       chan map[string][]extension.ExportedContribution
+	events      chan map[string][]extension.ExportedContribution
+	initGate    chan struct{}
+	initEntered chan struct{}
 
 	mu     sync.Mutex
 	conns  []net.Conn
@@ -111,6 +113,18 @@ func (p *fakePlugin) serveConn(ctx context.Context, conn net.Conn) {
 			var params extension.InitializeParams
 			_ = json.Unmarshal(raw, &params)
 			p.initCount.Add(1)
+			if p.initGate != nil {
+				if p.initEntered != nil {
+					select {
+					case p.initEntered <- struct{}{}:
+					default:
+					}
+				}
+				select {
+				case <-p.initGate:
+				case <-time.After(15 * time.Second):
+				}
+			}
 			select {
 			case p.inits <- params.ContributionsToMe:
 			default:
@@ -435,4 +449,34 @@ func TestCallScopeInstallsWithoutTarget(t *testing.T) {
 	caller := startFakePlugin(t, "event-caller", manifest)
 	h.installRemote(caller.socket)
 	caller.waitInit(t, 0)
+}
+
+// TestContributionReplayedOnceOnReady deterministically changes registrations while initialize is blocked before
+// the session attaches, then asserts the ready replay delivers exactly one event.
+func TestContributionReplayedOnceOnReady(t *testing.T) {
+	h := startRealHub(t)
+	const owner = "event-replay"
+	sender := startFakePlugin(t, "event-replay-sender", senderManifest("event-replay-sender", owner))
+	exporter := startFakePlugin(t, owner, exporterManifest(owner))
+	exporter.initEntered = make(chan struct{}, 1)
+	exporter.initGate = make(chan struct{})
+	h.installRemote(exporter.socket)
+	select {
+	case <-exporter.initEntered:
+	case <-time.After(20 * time.Second):
+		t.Fatal("exporter initialize did not reach the gate")
+	}
+
+	h.installRemote(sender.socket)
+	close(exporter.initGate)
+
+	got := exporter.waitEvent(t, 1)
+	if len(got["sources"]) != 1 {
+		t.Fatalf("replayed contributions = %+v", got)
+	}
+	select {
+	case extra := <-exporter.events:
+		t.Fatalf("received a duplicate contribution event after replay: %+v", extra)
+	case <-time.After(500 * time.Millisecond):
+	}
 }

@@ -62,8 +62,8 @@ func scanSessionShareOwner(row pgx.Row) (*SessionShareOwnership, error) {
 	}
 	return &o, nil
 }
-func (d *DB) PutShareSubmission(ctx context.Context, id, machine, session, incarnation, digest, text string) error {
-	_, err := d.pool.Exec(ctx, `INSERT INTO share_submission_receipts(submission_id,machine_id,session_id,incarnation,content_digest,sanitized_text,delivery_state) VALUES($1,$2,$3,$4,$5,$6,'pending') ON CONFLICT(submission_id) DO NOTHING`, id, machine, session, incarnation, digest, text)
+func (d *DB) PutShareSubmission(ctx context.Context, id, machine, session, incarnation, digest, text string, tag devicewire.ShareInputTag) error {
+	_, err := d.pool.Exec(ctx, `INSERT INTO share_submission_receipts(submission_id,machine_id,session_id,incarnation,content_digest,sanitized_text,delivery_state,input_tag) VALUES($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT(submission_id) DO NOTHING`, id, machine, session, incarnation, digest, text, tag)
 	return err
 }
 func (d *DB) SettleShareSubmission(ctx context.Context, id, machine, session, state string) error {

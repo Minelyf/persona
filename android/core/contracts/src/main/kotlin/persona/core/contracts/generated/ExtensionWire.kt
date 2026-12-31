@@ -285,8 +285,13 @@ data class ExtensionExportedPoint(
     val version: Int = 0,
     val description: String? = null,
     /**
+     * When true, a contribution may name its own HTTP endpoint with invoke_path and the point owner can POST to it
+     * through /api/v1/extensions/<contributor>/<invoke_path>. Default false; other points are unchanged.
+     */
+    @SerialName("invoke_http") val invokeHttp: Boolean? = null,
+    /**
      * Each contribution's JSON Schema, in the configuration's subset (docs "Configuration: the form subset"); id is
-     * always there and required.
+     * always there and required. When invoke_http is true, require invoke_path as well.
      */
     val schema: JsonElement? = null,
 )

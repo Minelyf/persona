@@ -363,7 +363,7 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 		return len(frontier.FirstSeen) <= ShareLogicalLimit
 	}
 
-	addUser := func(rec agyShareRecord, text string) bool {
+	addUser := func(rec agyShareRecord, input shareUserInputResult) bool {
 		identity := shareDigest([]byte("user:" + rec.branch + ":" + strconv.Itoa(rec.index) + ":" + rec.firstDigest))
 		first := rec.offset
 		if old, ok := frontier.FirstSeen[identity]; ok {
@@ -378,9 +378,10 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 			Identity:  identity,
 			FirstSeen: first,
 			Timestamp: rec.timestamp,
+			InputTag:  input.inputTag,
 			Message: devicewire.PublicShareMessage{
 				Role: devicewire.PublicShareRoleUser,
-				Text: text,
+				Text: input.text,
 			},
 		})
 		return len(out.Messages) <= ShareLogicalLimit
@@ -463,7 +464,7 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 				for _, r := range res.omissions {
 					omit(r)
 				}
-				if !addUser(rec, res.text) {
+				if !addUser(rec, res) {
 					return deny("source_limit")
 				}
 			}

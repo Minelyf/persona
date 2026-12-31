@@ -468,3 +468,26 @@ describe("heldBackgroundCommands", () => {
     expect(heldBackgroundCommands(baseSession, { ...ready, replyFinished: false })).toEqual([]);
   });
 });
+
+describe("backgroundWaitLine", () => {
+  it("omits session state_since when background_waiting has no shell or monitor commands", () => {
+    const supervisedOnly: Session = {
+      machine_id: "hub",
+      session_id: "conv_1",
+      title: "Release",
+      cwd: "/tmp",
+      status: "done",
+      state: "working",
+      background_working: true,
+      background_waiting: true,
+      state_since: "2026-12-02T09:00:00Z",
+    };
+    expect(backgroundWaitLine(supervisedOnly)).toEqual({ what: "", more: 0 });
+
+    const withShell: Session = {
+      ...supervisedOnly,
+      background: [{ id: "b1", kind: "shell", description: "Watch CI checks", command: "gh pr checks --watch" }],
+    };
+    expect(backgroundWaitLine(withShell)).toEqual({ what: "Watch CI checks", more: 0, since: "2026-12-02T09:00:00Z" });
+  });
+});

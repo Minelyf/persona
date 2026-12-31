@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/extpath"
 	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1208,7 +1209,7 @@ func (h *Manager) serveNodeExtensionHTTP(w http.ResponseWriter, r *http.Request)
 	m := h.machineByID(mid)
 	prefix := "/api/v1/extensions/" + requestedID + "/-/machines/" + mid
 	// /transcription/ and /meeting-audio/ are the manager's only, on a computer too.
-	if p == nil || p.Manifest.NodeProgram() == nil || !p.Manifest.Node.HTTP || m == nil || transcriptionPath(strings.TrimPrefix(r.URL.Path, prefix)) || meetingAudioPath(strings.TrimPrefix(r.URL.Path, prefix)) ||
+	if p == nil || p.Manifest.NodeProgram() == nil || !p.Manifest.Node.HTTP || m == nil || extpath.Under(strings.TrimPrefix(r.URL.Path, prefix), transcriptionPoint) || extpath.Under(strings.TrimPrefix(r.URL.Path, prefix), meetingAudioSegment) ||
 		!h.extensions.nodeRunsOn(r.Context(), p, m) {
 		writeErrCode(w, http.StatusNotFound, "not_found", fmt.Errorf("plugin %s serves nothing on machine %s", id, mid))
 		return

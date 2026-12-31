@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/extpath"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
@@ -29,8 +30,8 @@ func TestMeetingAudioPathBlocked(t *testing.T) {
 		"/transcription/gpt-live/ws":   false,
 		"/sub/meeting-audio/lark/ws":   false,
 	} {
-		if got := meetingAudioPath(path); got != want {
-			t.Errorf("meetingAudioPath(%q) = %v, want %v", path, got, want)
+		if got := extpath.Under(path, meetingAudioSegment); got != want {
+			t.Errorf("Under(%q, meeting-audio) = %v, want %v", path, got, want)
 		}
 	}
 }

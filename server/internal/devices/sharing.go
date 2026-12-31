@@ -32,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modelname"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
@@ -621,7 +622,9 @@ func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, 
 			return p, shareFail("source_limit")
 		}
 	}
-	deduplicateShareReceipts(&p, receipts)
+	if err := deduplicateShareReceipts(&p, receipts); err != nil {
+		return devicewire.ShareProjection{}, err
+	}
 	// Receipt-backed input must be interleaved with replies, not appended after
 	// the entire conversation. Missing source times retain the adapter's order;
 	// timestamps affect display ordering only, never provenance or future scope.
@@ -641,62 +644,94 @@ func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, 
 	return p, nil
 }
 
-func deduplicateShareReceipts(p *devicewire.ShareProjection, receipts []db.ShareSubmissionReceipt) {
-	// Match each delivered Persona submission receipt to at most one native
-	// runtime user message with the same sanitized text and compatible timestamp
-	// so Persona-sent inputs appear once rather than duplicating the runtime's
-	// own user record.
-	matchedNative := map[int]bool{}
+func deduplicateShareReceipts(p *devicewire.ShareProjection, receipts []db.ShareSubmissionReceipt) error {
+	// Tags identify a delivery only within the owner's session incarnation.
+	// A copied tag cannot choose which native record to discard.
+	byTag := make(map[devicewire.ShareInputTag]int)
+	for i, m := range p.Messages {
+		if m.InputTag == "" || m.Submission || m.Message.Role != devicewire.PublicShareRoleUser {
+			continue
+		}
+		if _, seen := byTag[m.InputTag]; seen {
+			byTag[m.InputTag] = -1
+		} else {
+			byTag[m.InputTag] = i
+		}
+	}
+	removed := make(map[int]bool)
+	var extra []devicewire.ShareProjectionMessage
 	for _, r := range receipts {
 		p.Frontier.SubmissionSequence = max(p.Frontier.SubmissionSequence, r.Sequence)
+		if i, ok := byTag[r.InputTag]; ok {
+			if i < 0 {
+				return shareFail("source_changed")
+			}
+			byTag[r.InputTag] = -1
+			switch r.State {
+			case "pending":
+				// Otherwise a live share could append the native ID before
+				// settlement and the receipt ID on the next scan.
+				removed[i] = true
+			case "delivered":
+				// Use native display order even if the clocks disagree. Keep
+				// the receipt's original text, identity and publication window.
+				message := shareReceiptMessage(r)
+				message.Timestamp = p.Messages[i].Timestamp
+				p.Messages[i] = message
+			}
+			continue
+		}
 		if r.State != "delivered" {
 			continue
 		}
-		receiptText := strings.TrimSpace(r.Text)
-		if receiptText == "" {
-			continue
+		if r.InputTag == "" {
+			matchLegacyShareReceipt(p.Messages, r, removed)
 		}
-		for i, m := range p.Messages {
-			if matchedNative[i] || m.Submission || m.Message.Role != devicewire.PublicShareRoleUser {
-				continue
-			}
-			if strings.TrimSpace(m.Message.Text) != receiptText {
-				continue
-			}
-			if !m.Timestamp.IsZero() && !r.Created.IsZero() {
-				delta := m.Timestamp.Sub(r.Created)
-				if delta < -5*time.Second || delta > 2*time.Minute {
-					continue
-				}
-			}
-			matchedNative[i] = true
-			break
+		extra = append(extra, shareReceiptMessage(r))
+	}
+	kept := p.Messages[:0]
+	for i, m := range p.Messages {
+		if !removed[i] {
+			m.InputTag = ""
+			kept = append(kept, m)
 		}
 	}
-	if len(matchedNative) > 0 {
-		kept := make([]devicewire.ShareProjectionMessage, 0, len(p.Messages)-len(matchedNative)+len(receipts))
-		for i, m := range p.Messages {
-			if !matchedNative[i] {
-				kept = append(kept, m)
-			}
-		}
-		p.Messages = kept
-	}
-	for _, r := range receipts {
-		if r.State == "delivered" {
-			p.Messages = append(p.Messages, devicewire.ShareProjectionMessage{
-				Submission: true,
-				Identity:   shareHash([]byte("submission:" + r.ID)),
-				FirstSeen:  r.Sequence,
-				Timestamp:  r.Created,
-				Message: devicewire.PublicShareMessage{
-					Role: devicewire.PublicShareRoleUser,
-					Text: r.Text,
-				},
-			})
-		}
+	p.Messages = append(kept, extra...)
+	return nil
+}
+
+func shareReceiptMessage(r db.ShareSubmissionReceipt) devicewire.ShareProjectionMessage {
+	return devicewire.ShareProjectionMessage{
+		Submission: true,
+		Identity:   shareHash([]byte("submission:" + r.ID)),
+		FirstSeen:  r.Sequence,
+		Timestamp:  r.Created,
+		Message:    devicewire.PublicShareMessage{Role: devicewire.PublicShareRoleUser, Text: r.Text},
 	}
 }
+
+// Preserve the pre-upgrade display rule only for untagged history. Neither
+// side of a tagged delivery can fall back to a text or clock match.
+func matchLegacyShareReceipt(messages []devicewire.ShareProjectionMessage, r db.ShareSubmissionReceipt, matched map[int]bool) {
+	text := strings.TrimSpace(r.Text)
+	if text == "" {
+		return
+	}
+	for i, m := range messages {
+		if matched[i] || m.InputTag != "" || m.Submission || m.Message.Role != devicewire.PublicShareRoleUser || strings.TrimSpace(m.Message.Text) != text {
+			continue
+		}
+		if !m.Timestamp.IsZero() && !r.Created.IsZero() {
+			delta := m.Timestamp.Sub(r.Created)
+			if delta < -5*time.Second || delta > 2*time.Minute {
+				continue
+			}
+		}
+		matched[i] = true
+		return
+	}
+}
+
 func assignShareMessageIDs(messages []devicewire.ShareProjectionMessage) {
 	for i := range messages {
 		messages[i].Message.ID = devicewire.PublicShareMessageID(rand.Text())
@@ -1649,8 +1684,31 @@ func deleteFieldFold(fields map[string]json.RawMessage, name string) {
 	}
 }
 
-// original input is sanitized before persistence; reserved creation fields are
-// always removed even for system callers. Nodes never accept owner UUIDs.
+// tagShareInput wraps only ordinary app input. A leading context block
+// would turn a terminal command into prose. Keep the tag stable on retries
+// without passing a receipt ID, session ID or ownership proof to the model.
+func tagShareInput(fields map[string]json.RawMessage, method, incarnation string, id devicewire.SubmissionID) devicewire.ShareInputTag {
+	key := "text"
+	if devicewire.IsSessionStart(method) {
+		key = "prompt"
+	}
+	raw, ok := jsonFieldFold(fields, key)
+	var text string
+	if !ok || json.Unmarshal(raw, &text) != nil {
+		return ""
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "!") {
+		return ""
+	}
+	tag := devicewire.ShareInputTag("pshare1_" + shareValueHash([2]string{incarnation, string(id)})[:32])
+	deleteFieldFold(fields, key)
+	fields[key], _ = json.Marshal(prompts.ShareInputText(text, tag))
+	return tag
+}
+
+// prepareShareCall sanitizes the original before persistence and removes
+// reserved fields even for system callers. Nodes never accept owner UUIDs.
 func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, params json.RawMessage) (json.RawMessage, string, string, error) {
 	if !devicewire.IsSessionStart(p.Method) && p.Method != "session.send" {
 		return params, "", "", nil
@@ -1781,7 +1839,11 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 		clean, err := transcript.SanitizeShareText(p.Submission.OriginalText)
 		if err == nil {
 			receipt = string(p.Submission.ID)
-			if err = store.PutShareSubmission(ctx, receipt, p.MachineID, session, incarnation, shareHash([]byte(p.Submission.OriginalText)), transcript.ShareDisplayText(clean)); err != nil {
+			var tag devicewire.ShareInputTag
+			if d.NodeAnnounced(p.MachineID, nodeproto.ShareInputTag) && (session == "" || !d.isAssistantSession(p.MachineID, session)) {
+				tag = tagShareInput(fields, p.Method, incarnation, p.Submission.ID)
+			}
+			if err = store.PutShareSubmission(ctx, receipt, p.MachineID, session, incarnation, shareHash([]byte(p.Submission.OriginalText)), transcript.ShareDisplayText(clean), tag); err != nil {
 				return nil, "", "prepare_error", err
 			}
 		}

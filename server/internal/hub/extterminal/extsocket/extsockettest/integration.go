@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
@@ -120,5 +121,53 @@ func eventSocketNeedsAgentsRead[H any, F any](t *testing.T, newHub func(*testing
 	}
 	if _, resp, err := dial(other); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("a token without agents.read opened the socket: %v %v", err, resp)
+	}
+}
+
+var authorizePath func(*testing.T)
+
+// UsePathProbe binds the root fake manager's authorize records for the relayed-path test.
+func UsePathProbe[H any, F any](newHub func(*testing.T) H, newServer func(*testing.T, H) *httptest.Server,
+	do func(*testing.T, string, string, string, string, string, map[string]string) (int, string),
+	tokens func(*testing.T, H) F, issue Issue[F],
+	asked func(F) []extwire.Authorize, resetAsked func(F)) {
+	authorizePath = func(t *testing.T) {
+		authorizeSeesRelayedPath(t, newHub, newServer, do, tokens, issue, asked, resetAsked)
+	}
+}
+
+// AuthorizePath: the hub asks the manager about the escaped path the request is relayed with, not the mux's decoded one.
+func AuthorizePath(t *testing.T) {
+	t.Helper()
+	if authorizePath == nil {
+		t.Fatal("extsockettest.UsePathProbe was not called")
+	}
+	authorizePath(t)
+}
+
+func authorizeSeesRelayedPath[H any, F any](t *testing.T,
+	newHub func(*testing.T) H, newServer func(*testing.T, H) *httptest.Server,
+	do func(*testing.T, string, string, string, string, string, map[string]string) (int, string),
+	tokens func(*testing.T, H) F, issue Issue[F],
+	asked func(F) []extwire.Authorize, resetAsked func(F)) {
+	h := newHub(t)
+	srv := newServer(t, h)
+	f := tokens(t, h)
+	token := issue(f, "example-extension", "Example", []string{extension.ScopeAgentsRead})
+	for _, path := range []string{
+		"/api/v1/extensions/other/%2E%2E/%2E%2E/agents",
+		"/api/v1/extensions/other/x%2F..%2F..%2F..%2Fagents",
+		"/api/v1/extensions/other/page",
+	} {
+		resetAsked(f)
+		_, _ = do(t, token, srv.URL, http.MethodGet, path, "", nil)
+		got := asked(f)
+		if len(got) == 0 {
+			t.Fatalf("%s: the manager was not asked", path)
+		}
+		last := got[len(got)-1]
+		if last.Path != path || last.Pattern != "/api/v1/extensions/" {
+			t.Fatalf("%s: asked about %q on %q, want the path the request is relayed with", path, last.Path, last.Pattern)
+		}
 	}
 }

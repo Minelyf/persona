@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/botguard"
+	"github.com/nwverse/persona/server/internal/extmgr/contribsync"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
 	"github.com/nwverse/persona/server/internal/extmgr/outboundhooks"
@@ -1428,7 +1429,7 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 				ps.h.extensionPaused(id, name, oom, count, signal, func() bool { return ps.runtimeAt(id) == hp })
 			}
 		}
-		if spec.OnEvent != nil || spec.OnUp != nil || spec.OnPaused != nil {
+		if spec.OnEvent != nil || spec.OnUp != nil || spec.OnPaused != nil || p.Manifest.Exports != nil {
 			published = make(chan struct{})
 			if onEvent := spec.OnEvent; onEvent != nil {
 				spec.OnEvent = func(event string, params json.RawMessage) {
@@ -1438,13 +1439,12 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 					}
 				}
 			}
-			if onUp := spec.OnUp; onUp != nil {
-				spec.OnUp = func() {
-					<-published
-					if ps.runtimeAt(id) == hp {
-						onUp()
-					}
+			if onUp := spec.OnUp; onUp != nil || p.Manifest.Exports != nil {
+				var replay func()
+				if p.Manifest.Exports != nil {
+					replay = func() { ps.notifyContributions(ctx, id) }
 				}
+				spec.OnUp = contribsync.Ready(published, func() bool { return ps.runtimeAt(id) == hp }, onUp, replay)
 			}
 			if onPaused := spec.OnPaused; onPaused != nil {
 				spec.OnPaused = func(health host.RestartHealth) {
@@ -1814,7 +1814,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		}
 		if full := p.Record.Granted.FullHub(); len(hubEnv) != 0 {
 			s.Env = append(s.Env, hubEnv...)
-		} else if (full || len(p.Record.Granted.Hub) > 0) && ps.h != nil && p.SpeechProvider() == nil {
+		} else if (full || len(p.Record.Granted.Hub) > 0 || p.Manifest.InvokeHTTP()) && ps.h != nil && p.SpeechProvider() == nil {
 			start, err := ps.hubStartEnv(&hubToken, p, full)
 			if err != nil {
 				return s, err
@@ -1887,7 +1887,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		// An attached package granted the full token the old way (hub_api) gets one of every scope instead: never the
 		// hub's own, whatever runs on its sockets. One installed from remote: gets none, as before.
 		attachedFull := p.Record.AttachedPackage() && p.Record.Granted.FullHub()
-		if g := p.Record.Granted; (attachedFull || !g.FullHub() && len(g.Hub) > 0) && ps.h != nil && p.SpeechProvider() == nil {
+		if g := p.Record.Granted; (attachedFull || !g.FullHub() && len(g.Hub) > 0 || p.Manifest.InvokeHTTP()) && ps.h != nil && p.SpeechProvider() == nil {
 			url, err := ps.hubURL()
 			if err != nil {
 				return extension.InitializeParams{}, err

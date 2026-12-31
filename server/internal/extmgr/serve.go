@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extension/uistream"
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
+	"github.com/nwverse/persona/server/internal/extmgr/invokehttp"
 	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/extmgr/spacetools"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -754,6 +755,12 @@ func (h *Manager) authorize(a extwire.Authorize) extwire.Authorized {
 	}
 	p := e.principal()
 	out := extwire.Authorized{Extension: p.Extension, Name: p.Name, Scopes: p.Scopes}
+	if h.extensions != nil {
+		if ok, handled, scope := invokehttp.Authorize(h.extensions.reg, e.extension, a.Method, a.Path); handled {
+			out.OK, out.Scope = ok, scope
+			return out
+		}
+	}
 	if dotSegment(a.Path) {
 		// A "." or ".." segment, escaped or not, is no route's: a decoded path (an older hub) would be cleaned onto
 		// another route than the one the escaped path is served on (#5182).

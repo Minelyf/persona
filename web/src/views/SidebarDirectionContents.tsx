@@ -6,6 +6,7 @@ import { lazy, memo, Suspense, useMemo } from "react";
 import { archivedNow, useArchivedRev } from "../lib/agent-archive-state";
 import { sessionKey, sessionRowKey } from "../lib/child-sessions";
 import { isPureBackgroundWait } from "../lib/conversation-subtask-status";
+import { waitClockTitle } from "../lib/background-wait-detail";
 import { t } from "../i18n";
 import {
   filedSessionRoute,
@@ -78,6 +79,7 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
   go: GoFn;
 }) {
   const conversations = useStore((s) => s.assistant?.conversations ?? NO_CONVERSATIONS);
+  const todos = useStore((s) => s.todos);
   const rpgIcons = useRpgRoleIcons();
   const liveByKey = useMemo(
     () => new Map(agentSessions.map((s) => [sessionRowKey(s.machine_id, s.session_id, ""), s])),
@@ -96,6 +98,7 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
         const title = filedSessionTitle(s, live, t("direction-sessions.agent_fallback"));
         const standing = filedSessionStanding(s, live?.state);
         const waiting = standing.dot === "working" && (live ? isPureBackgroundWait(live) : s.background_waiting);
+        const waitTitle = waiting ? waitClockTitle(live, todos) : undefined;
         const state = standing.kind === "state" && (waiting ? "waiting" : standing.state);
         const word = state ? stateName(state) : "";
         const tone = state === "needs_you" ? "text-status-needs-ink" : state === "working" ? "text-orange" : "text-ink-3";
@@ -107,7 +110,7 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
             onClick={go(route)}
             onMouseEnter={() => hover(rowK)}
             data-direction-filed={key}
-            aria-label={word ? `${title}, ${waiting ? stateName("bg_waiting") : word}` : title}
+            aria-label={word ? `${title}, ${waitTitle ?? word}` : title}
             className={cx(
               "relative z-10 flex items-center rounded-control sidebar-direction-end transition-colors hover:bg-hover focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11",
               todoTree
@@ -121,12 +124,12 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
                   <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(live)} size={todoTree ? 20 : 16} />
                   {standing.dot !== "idle" && (
                     <span data-conversation-agent-status={standing.dot} className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">
-                      <StatusMark state={standing.dot} size="sm" waiting={waiting} label={false} />
+                      <StatusMark state={standing.dot} size="sm" waiting={waiting} label={waiting} title={waitTitle} />
                     </span>
                   )}
                 </>
               ) : (
-                <StatusMark state={standing.dot} size="sm" waiting={waiting} label={false} />
+                <StatusMark state={standing.dot} size="sm" waiting={waiting} label={waiting} title={waitTitle} />
               )}
             </span>
             <span className="min-w-0 flex-1 truncate">{title}</span>

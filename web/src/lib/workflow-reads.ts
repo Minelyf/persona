@@ -225,7 +225,18 @@ function commandLine(tasks: NonNullable<Session["background"]>, since?: string):
 export function backgroundWaitLine(s: Session | undefined): WaitLine | null {
   if (!s || !backgroundWaiting(s)) return null;
   const tasks = backgroundCommands(s);
-  return tasks && commandLine(tasks, s.state_since);
+  if (!tasks) return null;
+  const hasCommandWait = tasks.length > 0 || (s.background_tasks_count ?? 0) > 0;
+  return commandLine(tasks, hasCommandWait ? s.state_since : undefined);
+}
+
+/** Whether a `background_waiting` session actually holds blocking shell/monitor background commands (including summary
+ *  rows that report `background_tasks_count > 0` without listing the `background` array). False for supervised task
+ *  waits where the hub projects `background_waiting` with no shell/monitor commands. */
+export function hasBlockingBackgroundCommand(s: Session | undefined): boolean {
+  if (!s) return false;
+  const tasks = backgroundCommands(s);
+  return Boolean((tasks && tasks.length > 0) || (!s.background?.length && (s.background_tasks_count ?? 0) > 0));
 }
 
 /** A real background command after the turn (#7341): the same first command and count as the wait line, but timed from

@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunStep } from "../../lib/run-step";
 import { Icon, iconStroke } from "../../ui/icons";
 import { FADE_OUT_MS, LINGER_MS } from "../../ui/motion";
-import { formatBackgroundWhat, RunningStatusView, statusWords, WaitingView } from "../shell/chat/RunningStatusBar";
+import { getState, reset } from "../../lib/store";
+import type { Session } from "../../lib/types";
+import { formatBackgroundWhat, RunningStatusBar, RunningStatusView, statusWords, WaitingView } from "../shell/chat/RunningStatusBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -432,14 +434,136 @@ describe("the bar of an agent waiting in the background (#6045)", () => {
   it("is still: what it waits on, the time since it began, no breath and no tokens", () => {
     const html = renderToStaticMarkup(<WaitingView wait={{ what: "等 PR #7 的检查跑完", more: 2, since: new Date(Date.now() - 90_000).toISOString() }} />);
     expect(html).toContain('data-running-background="waiting"');
+    // the clock uses the waiting status token, matching the sidebar clock mark
+    expect(html).toContain("text-status-waiting");
     // the header's title line says the state: the line says what it waits on (#3956)
     expect(html).toContain("等 PR #7 的检查跑完 · 还有 2 个");
     expect(html).not.toContain("后台等待中");
-    // a wait without words of its own still says what it is
-    expect(renderToStaticMarkup(<WaitingView wait={{ what: "", more: 0 }} />)).toContain("后台等待中");
+    // a wait without words of its own still says what it is, and omits any fake elapsed clock when since is absent
+    const fallback = renderToStaticMarkup(<WaitingView wait={{ what: "", more: 0 }} />);
+    expect(fallback).toContain("后台等待中");
+    expect(fallback).not.toContain("data-running-elapsed");
     expect(html).toMatch(/data-running-elapsed[^>]*>1 分 30 秒</);
     expect(html).not.toContain("tok");
     expect(html).not.toContain("status-breath");
+  });
+
+  it("correlates supervised waiting tasks when no shell/monitor command exists, uses only real wait.since, and keeps blocking command waits intact", () => {
+    reset();
+    vi.useFakeTimers();
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    vi.setSystemTime(now);
+    const session: Session = {
+      machine_id: "hub",
+      session_id: "conv_sup",
+      title: "Release work",
+      cwd: "/persona",
+      status: "done",
+      state: "working",
+      assistant: true,
+      background_working: true,
+      background_waiting: true,
+      state_since: "2026-12-02T09:00:00Z",
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      // 1. Single supervised waiting task with real wait.since: shows task + reason and real 5m elapsed (not 3h state_since), display-only.
+      getState().todos = [{
+        id: "todo_single",
+        title: "Merge release PR",
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-02T11:55:00Z",
+        phase: "waiting",
+        supervision: { supervisor: "conv_sup", state: "parked" },
+        wait: { kind: "pr_merge", waiting_on: "PR #88", since: "2026-12-02T11:55:00Z" },
+      }];
+      act(() => root.render(
+        <RunningStatusBar mid="hub" sid="conv_sup" session={session} working plain wait={{ what: "", more: 0 }} />,
+      ));
+      expect(host.querySelector("[data-running-verb]")?.textContent).toBe("Merge release PR · 等 PR 合并 · PR #88");
+      expect(host.querySelector("[data-running-elapsed]")?.textContent).toBe("5 分 0 秒");
+      expect(host.querySelector("button")).toBeNull();
+
+      // 2. Multiple supervised waiting tasks without a real wait start time: shows count and omits fake elapsed timer.
+      getState().todos = [
+        {
+          id: "todo_a",
+          title: "Confirm venue",
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-02T11:00:00Z",
+          phase: "waiting",
+          supervision: { supervisor: "conv_sup", state: "parked" },
+          wait: { kind: "person_reply", waiting_on: "Alex" },
+        },
+        {
+          id: "todo_b",
+          title: "Check staging deploy",
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-02T11:00:00Z",
+          phase: "waiting",
+          supervision: { supervisor: "conv_sup", state: "parked" },
+          wait: { kind: "external_event", waiting_on: "Staging CI" },
+        },
+      ];
+      act(() => root.render(
+        <RunningStatusBar mid="hub" sid="conv_sup" session={session} working plain wait={{ what: "", more: 0 }} />,
+      ));
+      expect(host.querySelector("[data-running-verb]")?.textContent).toBe("Confirm venue · 等对方回复 · Alex · 还有 1 个");
+      expect(host.querySelector("[data-running-elapsed]")).toBeNull();
+
+      // 3. Blocking Cron monitor without Prompt keeps its command wait & elapsed timer and never substitutes supervised tasks.
+      const cronSession: Session = {
+        ...session,
+        background: [{ id: "m_cron", kind: "monitor", description: "Cron: */5 * * * *, Recurring: true", command: "cron" }],
+      };
+      act(() => root.render(
+        <RunningStatusBar mid="hub" sid="conv_sup" session={cronSession} working wait={{ what: "", more: 0, since: "2026-12-02T11:58:00Z" }} />,
+      ));
+      expect(host.querySelector("[data-running-verb]")?.textContent).toBe("后台等待中");
+      expect(host.querySelector("[data-running-elapsed]")?.textContent).toBe("2 分 0 秒");
+
+      // 4. Manager scoping isolates non-default manager tasks when `manager` prop is provided.
+      getState().todos = [
+        {
+          id: "todo_other_mgr",
+          title: "Wrong manager task",
+          manager: "mgr_other",
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-02T11:00:00Z",
+          phase: "waiting",
+          supervision: { supervisor: "conv_sup", state: "parked" },
+          wait: { kind: "external_event", waiting_on: "Wrong CI", since: "2026-12-02T11:50:00Z" },
+        },
+        {
+          id: "todo_right_mgr",
+          title: "Right manager task",
+          manager: "mgr_target",
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-02T11:00:00Z",
+          phase: "waiting",
+          supervision: { supervisor: "conv_sup", state: "parked" },
+          wait: { kind: "external_event", waiting_on: "Target CI", since: "2026-12-02T11:57:00Z" },
+        },
+      ];
+      act(() => root.render(
+        <RunningStatusBar mid="hub" sid="conv_sup" session={session} manager="mgr_target" working plain wait={{ what: "", more: 0 }} />,
+      ));
+      expect(host.querySelector("[data-running-verb]")?.textContent).toBe("Right manager task · 等外部进展 · Target CI");
+      expect(host.querySelector("[data-running-elapsed]")?.textContent).toBe("3 分 0 秒");
+
+      // 5. Real shell/monitor command wait preserves its command + elapsed behavior unchanged.
+      act(() => root.render(
+        <RunningStatusBar mid="hub" sid="conv_sup" session={session} working wait={{ what: "Watch PR checks", more: 0, since: "2026-12-02T11:58:00Z" }} />,
+      ));
+      expect(host.querySelector("[data-running-verb]")?.textContent).toBe("Watch PR checks");
+      expect(host.querySelector("[data-running-elapsed]")?.textContent).toBe("2 分 0 秒");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      reset();
+    }
   });
 });
 

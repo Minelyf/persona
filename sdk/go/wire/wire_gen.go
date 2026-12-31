@@ -189,8 +189,11 @@ type ExportedPoint struct {
 	ID          string `json:"id"`
 	Version     int    `json:"version"`
 	Description string `json:"description,omitempty"`
+	// When true, a contribution may name its own HTTP endpoint with invoke_path and the point owner can POST to it
+	// through /api/v1/extensions/<contributor>/<invoke_path>. Default false; other points are unchanged.
+	InvokeHTTP bool `json:"invoke_http,omitempty"`
 	// Each contribution's JSON Schema, in the configuration's subset (docs "Configuration: the form subset"); id is
-	// always there and required.
+	// always there and required. When invoke_http is true, require invoke_path as well.
 	Schema json.RawMessage `json:"schema,omitempty"`
 }
 

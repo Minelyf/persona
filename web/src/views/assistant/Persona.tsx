@@ -7,7 +7,7 @@ import { Suspense, useEffect, useSyncExternalStore } from "react";
 import { api, ApiError, errorText } from "../../lib/api";
 import { signURL } from "../../lib/url-sign-reads";
 import { afterFirstMessages } from "../../lib/first-screen-gate";
-import { lazyPage } from "../../lib/lazy-page";
+import { lazyPage as lazy } from "../../lib/lazy-page";
 import {
   BUILTIN_PERSONA, isBuiltinPersona, localized, lookPackages, normalizePersonaChoice, personaFileURL,
   personaFiles, usablePersonas, withChosenReady, type LookCurrent, type LookView, type PersonaInfo, type PersonaState,
@@ -19,9 +19,10 @@ import { personaAccent, setPersonaAccent } from "../../ui/look";
 import { currentLanguage, t } from "../../i18n";
 import { setLookIcon } from "../../lib/look-icon";
 
-const loadPackageFaces = () => import("./PersonaFaces");
-const LazyPackageAvatar = lazyPage(() => loadPackageFaces().then((m) => m.PackagePersonaAvatar));
-const LazyPackageDot = lazyPage(() => loadPackageFaces().then((m) => m.PackagePersonaDot));
+// Use `lazy(() => import(...))` while keeping lazyPage's retry-on-failure and warm-render semantics so UI governance
+// (`web_host_guard`) statically tracks PersonaFaces.tsx from the header reachability graph.
+const LazyPackageAvatar = lazy(() => import("./PersonaFaces").then((m) => m.PackagePersonaAvatar));
+const LazyPackageDot = lazy(() => import("./PersonaFaces").then((m) => m.PackagePersonaDot));
 
 const CHOSEN_KEY = "persona.persona";
 

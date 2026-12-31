@@ -200,6 +200,10 @@ var movedClusters = []struct {
 	// The pane bindings and the state of a Codex without a known thread (#33387) were map fields of the root's Node; the
 	// root keeps the calls; the book has its own lock.
 	{"node", "node/sessionexec/panes", nil, nil},
+	// The one order of moving a running agent to another launcher, another CLI or a mode only a new start gives, and the
+	// books of it that outlive a connection (#33387). The root keeps the entry points and what each CLI answers for
+	// itself (claude_switch.go, codex_switch.go, agy_model_switch.go).
+	{"node", "node/sessionexec/switchflow", []string{"engine_switch", "launcher_switch", "mode_restart", "switch_share"}, nil},
 	// Hub watch stdio-silence / transcript rendering (#30709); stdio_stop.go and node.go stay root.
 	{"node", "node/hubwatch", nil, nil},
 	// Checkpoint rewind (#32176), with the captures and their state (#33387), extracted from checkpoint.go, which stays

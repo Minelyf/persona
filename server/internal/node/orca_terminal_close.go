@@ -121,7 +121,7 @@ func (h *orcaHost) orcaCloseTarget(ctx context.Context, pane string, owner *reco
 func (n *Node) stoppedOrcaShell(id, pane string, owner *recordwire.OrcaTerminal) bool {
 	st, ok := n.state.Get(id)
 	if !ok || st.Pane() != pane || st.OrcaTerminal() == nil || *st.OrcaTerminal() != *owner ||
-		st.PendingSwitch() != nil || n.restarting(id) || n.isAssistantSession(id) {
+		st.PendingSwitch() != nil || n.switching().UnderWay(id) || n.isAssistantSession(id) {
 		return false
 	}
 	if r := n.starts.get(id); r != nil && r.ended.IsZero() {

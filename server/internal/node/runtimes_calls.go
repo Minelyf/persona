@@ -443,7 +443,7 @@ func (n *Node) runtimeGoneErr(id string, err error) error {
 // runtimeSessionLocallyHeld reports whether this node still sees local live/starting ownership or an Antigravity
 // terminal pane or presence lock for id, vetoing confirmed_missing even when a runtime answered not_found.
 func (n *Node) runtimeSessionLocallyHeld(id string) bool {
-	if n.hasOwnSession(id) || n.isAssistantSession(id) || n.runtimeAssistant(id) || n.restarting(id) {
+	if n.hasOwnSession(id) || n.isAssistantSession(id) || n.runtimeAssistant(id) || n.switching().UnderWay(id) {
 		return true
 	}
 	if r := n.starts.get(id); r != nil && r.ended.IsZero() {

@@ -266,7 +266,7 @@ func (e launchInventory) terminalLaunchStopped(ctx context.Context, id string, c
 	n := e.n
 	return localws.EvaluateTerminalLaunchStopped(ctx, localws.NewTerminalStopProbe(
 		e.root, id, confirmedStarted, releasingTask, stoppedReason, n.refreshStrictOrNoHost,
-		func() bool { return n.restarting(id) }, func() localws.LaunchStateStamp { return n.launchStateStamp(id) },
+		func() bool { return n.switching().UnderWay(id) }, func() localws.LaunchStateStamp { return n.launchStateStamp(id) },
 		func(at int64) bool { return n.startingSessionHoldAfter(id, at) }, func(at int64) bool { return n.withinStartWindowAfter(id, at) },
 		func() bool { return n.codexLoaded(id) }, func() bool { return n.codexAppServerActive(id) },
 		func(ctx context.Context, at int64) bool { return n.codexStopProof(ctx, id, true, at, false) },
@@ -343,7 +343,7 @@ func (n *Node) codexStopProof(ctx context.Context, id string, idleDaemon bool, s
 		if !idleDaemon {
 			return n.stopBaseClear(ctx, id, inWindow)
 		}
-		return !n.restarting(id) && !n.startingSessionHoldAfter(id, stopAt) && !n.withinStartWindowAfter(id, stopAt) &&
+		return !n.switching().UnderWay(id) && !n.startingSessionHoldAfter(id, stopAt) && !n.withinStartWindowAfter(id, stopAt) &&
 			!n.resumePending(id) && !n.uncertainResumes.Settling(id, time.Now()) && !n.codexAppServerActive(id)
 	}
 	observe := func(ctx context.Context, fn func(context.Context) bool) bool {

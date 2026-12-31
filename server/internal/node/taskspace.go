@@ -10,10 +10,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
@@ -102,7 +102,7 @@ func startPlaceOf(ctx context.Context, launch host.Launcher, pane, id string) re
 	if h, ok := launch.(*orcaHost); ok {
 		at.TaskHost, at.Owner, at.Backend = host.Orca, h.claimTerminalOwner(pane, id), localws.LaunchFrom(ctx) != nil
 	}
-	at.Legs, at.SwitchedFrom = modelswitch.EngineHistoryOf(ctx)
+	at.Legs, at.SwitchedFrom = switchflow.EngineHistoryOf(ctx)
 	return record.NewStartPlace(at, clearedBy(ctx), retryStartFrom(ctx))
 }
 

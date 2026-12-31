@@ -52,17 +52,12 @@ type windowState[T any] struct {
 	publish func(map[string]*T) bool
 }
 
-type todoListSourceVersioner interface {
-	TodoListSourceVersion(context.Context) (string, error)
-}
-
 type coldHeaderVersioner interface {
 	ColdHeaderVersion(context.Context, []string) (string, error)
 }
 
 type coldHeaderSnapshot[T any] struct {
 	epoch   uint64
-	seq     string
 	coldVer string
 	rows    map[string]*T
 }
@@ -77,8 +72,8 @@ type Window[T any] struct {
 	fence sync.RWMutex
 	after string
 
-	// coldCache retains immutable cold-header snapshots (indexed by db.TerminalHeaders) validated
-	// by TodoListSourceVersion and revalidated across open-todo edits via ColdHeaderVersion.
+	// coldCache retains immutable cold-header snapshots (indexed by db.TerminalHeaders)
+	// revalidated directly via ColdHeaderVersion and residency epoch.
 	coldEpoch  atomic.Uint64
 	coldMu     sync.RWMutex
 	coldCache  [2]*coldHeaderSnapshot[T]
@@ -196,85 +191,63 @@ func (w *Window[T]) Missing(ctx context.Context, selected map[string]bool) (map[
 		return out, nil
 	}
 	if HeaderOnly(ctx) {
-		if verStore, ok := s.store.(todoListSourceVersioner); ok {
-			return w.missingColdHeadersCached(ctx, s, verStore)
+		if coldVerStore, ok := s.store.(coldHeaderVersioner); ok {
+			return w.missingColdHeadersCached(ctx, s, coldVerStore)
 		}
 	}
 	return w.scanMissing(ctx, s)
 }
 
-func (w *Window[T]) missingColdHeadersCached(ctx context.Context, s *windowState[T], verStore todoListSourceVersioner) (map[string]*T, error) {
+func (w *Window[T]) residentSnapshot(s *windowState[T]) (uint64, []string) {
+	s.mu.RLock()
+	epoch := w.coldEpoch.Load()
+	resident := s.residentLocked()
+	s.mu.RUnlock()
+	return epoch, resident
+}
+
+func (w *Window[T]) missingColdHeadersCached(ctx context.Context, s *windowState[T], coldVerStore coldHeaderVersioner) (map[string]*T, error) {
 	slot := 0
 	if db.TerminalHeaders(ctx) {
 		slot = 1
 	}
-	seq, err := verStore.TodoListSourceVersion(ctx)
-	if err != nil {
+	epoch, resident := w.residentSnapshot(s)
+	coldVer, err := coldVerStore.ColdHeaderVersion(ctx, resident)
+	if err != nil || coldVer == "" {
 		return w.scanMissing(ctx, s)
 	}
-	epoch := w.coldEpoch.Load()
 
 	w.coldMu.RLock()
 	snap := w.coldCache[slot]
 	w.coldMu.RUnlock()
 
-	if snap != nil && snap.epoch == epoch {
-		if snap.seq == seq {
-			return snap.rows, nil
-		}
-		if coldVerStore, ok := s.store.(coldHeaderVersioner); ok && snap.coldVer != "" {
-			s.mu.RLock()
-			resident := s.residentLocked()
-			s.mu.RUnlock()
-			coldVer, verErr := coldVerStore.ColdHeaderVersion(ctx, resident)
-			if verErr == nil && coldVer == snap.coldVer && w.coldEpoch.Load() == epoch {
-				w.coldMu.Lock()
-				if cur := w.coldCache[slot]; cur == snap && w.coldEpoch.Load() == epoch {
-					w.coldCache[slot] = &coldHeaderSnapshot[T]{
-						epoch:   epoch,
-						seq:     seq,
-						coldVer: coldVer,
-						rows:    snap.rows,
-					}
-				}
-				w.coldMu.Unlock()
-				return snap.rows, nil
-			}
-		}
+	if snap != nil && snap.epoch == epoch && snap.coldVer == coldVer && w.coldEpoch.Load() == epoch {
+		return snap.rows, nil
 	}
 
-	flightKey := strconv.Itoa(slot) + ":" + strconv.FormatUint(epoch, 10) + ":" + seq
+	flightKey := strconv.Itoa(slot) + ":" + strconv.FormatUint(epoch, 10) + ":" + coldVer
 	ch := w.coldFlight.DoChan(flightKey, func() (any, error) {
 		scanCtx := context.WithoutCancel(ctx)
-		epochBefore := w.coldEpoch.Load()
-		seqBefore, seqErr := verStore.TodoListSourceVersion(scanCtx)
-		var coldVer string
-		if seqErr == nil {
-			if coldVerStore, ok := s.store.(coldHeaderVersioner); ok {
-				s.mu.RLock()
-				resident := s.residentLocked()
-				s.mu.RUnlock()
-				if v, verr := coldVerStore.ColdHeaderVersion(scanCtx, resident); verr == nil {
-					coldVer = v
-				}
-			}
-		}
+		epochBefore, resBefore := w.residentSnapshot(s)
+		verBefore, verErr := coldVerStore.ColdHeaderVersion(scanCtx, resBefore)
 		rows, scanErr := w.scanMissing(scanCtx, s)
 		if scanErr != nil {
 			return nil, scanErr
 		}
-		if seqErr == nil && w.coldEpoch.Load() == epochBefore {
-			if seqAfter, afterErr := verStore.TodoListSourceVersion(scanCtx); afterErr == nil && seqAfter == seqBefore && w.coldEpoch.Load() == epochBefore {
-				w.coldMu.Lock()
-				if w.coldEpoch.Load() == epochBefore {
-					w.coldCache[slot] = &coldHeaderSnapshot[T]{
-						epoch:   epochBefore,
-						seq:     seqBefore,
-						coldVer: coldVer,
-						rows:    rows,
+		if verErr == nil && verBefore != "" && w.coldEpoch.Load() == epochBefore {
+			epochAfter, resAfter := w.residentSnapshot(s)
+			if epochAfter == epochBefore {
+				if verAfter, afterErr := coldVerStore.ColdHeaderVersion(scanCtx, resAfter); afterErr == nil && verAfter == verBefore && w.coldEpoch.Load() == epochBefore {
+					w.coldMu.Lock()
+					if w.coldEpoch.Load() == epochBefore {
+						w.coldCache[slot] = &coldHeaderSnapshot[T]{
+							epoch:   epochBefore,
+							coldVer: verBefore,
+							rows:    rows,
+						}
 					}
+					w.coldMu.Unlock()
 				}
-				w.coldMu.Unlock()
 			}
 		}
 		return rows, nil

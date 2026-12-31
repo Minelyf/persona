@@ -114,8 +114,10 @@ func (d *DB) ColdTodoCount(ctx context.Context, resident []string) (int, error) 
 }
 
 // ColdHeaderVersion returns a compact MVCC fingerprint of the cold closed-todo header projection
-// (rows excluded from resident) across todos, supervision, briefs, agents, spaces, images, and stages.
-// A write to an open/resident todo leaves this fingerprint unchanged so callers can reuse cached cold headers.
+// (rows excluded from resident) across todos, supervision, briefs, agents, spaces, images, stages,
+// and criterion observations. A write to an open/resident todo leaves this fingerprint unchanged so
+// callers can reuse cached cold headers, while any cross-connection write to a cold-header input
+// (including tables/settings outside todo_list_seq triggers) changes the fingerprint immediately.
 func (d *DB) ColdHeaderVersion(ctx context.Context, resident []string) (string, error) {
 	var ver string
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {
@@ -139,7 +141,8 @@ SELECT concat_ws('|',
 		'split:' || (SELECT count(*)::text || ':' || COALESCE(bit_xor(hashtextextended(e.member || ':' || e.xmin::text, 0)), 0)::text
 		             FROM setting_map_entries e JOIN cold c ON c.id = e.member WHERE e.setting_key = $2)
 	 ELSE 'inline:' || st.revision::text || ':' || st.xmin::text END
-	 FROM settings st WHERE st.key = $2), 'none')
+	 FROM settings st WHERE st.key = $2), 'none'),
+	COALESCE((SELECT st.revision::text || ':' || st.xmin::text FROM settings st WHERE st.key = 'assistant.criterion_observations'), 'none')
 )`, resident, TodoStagesKey).Scan(&ver)
 	})
 	return ver, err

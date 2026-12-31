@@ -253,16 +253,34 @@ func TestTasks304SettleWindowFastPathAndConcurrentIsolation(t *testing.T) {
 		t.Fatalf("after resume needs_you = %d, want 0", list2.Counts.NeedsYou)
 	}
 
-	// 3. External cold-row mutation (seq + ColdHeaderVersion change) must invalidate cold cache and surface the edit.
+	// 3. External cold-row mutation with UNCHANGED seq (e.g. second connection writing assistant.todo_stages,
+	//    todo_agents, todo_spaces, or todo_images outside todo_list_seq triggers) must still invalidate the
+	//    cold-header cache via ColdHeaderVersion and surface the updated cold row.
 	st.mu.Lock()
 	coldRow := st.todos["todo_closed_0000"]
+	coldRow.Title = "Externally stage-updated historical task"
+	st.todos["todo_closed_0000"] = coldRow
+	st.mu.Unlock()
+	st.coldVerEpoch.Add(1)
+
+	afterUntrackedColdEdit := doScaleReq(svc, "/api/v1/tasks?status=closed&q=stage-updated", "")
+	if afterUntrackedColdEdit.Code != http.StatusOK {
+		t.Fatalf("untracked-seq cold edit GET = %d, want 200", afterUntrackedColdEdit.Code)
+	}
+	if !strings.Contains(afterUntrackedColdEdit.Body.String(), "Externally stage-updated historical task") {
+		t.Fatal("cold-header cache served stale title when ColdHeaderVersion changed without seq bump")
+	}
+
+	// External cold-row mutation with seq + ColdHeaderVersion change also invalidates cleanly.
+	st.mu.Lock()
+	coldRow = st.todos["todo_closed_0000"]
 	coldRow.Title = "Externally renamed historical task"
 	st.todos["todo_closed_0000"] = coldRow
 	st.mu.Unlock()
 	st.coldVerEpoch.Add(1)
 	st.seq.Add(1)
 
-	afterColdEdit := doScaleReq(svc, "/api/v1/tasks?status=closed&q=Externally", "")
+	afterColdEdit := doScaleReq(svc, "/api/v1/tasks?status=closed&q=Externally+renamed", "")
 	if afterColdEdit.Code != http.StatusOK {
 		t.Fatalf("cold edit GET = %d, want 200", afterColdEdit.Code)
 	}

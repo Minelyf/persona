@@ -63,9 +63,9 @@ func BenchmarkVoiceModels_Uncached(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		got, err := fetchVoiceModels(ctx, client)
+		got, err := fetchPluginModels(ctx, client)
 		if err != nil || got.Default != "voice-1" {
-			b.Fatalf("fetchVoiceModels = %+v %v", got, err)
+			b.Fatalf("fetchPluginModels = %+v %v", got, err)
 		}
 	}
 }
@@ -73,8 +73,8 @@ func BenchmarkVoiceModels_Uncached(b *testing.B) {
 func BenchmarkVoiceModels_CachedHit(b *testing.B) {
 	client := newBenchUnixModelClient(b)
 	ctx := context.Background()
-	var cache VoiceModelCache
-	token := NewVoiceRuntimeToken(new(int), 1)
+	var cache PluginModelCache
+	token := NewPluginRuntimeToken(new(int), 1)
 	if _, err := cache.Get(ctx, "voice", token, client); err != nil {
 		b.Fatal(err)
 	}
@@ -91,8 +91,8 @@ func BenchmarkVoiceModels_CachedHit(b *testing.B) {
 func BenchmarkVoiceModels_CachedParallel(b *testing.B) {
 	client := newBenchUnixModelClient(b)
 	ctx := context.Background()
-	var cache VoiceModelCache
-	token := NewVoiceRuntimeToken(new(int), 1)
+	var cache PluginModelCache
+	token := NewPluginRuntimeToken(new(int), 1)
 	if _, err := cache.Get(ctx, "voice", token, client); err != nil {
 		b.Fatal(err)
 	}

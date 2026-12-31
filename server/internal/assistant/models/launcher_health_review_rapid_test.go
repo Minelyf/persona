@@ -90,8 +90,8 @@ func TestTerminalReviewReplyGateRapid(t *testing.T) {
 
 		oracle := terminalReviewGateOracle{
 			checkedAt: blocked.CheckedAt,
-			start: row.StartedAt(),
-			reply: strings.TrimSpace(initialReply),
+			start:     row.StartedAt(),
+			reply:     strings.TrimSpace(initialReply),
 		}
 		clock := blocked.CheckedAt.Add(2 * time.Second)
 

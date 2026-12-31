@@ -170,6 +170,10 @@ class RustContinuityDriver(
         val live = core.await()
         val chat = when (action) {
             is CoreAction.OpenChat -> action.chat
+            is CoreAction.OpenChatStored -> action.chat
+            is CoreAction.AddScope, is CoreAction.RemoveScope, is CoreAction.SaveLaunch,
+            is CoreAction.RestoreLaunch, is CoreAction.Tick, CoreAction.FlushStorage ->
+                error("Storage lifecycle actions have no chat owner")
             is CoreAction.CloseChat -> action.chat
             is CoreAction.Chat -> action.chat
             is CoreAction.ContinueFill -> action.chat

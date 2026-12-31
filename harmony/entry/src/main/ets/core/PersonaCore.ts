@@ -1,6 +1,6 @@
 import native from 'libpersona_core_ohos.so';
-import type { Action, ChatPatch, Effect } from './rustcore/WireTypes';
-import { decodeChatPatch, decodeEffect, encodeAction } from '../generated/Wire';
+import type { Action, ChatPatch, CoreConfig, Effect, LaunchPatch } from './rustcore/WireTypes';
+import { decodeChatPatch, decodeEffect, decodeLaunchPatch, encodeAction, encodeCoreConfig } from '../generated/Wire';
 
 export interface CoreHost {
   changed(version: number): void;
@@ -12,13 +12,14 @@ export interface CoreHost {
 export class PersonaCore {
   private handle: number | null = null;
 
-  open(host: CoreHost): void {
+  open(host: CoreHost, config?: CoreConfig): void {
     if (this.handle !== null) throw new Error('core is already open');
+    const bytes = config ? encodeCoreConfig(config) : native.coreConfig();
     if (host.changedChat) {
-      this.handle = native.coreCreateWithChat(native.coreConfig(), host.changed, host.changedChat,
+      this.handle = native.coreCreateWithChat(bytes, host.changed, host.changedChat,
         (bytes: Uint8Array): void => host.run(decodeEffect(bytes)));
     } else {
-      this.handle = native.coreCreate(native.coreConfig(), host.changed,
+      this.handle = native.coreCreate(bytes, host.changed,
         (bytes: Uint8Array): void => host.run(decodeEffect(bytes)));
     }
   }
@@ -33,6 +34,12 @@ export class PersonaCore {
     const handle = this.handle;
     if (handle === null) return null;
     return decodeChatPatch(native.coreDrain(handle, chat));
+  }
+
+  drainLaunch(scope: string): LaunchPatch | null {
+    const handle = this.handle;
+    if (handle === null) return null;
+    return decodeLaunchPatch(native.coreDrainLaunch(handle, scope));
   }
 
   /** Tests and shutdown only; never wait for this on the UI thread. */

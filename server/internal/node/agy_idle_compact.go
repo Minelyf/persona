@@ -236,8 +236,7 @@ func (n *Node) runAgyIdleCompaction(ctx context.Context, h *runtimeConn, id stri
 	handOffSlot = true
 	go func() {
 		defer n.agyIdle.ReleaseSlot()
-		<-compaction.done
-		n.settleAgyIdle(run, compaction.result(), "idle")
+		n.settleAgyIdle(run, compaction.Wait(), "idle")
 	}()
 }
 
@@ -335,7 +334,7 @@ func (n *Node) sweepAgyIdleCompactions(ctx context.Context, now time.Time) {
 // context is close to the hard limit.
 func (n *Node) awaitSilentAgyCompaction(ctx context.Context, h *runtimeConn, id string) error {
 	active := n.runtimes.activeCompaction(id)
-	if active == nil || !active.silent {
+	if active == nil || !active.Silent() {
 		return nil
 	}
 	if n.agyIdle.Warming(id) {
@@ -344,8 +343,8 @@ func (n *Node) awaitSilentAgyCompaction(ctx context.Context, h *runtimeConn, id 
 		}
 	}
 	select {
-	case <-active.checkpoint:
-	case <-active.done:
+	case <-active.Checkpoint():
+	case <-active.Done():
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -460,12 +459,12 @@ func (n *Node) compactAgyInput(ctx context.Context, h *runtimeConn, row proto.Se
 	if err != nil {
 		_ = finish(err)
 	} else {
-		checkpoint := compaction.checkpoint
+		checkpoint := compaction.Checkpoint()
 		if explicit {
 			checkpoint = nil
 		}
 		n.logger.Printf("agy %s: pre-input compaction with %d tokens (explicit=%t, warm=%t)", id, row.ContextTokens, explicit, match.Warm())
-		err = agy.AwaitIdleInput(ctx, compaction.done, checkpoint, func() error { return finish(compaction.result()) })
+		err = agy.AwaitIdleInput(ctx, compaction.Done(), checkpoint, func() error { return finish(compaction.Wait()) })
 	}
 	switch {
 	case !explicit:
@@ -475,7 +474,7 @@ func (n *Node) compactAgyInput(ctx context.Context, h *runtimeConn, row proto.Se
 	case !live() || n.segmentHasInteraction(id):
 		return refuse("the session changed during compaction")
 	}
-	return compaction.generation, nil
+	return compaction.Generation(), nil
 }
 
 func (n *Node) agyNow() time.Time { return n.agyIdle.Now() }

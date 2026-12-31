@@ -11,8 +11,8 @@ mod arkts;
 use std::path::{Path, PathBuf};
 
 use persona_core_runtime::wire::{
-    Action, ChatEvent, ChatPatch, ChatSnapshot, Config, Effect, ListOp, Payload, Request, SyncCommand, SyncEffect,
-    SyncInput, SyncReply, WireBatch, sync,
+    Action, ChatEvent, ChatPatch, ChatSnapshot, Config, CoreConfig, Effect, LaunchPatch, LaunchSnapshot, ListOp,
+    Payload, Request, StorageScope, SyncCommand, SyncEffect, SyncInput, SyncReply, WireBatch, sync,
 };
 use serde_generate::{CodeGeneratorConfig, Encoding, SourceInstaller, kotlin, swift};
 use serde_reflection::{Registry, Tracer, TracerConfig};
@@ -27,6 +27,10 @@ fn registry() -> Registry {
     tracer.trace_simple_type::<WireBatch>().expect("WireBatch");
     tracer.trace_simple_type::<ChatSnapshot>().expect("ChatSnapshot");
     tracer.trace_simple_type::<Config>().expect("Config");
+    tracer.trace_simple_type::<StorageScope>().expect("StorageScope");
+    tracer.trace_simple_type::<CoreConfig>().expect("CoreConfig");
+    tracer.trace_simple_type::<LaunchSnapshot>().expect("LaunchSnapshot");
+    tracer.trace_simple_type::<LaunchPatch>().expect("LaunchPatch");
     tracer.trace_simple_type::<Action>().expect("Action");
     tracer.trace_simple_type::<Payload>().expect("Payload");
     tracer.trace_simple_type::<Effect>().expect("Effect");

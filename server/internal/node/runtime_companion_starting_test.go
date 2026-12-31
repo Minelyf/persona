@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -79,8 +80,8 @@ func TestCompanionSessionWhileCompanionConnecting(t *testing.T) {
 			if err != nil {
 				t.Fatalf("assistant.handoff once connected: %v", err)
 			}
-			var got Handoff
-			want := Handoff{Recent: []HandoffTurn{{Role: "user", Text: "Question"}, {Role: "assistant", Text: "Answer"}}}
+			var got sessionassistant.Handoff
+			want := sessionassistant.Handoff{Recent: []sessionassistant.HandoffTurn{{Role: "user", Text: "Question"}, {Role: "assistant", Text: "Answer"}}}
 			if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("handoff %s: %v", raw, err)
 			}

@@ -7,7 +7,14 @@ export type Action =
   | { readonly kind: "wire_payload"; readonly chat: string; readonly payload: Payload }
   | { readonly kind: "continue_fill"; readonly chat: string }
   | { readonly kind: "hub_changed"; readonly chat: string }
-  | { readonly kind: "ack"; readonly chat: string; readonly seq: number };
+  | { readonly kind: "ack"; readonly chat: string; readonly seq: number }
+  | { readonly kind: "add_scope"; readonly id: string; readonly path: string }
+  | { readonly kind: "remove_scope"; readonly id: string }
+  | { readonly kind: "open_chat_stored"; readonly chat: string }
+  | { readonly kind: "save_launch"; readonly scope: string; readonly snapshot: LaunchSnapshot }
+  | { readonly kind: "restore_launch"; readonly scope: string }
+  | { readonly kind: "tick"; readonly now_unix: number }
+  | { readonly kind: "flush_storage" };
 
 export type ChatEvent =
   | { readonly kind: "latest"; readonly batch: WireBatch }
@@ -45,9 +52,30 @@ export interface ChatSnapshot {
 export interface Config {
 }
 
+export interface CoreConfig {
+  readonly scopes: StorageScope[];
+}
+
 export type Effect =
   | { readonly kind: "fetch"; readonly chat: string; readonly request: Request }
   | { readonly kind: "rejected"; readonly reason: string };
+
+export interface LaunchPatch {
+  readonly version: number;
+  readonly snapshot: LaunchSnapshot | null;
+}
+
+export interface LaunchSnapshot {
+  readonly machines_json: string;
+  readonly sessions_json: string;
+  readonly interactions_json: string;
+  readonly assistant_json: string | null;
+  readonly managers_json: string | null;
+  readonly default_manager: string | null;
+  readonly picked_json: string | null;
+  readonly picked_manager: string | null;
+  readonly saved_at_unix: number;
+}
 
 export type ListOp =
   | { readonly kind: "remove"; readonly index: number }
@@ -68,6 +96,11 @@ export type Request =
   | { readonly kind: "subscribe"; readonly since_seq: number | null; readonly fold_work: boolean }
   | { readonly kind: "fetch_older"; readonly before_seq: number; readonly fold_work: boolean }
   | { readonly kind: "fetch_range"; readonly fold_id: string | null; readonly from_seq: number; readonly through_seq: number };
+
+export interface StorageScope {
+  readonly id: string;
+  readonly path: string;
+}
 
 export type SyncCommand =
   | { readonly kind: "start"; readonly features: string }

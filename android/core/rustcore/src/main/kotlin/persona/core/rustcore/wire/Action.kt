@@ -17,6 +17,13 @@ sealed class Action {
                 4 -> ContinueFill.load(deserializer)
                 5 -> HubChanged.load(deserializer)
                 6 -> Ack.load(deserializer)
+                7 -> AddScope.load(deserializer)
+                8 -> RemoveScope.load(deserializer)
+                9 -> OpenChatStored.load(deserializer)
+                10 -> SaveLaunch.load(deserializer)
+                11 -> RestoreLaunch.load(deserializer)
+                12 -> Tick.load(deserializer)
+                13 -> FlushStorage.load(deserializer)
                 else -> throw com.novi.serde.DeserializationError("Unknown variant index for Action: " + index)
             }
         }
@@ -209,6 +216,167 @@ sealed class Action {
                 deserializer.decrease_container_depth()
                 return Ack(chat, seq)
             }
+        }
+    }
+
+    data class AddScope(
+        val id: String,
+        val path: String
+    ) : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(7)
+            serializer.serialize_str(this.id)
+            serializer.serialize_str(this.path)
+            serializer.decrease_container_depth()
+        }
+
+        companion object {
+            @Throws(com.novi.serde.DeserializationError::class)
+            fun load(deserializer: com.novi.serde.Deserializer): AddScope {
+                deserializer.increase_container_depth()
+                val id = deserializer.deserialize_str()
+                val path = deserializer.deserialize_str()
+                deserializer.decrease_container_depth()
+                return AddScope(id, path)
+            }
+        }
+    }
+
+    data class RemoveScope(
+        val id: String
+    ) : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(8)
+            serializer.serialize_str(this.id)
+            serializer.decrease_container_depth()
+        }
+
+        companion object {
+            @Throws(com.novi.serde.DeserializationError::class)
+            fun load(deserializer: com.novi.serde.Deserializer): RemoveScope {
+                deserializer.increase_container_depth()
+                val id = deserializer.deserialize_str()
+                deserializer.decrease_container_depth()
+                return RemoveScope(id)
+            }
+        }
+    }
+
+    data class OpenChatStored(
+        val chat: String
+    ) : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(9)
+            serializer.serialize_str(this.chat)
+            serializer.decrease_container_depth()
+        }
+
+        companion object {
+            @Throws(com.novi.serde.DeserializationError::class)
+            fun load(deserializer: com.novi.serde.Deserializer): OpenChatStored {
+                deserializer.increase_container_depth()
+                val chat = deserializer.deserialize_str()
+                deserializer.decrease_container_depth()
+                return OpenChatStored(chat)
+            }
+        }
+    }
+
+    data class SaveLaunch(
+        val scope: String,
+        val snapshot: persona.core.rustcore.wire.LaunchSnapshot
+    ) : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(10)
+            serializer.serialize_str(this.scope)
+            this.snapshot.serialize(serializer)
+            serializer.decrease_container_depth()
+        }
+
+        companion object {
+            @Throws(com.novi.serde.DeserializationError::class)
+            fun load(deserializer: com.novi.serde.Deserializer): SaveLaunch {
+                deserializer.increase_container_depth()
+                val scope = deserializer.deserialize_str()
+                val snapshot = persona.core.rustcore.wire.LaunchSnapshot.deserialize(deserializer)
+                deserializer.decrease_container_depth()
+                return SaveLaunch(scope, snapshot)
+            }
+        }
+    }
+
+    data class RestoreLaunch(
+        val scope: String
+    ) : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(11)
+            serializer.serialize_str(this.scope)
+            serializer.decrease_container_depth()
+        }
+
+        companion object {
+            @Throws(com.novi.serde.DeserializationError::class)
+            fun load(deserializer: com.novi.serde.Deserializer): RestoreLaunch {
+                deserializer.increase_container_depth()
+                val scope = deserializer.deserialize_str()
+                deserializer.decrease_container_depth()
+                return RestoreLaunch(scope)
+            }
+        }
+    }
+
+    data class Tick(
+        val now_unix: Long
+    ) : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(12)
+            serializer.serialize_i64(this.now_unix)
+            serializer.decrease_container_depth()
+        }
+
+        companion object {
+            @Throws(com.novi.serde.DeserializationError::class)
+            fun load(deserializer: com.novi.serde.Deserializer): Tick {
+                deserializer.increase_container_depth()
+                val now_unix = deserializer.deserialize_i64()
+                deserializer.decrease_container_depth()
+                return Tick(now_unix)
+            }
+        }
+    }
+
+    object FlushStorage : Action() {
+
+        @Throws(com.novi.serde.SerializationError::class)
+        override fun serialize(serializer: com.novi.serde.Serializer) {
+            serializer.increase_container_depth()
+            serializer.serialize_variant_index(13)
+            serializer.decrease_container_depth()
+        }
+
+        @Throws(com.novi.serde.DeserializationError::class)
+        fun load(deserializer: com.novi.serde.Deserializer): FlushStorage {
+            deserializer.increase_container_depth()
+            deserializer.decrease_container_depth()
+            return FlushStorage
         }
     }
 }

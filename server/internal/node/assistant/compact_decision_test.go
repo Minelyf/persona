@@ -2,16 +2,10 @@ package assistant
 
 import "testing"
 
-// keptBoundaries is what the node keeps of the boundaries of the conversations it started, by id.
-type keptBoundaries map[string]bool
-
-func (k keptBoundaries) HasWriteLaunchKept(id string) bool { return k[id] }
-func (k keptBoundaries) ForgetWriteLaunchKept(id string)   { delete(k, id) }
-
 // A compaction starts a conversation as the main one by the manager's word. When the manager gives no decision of its
 // own, the stored mark says so, or a boundary kept for it; the manager's word that it is another one forgets that.
 func TestCompactStartsAsMain(t *testing.T) {
-	kept := keptBoundaries{"kept": true}
+	kept := map[string]bool{"kept": true}
 	for _, c := range []struct {
 		name                                string
 		id                                  string
@@ -27,7 +21,11 @@ func TestCompactStartsAsMain(t *testing.T) {
 		{"the manager says another, a boundary kept", "kept", false, false, true, true, false},
 		{"no answer after the manager said another", "kept", false, false, false, false, false},
 	} {
-		if got := W122CompactStartsAsMain(kept, c.id, c.stored, c.isMain, c.originKnown, c.answer); got != c.want {
+		got, forget := CompactStartsAsMain(c.stored, c.isMain, c.originKnown, c.answer, kept[c.id])
+		if forget {
+			delete(kept, c.id)
+		}
+		if got != c.want {
 			t.Errorf("%s: main=%v, want %v", c.name, got, c.want)
 		}
 	}

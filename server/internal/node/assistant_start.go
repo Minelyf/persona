@@ -446,7 +446,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	if toolSearch.env != "" {
 		startEnv = append(startEnv, toolSearchEnv+"="+toolSearch.env)
 	}
-	env := identity.Environment(modelswitch.WithoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv, categoriesFileEnv}), append(startEnv, compaction.env()...)...)
+	env := identity.Environment(modelswitch.WithoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv, categoriesFileEnv}), append(startEnv, compaction.Env()...)...)
 	env = n.profiles().ProcessEnv(env, configDir)
 	if cacheProxy != nil {
 		env = identity.Environment(env,
@@ -579,7 +579,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 		NoAskSkills: noAskSkills, NoAsk: noAsk, WritePolicy: writePolicy,
 		Categories: categories.Value, CategoriesKnown: categories.Known, CategoriesFile: categoriesFile,
 		Origin: procOrigin, Guest: guest, Visitor: visitor, Direct: compaction.direct,
-		CompactIdleAt: compaction.idle(), DeclaredWindow: compaction.declared(), Endpoint: compaction.endpoint,
+		CompactIdleAt: compaction.IdleThreshold(), DeclaredWindow: compaction.DeclaredWindow(), Endpoint: compaction.endpoint,
 		ToolSearchEnv: toolSearch.env, ToolSearchOff: toolSearch.forceOff,
 		Round: round.anchor != "" && !round.rewind, RequireInit: round.anchor != "", ToolSet: round.toolSet,
 		TUI: wantTUI, TUINote: tuiNote, PromptSuggestions: promptSuggestions, InputJournal: inputJournal, InputLaunch: inputLaunch, ControlWait: n.controlWait, StartupWait: n.startupWait},

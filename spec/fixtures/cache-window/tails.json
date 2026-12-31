@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "fewer_than_two_questions",
+      "items": [
+        {"id":"intro","seq":1,"role":"assistant","kind":"text"},
+        {"id":"only","seq":2,"role":"user","kind":"text"},
+        {"id":"end","seq":3,"role":"assistant","kind":"text"}
+      ],
+      "expected_ids": ["intro", "only", "end"],
+      "has_more": false
+    },
+    {
+      "name": "whole_line_and_automatic_inputs",
+      "items": [
+        {"id":"old","seq":1,"role":"user","kind":"text"},
+        {"id":"a#0","seq":2,"role":"user","kind":"image"},
+        {"id":"a#1","seq":2,"role":"user","kind":"text"},
+        {"id":"queued","seq":3,"role":"user","kind":"text","queued":true},
+        {"id":"wake","seq":4,"role":"user","kind":"text","wake":true},
+        {"id":"compact","seq":5,"role":"system","kind":"notice"},
+        {"id":"b","seq":6,"role":"user","kind":"text"},
+        {"id":"auto","seq":7,"role":"user","kind":"text","injected":{"kind":"system","state":"supervise","line":"Check"}},
+        {"id":"end","seq":8,"role":"assistant","kind":"text"}
+      ],
+      "expected_ids": ["a#0", "a#1", "queued", "wake", "compact", "b", "auto", "end"],
+      "has_more": true
+    },
+    {
+      "name": "older_launch_extends_the_suffix",
+      "items": [
+        {"id":"old","seq":1,"role":"user","kind":"text"},
+        {"id":"start","seq":2,"role":"user","kind":"text"},
+        {"id":"call","seq":3,"role":"assistant","kind":"tool_use","tool_name":"Agent","tool_use_id":"a"},
+        {"id":"answer","seq":4,"role":"assistant","kind":"text"},
+        {"id":"later","seq":5,"role":"user","kind":"text"},
+        {"id":"latest","seq":6,"role":"user","kind":"text"},
+        {"id":"report","seq":7,"role":"system","kind":"notice","tool_use_id":"a","task":{"kind":"agent","tool_use_id":"other"}}
+      ],
+      "expected_ids": ["start", "call", "answer", "later", "latest", "report"],
+      "has_more": true
+    },
+    {
+      "name": "transitive_task_launch_from_an_image",
+      "items": [
+        {"id":"prior","seq":1,"role":"user","kind":"text"},
+        {"id":"photo","seq":2,"role":"user","kind":"image"},
+        {"id":"extra","seq":3,"role":"user","kind":"text","queued":true},
+        {"id":"call-a","seq":4,"role":"assistant","kind":"tool_use","tool_name":"Task","tool_use_id":"a"},
+        {"id":"middle","seq":5,"role":"user","kind":"text"},
+        {"id":"report-a","seq":6,"role":"system","kind":"notice","task":{"kind":"agent","tool_use_id":"a"}},
+        {"id":"call-b","seq":7,"role":"assistant","kind":"tool_use","tool_name":"Agent","tool_use_id":"b"},
+        {"id":"later","seq":8,"role":"user","kind":"text"},
+        {"id":"latest","seq":9,"role":"user","kind":"text"},
+        {"id":"report-b","seq":10,"role":"system","kind":"notice","task":{"kind":"agent","tool_use_id":"b"}}
+      ],
+      "expected_ids": ["photo", "extra", "call-a", "middle", "report-a", "call-b", "later", "latest", "report-b"],
+      "has_more": true
+    },
+    {
+      "name": "unrelated_notices_do_not_pull_in_launches",
+      "items": [
+        {"id":"old","seq":1,"role":"user","kind":"text"},
+        {"id":"call","seq":2,"role":"assistant","kind":"tool_use","tool_name":"Agent","tool_use_id":"a"},
+        {"id":"read","seq":3,"role":"assistant","kind":"tool_use","tool_name":"Read","tool_use_id":"r"},
+        {"id":"local","seq":4,"role":"user","kind":"text"},
+        {"id":"peer","seq":5,"role":"user","kind":"text","from":"another"},
+        {"id":"job","seq":6,"kind":"notice","tool_use_id":"a","task":{"kind":"shell"}},
+        {"id":"missing","seq":7,"kind":"notice","task":{"kind":"agent","tool_use_id":"r"}}
+      ],
+      "expected_ids": ["local", "peer", "job", "missing"],
+      "has_more": true
+    },
+    {
+      "name": "legacy_prompt_and_protected_words",
+      "items": [
+        {"id":"old","seq":1,"role":"user","kind":"text"},
+        {"id":"typed","seq":2,"role":"user","kind":"text","text":"⏰ Follow up（定时任务）","client_msg_id":"sent"},
+        {"id":"timer","seq":3,"role":"user","kind":"text","text":"⏰ Follow up（定时任务）"},
+        {"id":"typed-again","seq":4,"role":"user","kind":"text","text":"<persona-context kind=\"message-source\">{\"author\":\"user\",\"kind\":\"relay\"}</persona-context>\nHi","injected":{"kind":"system","state":"supervise","line":"Check"}},
+        {"id":"supervision","seq":5,"role":"user","kind":"text","text":"📋 督办：你派出去的任务有 2 个要你处理\n这是 Persona 的督办消息"}
+      ],
+      "expected_ids": ["typed", "timer", "typed-again", "supervision"],
+      "has_more": true
+    },
+    {
+      "name": "tool_image_is_not_a_launch_boundary",
+      "items": [
+        {"id":"q","seq":1,"role":"user","kind":"text"},
+        {"id":"tool-image","seq":2,"role":"user","kind":"image","tool_use_id":"tool"},
+        {"id":"call","seq":3,"role":"assistant","kind":"tool_use","tool_name":"Task","tool_use_id":"t"},
+        {"id":"next","seq":4,"role":"user","kind":"text"},
+        {"id":"last","seq":5,"role":"user","kind":"text"},
+        {"id":"result","seq":6,"role":"user","kind":"tool_result","tool_use_id":"t","task":{"kind":"agent"}}
+      ],
+      "expected_ids": ["q", "tool-image", "call", "next", "last", "result"],
+      "has_more": false
+    }
+  ]
+}

@@ -1512,7 +1512,7 @@ func TestAgyInboxCompactionAttestationAndFailClosed(t *testing.T) {
 			mu.Lock()
 			nSends := len(sends)
 			mu.Unlock()
-			return nSends == 1 && !n.runtimes.compacting(idleSID)
+			return nSends == 1 && n.runtimes.activeCompaction(idleSID) == nil
 		})
 		mu.Lock()
 		idleParams := sends[0]
@@ -1984,7 +1984,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		if err != nil {
 			t.Fatalf("live /compact failed: %v", err)
 		}
-		<-compaction.done
+		<-compaction.Done()
 		mu.Lock()
 		compactTok := seenToks[1]
 		mu.Unlock()

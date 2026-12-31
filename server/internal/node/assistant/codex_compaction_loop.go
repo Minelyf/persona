@@ -2,9 +2,12 @@ package assistant
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -61,15 +64,25 @@ func (l *CodexCompactionLoop) EndTurn() (stop, model string) {
 // Reset clears the tracker at the start of a new turn.
 func (l *CodexCompactionLoop) Reset() { *l = CodexCompactionLoop{} }
 
-// StopCodexCompactionLoop logs the loop, interrupts the turn, and triggers a task inventory sync.
-func StopCodexCompactionLoop(shortID string, input, window int64, model string, logf func(string, ...any), interrupt func(context.Context) error, syncTasks func() <-chan struct{}) {
-	logf("assistant codex %s: %d compactions in a row left the next request at %d of %d tokens on %s: stopping the turn",
-		shortID, CodexFruitlessCompactions, input, window, model)
+// StopCompactionLoop interrupts the current turn. Only a successful
+// interrupt invalidates the node's persisted task inventory.
+func (c *CodexConn) StopCompactionLoop(input, window int64, model string, logger *log.Logger) bool {
+	id := shortID(c.Process().ID())
+	logger.Printf("assistant codex %s: %d compactions in a row left the next request at %d of %d tokens on %s: stopping the turn", id, CodexFruitlessCompactions, input, window, model)
 	ctx, cancel := context.WithTimeout(context.Background(), CodexLoopInterruptTimeout)
 	defer cancel()
-	if err := interrupt(ctx); err != nil {
-		logf("assistant codex %s: stop the compaction loop: %v", shortID, err)
-		return
+	if err := c.Interrupt(ctx); err != nil {
+		logger.Printf("assistant codex %s: stop the compaction loop: %v", id, err)
+		return false
 	}
-	syncTasks()
+	return true
+}
+
+// LoopingFallback identifies the configured model to restore. A later
+// switch or a turn with no model must not release somebody else's hold.
+func LoopingFallback(r *proto.ModelRecovery, model string) (string, bool) {
+	if !assistantrecovery.Switched(r) || model == "" || r.To != model {
+		return "", false
+	}
+	return r.From, true
 }

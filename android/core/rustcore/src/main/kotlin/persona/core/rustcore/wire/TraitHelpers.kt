@@ -21,6 +21,26 @@ object TraitHelpers {
     }
 
     @Throws(com.novi.serde.SerializationError::class)
+    fun serialize_option_LaunchSnapshot(value: persona.core.rustcore.wire.LaunchSnapshot?, serializer: com.novi.serde.Serializer) {
+        if (value == null) {
+            serializer.serialize_option_tag(false)
+        } else {
+            serializer.serialize_option_tag(true)
+            value.serialize(serializer)
+        }
+    }
+
+    @Throws(com.novi.serde.DeserializationError::class)
+    fun deserialize_option_LaunchSnapshot(deserializer: com.novi.serde.Deserializer): persona.core.rustcore.wire.LaunchSnapshot? {
+        val tag = deserializer.deserialize_option_tag()
+        return if (!tag) {
+            null
+        } else {
+            persona.core.rustcore.wire.LaunchSnapshot.deserialize(deserializer)
+        }
+    }
+
+    @Throws(com.novi.serde.SerializationError::class)
     fun serialize_option_SyncConfig(value: persona.core.rustcore.wire.SyncConfig?, serializer: com.novi.serde.Serializer) {
         if (value == null) {
             serializer.serialize_option_tag(false)
@@ -215,6 +235,26 @@ object TraitHelpers {
         var i = 0L
         while (i < length) {
             obj.add(persona.core.rustcore.wire.ListOp.deserialize(deserializer))
+            i += 1
+        }
+        return obj
+    }
+
+    @Throws(com.novi.serde.SerializationError::class)
+    fun serialize_vector_StorageScope(value: kotlin.collections.List<persona.core.rustcore.wire.StorageScope>, serializer: com.novi.serde.Serializer) {
+        serializer.serialize_len(value.size.toLong())
+        for (item in value) {
+            item.serialize(serializer)
+        }
+    }
+
+    @Throws(com.novi.serde.DeserializationError::class)
+    fun deserialize_vector_StorageScope(deserializer: com.novi.serde.Deserializer): kotlin.collections.List<persona.core.rustcore.wire.StorageScope> {
+        val length = deserializer.deserialize_len()
+        val obj = ArrayList<persona.core.rustcore.wire.StorageScope>(length.toInt())
+        var i = 0L
+        while (i < length) {
+            obj.add(persona.core.rustcore.wire.StorageScope.deserialize(deserializer))
             i += 1
         }
         return obj

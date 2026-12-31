@@ -26,13 +26,14 @@ export const wire = await import(wireUrl.href);
 
 // The helper's frames: a u32 little-endian length, a tag byte, then the fields.
 const MAX_FRAME = 16 * 1024 * 1024;
-export const Command = {config: 1, create: 2, dispatch: 3, flush: 4, drain: 5, close: 6, reencode: 7, samples: 8, transport: 9, sort: 10, state: 11, projection: 12, sync: 13};
+export const Command = {config: 1, create: 2, dispatch: 3, flush: 4, drain: 5, close: 6, reencode: 7, samples: 8, transport: 9, sort: 10, state: 11, projection: 12, sync: 13, drainLaunch: 14};
 export const Record = {ok: 1, error: 2, changed: 3, effect: 4, sample: 5, end: 6};
 export const PayloadKind = {latest: 1, newer: 2, reloaded: 3, older: 4, range: 5, frame: 6};
 export const WireType = {
   Action: 1, ChatEvent: 2, ChatPatch: 3, ChatSnapshot: 4, Config: 5, Effect: 6, ListOp: 7, Request: 8, WireBatch: 9, Payload: 10,
   SyncCommand: 11, SyncConfig: 12, SyncCursor: 13, SyncDrop: 14, SyncEffect: 15, SyncFrameKind: 16, SyncFrameMeta: 17,
   SyncInput: 18, SyncMessage: 19, SyncPhase: 20, SyncReply: 21, SyncSocket: 22, SyncState: 23, SyncTimer: 24, SyncTimerKind: 25,
+  CoreConfig: 26, StorageScope: 27, LaunchSnapshot: 28, LaunchPatch: 29,
 };
 
 export function frame(tag, ...fields) {
@@ -258,6 +259,7 @@ class HostCore {
     return this.#flag(await this.#call(Command.flush, handleField(handle), timeout));
   }
   async coreDrain(handle, chat) { return this.#call(Command.drain, handleField(handle), Buffer.from(chat, 'utf8')); }
+  async coreDrainLaunch(handle, scope) { return this.#call(Command.drainLaunch, handleField(handle), Buffer.from(scope, 'utf8')); }
   async coreClose(handle) { assert.equal((await this.#call(Command.close, handleField(handle))).length, 0); }
 
   // Rust's encoding of the value Rust decoded from `bytes`.

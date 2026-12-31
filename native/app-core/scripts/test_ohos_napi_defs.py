@@ -23,6 +23,7 @@ RECORDS = [
     "function coreClose(handle: number): void",
     "function coreConfig(): Uint8Array",
     "function coreSync(handle: number, command: Uint8Array): Uint8Array",
+    "function coreDrainLaunch(handle: number, scope: string): Uint8Array",
     "function coreProjectSort(input: string): string",
     "function coreProjectAgentViews(input: string): string",
     "function coreProjectNeedsYou(input: string): string",
@@ -51,7 +52,7 @@ class OhosNapiDefinitionsTests(unittest.TestCase):
     def test_rejects_node_buffer_at_every_binary_boundary(self):
         for index, old in [(0, "config: Uint8Array"), (1, "arg: Uint8Array"), (2, "action: Uint8Array"),
                            (3, "): Uint8Array"), (6, "): Uint8Array"), (7, "command: Uint8Array"),
-                           (7, "): Uint8Array")]:
+                           (7, "): Uint8Array"), (8, "): Uint8Array")]:
             with self.subTest(definition=index, boundary=old):
                 changed = records()
                 changed[index]["def"] = changed[index]["def"].replace(old, old.replace("Uint8Array", "Buffer"))

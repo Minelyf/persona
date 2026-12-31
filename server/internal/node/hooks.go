@@ -98,8 +98,9 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			defer cancel()
 			if !req.Resume && in.AgentID == "" && validID(sid) && n.awaitStateLoaded(scan) == nil {
 				if st, ok := n.state.Get(sid); n.isAssistantSession(sid) {
-					if guest, _, _, _, _ := n.guests(nil).Resolve(sid, in.Cwd); ok && !guest && (st.CompactProfile() != compaction.Discussion() || owns != nil && owns(sid)) {
-						return n.preCompact(scan, sid, st), nil
+					if guest, _, _, _, _ := n.guests(nil).Resolve(sid, in.Cwd); ok && !guest {
+						checkpoints := nodeassistant.NewCheckpoints(n.state, n.dir, n.logger)
+						return checkpoints.PreCompact(scan, sid, st, owns, n.checkpointPath), nil
 					}
 				} else if !n.claudeTranscriptOpen(sid, in.TranscriptPath, nil) && n.hooks.BeginIdleCompact(sid, time.Now()) {
 					n.notifySessions()

@@ -167,27 +167,8 @@ func (n *Node) sessionAutoCompactThreshold(id, explicitLauncher string, window i
 	if n == nil {
 		return 0
 	}
-	threshold := 0
-	if id != "" && n.state != nil {
-		// The window the manager held it to: the main conversation's or a leader conversation's (#15318).
-		if st, ok := n.state.Get(id); ok && st.MainCompactWindow() > 0 {
-			threshold = smallerCapacity(threshold, st.MainCompactWindow())
-		}
-	}
-	if l, ok := n.sessionManagedLauncher(id, explicitLauncher); ok && l.CompactWindow > 0 {
-		threshold = smallerCapacity(threshold, l.CompactWindow)
-	}
-	if id != "" {
-		if ref, ok := n.Assistants().Current(id); ok {
-			if idn, _ := n.Assistants().Read(ref); idn.DeclaredWindow > 0 && (window <= 0 || idn.DeclaredWindow < window) {
-				threshold = smallerCapacity(threshold, idn.DeclaredWindow)
-			}
-		}
-	}
-	if window > 0 && threshold > window {
-		threshold = window
-	}
-	return threshold
+	managed, _ := n.sessionManagedLauncher(id, explicitLauncher)
+	return n.Assistants().CompactThreshold(n.state, id, managed.CompactWindow, window)
 }
 
 func fillBreakdownDerived(s *proto.Session, existing *proto.ContextBreakdown, autoCompact int) {

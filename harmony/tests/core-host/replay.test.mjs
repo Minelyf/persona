@@ -25,6 +25,11 @@ const sampleBareBatch = {items_json: '[]', history: null, from_seq: null, to_seq
 const sampleInsert = {kind: 'insert', index: 258, id: '7#1', json: '{"id":"7#1","kind":"text"}'};
 const sampleUpdate = {kind: 'update', index: 65537, id: '7#2', json: '{"id":"7#2","text":"new"}'};
 const sampleRange = {kind: 'fetch_range', fold_id: 'fold:3#0', from_seq: 2, through_seq: 8589934600};
+const sampleScope = {id: 'group/one', path: '/cache/group/one'};
+const sampleLaunch = {
+  machines_json: '[]', sessions_json: '[ {"id":"sample"} ]', interactions_json: '[]', assistant_json: null,
+  managers_json: '[]', default_manager: 'default', picked_json: '{}', picked_manager: null, saved_at_unix: 4294967310,
+};
 const config = {hub: 4294967301, credential: 3};
 const cursor = {stream: 'b', seq: 4294967307};
 const drop = {origin: 2, since: 31, restart: true, fast_tries: 3, tries: 4, grace_over: false};
@@ -36,6 +41,18 @@ const state = {config, socket: {kind: 'failed'}, generation: 6, cursor, resumed:
 const failure = {kind: 'socket_failed', generation: 5, close_code: 1001, http_status: 401, closed_quiet: true, jitter: 0.999};
 const open = {kind: 'open_socket', generation: 9, config, query: [['one', 'two']]};
 const expectedSamples = {
+  'CoreConfig.scopes': {scopes: [sampleScope]},
+  'StorageScope.full': sampleScope,
+  'LaunchSnapshot.full': sampleLaunch,
+  'LaunchPatch.hit': {version: 9, snapshot: sampleLaunch},
+  'LaunchPatch.miss': {version: 10, snapshot: null},
+  'Action.add_scope': {kind: 'add_scope', ...sampleScope},
+  'Action.remove_scope': {kind: 'remove_scope', id: sampleScope.id},
+  'Action.open_chat_stored': {kind: 'open_chat_stored', chat: 'group/one|machine/session'},
+  'Action.save_launch': {kind: 'save_launch', scope: sampleScope.id, snapshot: sampleLaunch},
+  'Action.restore_launch': {kind: 'restore_launch', scope: sampleScope.id},
+  'Action.tick': {kind: 'tick', now_unix: 4294967312},
+  'Action.flush_storage': {kind: 'flush_storage'},
   'SyncCommand.start': {kind: 'start', features: 'α,β'},
   'SyncCommand.step': {kind: 'step', now: 42, input: failure, inspect: false},
   'SyncConfig.full': config, 'SyncCursor.full': cursor, 'SyncDrop.full': drop,

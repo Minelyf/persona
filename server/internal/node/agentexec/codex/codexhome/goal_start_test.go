@@ -11,10 +11,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
+	"pgregory.net/rapid"
 )
 
 const (
@@ -84,6 +86,67 @@ func testGoalEventLine(at time.Time, objective string) string {
 		},
 	})
 	return string(line)
+}
+
+func TestTextGoalPaneReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		empty      bool
+		wantWrites []string
+	}{
+		{name: "during preflight"},
+		{name: "before retry", wantWrites: []string{"prompt"}},
+		{name: "before clear", wantWrites: []string{"prompt", GoalActionSubmitTab}},
+		{name: "empty replacement composer", empty: true, wantWrites: []string{"prompt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rapid.Check(t, func(rt *rapid.T) {
+				replacement := rapid.SampledFrom([]string{"replacement", ""}).Draw(rt, "next owner")
+				active := rapid.Bool().Draw(rt, "queue footer after handoff")
+				owner := "original"
+				var writes []string
+				unlocks := 0
+				typed := false
+				ports := TextPorts{
+					takeWrite:     func(string) func() { return func() { unlocks++ } },
+					sessionOfPane: func(string) string { return owner },
+					checkReady:    func(context.Context, string) error { return nil },
+					readScreen: func(context.Context, string) (screen.CodexScreen, error) {
+						s := screen.CodexScreen{View: screen.CodexComposer, Working: true, TabToQueue: true}
+						if len(writes) > 0 && !tc.empty {
+							// The replacement can have exactly the same draft.
+							s.Draft = testGoalShort
+						}
+						if len(writes) == len(tc.wantWrites) {
+							owner = replacement
+							s.Working, s.TabToQueue = active, active
+						}
+						return s, nil
+					},
+					prompt: func(context.Context, string, string, bool) (string, error) {
+						writes = append(writes, "prompt")
+						return GoalActionSubmitEnter, nil
+					},
+					sendKeys: func(_ context.Context, _ string, keys ...string) error {
+						writes = append(writes, keys...)
+						return nil
+					},
+					typed:       func(string, string) { typed = true },
+					confirmWait: time.Second,
+					confirmStep: 10 * time.Millisecond,
+				}
+				synctest.Test(t, func(t *testing.T) {
+					TextGoal(t.Context(), "original", "pane", testGoalShort, StartOutcome{}, ports)
+				})
+				if typed {
+					rt.Error("recorded delivery on a replacement pane")
+				}
+				if owner != replacement || !slices.Equal(writes, tc.wantWrites) || unlocks != 1 {
+					rt.Fatalf("owner=%q writes=%v unlocks=%d, want %q, %v, 1", owner, writes, unlocks, replacement, tc.wantWrites)
+				}
+			})
+		})
+	}
 }
 
 func TestTextGoalActiveTurnTabToQueueShortAndLong(t *testing.T) {

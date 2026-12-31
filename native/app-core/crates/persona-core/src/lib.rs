@@ -10,6 +10,8 @@ mod compat;
 #[rustfmt::skip]
 pub mod agent_view_wire;
 pub mod answer;
+pub mod cache_format;
+pub mod cache_window;
 pub mod continuity;
 #[rustfmt::skip]
 pub mod ids_wire;

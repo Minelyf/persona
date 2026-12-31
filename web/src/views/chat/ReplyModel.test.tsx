@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
+import { replyAliases } from "../../lib/session-models";
 import { effectiveRequestedModel } from "../../lib/model-change";
 import { setHideReplyModelMismatch } from "../../lib/settings/reply-model-warning";
 import { chatLines, type ChatLinesOptions } from "../../lib/turns";
@@ -28,6 +29,70 @@ const draw = (items: Item[], asked?: string, replyModelAgent?: string) =>
   chatLines(items, { asked, replyModelAgent }).map((l) => (l.kind === "segment" ? renderToStaticMarkup(<SegmentView seg={l.seg} live={false} mid="m" sid="s" expandFold={async () => {}} />) : "")).join("");
 
 describe("the reply's model label", () => {
+  it("keeps a gateway spelling of a versioned tier quiet without losing either raw ID", () => {
+    const picked = "route/claude-opus-5-5-fast-lane[1m]";
+    const answered = "claude-opus-5-5-20261124";
+    const items = exchange(1, answered);
+    expect(draw(items, picked)).not.toContain('data-reply-model="off"');
+    expect(replyModels(items, { asked: picked })).toEqual([{ picked, answered }]);
+    const folded = replyAliases([{ id: picked, name: "Example", aliases: ["opus"] }], picked);
+    expect(replyModels(items, { asked: picked, askedAliases: folded })).toEqual([{ picked, answered }]);
+    const mapped = replyAliases([{ id: picked, name: "Example", resolved: "another-model" }], picked);
+    expect(replyModels(items, { asked: picked, askedAliases: mapped })).toEqual([{ picked, answered, off: true }]);
+    expect(draw(exchange(1, "claude-opus-5-4"), picked)).toContain('data-reply-model="off"');
+    expect(draw(exchange(1, "claude-sonnet-5-5"), picked)).toContain('data-reply-model="off"');
+  });
+
+  it("uses the requested model's declared aliases, not a shared prefix or display name", () => {
+    const picked = "sample-2-blue-route";
+    const answered = "upstream/sample-2-20261124";
+    const aliases = replyAliases([{ id: picked, name: "Example", resolved: "sample-2", aliases: ["second-name"] }], picked);
+    expect(replyModels(exchange(1, answered), { asked: picked, askedAliases: aliases })).toEqual([{ picked, answered }]);
+    expect(replyModels(exchange(1, "second-name"), { asked: picked, askedAliases: aliases })).toEqual([{ picked, answered: "second-name" }]);
+    expect(replyModels(exchange(1, "sample-2-mini"), { asked: picked, askedAliases: aliases })).toEqual([{ picked, answered: "sample-2-mini", off: true }]);
+  });
+
+  it("keeps effort downgrades and recorded fallbacks visible even on folded rows", () => {
+    const picked = "sample-2-high";
+    const answered = "sample-2-low";
+    const row = { id: "sample-2", name: "Example", aliases: [picked, answered], effort_models: { low: answered, high: picked } };
+    expect(replyModels(exchange(1, answered), { asked: picked, askedAliases: replyAliases([row], picked) }))
+      .toEqual([{ picked, answered, off: true }]);
+    const fallback = { subtype: "model_refusal_fallback", original_model: picked, fallback_model: answered, scope: "session" };
+    expect(replyModels(exchange(1, answered), { asked: picked, askedAliases: [answered], activeModelFallback: fallback }))
+      .toEqual([{ picked, answered, off: true }]);
+  });
+
+  it.each(["vendor/sample-2-high", "sample-2-high[1m]", "Vendor/Sample-2-High[1m]"])("keeps an effort downgrade visible when the request is the routed or windowed effort ID %s", (picked) => {
+    const answered = "sample-2";
+    const row = { id: answered, name: "Example", aliases: ["sample-2-high", "sample-2-low"], effort_models: { low: "sample-2-low", high: "sample-2-high" } };
+    expect(replyModels(exchange(1, answered), { asked: picked, askedAliases: replyAliases([row], picked) }))
+      .toEqual([{ picked, answered, off: true }]);
+    expect(replyAliases([row], picked)).toBeUndefined();
+  });
+
+  it.each([
+    [{ effort_models: { high: "sample-2-high" } }],
+    [{ effort_options: [{ id: "high", model: "sample-2-high" }] }],
+  ])("drops a routed spelling of an effort variant from the base row's aliases", (efforts) => {
+    const picked = "sample-2";
+    const answered = "vendor/sample-2-high";
+    const row = { id: picked, name: "Example", aliases: ["second-name", answered, "sample-2-high[1m]"], ...efforts };
+    expect(replyModels(exchange(1, answered), { asked: picked, askedAliases: replyAliases([row], picked) }))
+      .toEqual([{ picked, answered, off: true }]);
+    expect(replyModels(exchange(1, "second-name"), { asked: picked, askedAliases: replyAliases([row], picked) }))
+      .toEqual([{ picked, answered: "second-name" }]);
+    expect(replyAliases([row], picked)).toEqual([picked, "second-name"]);
+  });
+
+  it.each([
+    ["sample-2-mini", "sample-2"], ["sample-2-pro-max", "sample-2"],
+    ["claude-opus-5-5-high", "claude-opus-5-5"], ["claude-opus-5-5", "claude-opus-5"],
+    ["claude-opus-5-5", "claude-opus-5-5-other-model"], ["claude-opus-5-5-thinking-high", "claude-opus-5-5"],
+  ])("still warns for distinct models %s and %s", (picked, answered) => {
+    expect(draw(exchange(1, answered), picked)).toContain('data-reply-model="off"');
+  });
+
   it("compares only the dedicated supervision reply with its turn request", () => {
     const helium = "gemini-helium-medium";
     const review = { ...said(2, helium, "Review"), turn_model: helium };

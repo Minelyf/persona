@@ -15,6 +15,7 @@ vi.hoisted(() => {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const names = ["proposal.docx", "budget.xlsx", "slides.pptx", "accounts.numbers"];
+const pdfKey = "office.libreoffice_pdf";
 const chunk = vi.fn();
 const catalog = vi.fn();
 const requested: string[] = [];
@@ -94,17 +95,20 @@ it.each(coreOnly ? ["core-only build"] : ["hub off", "local switch off"])("%s li
   expect(chunk).not.toHaveBeenCalled();
   expect(catalog).not.toHaveBeenCalled();
   expect(t("office.reading_preview")).toBe("office.reading_preview");
+  expect(t(pdfKey)).toBe(pdfKey);
 });
 
 it.skipIf(coreOnly)("loads the renderer and its language only when an Office file opens, then reacts to the switch", async () => {
   await act(async () => root.render(<Folder />));
   expect(chunk).not.toHaveBeenCalled();
   expect(catalog).not.toHaveBeenCalled();
+  expect(t(pdfKey)).toBe(pdfKey);
   await act(async () => root.render(<FileView mid="demo" path="/work/notes.odt" onClose={() => {}} onOpenPath={() => {}} />));
   await vi.waitFor(async () => {
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(host.querySelector("iframe")?.title).toBe("notes.odt");
   });
+  expect(t(pdfKey)).toBe("PDF converted by LibreOffice");
   expect(host.textContent).toContain("PDF converted by LibreOffice");
   expect(chunk).toHaveBeenCalledTimes(1);
   expect(catalog).toHaveBeenCalledTimes(1);

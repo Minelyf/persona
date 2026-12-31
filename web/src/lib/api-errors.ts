@@ -263,6 +263,39 @@ const BAD_MODEL_RE = /issue with the selected model|model_not_found|model does n
 const REQUEST_RE = /\b(?:req(?:[ _-]?id)?[:=\s"]+|request[ _-]?id[:=\s"]+|request["\s]*[:=][\s"]*|request\s+(?=[A-Za-z0-9_-]*\d))([A-Za-z0-9_-]{8,})/i;
 const SESSION_RE = /\bsession(?:[ _-]?id)?[:=\s"]+([A-Za-z0-9_:-]{6,})/i;
 
+function responseIds(body: string): Pick<APIErrorInfo, "requestId" | "session"> {
+  const payload = body.replace(STATUS_START_RE, "").trimStart();
+  const noIds = { requestId: undefined, session: undefined };
+  if (!payload.startsWith("{")) {
+    // Never scan a quoted message, an array or an embedded object as legacy prose.
+    if (payload.startsWith('"') || payload.startsWith("[") || payload.includes("{")) return noIds;
+    return { requestId: REQUEST_RE.exec(body)?.[1], session: SESSION_RE.exec(body)?.[1] };
+  }
+
+  let envelope: Record<string, unknown>;
+  try {
+    envelope = JSON.parse(payload);
+  } catch {
+    // A truncated response could still contain a conflicting ID.
+    return noIds;
+  }
+
+  const requests = new Set<string>();
+  const sessions = new Set<string>();
+  for (const source of [envelope, envelope.error]) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (typeof value !== "string") continue;
+      if (/^req(?:uest)?[ _-]?id$/i.test(key) && /^[A-Za-z0-9_-]{8,}$/.test(value)) requests.add(value);
+      if (/^session(?:[ _-]?id)?$/i.test(key) && /^[A-Za-z0-9_:-]{6,}$/.test(value)) sessions.add(value);
+    }
+  }
+  return {
+    requestId: requests.size === 1 ? requests.values().next().value : undefined,
+    session: sessions.size === 1 ? sessions.values().next().value : undefined,
+  };
+}
+
 /** Permanent conversation failures take precedence over generic upstream statuses and retry hints. */
 export function unrecoverableError(text?: string): boolean {
   const s = (text ?? "").toLowerCase();
@@ -291,8 +324,7 @@ export function parseAPIError(text?: string): APIErrorInfo | null {
     status,
     reason,
     transient,
-    requestId: REQUEST_RE.exec(body)?.[1],
-    session: SESSION_RE.exec(body)?.[1],
+    ...responseIds(body),
     code: fixCode(lower, status),
     raw: t,
   };

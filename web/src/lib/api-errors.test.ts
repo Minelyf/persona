@@ -250,6 +250,35 @@ describe("model error request IDs", () => {
   });
 });
 
+describe("response identifiers in model errors (#51909)", () => {
+  it.each([
+    ['503 {"error":{"message":"unavailable"},"trace":{"request_id":"req_TRACE000","session_id":"trace-only"}}', undefined, undefined],
+    ['503 {"request":{"request_id":"req_ECHO0000"},"request_id":"req_CURRENT1"}', "req_CURRENT1", undefined],
+    ['503 {"request_id":"req_FIRST000","error":{"request_id":"req_OTHER000"}}', undefined, undefined],
+    ['503 {"request_id":"req_CUT00000","trace":', undefined, undefined],
+    ['{"status":503,"requestId":"req_CURRENT1","session_id":"current"}', "req_CURRENT1", "current"],
+    ['503 {"request_id":"req_FIRST000","requestId":"req_OTHER000","session_id":"current"}', undefined, "current"],
+    ['503 {"error":{"message":"Req req_ECHO0000 Session echoed","request_id":"req_CURRENT1","session_id":"current"}}', "req_CURRENT1", "current"],
+    ['503 {"request_id":"req_CURRENT1","session_id":"first-session","error":{"request_id":"req_CURRENT1","session_id":"other-session"}}', "req_CURRENT1", undefined],
+    ['503 [{"request_id":"req_TRACE000"}]', undefined, undefined],
+    ['503 {"request_id":"req_CURRENT1 extra","session_id":["trace-only"]}', undefined, undefined],
+    ["503 upstream error: Req 202610302115A1B2C3D4E5F6 Session sample:123", "202610302115A1B2C3D4E5F6", "sample:123"],
+  ] as const)("keeps the original details and attributes only unambiguous IDs for %s", (body, requestId, session) => {
+    const answer = `API Error: ${body}`;
+    const expected = { status: 503, transient: true, requestId, session };
+    expect.soft(parseAPIError(answer)).toMatchObject({ ...expected, raw: answer });
+    expect.soft(parseRetryAPIError(body)).toMatchObject({ ...expected, raw: body });
+  });
+
+  it("keeps interrupted streams distinct from final answers even with a trace ID", () => {
+    const body = '{"error":{"message":"unexpected EOF","trace":{"request_id":"req_TRACE000"}}}';
+    expect(parseAPIError(`API Error: ${body}`)).toMatchObject({ requestId: undefined, reason: t("lib-api-errors.failed") });
+    expect(parseRetryAPIError(body)).toMatchObject({
+      requestId: undefined, reason: t("lib-api-errors.connection_dropped"), transient: true, raw: body,
+    });
+  });
+});
+
 describe("compactResendKind", () => {
   it("names context_too_long from either the line code or the session code", () => {
     expect(compactResendKind(CONTEXT_TOO_LONG_CODE, undefined)).toBe(CONTEXT_TOO_LONG_CODE);

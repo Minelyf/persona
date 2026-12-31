@@ -385,3 +385,28 @@ func TestCLIExecutionFingerprintIsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func prepareClearSegment(t *testing.T, n *Node, launcher, cwd, model string) string {
+	t.Helper()
+	raw, err := nodeCall(t, n, "assistant.segment.prepare", map[string]any{
+		"operation_id": "clear-operation", "session_id": "older-physical-segment", "launcher": launcher,
+		"cwd": cwd, "model": model, "permission_mode": "plan", "permission_mode_explicit": true,
+		"supervision_instructions": "Follow this direction's policy.", "text": "This is old context.",
+	})
+	var res struct {
+		SessionID string `json:"session_id"`
+		Prepared  bool
+	}
+	if err != nil || json.Unmarshal(raw, &res) != nil || !res.Prepared || res.SessionID == "" || res.SessionID == "older-physical-segment" {
+		t.Fatalf("prepare %s: %s, %v", launcher, raw, err)
+	}
+	return res.SessionID
+}
+
+func sendPreparedClear(t *testing.T, n *Node, id string, resumeOnly bool) (json.RawMessage, error) {
+	t.Helper()
+	return nodeCall(t, n, "assistant.send", map[string]any{
+		"session_id": id, "resume_only": resumeOnly, "text": "First real input.",
+		"supervision_instructions": "Follow this direction's policy.", "segment_epoch": 2,
+	})
+}

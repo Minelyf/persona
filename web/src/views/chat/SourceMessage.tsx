@@ -1,5 +1,6 @@
+import { lazyImport } from "../LazyPart";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
-import { lazy, Suspense, useId, useMemo } from "react";
+import { Suspense, useId, useMemo } from "react";
 import { replaceContextBlocks } from "../../lib/compatibility";
 import { injectedOf } from "../../lib/injected";
 import { displaySourceTitle, inboxForwardFallback, RELAY_BODY, sourceLabel, specificSourceTitle } from "../../lib/message-source";
@@ -49,9 +50,9 @@ export type SourceProps = {
 export const FADE = "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]";
 
 // Keep the scheduled-task disclosure and system-event summary card off the startup path.
-const ScheduledTaskMessage = lazy(() => import("./ScheduledTaskMessage"));
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
-const SupervisionInput = lazy(() => import("./SupervisionInput"));
+const ScheduledTaskMessage = lazyImport(() => import("./ScheduledTaskMessage").then((m) => m.default));
+const SystemEventSummaryText = lazyImport(() => import("./SystemEventSummaryCard").then((m) => m.default));
+const SupervisionInput = lazyImport(() => import("./SupervisionInput").then((m) => m.default));
 
 /** Opens the conversation a relayed message came from (#23779). The lookup happens on press, not on every store
  *  change: first a session row with that id on any computer (the page names its machine), then the assistant's own

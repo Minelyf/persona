@@ -5,6 +5,7 @@
 // bar and card (Quote.tsx) with the forward arrow before the heading, so a forward reads as a quote of another chat.
 // Several forwarded at once (#3838), those of one chat next to each other one bar and one card with a line for each
 // message, are drawn by a chunk of their own (ForwardGroup.tsx).
+import { lazyPart } from "../LazyPart";
 import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { forwardHeading, forwardMeta, forwardOrigin, forwardSummary, jumpWhenOpen } from "../../lib/forward";
@@ -14,14 +15,13 @@ import { getSession, getState } from "../../lib/store";
 import type { Context } from "../../lib/turns";
 import { Icon } from "../../ui/icons";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
-import { lazyPage } from "../../lib/lazy-page";
 
 // several (#3838): over the box Forward to, which puts them there, has loaded it by then
 const group = () => import("./ForwardGroup");
-const ForwardGroupBars = lazyPage(() => group().then((m) => m.ForwardGroupBars));
-const ForwardGroupCards = lazyPage(() => group().then((m) => m.ForwardGroupCards));
+const ForwardGroupBars = lazyPart(() => group().then((m) => m.ForwardGroupBars));
+const ForwardGroupCards = lazyPart(() => group().then((m) => m.ForwardGroupCards));
 // A single pending forward is only shown after a forward was picked. The picker already loads its bar.
-const ForwardBar = lazyPage(() => import("./ForwardBar").then((m) => m.ForwardBar));
+const ForwardBar = lazyPart(() => import("./ForwardBar").then((m) => m.ForwardBar));
 
 /** The forwards waiting above a composer's input (lib/links.ts addContext); other contexts are ContextChips'. */
 export function ForwardBars({ draftKey, onRemove }: { draftKey: string; onRemove?: () => void }) {

@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useEffect, useId, useMemo, useRef } from "react";
+import { lazyImport } from "../LazyPart";
+import { memo, Suspense, useEffect, useId, useMemo, useRef } from "react";
 import { t } from "../../i18n";
 import { lineItemIds } from "../../lib/chat-search";
 import type { FeedItem } from "../../lib/feed";
@@ -27,7 +28,7 @@ export function distinctReviewSources(reviews: readonly InternalCardReview[]): s
   return sources;
 }
 
-const LazyServerFoldExpanded = lazy(() => import("./ServerFoldExpanded"));
+const LazyServerFoldExpanded = lazyImport(() => import("./ServerFoldExpanded").then((m) => m.default), true);
 
 type BackgroundSummaryCategory = BackgroundFoldCategory | "auto_forward" | "auto_routed" | "auto_section";
 

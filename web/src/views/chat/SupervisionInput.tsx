@@ -1,5 +1,6 @@
+import { lazyImport } from "../LazyPart";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
-import { lazy, Suspense, useMemo, type ReactNode } from "react";
+import { Suspense, useMemo, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { useDirectionName } from "../../lib/direction-names";
 import { injectedOf } from "../../lib/injected";
@@ -20,7 +21,7 @@ import { supervisionFallbackText } from "./supervision-prompt-text";
 import { supervisionTriggerLabel } from "./supervision-trigger";
 import { hasSystemEventSummary, splitSystemEventSummaries } from "./system-event-summary";
 
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
+const SystemEventSummaryText = lazyImport(() => import("./SystemEventSummaryCard").then((m) => m.default));
 
 const FALLBACK_ORIGIN = /^Agent System Context Initialization$/i;
 

@@ -16,6 +16,7 @@
 //   as a conversation of its own.
 // Things move only when a value changes, never on the first draw, and not at all with reduced motion: counts roll,
 // the lit phase moves on and the one before it gets its ✓, a new agent fades in, a finished run's chip changes color.
+import { lazyPart } from "../LazyPart";
 import { memo, Suspense, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { openBackgroundPanel } from "../../lib/background-panel";
@@ -40,7 +41,7 @@ import { RunningFor, TaskCard, taskStatusWord } from "./TaskCard";
 // What opens below the card, and the Background tasks panel's detail, are WorkflowRun.tsx: the chat's first screen
 // draws only the card, so they come with the tap that opens a run (or with the panel's own chunk). So do the card's
 // bars in Settings › Labs "Workflow progress by phase": only a card drawn with the lab on loads them.
-const WorkflowRunInline = lazyPage(() => import("./WorkflowRun").then((m) => m.WorkflowRunInline));
+const WorkflowRunInline = lazyPart(() => import("./WorkflowRun").then((m) => m.WorkflowRunInline), true);
 const PhaseBars = lazyPage<{ run: Workflow }>(() => import("./WorkflowRun").then((m) => m.WorkflowPhaseBars));
 
 

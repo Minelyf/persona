@@ -1,9 +1,10 @@
-import { lazy, memo, Suspense, useSyncExternalStore } from "react";
+import { lazyImport } from "../LazyPart";
+import { memo, Suspense, useSyncExternalStore } from "react";
 import { currentRoster, managerHostMachine, managerOf, subscribeRoster } from "../../lib/managers";
 import { getState, subscribe } from "../../lib/store";
 import type { Machine } from "../../lib/types";
 
-const Notice = lazy(() => import("./AssistantUpdateNotice"));
+const Notice = lazyImport(() => import("./AssistantUpdateNotice").then((m) => m.default));
 
 const deployPhase = (machine?: Machine) => machine?.deploy_phase || (machine?.deploying ? "updating" : undefined);
 

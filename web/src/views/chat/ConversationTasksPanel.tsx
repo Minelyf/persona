@@ -1,5 +1,6 @@
+import { lazyImport } from "../LazyPart";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
-import { lazy, Suspense, useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import { t } from "../../i18n";
 import { assistantEntries } from "../../lib/assistant-entries";
 import { taskInConversation } from "../../lib/task-cards";
@@ -16,7 +17,7 @@ import { progressOf, statusOf, TaskMark, useTaskLookup } from "../assistant/Task
 import { NeedsYouBody, taskStateLook } from "../assistant/TaskRows";
 import { TaskRowFrame, TaskRowLine } from "../assistant/TaskRowFrame";
 
-const RolePipelineMiniRail = lazy(() => import("../assistant/RolePipelineMiniRail"));
+const RolePipelineMiniRail = lazyImport(() => import("../assistant/RolePipelineMiniRail").then((m) => m.default));
 
 export function conversationTasks(todos: readonly Todo[], sid: string, manager: string, fallbackManager: string) {
   // taskInConversation also homes an expired todo_ask_* question in its asking conversation (#1617); the panel's

@@ -1,9 +1,10 @@
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazyImport } from "../LazyPart";
+import { Suspense, type ComponentType } from "react";
 import { isApprovalResult } from "../../lib/injected";
 import type { ChatLine, UserMessage } from "../../lib/turns";
 import type { LineProps } from "./Lines";
 
-const SupervisionInput = lazy(() => import("./SupervisionInput"));
+const SupervisionInput = lazyImport(() => import("./SupervisionInput").then((m) => m.default));
 
 function renderTraceInput(user: UserMessage, mid: string, sid: string) {
   if (!user.rawInput || user.promptHidden || user.sourceInTrace || isApprovalResult(user.injected)) return null;

@@ -155,8 +155,8 @@ func TestFleetSessionsPatchDropsAndResyncs(t *testing.T) {
 
 func TestFleetSessionsPatchOwnershipAndHandshake(t *testing.T) {
 	x := newMemoHub(t)
-	if hello := (assistantLink{x.h}).helloBase(); !hello.SessionsPatch || !hello.IncompleteSessions || !hello.TodosTold {
-		t.Fatal("the hub did not advertise session list patches")
+	if hello := (assistantLink{x.h}).helloBase(); !hello.SessionsPatch || !hello.IncompleteSessions || !hello.TodosTold || hello.SessionsPageBytes != x.h.busMaxMessage() || busMethods[assistantwire.MethodFleetSessionsPage] == nil {
+		t.Fatal("the hub did not advertise and register session list updates")
 	}
 	owner, wire := fleetPatchConn(x)
 	other := &busConn{ident: db.BusIdentity{ID: "other"}, peer: owner.peer}

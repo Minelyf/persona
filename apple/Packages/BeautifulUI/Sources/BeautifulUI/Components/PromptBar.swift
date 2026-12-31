@@ -59,11 +59,14 @@ public struct PromptModel: Identifiable, Sendable {
     public var id: String
     public var name: String
     public var tag: String
+    /// Shorter title for the compact trigger button when `name` includes extra disambiguation; nil falls back to `name`.
+    public var triggerTitle: String?
 
-    public init(id: String, name: String, tag: String) {
+    public init(id: String, name: String, tag: String, triggerTitle: String? = nil) {
         self.id = id
         self.name = name
         self.tag = tag
+        self.triggerTitle = triggerTitle
     }
 }
 
@@ -175,6 +178,8 @@ public struct PromptBar: View {
         public var modelAction: (() -> Void)?
         /// The effective model shown on that action button.
         public var modelActionTitle: String?
+        /// Width reserved at the trailing edge of the toolbar for host-overlaid controls (e.g. an overlaid mic button).
+        public var trailingReservedWidth: CGFloat = 0
         /// A picked attach source (`kind == .attach`).
         public var onAttachSource: ((PromptSource) -> Void)?
         /// Return true when the host handled the pick; otherwise the bar types the source's `insert`.
@@ -468,8 +473,55 @@ public struct PromptBar: View {
         .accessibilityLabel(label)
     }
 
+    /// Title rendered inside the compact model trigger button, preferring `actionTitle`, then a model's compact
+    /// `triggerTitle`, then its full `name`.
+    nonisolated public static func modelTriggerTitle(actionTitle: String?, currentModel: PromptModel?) -> String {
+        if let actionTitle { return actionTitle }
+        if let trigger = currentModel?.triggerTitle, !trigger.isEmpty { return trigger }
+        return currentModel?.name ?? "Model"
+    }
+
+    /// Maximum width available to `modelButton` so long model names or IDs truncate cleanly on one line instead of
+    /// crowding out trailing mic and send controls (`docs/design/AGENT_CHECKLIST.md`).
+    nonisolated public static func modelButtonMaxWidth(
+        containerWidth: CGFloat,
+        controlSize: CGFloat,
+        wide: Bool,
+        showsMention: Bool,
+        showsCommand: Bool,
+        showsDictation: Bool,
+        trailingReservedWidth: CGFloat = 0
+    ) -> CGFloat {
+        let cap: CGFloat = wide ? 180 : 160
+        guard containerWidth > 0 else { return cap }
+        let spacing: CGFloat = 4
+        let trailingCount = 1 + (showsDictation ? 1 : 0)
+        let reserved = max(0, trailingReservedWidth)
+        if wide {
+            let leadingCount = 1 + (showsMention ? 1 : 0) + (showsCommand ? 1 : 0)
+            let gaps = CGFloat(leadingCount + trailingCount + 1) * spacing
+            let occupied = 12 + CGFloat(leadingCount + trailingCount) * controlSize + gaps + reserved
+            return max(0, min(cap, containerWidth - occupied))
+        }
+        let fixedCount = 1 + trailingCount
+        let gaps = CGFloat(fixedCount + 1) * spacing
+        let minInputWidth: CGFloat = 72
+        let occupied = 12 + CGFloat(fixedCount) * controlSize + gaps + minInputWidth + reserved
+        return max(0, min(cap, containerWidth - occupied))
+    }
+
     private var modelButton: some View {
-        Button {
+        let triggerTitle = Self.modelTriggerTitle(actionTitle: options.modelActionTitle, currentModel: currentModel)
+        let maxWidth = Self.modelButtonMaxWidth(
+            containerWidth: containerWidth,
+            controlSize: size,
+            wide: wide,
+            showsMention: options.showsMentionButton,
+            showsCommand: options.showsCommandButton,
+            showsDictation: options.showsDictation,
+            trailingReservedWidth: options.trailingReservedWidth
+        )
+        return Button {
             if let action = options.modelAction {
                 model.isSourceMenuOpen = false
                 model.isModelMenuOpen = false
@@ -480,19 +532,24 @@ public struct PromptBar: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text(options.modelActionTitle ?? currentModel?.name ?? "Model")
+                Text(triggerTitle)
                     .buiFont(BUITextStyle(size: 12, weight: .medium))
                     .foregroundStyle(theme.colors.ink2)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.9)
                 BUIIcon(.chevronDown, size: 11, lineWidth: 2.4)
                     .foregroundStyle(theme.colors.ink3)
+                    .fixedSize()
             }
             .padding(.horizontal, 6)
             .frame(height: size)
+            .frame(maxWidth: maxWidth)
             .contentShape(controlShape)
         }
         .buttonStyle(ControlButtonStyle(shape: controlShape, active: options.modelAction == nil && model.isModelMenuOpen))
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
+        .layoutPriority(wide ? 0 : 1)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { modelButtonWidth = $0 }
         .accessibilityLabel(theme.strings.chooseModel)
         .accessibilityValue(options.modelActionTitle ?? currentModel?.name ?? "")

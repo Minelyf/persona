@@ -1,3 +1,4 @@
+import BeautifulUI
 import Foundation
 import Testing
 @testable import Persona
@@ -150,5 +151,64 @@ import PersonaWire
         let unlistedNames = Dictionary(uniqueKeysWithValues: unlistedRows.map { ($0.id, $0.name) })
         #expect(unlistedNames["team/other-y"] == "custom-y · team/other-y")
         #expect(unlistedNames["custom-y"] == "custom-y")
+    }
+
+    /// A Codex Desktop session reporting only `space_kind: "codex_app"` (without `agent`, `source_kind`, or `launcher`)
+    /// resolves the `codex-app` catalog in `RunningModelLists` instead of requesting Claude's catalog (#51583).
+    @Test func spaceOnlyCodexDesktopSessionLoadsCodexAppCatalog() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/machines/box/launchers/codex-app/models", json: """
+            {"agent":"codex","models":[{"id":"gpt-5.4","name":"GPT-5.4","default":true},{"id":"custom-gpt-5.4","name":"GPT-5.4"}]}
+            """)
+        let lists = RunningModelLists(deps: .init(api: { _ in hub.client }))
+        let key = SessionKey(machineID: "box", sessionID: "s-codex-space")
+        let spaceOnly = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s-codex-space","status":"working","state":"working","space_kind":"codex_app","capabilities":{"read":true,"send":true,"model":true}}"#.utf8))
+        #expect(SessionModes.launcher(spaceOnly) == "codex-app")
+        #expect(!SessionModes.offersModels(spaceOnly, list: lists.models(key, spaceOnly)))
+        await lists.load(key, spaceOnly)
+        #expect(hub.sent("GET", "/api/v1/machines/box/launchers/codex-app/models").count == 1)
+        #expect(hub.sent("GET", "/api/v1/machines/box/launchers/claude/models").isEmpty)
+        let loaded = lists.models(key, spaceOnly)
+        #expect(loaded?.map(\.id) == ["gpt-5.4", "custom-gpt-5.4"])
+        #expect(SessionModes.offersModels(spaceOnly, list: loaded))
+    }
+
+    /// Long disambiguated model IDs keep the full exact model ID in menu rows while keeping the selected composer
+    /// trigger button compact and bounded so trailing mic/send controls are never crowded out (#51583).
+    @Test func longDisambiguatedModelIDsKeepMenuFullAndBoundTriggerTitle() {
+        let longID = "enterprise-provider/custom-codex-gpt-5.4-high-throughput-2026-04-01"
+        let catalog = [
+            AgentModel(id: "gpt-5.4", name: "GPT-5.4", isDefault: true),
+            AgentModel(id: longID, name: "GPT-5.4"),
+            AgentModel(id: "gpt-5.4-mini", name: "GPT-5.4 Mini"),
+        ]
+        let rows = PromptItems.runningModels(longID, list: catalog)
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+
+        // Menu rows retain full disambiguation for both colliding entries.
+        #expect(byID["gpt-5.4"]?.name == "GPT-5.4 · gpt-5.4")
+        #expect(byID[longID]?.name == "GPT-5.4 · \(longID)")
+        // Short disambiguated entry keeps its compact disambiguated trigger; long ID falls back to base display name.
+        #expect(PromptBar.modelTriggerTitle(actionTitle: nil, currentModel: byID["gpt-5.4"]) == "GPT-5.4 · gpt-5.4")
+        #expect(PromptBar.modelTriggerTitle(actionTitle: nil, currentModel: byID[longID]) == "GPT-5.4")
+        // Non-colliding rows keep nil triggerTitle and render their display name directly.
+        #expect(byID["gpt-5.4-mini"]?.triggerTitle == nil)
+        #expect(PromptBar.modelTriggerTitle(actionTitle: nil, currentModel: byID["gpt-5.4-mini"]) == "GPT-5.4 Mini")
+        // PromptBar also caps the trigger width within the composer's remaining space after leading/trailing controls.
+        let stackedMax = PromptBar.modelButtonMaxWidth(
+            containerWidth: 360,
+            controlSize: 34,
+            wide: true,
+            showsMention: true,
+            showsCommand: true,
+            showsDictation: false,
+            trailingReservedWidth: Theme.Size.tapTarget + Theme.Space.xs
+        )
+        #expect(stackedMax > 0)
+        #expect(stackedMax <= 180)
+        // Leading (+, @, /) + trailing (send + overlaid mic) + padding + gaps + stackedMax never exceeds containerWidth.
+        let occupied = 12 + 4 * 34 + 5 * 4 + (Theme.Size.tapTarget + Theme.Space.xs)
+        #expect(occupied + stackedMax <= 360)
     }
 }

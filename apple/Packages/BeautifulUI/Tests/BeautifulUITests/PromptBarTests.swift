@@ -72,4 +72,42 @@ import Testing
         #expect(abs(atStart - 0.35) < 0.001)
         #expect(abs(atPeak - 1.0) < 0.001)
     }
+
+    @Test func modelTriggerTitleAndMaxWidthStayBoundedAcrossComposerWidths() {
+        let longID = "provider/extremely-long-custom-model-identifier-for-overflow-check"
+        let disambiguated = PromptModel(id: longID, name: "GPT-5.4 · \(longID)", tag: "", triggerTitle: "GPT-5.4")
+        let plain = PromptModel(id: "gpt-5.4", name: "GPT-5.4", tag: "")
+        #expect(PromptBar.modelTriggerTitle(actionTitle: nil, currentModel: disambiguated) == "GPT-5.4")
+        #expect(PromptBar.modelTriggerTitle(actionTitle: "Assistant Model", currentModel: disambiguated) == "Assistant Model")
+        #expect(PromptBar.modelTriggerTitle(actionTitle: nil, currentModel: plain) == "GPT-5.4")
+        #expect(PromptBar.modelTriggerTitle(actionTitle: nil, currentModel: nil) == "Model")
+
+        // Stacked toolbar with overlaid trailing control never exceeds available width.
+        let compactWidth = PromptBar.modelButtonMaxWidth(
+            containerWidth: 320, controlSize: 34, wide: true,
+            showsMention: true, showsCommand: true, showsDictation: false, trailingReservedWidth: 48
+        )
+        let compactBudget: Double = 320 - (12 + 4 * 34 + 5 * 4 + 48)
+        #expect(compactWidth > 0 && Double(compactWidth) <= compactBudget)
+
+        // Wide screen caps at 180pt so the trigger stays compact.
+        let wideWidth = PromptBar.modelButtonMaxWidth(
+            containerWidth: 900, controlSize: 34, wide: true,
+            showsMention: true, showsCommand: true, showsDictation: true
+        )
+        #expect(wideWidth == 180)
+
+        // Adaptive single-row layout leaves room for input, mic, and send.
+        let adaptiveWidth = PromptBar.modelButtonMaxWidth(
+            containerWidth: 390, controlSize: 28, wide: false,
+            showsMention: false, showsCommand: false, showsDictation: true
+        )
+        let adaptiveBudget: Double = 390 - (12 + 3 * 28 + 4 * 4 + 72)
+        #expect(adaptiveWidth > 0 && adaptiveWidth <= 160)
+        #expect(Double(adaptiveWidth) <= adaptiveBudget)
+
+        // Unknown initial width falls back to bounded defaults.
+        #expect(PromptBar.modelButtonMaxWidth(containerWidth: 0, controlSize: 34, wide: true, showsMention: true, showsCommand: true, showsDictation: false) == 180)
+        #expect(PromptBar.modelButtonMaxWidth(containerWidth: 0, controlSize: 28, wide: false, showsMention: false, showsCommand: false, showsDictation: true) == 160)
+    }
 }

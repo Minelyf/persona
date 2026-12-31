@@ -447,13 +447,15 @@ struct ModelSwitchTests {
         #expect(SessionModes.modelBusy(try codexDesktop(state: "offline")) == StateName.notRunning.text)
         #expect(SessionModes.modelBusy(try codexDesktop(state: "idle", extra: #","starting":true"#)) != nil)
 
-        // Codex space_kind alone or codex_app_server also stays switchable while active.
+        // Codex space_kind alone or codex_app_server also stays switchable while active and resolves codex-app launcher (#51583).
         let spaceOnly = try JSON.decoder.decode(Session.self, from: Data(
             #"{"machine_id":"box","session_id":"s2","status":"working","state":"working","space_kind":"codex_app","capabilities":{"read":true,"send":true,"model":true}}"#.utf8))
         #expect(SessionModes.modelBusy(spaceOnly) == nil)
+        #expect(SessionModes.launcher(spaceOnly) == "codex-app")
         let appServer = try JSON.decoder.decode(Session.self, from: Data(
             #"{"machine_id":"box","session_id":"s3","status":"working","state":"needs_you","source_kind":"codex_app_server","capabilities":{"read":true,"send":true,"model":true}}"#.utf8))
         #expect(SessionModes.modelBusy(appServer) == nil)
+        #expect(SessionModes.launcher(appServer) == "codex")
     }
 
     /// Codex Desktop model pickers must not claim the pick becomes the default for new sessions; Claude Code terminals

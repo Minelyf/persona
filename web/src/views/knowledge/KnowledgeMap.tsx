@@ -24,6 +24,7 @@ import { type MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
 import { onSegmentKey } from "../../ui/Segmented";
 import { scrollBehavior } from "../../ui/stream/motion";
+import { useTextScale } from "../../ui/text-scale-factor";
 import { currentKBScope } from "./cache";
 import { giveContext } from "../link/handoff";
 import { ErrorBox } from "./KBList";
@@ -32,12 +33,6 @@ import { captureProjectScope, isSameProjectScope, moveProject, nodeMenu, Project
 
 /** A size in the page's text size (--text-scale); a runtime style the build's rewrite never sees (src/lib/text-scale.ts). */
 const scaledPx = (px: number) => `calc(${px}px * var(--text-scale, 1))`;
-/** The page's text size (--text-scale) as a number, for text measured in script; 1 at "Standard". */
-function textScaleNow(): number {
-  if (typeof window === "undefined") return 1;
-  const n = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--text-scale"));
-  return Number.isFinite(n) && n > 0 ? n : 1;
-}
 
 const TONE = { accent: "var(--accent)", green: "var(--green)", orange: "var(--orange)" } as const;
 const tint = (c: string, p: number) => `color-mix(in srgb, ${c} ${p}%, var(--surface))`;
@@ -51,10 +46,11 @@ const fs = (px: number): CSSProperties => ({ fontSize: scaledPx(px) });
 const ctx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
 const widths = new Map<string, number>();
 let family = "";
-function tw(s: string, px: number, weight = 400): number {
+/** `s`'s width at `px` drawn at the page's text size (`scale`, useTextScale), as fs() draws it. The cache is keyed by the
+ *  drawn size, so each text size keeps its own widths. */
+export function textWidth(s: string, px: number, weight: number, scale: number): number {
   if (!family && typeof document !== "undefined") family = getComputedStyle(document.body).fontFamily || "sans-serif";
-  // Measured at the size it is drawn: the text follows the page's text size (scaledPx below), so the boxes do too.
-  const size = px * textScaleNow();
+  const size = px * scale;
   const k = `${size}|${weight}|${s}`;
   let w = widths.get(k);
   if (w === undefined) {
@@ -64,72 +60,90 @@ function tw(s: string, px: number, weight = 400): number {
   }
   return w;
 }
-function clip(s: string, px: number, weight: number, max: number): string {
-  if (tw(s, px, weight) <= max) return s;
-  let out = s;
-  while (out && tw(out + "…", px, weight) > max) out = out.slice(0, -1);
-  return out + "…";
+/** The measuring functions at one text size: one object per size (measureAt), so a layout memo can depend on it. */
+export interface Measure {
+  tw(s: string, px: number, weight?: number): number;
+  clip(s: string, px: number, weight: number, max: number): string;
+  wrap(s: string, px: number, max: number, lines: number): string[];
+  measure(n: MapNode): Box;
 }
-// What a line may break between (SVG text has no CSS line breaking): a run of spaces, one CJK character (Chinese and
-// Japanese break between any two, as they always did here), or a word of anything else.
-const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
-const TOKENS = new RegExp(`\\s+|[${CJK}]|[^\\s${CJK}]+`, "gu");
-/** `s` in at most `lines` lines of `max` px, the last clipped with "…" when it does not fit. Words stay whole; a word
- *  longer than a line breaks inside it; spaces never start a line. */
-function wrap(s: string, px: number, max: number, lines: number): string[] {
-  const out: string[] = [];
-  let l = "";
-  const full = () => out.length === lines;
-  const put = (piece: string) => {
-    if (l && tw(l + piece, px) > max) {
-      out.push(l.trimEnd());
-      l = piece;
-    } else l += piece;
-  };
-  for (const tok of s.match(TOKENS) ?? []) {
-    if (full()) break;
-    if (/^\s/.test(tok)) {
-      if (l) l += tok;
-    } else if (tw(tok, px) <= max) put(tok);
-    else for (const ch of tok) {
-      put(ch);
+const measures = new Map<number, Measure>();
+/** The measuring functions for `scale` (useTextScale): a node's box is as wide as its labels drawn at that size. */
+export function measureAt(scale: number): Measure {
+  let m = measures.get(scale);
+  if (!m) measures.set(scale, (m = makeMeasure(scale)));
+  return m;
+}
+function makeMeasure(scale: number): Measure {
+  const tw = (s: string, px: number, weight = 400) => textWidth(s, px, weight, scale);
+  function clip(s: string, px: number, weight: number, max: number): string {
+    if (tw(s, px, weight) <= max) return s;
+    let out = s;
+    while (out && tw(out + "…", px, weight) > max) out = out.slice(0, -1);
+    return out + "…";
+  }
+  // What a line may break between (SVG text has no CSS line breaking): a run of spaces, one CJK character (Chinese and
+  // Japanese break between any two, as they always did here), or a word of anything else.
+  const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
+  const TOKENS = new RegExp(`\\s+|[${CJK}]|[^\\s${CJK}]+`, "gu");
+  /** `s` in at most `lines` lines of `max` px, the last clipped with "…" when it does not fit. Words stay whole; a word
+   *  longer than a line breaks inside it; spaces never start a line. */
+  function wrap(s: string, px: number, max: number, lines: number): string[] {
+    const out: string[] = [];
+    let l = "";
+    const full = () => out.length === lines;
+    const put = (piece: string) => {
+      if (l && tw(l + piece, px) > max) {
+        out.push(l.trimEnd());
+        l = piece;
+      } else l += piece;
+    };
+    for (const tok of s.match(TOKENS) ?? []) {
       if (full()) break;
+      if (/^\s/.test(tok)) {
+        if (l) l += tok;
+      } else if (tw(tok, px) <= max) put(tok);
+      else for (const ch of tok) {
+        put(ch);
+        if (full()) break;
+      }
     }
+    if (!full()) out.push(l.trimEnd());
+    else out[lines - 1] = clip(out[lines - 1] + "…", px, 400, max);
+    return out;
   }
-  if (!full()) out.push(l.trimEnd());
-  else out[lines - 1] = clip(out[lines - 1] + "…", px, 400, max);
-  return out;
-}
 
-function measure(n: MapNode): Box {
-  switch (n.kind) {
-    case "root": return { w: 108, h: 108, lines: [] };
-    case "branch": return { w: 58 + tw(clip(n.title, 15, 650, 260), 15, 650) + 12 + tw(n.meta ?? "", 12, 600) + 16, h: 44, lines: [clip(n.title, 15, 650, 260)] };
-    case "group": return { w: 34 + tw(n.title, 13, 650) + 26, h: 30, lines: [] };
-    case "project": return { w: 280, h: 58, lines: [clip(n.title, 13.5, 600, 180)] };
-    case "point": {
-      const tag = tw(pointKindLabel(n.point!.kind), 11, 600) + 14, ls = wrap(n.title, 12, 300, 4);
-      return { w: 10 + tag + 8 + Math.max(...ls.map((l) => tw(l, 12))) + 12, h: Math.max(28, 10 + ls.length * 17), lines: ls };
-    }
-    case "section": case "day": case "topic": {
-      const s = clip(n.title, 12.5, 600, 220);
-      return { w: 30 + tw(s, 12.5, 600) + (n.meta ? tw(n.meta, 11) + 12 : 0) + 14, h: 28, lines: [s] };
-    }
-    case "pnode": {
-      const s = clip(n.title, 12.5, 600, 220);
-      const w1 = 28 + tw(s, 12.5, 600) + (n.flag ? tw(n.flag.text, 11, 600) + 30 : 0) + (n.meta ? tw(n.meta, 11) + 12 : 0) + 12;
-      const w2 = n.where ? 28 + tw(clip(n.where, 11, 400, 260), 11) + 12 : 0;
-      return { w: Math.max(w1, w2), h: n.where ? 44 : 30, lines: [s] };
-    }
-    case "link": {
-      const s = clip(n.title, 12.5, 400, 240);
-      return { w: 32 + tw(s, 12.5) + 12, h: 28, lines: [s] };
-    }
-    default: {
-      const ls = wrap(n.title, 12, 300, n.wrap ? 5 : 2);
-      return { w: Math.max(...ls.map((l) => tw(l, 12))) + 20, h: 10 + ls.length * 17, lines: ls };
+  function measure(n: MapNode): Box {
+    switch (n.kind) {
+      case "root": return { w: 108, h: 108, lines: [] };
+      case "branch": return { w: 58 + tw(clip(n.title, 15, 650, 260), 15, 650) + 12 + tw(n.meta ?? "", 12, 600) + 16, h: 44, lines: [clip(n.title, 15, 650, 260)] };
+      case "group": return { w: 34 + tw(n.title, 13, 650) + 26, h: 30, lines: [] };
+      case "project": return { w: 280, h: 58, lines: [clip(n.title, 13.5, 600, 180)] };
+      case "point": {
+        const tag = tw(pointKindLabel(n.point!.kind), 11, 600) + 14, ls = wrap(n.title, 12, 300, 4);
+        return { w: 10 + tag + 8 + Math.max(...ls.map((l) => tw(l, 12))) + 12, h: Math.max(28, 10 + ls.length * 17), lines: ls };
+      }
+      case "section": case "day": case "topic": {
+        const s = clip(n.title, 12.5, 600, 220);
+        return { w: 30 + tw(s, 12.5, 600) + (n.meta ? tw(n.meta, 11) + 12 : 0) + 14, h: 28, lines: [s] };
+      }
+      case "pnode": {
+        const s = clip(n.title, 12.5, 600, 220);
+        const w1 = 28 + tw(s, 12.5, 600) + (n.flag ? tw(n.flag.text, 11, 600) + 30 : 0) + (n.meta ? tw(n.meta, 11) + 12 : 0) + 12;
+        const w2 = n.where ? 28 + tw(clip(n.where, 11, 400, 260), 11) + 12 : 0;
+        return { w: Math.max(w1, w2), h: n.where ? 44 : 30, lines: [s] };
+      }
+      case "link": {
+        const s = clip(n.title, 12.5, 400, 240);
+        return { w: 32 + tw(s, 12.5) + 12, h: 28, lines: [s] };
+      }
+      default: {
+        const ls = wrap(n.title, 12, 300, n.wrap ? 5 : 2);
+        return { w: Math.max(...ls.map((l) => tw(l, 12))) + 20, h: 10 + ls.length * 17, lines: ls };
+      }
     }
   }
+  return { tw, clip, wrap, measure };
 }
 
 // ── data ────────────────────────────────────────────────
@@ -380,8 +394,9 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   }, [root, scope]);
   keep.current.tree = Boolean(root?.tree);
   keep.current.scope = scope;
+  const scale = useTextScale();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `folds` stands for the folding the layout reads off the nodes
-  const L = useMemo(() => (root ? layout(root, measure) : null), [root, folds]);
+  const L = useMemo(() => (root ? layout(root, measureAt(scale).measure) : null), [root, folds, scale]);
   // Opening or closing a branch keeps that node where it is on screen. The new layout is drawn moved by `shift`, so the node
   // keeps its place in the drawing while the rest slides around it, and the view scrolls by as much as the node moved in the
   // map's box, in the same frame: nothing jumps and slides back. Under reduced motion the slide is gone (styles.css) and
@@ -618,6 +633,8 @@ function MapCanvas({ L, shift, title, sel, zoom, start, onFit, onSelect, onToggl
   /** a project node's menu (right click, Shift+F10, a long press) */
   onMenu?: (n: MapNode, at: MenuAt) => void;
 }) {
+  const measure = measureAt(useTextScale());
+  const { tw } = measure;
   // A mouse or pen press that moves past DRAG_PX drags the project: the others say whether they take it (the ones that
   // can't are dimmed with the reason), the one under the pointer lights up, and letting go there moves it. Esc or
   // letting go elsewhere cancels. A finger held still opens the node menu (Move to… is the touch way to move).
@@ -720,7 +737,7 @@ function MapCanvas({ L, shift, title, sel, zoom, start, onFit, onSelect, onToggl
     else host.scrollTo({ left: left + L.cx * zoom - host.clientWidth / 2, top: top + L.cy * zoom - host.clientHeight / 2 });
   });
   // The edges and nodes, kept while only the zoom changes: a zoom resizes the drawing, nothing in it.
-  const drawing = useMemo(() => draw(drawn, sel, onSelect, onToggle, { dragging, verdicts, drag, down, onMenu, suppress }), [drawn, sel, onSelect, onToggle, dragging, verdicts, drag, onMenu]);
+  const drawing = useMemo(() => draw(drawn, sel, onSelect, onToggle, { dragging, verdicts, drag, down, onMenu, suppress }, measure), [drawn, sel, onSelect, onToggle, dragging, verdicts, drag, onMenu, measure]);
   return (
     // Half a screen of room on every side, so a pinch can keep any point under the fingers even when the map is smaller than the view.
     // Overflow visible: while a closed branch's neighbours slide in, they are not cut at the map's new, smaller edge.
@@ -754,7 +771,7 @@ type DrawInteractions = {
   suppress: RefObject<boolean>;
 };
 
-function draw(L: Layout, sel: string, onSelect: (n: MapNode) => void, onToggle: (n: MapNode) => void, interactions: DrawInteractions): ReactNode {
+function draw(L: Layout, sel: string, onSelect: (n: MapNode) => void, onToggle: (n: MapNode) => void, interactions: DrawInteractions, { tw }: Measure): ReactNode {
   const { dragging, verdicts, drag, down, onMenu, suppress } = interactions;
   const key = (n: MapNode) => (e: KeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -819,6 +836,7 @@ function draw(L: Layout, sel: string, onSelect: (n: MapNode) => void, onToggle: 
 }
 
 function NodeShape({ n, p, selected }: { n: MapNode; p: Placed; selected: boolean }) {
+  const { tw, clip } = measureAt(useTextScale());
   const { w, h } = p.box, c = TONE[n.tone];
   const ring = selected ? <rect x={-3} y={-3} width={w + 6} height={h + 6} rx={n.kind === "project" ? 15 : h / 2 + 3} fill="none" stroke="var(--ink)" strokeWidth={2.2} /> : null;
   switch (n.kind) {

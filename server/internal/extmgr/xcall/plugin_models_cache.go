@@ -14,41 +14,41 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// VoiceRuntimeToken fences cached voice models to one hosted extension instance and process generation.
-type VoiceRuntimeToken struct {
+// PluginRuntimeToken fences cached plugin model choices to one hosted extension instance and process generation.
+type PluginRuntimeToken struct {
 	ext any
 	gen uint64
 }
 
-// NewVoiceRuntimeToken constructs a comparable fencing token for one hosted extension instance and process generation.
-func NewVoiceRuntimeToken(ext any, gen uint64) VoiceRuntimeToken {
-	return VoiceRuntimeToken{ext: ext, gen: gen}
+// NewPluginRuntimeToken constructs a comparable fencing token for one hosted extension instance and process generation.
+func NewPluginRuntimeToken(ext any, gen uint64) PluginRuntimeToken {
+	return PluginRuntimeToken{ext: ext, gen: gen}
 }
 
 const (
-	VoiceModelsTTL          = 30 * time.Second
-	VoiceModelsErrTTL       = 5 * time.Second
-	VoiceModelsFetchTimeout = 5 * time.Second
+	PluginModelsTTL          = 30 * time.Second
+	PluginModelsErrTTL       = 5 * time.Second
+	PluginModelsFetchTimeout = 5 * time.Second
 )
 
-// VoiceModelCache caches voice extension model choices with per-extension singleflight,
+// PluginModelCache caches extension model choices with per-extension singleflight,
 // runtime-instance fencing, short positive/negative TTLs, and explicit lifecycle invalidation.
-type VoiceModelCache struct {
+type PluginModelCache struct {
 	mu       sync.Mutex
 	now      func() time.Time
-	entries  map[string]voiceModelCacheEntry
-	inflight map[string]*voiceModelFlight
+	entries  map[string]pluginModelCacheEntry
+	inflight map[string]*pluginModelFlight
 	gen      uint64
 }
 
-type voiceModelCacheEntry struct {
+type pluginModelCacheEntry struct {
 	token     any
 	res       assistantwire.VoiceModels
 	err       error
 	expiresAt time.Time
 }
 
-type voiceModelFlight struct {
+type pluginModelFlight struct {
 	done  chan struct{}
 	token any
 	gen   uint64
@@ -56,21 +56,21 @@ type voiceModelFlight struct {
 	err   error
 }
 
-func (c *VoiceModelCache) currentTime() time.Time {
+func (c *PluginModelCache) currentTime() time.Time {
 	if c.now != nil {
 		return c.now()
 	}
 	return time.Now()
 }
 
-func cloneVoiceModels(m assistantwire.VoiceModels) assistantwire.VoiceModels {
+func clonePluginModels(m assistantwire.VoiceModels) assistantwire.VoiceModels {
 	m.Models = slices.Clone(m.Models)
 	return m
 }
 
 // Invalidate drops cached and in-flight model choices for ids (no ids or any empty id clears all entries)
 // and advances the cache generation so racing in-flight fetches cannot repopulate stale data.
-func (c *VoiceModelCache) Invalidate(ids ...string) {
+func (c *PluginModelCache) Invalidate(ids ...string) {
 	if c == nil {
 		return
 	}
@@ -95,7 +95,7 @@ func (c *VoiceModelCache) Invalidate(ids ...string) {
 }
 
 // ChainOnUp returns an OnUp hook that runs prev (if non-nil) and then invalidates extID.
-func (c *VoiceModelCache) ChainOnUp(prev func(), extID string) func() {
+func (c *PluginModelCache) ChainOnUp(prev func(), extID string) func() {
 	return func() {
 		if prev != nil {
 			prev()
@@ -106,13 +106,13 @@ func (c *VoiceModelCache) ChainOnUp(prev func(), extID string) func() {
 
 // Get returns cached model choices for extID fenced by runtimeToken, or coalesces a single
 // HTTP fetch against client across concurrent callers.
-func (c *VoiceModelCache) Get(ctx context.Context, extID string, runtimeToken any, client *http.Client) (assistantwire.VoiceModels, error) {
+func (c *PluginModelCache) Get(ctx context.Context, extID string, runtimeToken any, client *http.Client) (assistantwire.VoiceModels, error) {
 	var zero assistantwire.VoiceModels
 	c.mu.Lock()
 	now := c.currentTime()
 	if entry, ok := c.entries[extID]; ok && entry.token == runtimeToken && now.Before(entry.expiresAt) {
 		c.mu.Unlock()
-		return cloneVoiceModels(entry.res), entry.err
+		return clonePluginModels(entry.res), entry.err
 	}
 	if ctx.Err() != nil {
 		c.mu.Unlock()
@@ -122,22 +122,22 @@ func (c *VoiceModelCache) Get(ctx context.Context, extID string, runtimeToken an
 		c.mu.Unlock()
 		select {
 		case <-fl.done:
-			return cloneVoiceModels(fl.res), fl.err
+			return clonePluginModels(fl.res), fl.err
 		case <-ctx.Done():
 			return zero, i18n.Err("hub-model_extensions.unreadable")
 		}
 	}
 	if c.inflight == nil {
-		c.inflight = make(map[string]*voiceModelFlight)
+		c.inflight = make(map[string]*pluginModelFlight)
 	}
-	fl := &voiceModelFlight{done: make(chan struct{}), token: runtimeToken, gen: c.gen}
+	fl := &pluginModelFlight{done: make(chan struct{}), token: runtimeToken, gen: c.gen}
 	c.inflight[extID] = fl
 	c.mu.Unlock()
 
 	go func() {
-		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), VoiceModelsFetchTimeout)
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), PluginModelsFetchTimeout)
 		defer cancel()
-		res, err := fetchVoiceModels(fetchCtx, client)
+		res, err := fetchPluginModels(fetchCtx, client)
 
 		c.mu.Lock()
 		current := c.inflight[extID] == fl
@@ -147,15 +147,15 @@ func (c *VoiceModelCache) Get(ctx context.Context, extID string, runtimeToken an
 		fl.res, fl.err = res, err
 		if current && c.gen == fl.gen {
 			if c.entries == nil {
-				c.entries = make(map[string]voiceModelCacheEntry)
+				c.entries = make(map[string]pluginModelCacheEntry)
 			}
-			ttl := VoiceModelsTTL
+			ttl := PluginModelsTTL
 			if err != nil {
-				ttl = VoiceModelsErrTTL
+				ttl = PluginModelsErrTTL
 			}
-			c.entries[extID] = voiceModelCacheEntry{
+			c.entries[extID] = pluginModelCacheEntry{
 				token:     runtimeToken,
-				res:       cloneVoiceModels(res),
+				res:       clonePluginModels(res),
 				err:       err,
 				expiresAt: c.currentTime().Add(ttl),
 			}
@@ -166,13 +166,13 @@ func (c *VoiceModelCache) Get(ctx context.Context, extID string, runtimeToken an
 
 	select {
 	case <-fl.done:
-		return cloneVoiceModels(fl.res), fl.err
+		return clonePluginModels(fl.res), fl.err
 	case <-ctx.Done():
 		return zero, i18n.Err("hub-model_extensions.unreadable")
 	}
 }
 
-func fetchVoiceModels(ctx context.Context, client *http.Client) (assistantwire.VoiceModels, error) {
+func fetchPluginModels(ctx context.Context, client *http.Client) (assistantwire.VoiceModels, error) {
 	var result assistantwire.VoiceModels
 	req, err := http.NewRequestWithContext(ctx, "GET", "http://plugin/models", nil)
 	if err != nil {

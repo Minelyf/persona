@@ -44,7 +44,7 @@ func newTestUnixModelClient(t *testing.T, handler http.HandlerFunc) *http.Client
 	return &http.Client{Transport: &http.Transport{DialContext: dial}, Timeout: 5 * time.Second}
 }
 
-func TestVoiceModelCacheSingleflightTTLNegativeAndInvalidation(t *testing.T) {
+func TestPluginModelCacheSingleflightTTLNegativeAndInvalidation(t *testing.T) {
 	var hits atomic.Int64
 	var mode atomic.Int32 // 0 = ok v1, 1 = 500 err, 2 = ok v2
 	gate := make(chan struct{})
@@ -78,7 +78,7 @@ func TestVoiceModelCacheSingleflightTTLNegativeAndInvalidation(t *testing.T) {
 		}
 	})
 
-	var cache VoiceModelCache
+	var cache PluginModelCache
 	var clockMu sync.Mutex
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	cache.now = func() time.Time {
@@ -143,7 +143,7 @@ func TestVoiceModelCacheSingleflightTTLNegativeAndInvalidation(t *testing.T) {
 
 	// Positive TTL expiry (30s) triggers re-fetch; negative error is cached for 5s only.
 	mode.Store(1)
-	advance(VoiceModelsTTL + time.Second)
+	advance(PluginModelsTTL + time.Second)
 	if _, err := cache.Get(context.Background(), "voice", token1, client); err == nil {
 		t.Fatal("expected error after server switched to 500")
 	}
@@ -155,7 +155,7 @@ func TestVoiceModelCacheSingleflightTTLNegativeAndInvalidation(t *testing.T) {
 		t.Fatalf("expected negative cache hit, err=%v hits=%d", err, hits.Load())
 	}
 	mode.Store(2)
-	advance(VoiceModelsErrTTL)
+	advance(PluginModelsErrTTL)
 	recovered, err := cache.Get(context.Background(), "voice", token1, client)
 	if err != nil || recovered.Default != "m2" || hits.Load() != 3 {
 		t.Fatalf("recovery = %+v %v hits=%d", recovered, err, hits.Load())
@@ -209,11 +209,11 @@ func TestVoiceModelCacheSingleflightTTLNegativeAndInvalidation(t *testing.T) {
 	}
 }
 
-func TestVoiceModelCacheSupersededInflightAndChainOnUp(t *testing.T) {
-	var cache VoiceModelCache
+func TestPluginModelCacheSupersededInflightAndChainOnUp(t *testing.T) {
+	var cache PluginModelCache
 	extObj := new(int)
-	token1 := NewVoiceRuntimeToken(extObj, 1)
-	token2 := NewVoiceRuntimeToken(extObj, 2)
+	token1 := NewPluginRuntimeToken(extObj, 1)
+	token2 := NewPluginRuntimeToken(extObj, 2)
 
 	gate1 := make(chan struct{})
 	fl1Started := make(chan struct{})
@@ -278,7 +278,7 @@ func TestVoiceModelCacheSupersededInflightAndChainOnUp(t *testing.T) {
 	}
 }
 
-func TestVoiceModelCacheSeededConcurrencyInterleavings(t *testing.T) {
+func TestPluginModelCacheSeededConcurrencyInterleavings(t *testing.T) {
 	const (
 		numSeeds = 64
 		numSteps = 60
@@ -295,7 +295,7 @@ func TestVoiceModelCacheSeededConcurrencyInterleavings(t *testing.T) {
 			backendVer = uint64(1)
 			failMode   = false
 		)
-		cache := VoiceModelCache{
+		cache := PluginModelCache{
 			now: func() time.Time {
 				mu.Lock()
 				defer mu.Unlock()
@@ -384,7 +384,7 @@ func TestVoiceModelCacheSeededConcurrencyInterleavings(t *testing.T) {
 			curEpoch := extEpoch
 			curGen := procGen
 			mu.Unlock()
-			token := NewVoiceRuntimeToken(curExt, curGen)
+			token := NewPluginRuntimeToken(curExt, curGen)
 			client := newGenClient(curEpoch, curGen)
 			wantPrefix := fmt.Sprintf("e%d-g%d-", curEpoch, curGen)
 			for range n {
@@ -472,9 +472,9 @@ func TestVoiceModelCacheSeededConcurrencyInterleavings(t *testing.T) {
 			case 9: // advance synthetic clock across error or positive TTL
 				mu.Lock()
 				if rng.IntN(2) == 0 {
-					now = now.Add(VoiceModelsErrTTL + time.Second)
+					now = now.Add(PluginModelsErrTTL + time.Second)
 				} else {
-					now = now.Add(VoiceModelsTTL + time.Second)
+					now = now.Add(PluginModelsTTL + time.Second)
 				}
 				mu.Unlock()
 			}
@@ -520,7 +520,7 @@ func TestVoiceModelCacheSeededConcurrencyInterleavings(t *testing.T) {
 				}, nil
 			}),
 		}
-		got, err := cache.Get(context.Background(), "voice", NewVoiceRuntimeToken(finalExt, finalGen), autoClient)
+		got, err := cache.Get(context.Background(), "voice", NewPluginRuntimeToken(finalExt, finalGen), autoClient)
 		wantTag := fmt.Sprintf("e%d-g%d-v%d", finalEpoch, finalGen, finalVer)
 		if err != nil || got.Default != wantTag {
 			t.Fatalf("seed %d: post-invalidation Get = %+v %v, want %q", seed, got, err, wantTag)
@@ -555,7 +555,7 @@ func (b *bytesReadCloser) Close() error { return nil }
 
 type voiceCacheSMFlight struct {
 	id       uint64
-	token    VoiceRuntimeToken
+	token    PluginRuntimeToken
 	epoch    uint64
 	procGen  uint64
 	ver      uint64
@@ -568,14 +568,14 @@ type voiceCacheSMFlight struct {
 }
 
 type voiceCacheModelEntry struct {
-	token     VoiceRuntimeToken
+	token     PluginRuntimeToken
 	tag       string
 	isErr     bool
 	expiresAt time.Time
 }
 
 type voiceCacheStateMachine struct {
-	cache      VoiceModelCache
+	cache      PluginModelCache
 	mu         sync.Mutex
 	now        time.Time
 	extObj     *int
@@ -609,7 +609,7 @@ func newVoiceCacheStateMachine() *voiceCacheStateMachine {
 		procGen:    1,
 		backendVer: 1,
 	}
-	sm.cache = VoiceModelCache{
+	sm.cache = PluginModelCache{
 		now: func() time.Time {
 			sm.mu.Lock()
 			defer sm.mu.Unlock()
@@ -626,8 +626,8 @@ func newVoiceCacheStateMachine() *voiceCacheStateMachine {
 	return sm
 }
 
-func (sm *voiceCacheStateMachine) curTokenLocked() VoiceRuntimeToken {
-	return NewVoiceRuntimeToken(sm.extObj, sm.procGen)
+func (sm *voiceCacheStateMachine) curTokenLocked() PluginRuntimeToken {
+	return NewPluginRuntimeToken(sm.extObj, sm.procGen)
 }
 
 func (sm *voiceCacheStateMachine) GetSync(rt *rapid.T) {
@@ -687,12 +687,12 @@ func (sm *voiceCacheStateMachine) GetSync(rt *rapid.T) {
 	if hits.Load() != 1 {
 		rt.Fatalf("expected cache miss (1 HTTP call), got %d hits", hits.Load())
 	}
-	ttl := VoiceModelsTTL
+	ttl := PluginModelsTTL
 	if fail {
 		if err == nil {
 			rt.Fatalf("expected 500 error, got %+v", got)
 		}
-		ttl = VoiceModelsErrTTL
+		ttl = PluginModelsErrTTL
 	} else if err != nil || got.Default != wantTag {
 		rt.Fatalf("fresh Get = (%+v, %v), want %q", got, err, wantTag)
 	}
@@ -861,9 +861,9 @@ func (sm *voiceCacheStateMachine) CompleteFlight(rt *rapid.T) {
 	sm.mu.Lock()
 	if sm.activeFlight == pick && sm.invGen == pick.cacheGen {
 		sm.activeFlight = nil
-		ttl := VoiceModelsTTL
+		ttl := PluginModelsTTL
 		if pick.fail {
-			ttl = VoiceModelsErrTTL
+			ttl = PluginModelsErrTTL
 		}
 		sm.modelEntry = &voiceCacheModelEntry{
 			token:     pick.token,
@@ -924,8 +924,8 @@ func (sm *voiceCacheStateMachine) ToggleFail(_ *rapid.T) {
 func (sm *voiceCacheStateMachine) AdvanceClock(rt *rapid.T) {
 	delta := rapid.SampledFrom([]time.Duration{
 		time.Second,
-		VoiceModelsErrTTL + time.Second,
-		VoiceModelsTTL + time.Second,
+		PluginModelsErrTTL + time.Second,
+		PluginModelsTTL + time.Second,
 	}).Draw(rt, "delta")
 	sm.mu.Lock()
 	sm.now = sm.now.Add(delta)
@@ -966,7 +966,7 @@ func (sm *voiceCacheStateMachine) quiesce(t *rapid.T) {
 	}
 }
 
-func TestVoiceModelCacheRapidStateMachine(t *testing.T) {
+func TestPluginModelCacheRapidStateMachine(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		sm := newVoiceCacheStateMachine()
 		defer func() {
@@ -977,12 +977,12 @@ func TestVoiceModelCacheRapidStateMachine(t *testing.T) {
 	})
 }
 
-func TestVoiceModelCacheRapidRegressionWitness(t *testing.T) {
+func TestPluginModelCacheRapidRegressionWitness(t *testing.T) {
 	var (
 		clockMu sync.Mutex
 		now     = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	)
-	cache := VoiceModelCache{
+	cache := PluginModelCache{
 		now: func() time.Time {
 			clockMu.Lock()
 			defer clockMu.Unlock()
@@ -990,8 +990,8 @@ func TestVoiceModelCacheRapidRegressionWitness(t *testing.T) {
 		},
 	}
 	ext := new(int)
-	tok1 := NewVoiceRuntimeToken(ext, 1)
-	tok2 := NewVoiceRuntimeToken(ext, 2)
+	tok1 := NewPluginRuntimeToken(ext, 1)
+	tok2 := NewPluginRuntimeToken(ext, 2)
 
 	var errHits atomic.Int64
 	errClient := &http.Client{

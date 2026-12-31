@@ -196,7 +196,7 @@ func (t *Translator) Row(line []byte) []map[string]any {
 				if strings.TrimSpace(b.Text) != "" && !nativetranscript.ReplyPlaceholder(b.Text) {
 					sawText = true
 				}
-			case "thinking":
+			case "thinking", "redacted_thinking":
 				sawThinking = true
 			}
 			if !r.Meta && r.Message.Model != "<synthetic>" && (b.Type == "tool_use" || b.Type == "text" && strings.TrimSpace(b.Text) != "" && !nativetranscript.ReplyPlaceholder(b.Text)) {

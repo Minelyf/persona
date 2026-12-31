@@ -6,37 +6,54 @@ permissions:
   contents: read
 jobs:
   core:
-    name: Shared Rust core
+    name: Shared Rust core (${{ matrix.lane }})
     runs-on: persona-linux-heavy
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        # Three disjoint parallel lanes (scripts/ci/core.sh --lane): host lints/tests/typegen, HarmonyOS target/NAPI/ArkTS host suite, and release FFI + C ABI smoke.
+        lane: [host, harmony, release]
+    env:
+      PERSONA_HARMONY_HOST_CONCURRENCY: '12'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Resolve Cargo cache paths
+        id: cargo-env
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home/registry/index" "$cargo_home/registry/cache"
+          printf 'cargo_home=%s\n' "$cargo_home" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo caches
         id: cargo-cache
         # Only main runs (workflow_dispatch or push) save (below); other refs restore main's entries and never write their own.
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
+            ${{ steps.cargo-env.outputs.cargo_home }}/registry/index
+            ${{ steps.cargo-env.outputs.cargo_home }}/registry/cache
             native/app-core/target
-          key: core-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/app-core/Cargo.lock', 'native/app-core/rust-toolchain.toml') }}-${{ hashFiles('native/app-core/crates/**') }}
+          key: core-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane }}-${{ hashFiles('native/app-core/Cargo.lock', 'native/app-core/rust-toolchain.toml') }}-${{ hashFiles('native/app-core/crates/**') }}
           restore-keys: |
-            core-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/app-core/Cargo.lock', 'native/app-core/rust-toolchain.toml') }}-
+            core-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane }}-${{ hashFiles('native/app-core/Cargo.lock', 'native/app-core/rust-toolchain.toml') }}-
+            core-cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane }}-
       - uses: actions/setup-node@v4
+        if: matrix.lane == 'harmony'
         with:
           # The ArkTS codec tests load the generated TypeScript with module.registerHooks / stripTypeScriptTypes.
           node-version: 24
       - name: Rust core checks
-        run: scripts/ci/core.sh
+        run: scripts/ci/core.sh --lane '${{ matrix.lane }}'
       - name: Save Cargo caches
         if: success() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
+            ${{ steps.cargo-env.outputs.cargo_home }}/registry/index
+            ${{ steps.cargo-env.outputs.cargo_home }}/registry/cache
             native/app-core/target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

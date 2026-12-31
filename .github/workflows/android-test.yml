@@ -32,21 +32,23 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 23
+      max-parallel: 24
       matrix:
-        # Twenty-three lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
-        lane: [lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro, build-apk, build-guards, test-feature-chat-shots, test-feature-chat-core, test-feature-settings, test-feature-assistant, test-feature-agents, test-feature-other, test-core-hub, test-core-other, test-modules, test-app-debug, test-app-release, test-platform-spacepro, core-alone-test, core-alone-lint, hub-edition-core-only, hub-edition-full]
+        # Twenty-four lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
+        lane: [lint-core-module, lint-feature-chat, lint-feature-settings, lint-feature-other, lint-app, lint-platform-spacepro, build-apk, build-guards, test-feature-chat-shots, test-feature-chat-core, test-feature-settings, test-feature-assistant, test-feature-agents, test-feature-other, test-core-hub, test-core-other, test-modules, test-app-debug, test-app-release, test-platform-spacepro, core-alone-test, core-alone-lint, hub-edition-core-only, hub-edition-full]
     env:
       # Heavy self-hosted runners (9C/34Gi reserved, 30C/110Gi burst) can safely raise Gradle workers, daemon heaps,
       # intra-module test forks/recycling thresholds, explicit lint worker heap (so AGP runs lint analyses in parallel
       # instead of defaulting each worker to the 12g daemon heap), and Terminal VT native build jobs above the 16 GB local defaults.
       # Keep test forks at 8 (matching reserved CPU capacity without starving Robolectric main-looper timings in
       # Compose/hub tests) and recycle Robolectric workers every 80 classes under a 2 GiB heap.
-      ANDROID_CI_MAX_WORKERS: '12'
+      # Use 16 Gradle workers and a 3g lint worker heap so multi-module lint lanes (:app:lint, core-alone-lint)
+      # saturate all concurrent lintAnalyzeDebug tasks without running out of memory on :feature:chat/:feature:settings.
+      ANDROID_CI_MAX_WORKERS: '16'
       ANDROID_CI_TEST_FORKS: '8'
       ANDROID_CI_TEST_FORK_EVERY: '80'
       ANDROID_CI_TEST_MAX_HEAP: '2048m'
-      ANDROID_CI_LINT_HEAP_SIZE: '4g'
+      ANDROID_CI_LINT_HEAP_SIZE: '3g'
       ANDROID_CI_GRADLE_JVMARGS: '-Xmx12g -Xss2m -Dfile.encoding=UTF-8'
       ANDROID_CI_KOTLIN_JVMARGS: '-Xmx10g -Xss2m'
       PERSONA_TERMINAL_VT_JOBS: '12'

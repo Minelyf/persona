@@ -7,7 +7,8 @@ import sys
 
 LANES = (
     "lint-core-module",
-    "lint-feature-heavy",
+    "lint-feature-chat",
+    "lint-feature-settings",
     "lint-feature-other",
     "lint-app",
     "lint-platform-spacepro",

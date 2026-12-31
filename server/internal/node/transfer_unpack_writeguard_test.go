@@ -521,7 +521,7 @@ func TestUploadHardeningEdgeCases(t *testing.T) {
 	}
 	defer os.RemoveAll(staging)
 	makeFile(t, filepath.Join(home, "raced"), "already-a-file")
-	if _, err := workspace.PlaceUnpacked(staging, home, "raced", "", n.uploadPathCheck(true)); rpcCode(err) != proto.CodeExists {
+	if _, err := workspace.PlaceUnpacked(staging, home, "raced", "", filelocal.UploadPathCheck(n.home, filesHost{n: n}, true, nil)); rpcCode(err) != proto.CodeExists {
 		t.Fatalf("taken-meanwhile regular file = %v, want %s", err, proto.CodeExists)
 	}
 

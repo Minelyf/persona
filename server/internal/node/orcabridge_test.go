@@ -66,7 +66,7 @@ func TestOrcaBridgeListsChats(t *testing.T) {
 	}
 }
 
-// Both bridges shorten the preview before sending a runtime snapshot. Preserve line boundaries
+// Both bridges doctor.Shorten the preview before sending a runtime snapshot. Preserve line boundaries
 // long enough to distinguish the delivery marker from a mention in ordinary text.
 func TestBridgeReportedBotmuxPreview(t *testing.T) {
 	const marker = "BOTMUX_NOTHING_TO_SEND"

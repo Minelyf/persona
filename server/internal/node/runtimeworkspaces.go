@@ -537,7 +537,7 @@ func headOf(ctx context.Context, repo localws.Repo) (string, error) {
 // runtimeWorktreeAdd is worktree.add (a new agent's own worktree, #6115) on a runtime engine: the same branch, made
 // unique the same way, in a folder of the runtime's named as a terminal host's would be, as the runtime takes a name
 // (runtimeFolder); the runtime makes it. A name whose folder is there already, empty or not, is taken; the -2, -3… of
-// a name too long for the runtime's folders shorten the name, not the number, so that each is a folder of its own.
+// a name too long for the runtime's folders doctor.Shorten the name, not the number, so that each is a folder of its own.
 func (n *Node) runtimeWorktreeAdd(ctx context.Context, h *runtimeConn, cwd, branch, nameHint string) (proto.WorktreeAdded, error) {
 	var res proto.WorktreeAdded
 	ctx, cancel := context.WithTimeout(ctx, runtimeWorktreeDeadline)

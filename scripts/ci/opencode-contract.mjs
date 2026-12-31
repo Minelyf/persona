@@ -20,11 +20,58 @@ const engines = [
     member: 'opencode' },
 ]
 const tests = ['integrations/opencode/test/real-acp-isolation.test.js', 'integrations/opencode/test/real-acp-policy.test.js', 'integrations/opencode/test/real-acp-policy-guards.test.js', 'integrations/opencode/test/tools.test.js']
+
+function parseArgs(argv) {
+  let version = process.env.OPENCODE_CONTRACT_ONLY_VERSION || ''
+  let shard = process.env.OPENCODE_CONTRACT_SHARD || ''
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--version' && i + 1 < argv.length) {
+      version = argv[++i]
+    } else if (arg.startsWith('--version=')) {
+      version = arg.slice('--version='.length)
+    } else if (arg === '--shard' && i + 1 < argv.length) {
+      shard = argv[++i]
+    } else if (arg.startsWith('--shard=')) {
+      shard = arg.slice('--shard='.length)
+    } else {
+      throw new Error(`Unknown opencode-contract argument: ${arg}`)
+    }
+  }
+  return { version: version.trim(), shard: shard.trim() }
+}
+
+function selectEnginesAndTests({ version, shard }) {
+  let selectedEngines = engines
+  if (version) {
+    selectedEngines = engines.filter((engine) => engine.version === version)
+    if (selectedEngines.length === 0) {
+      const known = engines.map((engine) => engine.version).join(', ')
+      throw new Error(`Unknown OpenCode contract version ${version}; expected one of: ${known}`)
+    }
+  }
+  let selectedTests = tests
+  if (shard) {
+    const match = /^(\d+)\/(\d+)$/.exec(shard)
+    if (!match) {
+      throw new Error(`Invalid OpenCode contract shard ${shard}; expected <index>/<total> (e.g. 1/2)`)
+    }
+    const index = Number(match[1])
+    const total = Number(match[2])
+    if (total < 1 || index < 1 || index > total) {
+      throw new Error(`Invalid OpenCode contract shard ${shard}; index must be within 1..${total}`)
+    }
+    selectedTests = tests.filter((_, i) => (i % total) === (index - 1))
+  }
+  return { selectedEngines, selectedTests }
+}
+
+const { selectedEngines, selectedTests } = selectEnginesAndTests(parseArgs(process.argv.slice(2)))
 if (process.platform !== 'linux' || process.arch !== 'x64') {
   process.stdout.write('SKIP pinned OpenCode native contract: Linux x64 only; portable runtime tests still apply\n')
   process.exit(0)
 }
-// Run pinned OpenCode versions concurrently (each uses its own isolated temp directory and HOME)
+// Run selected pinned OpenCode versions concurrently (each uses its own isolated temp directory and HOME)
 // while printing their outputs deterministically in engine declaration order.
 async function runEngine(engine) {
   const chunks = []
@@ -41,7 +88,7 @@ async function runEngine(engine) {
     await chmod(bin, 0o700)
     chunks.push({ stream: 'stdout', text: `# OpenCode ${engine.version}\n` })
     // The tests create a separate HOME and remove all provider credentials.
-    const child = await run(process.execPath, ['--test', ...tests], {
+    const child = await run(process.execPath, ['--test', ...selectedTests], {
       cwd: resolve(process.cwd()), env: { ...process.env, OPENCODE_CONTRACT_BIN: bin, OPENCODE_CONTRACT_VERSION: engine.version }, timeout: 240_000, maxBuffer: 4 * 1024 * 1024,
     })
     if (child.stdout) chunks.push({ stream: 'stdout', text: child.stdout })
@@ -56,7 +103,7 @@ async function runEngine(engine) {
   }
 }
 
-const results = await Promise.all(engines.map(runEngine))
+const results = await Promise.all(selectedEngines.map(runEngine))
 let firstError = null
 for (const result of results) {
   for (const chunk of result.chunks) {

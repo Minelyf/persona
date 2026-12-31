@@ -37,7 +37,15 @@ func withFakeHome(t *testing.T) string {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Discovery checks google-chrome-stable before google-chrome. Keep the host
+	// PATH out of this fixture so an installed system Chrome cannot win over the
+	// browser created under the fake HOME. The Open launcher is mocked in every
+	// test that uses this helper; Windows keeps the system PATH for its resolvers.
+	if runtime.GOOS == "linux" {
+		t.Setenv("PATH", bin)
+	} else {
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	return home
 }
 

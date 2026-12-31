@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"io"
 	"os"
 	"path/filepath"
@@ -209,7 +210,7 @@ func AgyDesktopMCPCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bin = nodeProgramForDir(context.Background(), nodeclient.SocketPath(), home, dir, bin)
+	bin = doctor.ResolveNodeProgram(context.Background(), nodeclient.SocketPath(), home, dir, bin)
 	return runAgyDesktopMCPCommand(home, dir, bin, args, out)
 }
 

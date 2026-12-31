@@ -2054,8 +2054,13 @@ nonisolated struct BackgroundTask: Codable, Identifiable, Hashable, Sendable {
     var expiresAt: Date? = nil
     /// A workflow's run: which of the session's `workflows` it is.
     var runID: String? = nil
+    /// A service it keeps running (a dev server, a watcher; the hub's `daemon`): it holds no queued message back and
+    /// no summary row counts it. Nil from older hubs.
+    var daemon: Bool? = nil
 
     var isAgent: Bool { kind == "agent" }
+    /// Holds queued messages back and counts in a summary row's background counts (the hub's `BlockingBackground`).
+    var isBlocking: Bool { daemon != true }
     /// A multi-agent workflow (`kind: workflow`; its progress is in the session's `workflows`).
     var isWorkflow: Bool { kind == "workflow" }
     /// The hub reports one stall for the session's background commands. Delegated agents and workflows keep their clocks.
@@ -2069,7 +2074,7 @@ nonisolated struct BackgroundTask: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, description, command
-        case outputFile = "output_file", startedAt = "started_at", expiresAt = "expires_at", runID = "run_id"
+        case outputFile = "output_file", startedAt = "started_at", expiresAt = "expires_at", runID = "run_id", daemon
     }
 }
 
@@ -2113,13 +2118,34 @@ nonisolated extension Session {
         return x
     }
 
+    /// The background tasks an earlier full row listed, as this summary row's counts leave them (#33727, the web's
+    /// `pruneSummaryBackground`): when they say no blocking task runs any more, the blocking entries have ended and
+    /// would pin a stale background wait; services (`daemon`) stay. With no running background command left, only
+    /// the delegated agents and workflows its other counts still cover stay. Other counts keep the list as it was.
+    func summaryPrunedBackground(_ background: [BackgroundTask]?) -> [BackgroundTask]? {
+        guard listWaiting != nil, let background, !background.isEmpty else { return background }
+        let noBlockingTasks = (listBackgroundCount ?? 0) == 0 && !backgroundWorking && !backgroundWaiting
+        let kept: [BackgroundTask]
+        if listBackgroundTasksCount == 0 && noBlockingTasks {
+            kept = background.filter { !$0.isBlocking }
+        } else if listBackgroundTasksCount == 0 {
+            kept = background.filter { !$0.isBlocking || $0.isWorkflow || $0.isAgent }
+        } else if listBackgroundCount == 0 && noBlockingTasks {
+            kept = background.filter { !$0.isBlocking }
+        } else {
+            return background
+        }
+        return kept.isEmpty ? nil : kept
+    }
+
     /// Row-only fields on a `summary=1` response are authoritative, while absent detail-only fields (embedded
     /// subagents, background tasks, workflows, queued messages, loop prompt, modes) stay intact from an earlier full
-    /// row instead of being wiped when a summary list or child-list refresh lands.
+    /// row instead of being wiped when a summary list or child-list refresh lands; background tasks the summary's counts
+    /// say have ended go (`summaryPrunedBackground`).
     func preservingDetails(from old: Session?) -> Session {
         guard listWaiting != nil, let old, !old.unlisted else { return self }
         var row = self
-        row.background = old.background
+        row.background = summaryPrunedBackground(old.background)
         row.subagents = old.subagents
         row.workflows = old.workflows
         if !row.assistant, row.undelivered == nil { row.undelivered = old.undelivered }

@@ -3,69 +3,18 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/i18n"
 	machineops "github.com/nwverse/persona/server/internal/node/machineops"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Machine health (#20496, docs/server/machines.md "Health problems"): the cache and
-// refresh engine live in machineops (health.go); this shell keeps the Node field alias
-// and the coded start refusal.
-
-// startHealthRefusal is the refusal of an Agent start in cwd that a critical problem would break; nil when none would.
-func (n *Node) startHealthRefusal(ctx context.Context, cwd string) error {
-	blocking := n.health.StartBlocking(ctx, cwd, time.Now(), n.home, n.dir, n.logf)
-	if blocking == nil {
-		return nil
-	}
-	return refusal(proto.MachineUnhealthy, apierr.MachineProblemText(i18n.From(ctx), *blocking), apierr.MachineProblemData(*blocking))
-}
-
-// machineProcsOps is the node-side injection seam for process inspection and
-// signaling. RPC tests substitute deterministic functions; the guardrail engine
-// itself lives in machineops (process_kill.go).
-type machineProcsOps struct {
-	inspect    func(context.Context, int) (proto.MachineProcess, bool, string, error)
-	sendSignal func(int, string) error
-}
-
-func init() {
-	nodeRPC(proto.MethodMachineProcessKill, (*Node).machineProcessKill)
-}
-
-// machineProcessKill handles machine.process.kill with strict ownership and
-// Persona self-protection guardrails.
-func (n *Node) machineProcessKill(ctx context.Context, params json.RawMessage) (any, error) {
-	var p proto.MachineProcessKillParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, errors.New("bad machine.process.kill params")
-	}
-	deps := machineops.NewProcessKillDeps()
-	if ops := n.machineProcs; ops != nil {
-		deps = machineops.NewProcessKillDepsWith(ops.inspect, ops.sendSignal)
-	}
-	return machineops.KillProcess(ctx, p, deps)
-}
-
-// machine.storage.cleanup is the RPC entry point for the selective cleanup engine. The
-// validation, target scanning, command orchestration and accounting live in
-// machineops (storage_cleanup.go); this shell only decodes params and supplies the
-// node's real operating-system dependencies.
-func (n *Node) machineStorageCleanup(ctx context.Context, params json.RawMessage) (any, error) {
-	var p proto.StorageCleanupParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, &rpc.Error{Code: machineops.StorageCodeBadRequest, Message: err.Error()}
-	}
-	return machineops.RunStorageCleanup(ctx, machineops.NewCleanupDeps(n.home, n.dir, n.logger), p)
-}
+// Machine RPC wiring: process, storage, report and service rules live in
+// machineops; this file only decodes parameters and binds other owners.
 
 func (n *Node) machineNodeInfo(ctx context.Context, params json.RawMessage) (any, error) {
 	var q nodeproto.NodeInfoQuery
@@ -115,14 +64,6 @@ func (n *Node) machineClaudeDirsList(ctx context.Context, params json.RawMessage
 	return map[string]any{"dirs": n.claudeDirsOwner().ListDirs()}, nil
 }
 
-func (n *Node) machineHealthReportsList(ctx context.Context, params json.RawMessage) (any, error) {
-	return n.healthReportsCall("health.reports.list", params)
-}
-
-func (n *Node) machineHealthReportsDelete(ctx context.Context, params json.RawMessage) (any, error) {
-	return n.healthReportsCall("health.reports.delete", params)
-}
-
 func (n *Node) machineScreenDial(ctx context.Context, params json.RawMessage) (any, error) {
 	return n.screenMethod(ctx, "screen.dial", params)
 }
@@ -137,10 +78,21 @@ func init() {
 	nodeRequest("herdr.server.status", (*Node).machineHerdrServerStatus)
 	nodeRequest("credential.gh_token", (*Node).machineCredentialGhToken)
 	nodeRequest("claude.dirs.list", (*Node).machineClaudeDirsList)
-	nodeRequest("health.reports.list", (*Node).machineHealthReportsList)
-	nodeRequest("health.reports.delete", (*Node).machineHealthReportsDelete)
-	nodeRequest("port.dial", (*Node).portDial)
-	nodeRequest("port.probe", (*Node).portProbeRPC)
+	nodeRequest("health.reports.list", func(n *Node, _ context.Context, raw json.RawMessage) (any, error) {
+		return filelocal.ReportsCall(n.home, n.logger.Printf, "health.reports.list", raw)
+	})
+	nodeRequest("health.reports.delete", func(n *Node, _ context.Context, raw json.RawMessage) (any, error) {
+		return filelocal.ReportsCall(n.home, n.logger.Printf, "health.reports.delete", raw)
+	})
+	nodeRequest(proto.MethodMachineProcessKill, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+		return machineops.ProcessKillCall(ctx, raw, machineops.NewProcessKillDeps())
+	})
+	nodeRequest(proto.MethodMachineServiceAction, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+		return machineops.ServiceActionCall(ctx, raw, filelocal.NewServiceController())
+	})
+	nodeRequest(proto.MethodMachineStorageCleanup, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+		return machineops.StorageCleanupCall(ctx, raw, machineops.NewCleanupDeps(n.home, n.dir, n.logger))
+	})
 	nodeRequest("screen.dial", (*Node).machineScreenDial)
 	nodeRequest("screen.phone", (*Node).machineScreenPhone)
 }

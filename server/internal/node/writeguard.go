@@ -251,7 +251,7 @@ func (n *Node) assistantMigrationWritable(real string) error {
 	if err := n.offLimitsResolved(absolute); err != nil {
 		return err
 	}
-	return n.agentWritable(absolute)
+	return filelocal.AgentStartupWritable(absolute, n.home, filesHost{n: n})
 }
 
 // errExists: a file of that name is already in the folder; the app asks to replace it or keep both.

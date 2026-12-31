@@ -59,7 +59,7 @@ type RuntimeHost struct {
 	keepSeq              uint64                          // monotonic keep_sessions update counter
 	keepSessions         []string                        // latest sorted kept session IDs from node.configure keep_sessions
 	releaseGates         func([]string)                  // survives gaps between hub connections
-	leaseDisconnectGrace time.Duration                   // zero: runtimeLeaseDisconnectGrace (tests shorten it)
+	leaseDisconnectGrace time.Duration                   // zero: runtimeLeaseDisconnectGrace (tests doctor.Shorten it)
 	pendingReleases      map[string]*pendingLeaseRelease // runtime id -> deferred disconnect release while same instance may reconnect
 	closed               bool                            // host stopped; no new deferred timers are armed
 	hubGate              runtimereg.HubGate              // when the hub went away, for mcp.call to wait out a switch
@@ -86,7 +86,7 @@ type RuntimeHost struct {
 	orcaChats      atomic.Pointer[map[string]string]
 	autoCompanions bool
 	bgWG           sync.WaitGroup
-	closeWait      time.Duration // zero: runtimePipeCloseTimeout (tests shorten it)
+	closeWait      time.Duration // zero: runtimePipeCloseTimeout (tests doctor.Shorten it)
 }
 
 func (rh *RuntimeHost) waitDone() {

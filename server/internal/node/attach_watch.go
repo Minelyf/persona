@@ -22,7 +22,7 @@ import (
 // would cut nothing, it ends it as a planned restart, and the manager's next connection is relayed to the resident.
 
 // residentLookEvery is how often a node serving its connection itself looks for a resident node, and, once one
-// listens, whether ending the connection would cut work. A variable so tests shorten it.
+// listens, whether ending the connection would cut work. A variable so tests doctor.Shorten it.
 var residentLookEvery = 5 * time.Second
 
 // residentBarrierWait bounds the manager's answer to the restart barrier before the connection ends anyway.

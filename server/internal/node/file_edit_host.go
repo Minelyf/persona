@@ -18,6 +18,9 @@ func (n *Node) fileEditor() *filelocal.Editor {
 // initFileEngines runs while the Node is built, so concurrent requests only
 // read the owner fields.
 func (n *Node) initFileEngines() {
+	if n.uploads == nil {
+		n.uploads = filelocal.NewUploads(uploadFS{})
+	}
 	editor := n.fileEditor()
 	n.machineMaker = filelocal.NewMaker(filesHost{n: n}, filesHost{n: n}, editor)
 }

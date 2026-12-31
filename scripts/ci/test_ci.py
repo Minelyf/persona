@@ -609,6 +609,74 @@ class PullRequestBaseTests(unittest.TestCase):
             )
             self.assertNotEqual(promisor.stdout.strip(), "true")
 
+            # 5) Stale PR branched >30 main commits back (non-root ancestor) on a runner with a local bare mirror
+            # in alternates: pruning shallow boundaries whose parents exist in the alternate mirror resolves the
+            # complete `<base>..HEAD` range locally with zero remote `--deepen` or `--unshallow` fetches!
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "main"], check=True)
+            stale_branch_base = extra_commits[2]
+            for idx in range(32):
+                extra_commits.append(commit_in(seed, f"docs/old_{idx}.md", f"{idx}\n", f"main-old-{idx}"))
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "-b", "very-old-pr", stale_branch_base], check=True)
+            vp0 = commit_in(seed, "docs/vp0.md", "vp0\n", "vp0")
+            vp1 = commit_in(seed, "docs/vp1.md", "vp1\n", "vp1")
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "--detach", extra_commits[-1]], check=True)
+            subprocess.run(["git", "-C", str(seed), "merge", "-q", "--no-ff", "-m", "merge very old pr", vp1], check=True)
+            old_merge = subprocess.check_output(["git", "-C", str(seed), "rev-parse", "HEAD"], text=True).strip()
+            subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main",
+                            f"{old_merge}:refs/pull/3/merge"], check=True)
+            # Refresh local bare mirror (simulating the runner's periodic mirror sync).
+            subprocess.run(["git", "-C", str(mirror), "fetch", "-q", origin.as_uri(), "+refs/heads/main:refs/heads/main"], check=True)
+
+            mirror_alt_clone = base_dir / "mirror_alt_clone"
+            subprocess.run(["git", "init", "-q", str(mirror_alt_clone)], check=True)
+            (mirror_alt_clone / ".git/objects/info/alternates").write_text(str(mirror / "objects") + "\n")
+            subprocess.run(["git", "-C", str(mirror_alt_clone), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(mirror_alt_clone), "fetch", "-q", "--no-tags", "--depth=5",
+                            "origin", f"+{old_merge}:refs/remotes/pull/3/merge"], check=True)
+            subprocess.run(["git", "-C", str(mirror_alt_clone), "checkout", "-q", "refs/remotes/pull/3/merge"], check=True)
+            # Verify the depth=5 clone actually starts shallow and hits a shallow boundary in base..HEAD
+            # before paths.py heals it locally via the alternate mirror with zero remote fetches.
+            self.assertTrue((mirror_alt_clone / ".git/shallow").is_file())
+            res = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("paths.py")),
+                 "--print-base", "--fetch-base", "--fetch-full-range", "--base", extra_commits[-1]],
+                cwd=mirror_alt_clone, env=d20_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), extra_commits[-1])
+            self.assertEqual(res.stderr.count("From "), 0, res.stderr)
+            self.assertFalse((mirror_alt_clone / ".git/shallow").exists())
+            self.assertEqual(
+                set(subprocess.check_output(
+                    ["git", "-C", str(mirror_alt_clone), "rev-list", f"{extra_commits[-1]}..HEAD"], text=True
+                ).split()),
+                {old_merge, vp1, vp0},
+            )
+
+            # 6) Non-alternate local mirror fallback (via PERSONA_GIT_MIRROR env var) fetches main/base locally
+            # without touching origin for unshallow.
+            fallback_clone = base_dir / "fallback_clone"
+            subprocess.run(["git", "init", "-q", str(fallback_clone)], check=True)
+            subprocess.run(["git", "-C", str(fallback_clone), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(fallback_clone), "fetch", "-q", "--no-tags", "--depth=5",
+                            "origin", f"+{old_merge}:refs/remotes/pull/3/merge"], check=True)
+            subprocess.run(["git", "-C", str(fallback_clone), "checkout", "-q", "refs/remotes/pull/3/merge"], check=True)
+            fb_env = dict(d20_env, PERSONA_GIT_MIRROR=str(mirror))
+            res = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("paths.py")),
+                 "--print-base", "--fetch-base", "--fetch-full-range", "--base", extra_commits[-1]],
+                cwd=fallback_clone, env=fb_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), extra_commits[-1])
+            self.assertEqual(res.stderr.count("From "), 0, res.stderr)
+            self.assertEqual(
+                set(subprocess.check_output(
+                    ["git", "-C", str(fallback_clone), "rev-list", f"{extra_commits[-1]}..HEAD"], text=True
+                ).split()),
+                {old_merge, vp1, vp0},
+            )
+
 
 class ManualWorkflowTests(unittest.TestCase):
     def test_dispatch_defaults_to_every_platform(self):

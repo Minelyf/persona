@@ -42,7 +42,7 @@ func TestDoctorFixCodexHooksRepairsAndStripsLegacyPermissionRequest(t *testing.T
 
 	n := &Node{home: home, dir: dir, bin: bin}
 
-	opts := DoctorOptions{
+	opts := doctor.Options{
 		Dir:           dir,
 		Bin:           bin,
 		CodexHooks:    n.codexHooksCheckIn,
@@ -50,7 +50,7 @@ func TestDoctorFixCodexHooksRepairsAndStripsLegacyPermissionRequest(t *testing.T
 		Fix:           true,
 	}
 
-	rep := RunDoctor(context.Background(), opts)
+	rep := runDoctorTest(context.Background(), opts)
 	if !slices.Contains(rep.Fixed, doctor.CodexHooksCheckName) {
 		t.Fatalf("expected %q in rep.Fixed, got %v", doctor.CodexHooksCheckName, rep.Fixed)
 	}

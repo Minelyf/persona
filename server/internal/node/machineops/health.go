@@ -2,14 +2,18 @@ package machineops
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sysmon"
 )
 
@@ -142,4 +146,19 @@ func (h *HealthMonitor) StartBlocking(ctx context.Context, cwd string, now time.
 		}
 	}
 	return nil
+}
+
+// StartRefusal returns the coded RPC refusal for a blocking health problem.
+func StartRefusal(ctx context.Context, problem *proto.MachineProblem) error {
+	if problem == nil {
+		return nil
+	}
+	data := apierr.MachineProblemData(*problem)
+	data["delivered"] = "none"
+	b, _ := json.Marshal(data)
+	return &rpc.Error{
+		Code:    proto.MachineUnhealthy,
+		Message: apierr.MachineProblemText(i18n.From(ctx), *problem),
+		Data:    b,
+	}
 }

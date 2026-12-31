@@ -170,7 +170,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		case "session_routes": // personad node doctor's multi-route session check (session_routes.go, #12604)
 			resp = map[string]any{"sessions": n.doctorSessionRoutesList()}
 		case "codex_hooks": // Read-only Codex observation hook health for the command-line doctor.
-			if check, ok := n.codexHooksCheckIn(ctx, i18n.Resolve(req.Locale).Or(i18n.Default)); ok {
+			if check, ok := doctor.CodexHooksCheck(ctx, i18n.Resolve(req.Locale).Or(i18n.Default), codexHookSource{n: n}); ok {
 				resp = check
 			} else {
 				resp = map[string]any{}

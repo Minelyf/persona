@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,7 +128,7 @@ func TestDoctorAgreesWithNodeOnProgramSpelling(t *testing.T) {
 	if opts.Bin != bin || opts.Dir != dir {
 		t.Fatalf("doctor bin %q dir %q, node bin %q dir %q", opts.Bin, opts.Dir, bin, dir)
 	}
-	for _, c := range checkGenerated(DoctorOptions{Dir: opts.Dir, Bin: opts.Bin}) {
+	for _, c := range checkGeneratedTest(doctor.Options{Dir: opts.Dir, Bin: opts.Bin}) {
 		if c.State != "current" && c.Name != agentPluginGroup {
 			t.Errorf("doctor: %s is %s: %v", c.Name, c.State, c.Items)
 		}

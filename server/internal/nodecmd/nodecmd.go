@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/node/machineops"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodecmd/commandport"
@@ -221,7 +222,7 @@ func runNode(ctx context.Context, args []string, b Build) error {
 		case "tailcat":
 			return runNodeTailcat(ctx, args[1:])
 		case "doctor":
-			failed, err := node.DoctorCommand(ctx, args[1:], os.Stdout)
+			failed, err := doctor.RunCommand(ctx, args[1:], os.Stdout, node.DefaultDoctorOptions, node.PreflightChild)
 			if err == nil && failed {
 				os.Exit(1)
 			}

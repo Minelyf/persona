@@ -189,6 +189,16 @@ object SpatialTranscriptMutationsModel {
         return SpatialTranscriptMutationErrorKind.Failed to sanitizeDetail(error.message)
     }
 
+    /**
+     * True when a refusal says this headset's copy of the session is stale, so the session and its items are read again:
+     * a drifted rewind, or a Send now the hub finds nothing queued for (`nothing_queued`, `send_now_unrecognized`), whose
+     * phantom queued rows would otherwise stay pinned under the error (#33727, as the web's `sendQueuedNow`).
+     */
+    fun refreshesAfterFailure(error: Throwable, kind: SpatialTranscriptMutationErrorKind): Boolean =
+        kind == SpatialTranscriptMutationErrorKind.RewindMismatch ||
+            kind == SpatialTranscriptMutationErrorKind.NothingQueued ||
+            (error as? HubFailure)?.code?.lowercase() == "send_now_unrecognized"
+
     private fun sanitizeDetail(raw: String?): String? {
         val cleaned = raw?.let(SpatialTranscriptActionsModel::redactForClipboard)
             ?.replace('\r', ' ')

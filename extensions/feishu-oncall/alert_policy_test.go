@@ -167,3 +167,123 @@ func TestAlertListUI(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderedLiveAlertAndHistoryShareReceipt(t *testing.T) {
+	b := monitoringBot(t)
+	ctx := context.Background()
+	now := b.createdAt.Unix()
+	live := map[string]any{
+		"type": "im.message.receive_v1", "chat_id": "oc_demo", "chat_type": "group",
+		"message_id": "om_alarm", "message_type": "interactive", "create_time": fmt.Sprint(now * 1000),
+		"sender_id": "ou_monitor", "sender_type": "bot",
+		"content": "<card title=\"P1 latency\">\nincident_id: evt-a\n</card>",
+	}
+	if err := b.HandleMessageEvent(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		a, err := b.store.AlertByMessage("oc_demo", "om_alarm")
+		if err != nil || a == nil || a.ID != "evt-a" || !a.Notified || a.Count != 1 || len(b.sender.(*fakeEventSender).events) != 1 {
+			t.Fatalf("expected one immediate notification: %+v, %v", a, err)
+		}
+	}
+	check()
+	b.customLarkAPI = func(context.Context, string, string, map[string]string, map[string]any) (map[string]any, error) {
+		return map[string]any{"items": []any{historyCard("om_alarm", `{"incident_id":"evt-a","severity":"P1"}`)}}, nil
+	}
+	if err := b.pollAlerts(ctx, "oc_demo", now, now+60); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestPendingAlertAfterRestart(t *testing.T) {
+	for _, severity := range []string{"WARNING", "P1"} {
+		t.Run(severity, func(t *testing.T) {
+			b := monitoringBot(t)
+			ctx := context.Background()
+			sender := &intakeSender{}
+			b.sender = sender
+			sender.fail.Store(true)
+			start := time.Now().Truncate(time.Second).Add(-10 * time.Minute)
+			b.nowFn = func() time.Time { return start }
+			err := b.ingestAlert(ctx, "oc_demo", "om_alarm", fmt.Sprint(start.UnixMilli()), fmt.Sprintf(`{"severity":%q,"incident_id":"evt-a"}`, severity))
+			if (err != nil) != (severity == "P1") {
+				t.Fatalf("unexpected initial delivery: %v", err)
+			}
+			next := restartIntake(t, b)
+			sender.fail.Store(false)
+			since := map[string]int64{"oc_demo": 0}
+			for _, minute := range []int{14, 15, 16} {
+				next.pollAlertGroupsTick(ctx, since, start.Unix()+int64(minute)*60)
+				want := 1
+				if severity == "WARNING" && minute < 15 {
+					want = 0
+				}
+				if got := sender.count(); got != want {
+					t.Fatalf("minute %d: got %d notifications, want %d", minute, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRestartCatchesRecoveryBeforeRetry(t *testing.T) {
+	b := monitoringBot(t)
+	ctx := context.Background()
+	start := time.Now().Truncate(time.Second).Add(-10 * time.Minute)
+	if err := b.ingestAlert(ctx, "oc_demo", "om_alarm", fmt.Sprint(start.UnixMilli()), `{"severity":"WARNING","incident_id":"evt-a"}`); err != nil {
+		t.Fatal(err)
+	}
+	next := restartIntake(t, b)
+	next.customLarkAPI = func(_ context.Context, _, _ string, params map[string]string, _ map[string]any) (map[string]any, error) {
+		if params["start_time"] != fmt.Sprint(start.Unix()) {
+			t.Fatal("missed downtime", params)
+		}
+		recovery := historyCard("om_resolved", `{"status":"resolved","incident_id":"evt-a"}`)
+		old := historyCard("om_other", `{"severity":"P1","incident_id":"unrelated"}`)
+		recovery["create_time"], old["create_time"] = fmt.Sprint(start.UnixMilli()+60000), fmt.Sprint(start.UnixMilli()+120000)
+		return map[string]any{"items": []any{recovery, old}}, nil
+	}
+	if err := next.pollAlerts(ctx, "oc_demo", 0, start.Unix()+16*60); err != nil {
+		t.Fatal(err)
+	}
+	a, err := next.store.AlertByID("oc_demo", "evt-a")
+	if err != nil || a == nil || a.Status != "recovered" || a.Notified || len(next.sender.(*fakeEventSender).events) != 0 {
+		t.Fatal(a, err)
+	}
+}
+
+func TestRestartCheckpointAtStartupDoesNotRewind(t *testing.T) {
+	b := monitoringBot(t)
+	ctx := context.Background()
+	start := time.Now().Truncate(time.Second).Add(-20 * time.Minute)
+	b.nowFn = func() time.Time { return start }
+	if err := b.ingestAlert(ctx, "oc_demo", "om_alarm", fmt.Sprint(start.UnixMilli()), `{"severity":"WARNING","incident_id":"evt-a"}`); err != nil {
+		t.Fatal(err)
+	}
+	next := restartIntake(t, b)
+	startup := next.createdAt.Unix()
+	pages := 0
+	next.customLarkAPI = func(_ context.Context, _, _ string, params map[string]string, _ map[string]any) (map[string]any, error) {
+		pages++
+		if pages <= maxAlertHistoryPages {
+			item := map[string]any{"create_time": fmt.Sprint(startup * 1000)}
+			return map[string]any{"items": []any{item}, "has_more": true, "page_token": fmt.Sprint(pages)}, nil
+		}
+		if params["start_time"] != fmt.Sprint(startup) {
+			t.Fatal("rewound a second time", params)
+		}
+		return map[string]any{"items": []any{historyCard("om_end", `{"incident_id":"evt-a","status":"resolved"}`)}}, nil
+	}
+	since := map[string]int64{"oc_demo": 0}
+	next.pollAlertGroupsTick(ctx, since, startup+60)
+	if since["oc_demo"] != startup {
+		t.Fatal("unexpected checkpoint", since)
+	}
+	next.pollAlertGroupsTick(ctx, since, startup+120)
+	if pages != maxAlertHistoryPages+1 || len(next.sender.(*fakeEventSender).events) != 0 {
+		t.Fatal("paged before history drained", pages)
+	}
+}

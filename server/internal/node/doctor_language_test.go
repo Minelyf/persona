@@ -63,11 +63,11 @@ func TestDoctorRPCLocaleIsOptIn(t *testing.T) {
 
 // legacyGoldenDoctorOptions is a stable, mixed report captured from origin/main
 // (1e7cb6f6b). No path is read outside this non-existent fixture root.
-func legacyGoldenDoctorOptions(t *testing.T) DoctorOptions {
+func legacyGoldenDoctorOptions(t *testing.T) doctor.Options {
 	t.Helper()
 	agentSandboxFakes(t, sandbox.Support{OS: "linux", Why: "bwrap unavailable"})
 	items := []preflightItem{{kind: "dir", path: "/persona-test/work", role: preflightRoleWorkDir}}
-	return DoctorOptions{
+	return doctor.Options{
 		Dir:             "/persona-test/node",
 		Bin:             "/persona-test/personad",
 		NodeSock:        "/persona-test/node.sock",
@@ -75,7 +75,7 @@ func legacyGoldenDoctorOptions(t *testing.T) DoctorOptions {
 		ClaudeConfigDir: "/persona-test/claude",
 		ClaudeProbe:     func(context.Context) (string, bool) { return "2.0.9", false },
 		LaunchAgent:     "/persona-test/Library/LaunchAgents/com.persona.node.plist",
-		Preflight: func(_ context.Context, lang i18n.Lang) DoctorCheck {
+		Preflight: func(_ context.Context, lang i18n.Lang) doctor.Check {
 			return preflightCheckIn(preflightOutcome{results: []preflightResult{{
 				item: 0, path: "/persona-test/work", state: "hung",
 			}}}, items, preflightEnv{goos: "linux", stall: 3 * time.Second}, lang)
@@ -84,7 +84,7 @@ func legacyGoldenDoctorOptions(t *testing.T) DoctorOptions {
 }
 
 func TestDoctorLegacyOutputGolden(t *testing.T) {
-	rep := RunDoctor(context.Background(), legacyGoldenDoctorOptions(t))
+	rep := runDoctorTest(context.Background(), legacyGoldenDoctorOptions(t))
 	var jsonOut strings.Builder
 	enc := json.NewEncoder(&jsonOut)
 	enc.SetIndent("", "  ")
@@ -102,11 +102,11 @@ func TestDoctorLegacyOutputGolden(t *testing.T) {
 		t.Run("JSON "+locale, func(t *testing.T) {
 			setDoctorTestTerminal(t, locale)
 			var out strings.Builder
-			failed, err := doctor.RunCommand(context.Background(), []string{"--json"}, &out, func() (DoctorOptions, error) {
+			failed, err := doctor.RunCommand(context.Background(), []string{"--json"}, &out, func() (doctor.Options, error) {
 				opts := legacyGoldenDoctorOptions(t)
 				ensureDoctorPorts(&opts)
 				return opts, nil
-			}, preflightChild)
+			}, PreflightChild)
 			if !failed || err != nil {
 				t.Fatalf("failed %v, error %v", failed, err)
 			}
@@ -160,11 +160,11 @@ func TestDoctorCommandSpeaksEveryTerminalLanguage(t *testing.T) {
 		t.Run(tc.locale, func(t *testing.T) {
 			setDoctorTestTerminal(t, tc.locale)
 			var out strings.Builder
-			failed, err := doctor.RunCommand(context.Background(), nil, &out, func() (DoctorOptions, error) {
+			failed, err := doctor.RunCommand(context.Background(), nil, &out, func() (doctor.Options, error) {
 				opts := legacyGoldenDoctorOptions(t)
 				ensureDoctorPorts(&opts)
 				return opts, nil
-			}, preflightChild)
+			}, PreflightChild)
 			if !failed || err != nil {
 				t.Fatalf("failed %v, error %v", failed, err)
 			}

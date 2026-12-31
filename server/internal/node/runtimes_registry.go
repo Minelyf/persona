@@ -106,7 +106,7 @@ type runtimeRegistry struct {
 	// a guest/meeting.room conversation on a verified guest-isolated runtime (#20011).
 	guestStarts map[string]*runtimereg.PendingToken[*runtimeConn]
 	// How long a handed-over message and the removal of a workspace wait: zero is runtimeHandoverWait and
-	// runtimeRemoveDeadline (tests shorten them).
+	// runtimeRemoveDeadline (tests doctor.Shorten them).
 	handoverWait, removeWait time.Duration
 	// closedWorkers retains still-alive worker OS PIDs across soft clears (omission, hub detach, companion
 	// reconnect) and hard revocations (clearAttestedWorker, clearAttestedWorkerPID, demoteAttestedWorker, bind

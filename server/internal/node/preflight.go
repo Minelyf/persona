@@ -123,7 +123,7 @@ const preflightHello = "preflight 1"
 // "start <id>" before a read (so the read that hangs is the last one started), then "ok <id>", "none <id>" (not there)
 // or "fail <id> <error>"; "link <id> <path> <target>" for a symlink found in an "l" directory, whose read follows as
 // <id> (the directory's id, a dot and a number). Every line is written at once: the parent takes silence for a hang.
-func preflightChild(args []string, out io.Writer) {
+func PreflightChild(args []string, out io.Writer) {
 	fmt.Fprintln(out, preflightHello)
 	for i, a := range args {
 		kind, path, ok := strings.Cut(a, ":")
@@ -556,33 +556,33 @@ func thisPreflightEnv(home string) preflightEnv {
 }
 
 // pathPreflight runs the preflight on items and reports it as the path-access check.
-func pathPreflight(ctx context.Context, items []preflightItem, env preflightEnv) DoctorCheck {
+func pathPreflight(ctx context.Context, items []preflightItem, env preflightEnv) doctor.Check {
 	return pathPreflightIn(ctx, items, env, i18n.Default)
 }
 
-func pathPreflightIn(ctx context.Context, items []preflightItem, env preflightEnv, lang i18n.Lang) DoctorCheck {
+func pathPreflightIn(ctx context.Context, items []preflightItem, env preflightEnv, lang i18n.Lang) doctor.Check {
 	if env.goos == "windows" {
-		return DoctorCheck{Name: pathAccessCheck, Status: DoctorOK, Detail: i18n.T(lang, "node-doctor.preflight_windows"), Items: []string{}}
+		return doctor.Check{Name: pathAccessCheck, Status: doctor.DoctorOK, Detail: i18n.T(lang, "node-doctor.preflight_windows"), Items: []string{}}
 	}
 	return preflightCheckIn(runPreflight(ctx, items, env), items, env, lang)
 }
 
 // preflightCheck says what a run found: each blocked path, and what to do about it.
-func preflightCheck(o preflightOutcome, items []preflightItem, env preflightEnv) DoctorCheck {
+func preflightCheck(o preflightOutcome, items []preflightItem, env preflightEnv) doctor.Check {
 	return preflightCheckIn(o, items, env, i18n.Default)
 }
 
-func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEnv, lang i18n.Lang) DoctorCheck {
-	c := DoctorCheck{Name: pathAccessCheck, Items: []string{}}
+func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEnv, lang i18n.Lang) doctor.Check {
+	c := doctor.Check{Name: pathAccessCheck, Items: []string{}}
 	if o.unsupported != "" {
-		c.Status = DoctorWarn
+		c.Status = doctor.DoctorWarn
 		reason := i18n.T(lang, "node-doctor.preflight_child_unsupported", i18n.Args{"program": o.unsupported})
-		c.Detail = i18n.T(lang, "node-doctor.preflight_check_failed", i18n.Args{"error": shorten(reason, 80)})
+		c.Detail = i18n.T(lang, "node-doctor.preflight_check_failed", i18n.Args{"error": doctor.Shorten(reason, 80)})
 		return c
 	}
 	if o.err != nil {
-		c.Status = DoctorWarn
-		c.Detail = i18n.T(lang, "node-doctor.preflight_check_failed", i18n.Args{"error": shorten(o.err.Error(), 80)})
+		c.Status = doctor.DoctorWarn
+		c.Detail = i18n.T(lang, "node-doctor.preflight_check_failed", i18n.Args{"error": doctor.Shorten(o.err.Error(), 80)})
 		return c
 	}
 	var problems []preflightResult
@@ -600,20 +600,20 @@ func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEn
 		}
 	}
 	if len(problems) == 0 {
-		c.Status = DoctorOK
+		c.Status = doctor.DoctorOK
 		c.Detail = i18n.T(lang, "node-doctor.preflight_all_readable", i18n.Args{"count": read})
 		if dangling > 0 {
 			c.Detail = i18n.T(lang, "node-doctor.preflight_all_readable_with_dangling", i18n.Args{"count": read, "dangling": dangling})
 		}
 		if o.unchecked > 0 {
-			c.Status = DoctorWarn
+			c.Status = doctor.DoctorWarn
 			c.Detail = i18n.T(lang, "node-doctor.preflight_partial_readable", i18n.Args{"count": read})
 			c.Items = append(c.Items, uncheckedIn(o, lang))
 			c.Hint = i18n.T(lang, "node-doctor.preflight_slow_hint")
 		}
 		return c
 	}
-	c.Status = DoctorWarn
+	c.Status = doctor.DoctorWarn
 	tcc := -1      // the first problem macOS privacy is behind, an index in problems
 	onVolume := "" // the first hung path on a mounted volume
 	var problemItems []string
@@ -641,7 +641,7 @@ func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEn
 				tcc = i
 			}
 		default:
-			problemItems = append(problemItems, i18n.T(lang, "node-doctor.preflight_read_failed_item", i18n.Args{"path": shown, "reason": shorten(failReason(r.msg), 80)}))
+			problemItems = append(problemItems, i18n.T(lang, "node-doctor.preflight_read_failed_item", i18n.Args{"path": shown, "reason": doctor.Shorten(failReason(r.msg), 80)}))
 		}
 	}
 	c.Items = append(problemItems, c.Items...)
@@ -660,7 +660,7 @@ func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEn
 	if first.state == "hung" {
 		c.Detail = i18n.T(lang, "node-doctor.preflight_hung_detail", i18n.Args{"path": where, "wait": env.stall, "who": who})
 	} else {
-		c.Detail = i18n.T(lang, "node-doctor.preflight_read_failed_detail", i18n.Args{"path": where, "reason": shorten(failReason(first.msg), 60), "who": who})
+		c.Detail = i18n.T(lang, "node-doctor.preflight_read_failed_detail", i18n.Args{"path": where, "reason": doctor.Shorten(failReason(first.msg), 60), "who": who})
 	}
 	if len(problems) > 1 {
 		c.Detail = i18n.T(lang, "node-doctor.preflight_detail_with_count", i18n.Args{"detail": c.Detail, "count": len(problems)})
@@ -771,11 +771,11 @@ func (n *Node) workDirs(most int) []string {
 
 // preflight is the path-access check run in this node's own process: macOS holds the reads to the program that runs
 // the node, as it does the claude the node starts.
-func (n *Node) preflight(ctx context.Context) DoctorCheck {
+func (n *Node) preflight(ctx context.Context) doctor.Check {
 	return n.preflightIn(ctx, i18n.Default)
 }
 
-func (n *Node) preflightIn(ctx context.Context, lang i18n.Lang) DoctorCheck {
+func (n *Node) preflightIn(ctx context.Context, lang i18n.Lang) doctor.Check {
 	return pathPreflightIn(ctx, preflightItems(nodeclient.ClaudeDir(n.home), n.workDirs(preflightMaxDirs)), thisPreflightEnv(n.home), lang)
 }
 
@@ -783,8 +783,8 @@ func (n *Node) preflightIn(ctx context.Context, lang i18n.Lang) DoctorCheck {
 // with its own permissions and knows its sessions' working directories. Without one (none running, one in standby,
 // an older one) it runs here, on Claude Code's own directory only, and says so: on a Mac the result is then this
 // program's (a terminal's, ssh's), which need not be the node's.
-func preflightFromNode(sock, home, claudeDir string) func(context.Context, i18n.Lang) DoctorCheck {
-	return func(ctx context.Context, lang i18n.Lang) DoctorCheck {
+func preflightFromNode(sock, home, claudeDir string) func(context.Context, i18n.Lang) doctor.Check {
+	return func(ctx context.Context, lang i18n.Lang) doctor.Check {
 		c, why := askNodePreflightIn(ctx, sock, preflightAnswerWait, lang)
 		if why.kind == "" {
 			// An old node ignores locale and returns its legacy report. It is already display text; pass it through.
@@ -812,7 +812,7 @@ func (f preflightFallback) text(lang i18n.Lang) string {
 	case "timeout":
 		return i18n.T(lang, "node-doctor.preflight_fallback_timeout", i18n.Args{"wait": f.wait})
 	case "error":
-		return i18n.T(lang, "node-doctor.preflight_fallback_error", i18n.Args{"error": shorten(f.err.Error(), 60)})
+		return i18n.T(lang, "node-doctor.preflight_fallback_error", i18n.Args{"error": doctor.Shorten(f.err.Error(), 60)})
 	case "old_node":
 		return i18n.T(lang, "node-doctor.preflight_fallback_old_node")
 	default:
@@ -821,14 +821,14 @@ func (f preflightFallback) text(lang i18n.Lang) string {
 }
 
 // askNodePreflight keeps the legacy no-locale request and zh-Hans reason for older internal callers.
-func askNodePreflight(ctx context.Context, sock string, wait time.Duration) (c DoctorCheck, why string) {
+func askNodePreflight(ctx context.Context, sock string, wait time.Duration) (c doctor.Check, why string) {
 	c, reason := askNodePreflightIn(ctx, sock, wait, "")
 	return c, reason.text(i18n.Default)
 }
 
 // askNodePreflightIn asks the node on sock for its path-access check, waiting at most wait. The returned reason is
 // structured so the parent display path chooses its words.
-func askNodePreflightIn(ctx context.Context, sock string, wait time.Duration, lang i18n.Lang) (c DoctorCheck, why preflightFallback) {
+func askNodePreflightIn(ctx context.Context, sock string, wait time.Duration, lang i18n.Lang) (c doctor.Check, why preflightFallback) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	line, err := nodeclient.DialAt(ctx, sock, sockRequest{Kind: "preflight", Locale: string(lang)})
@@ -841,7 +841,7 @@ func askNodePreflightIn(ctx context.Context, sock string, wait time.Duration, la
 		return c, preflightFallback{kind: "error", err: err}
 	}
 	if json.Unmarshal(line, &c) != nil || c.Name != pathAccessCheck {
-		return DoctorCheck{}, preflightFallback{kind: "old_node"} // {"error":"unknown kind"}
+		return doctor.Check{}, preflightFallback{kind: "old_node"} // {"error":"unknown kind"}
 	}
 	if c.Items == nil {
 		c.Items = []string{}

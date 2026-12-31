@@ -27,11 +27,11 @@ import (
 // confirmed, the session is listed as needing the user (lostFirst) instead of idle.
 
 // workFirstWait is how long herdr has to see the agent take its first message after it was typed, and workFirstPoll
-// how often the node looks. Tests shorten both.
+// how often the node looks. Tests doctor.Shorten both.
 var workFirstWait, workFirstPoll = 10 * time.Second, 250 * time.Millisecond
 
 // cursorReadyWait bounds how long a Cursor start waits for its input box before typing the first message (tests
-// shorten it).
+// doctor.Shorten it).
 var cursorReadyWait = 20 * time.Second
 
 // waitCursorReady waits until herdr no longer calls the new Cursor in pane unknown: it says idle once Cursor's input

@@ -672,7 +672,7 @@ internal class SpatialTranscriptMutationsCoordinator(
                 } catch (error: Throwable) {
                     val (errKind, detail) = SpatialTranscriptMutationsModel.classifyFailure(error)
                     finishError(ctx, errKind, detail)
-                    if (errKind == SpatialTranscriptMutationErrorKind.RewindMismatch) {
+                    if (SpatialTranscriptMutationsModel.refreshesAfterFailure(error, errKind)) {
                         onRefreshSessionsAndItems(ctx.sessionKey, ctx.hubGen)
                     }
                 }

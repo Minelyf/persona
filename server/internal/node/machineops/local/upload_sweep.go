@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"os"
@@ -10,42 +10,42 @@ import (
 // <node dir>/uploads/terminal/<YYYY-MM-DD>/, apart from the chat's images (uploads/<date>, saveImages) so a sweep
 // of one never touches the other.
 
-// terminalUploadKeep is how long a pasted file stays on the machine: long enough for the agent to read it and for a
+// TerminalUploadKeep is how long a pasted file stays on the machine: long enough for the agent to read it and for a
 // resumed session to look at it again.
-const terminalUploadKeep = 7 * 24 * time.Hour
+const TerminalUploadKeep = 7 * 24 * time.Hour
 
-const uploadDayLayout = "2006-01-02"
+const UploadDayLayout = "2006-01-02"
 
-// fileUploadDir is where a file a task's Agent handed to its conversation goes (dest=file): uploads/files/<date>/,
+// FileUploadDir is where a file a task's Agent handed to its conversation goes (dest=file): uploads/files/<date>/,
 // apart from both the terminal pastes and the chat's images (uploads/<date>, saveImages). It is not swept: a
 // conversation may name the file in a message the user opens weeks later.
-func fileUploadDir(nodeDir string, now time.Time) string {
-	return filepath.Join(nodeDir, "uploads", "files", now.Format(uploadDayLayout))
+func FileUploadDir(nodeDir string, now time.Time) string {
+	return filepath.Join(nodeDir, "uploads", "files", now.Format(UploadDayLayout))
 }
 
-func terminalUploadRoot(nodeDir string) string {
+func TerminalUploadRoot(nodeDir string) string {
 	return filepath.Join(nodeDir, "uploads", "terminal")
 }
 
-func terminalUploadDir(nodeDir string, now time.Time) string {
-	return filepath.Join(terminalUploadRoot(nodeDir), now.Format(uploadDayLayout))
+func TerminalUploadDir(nodeDir string, now time.Time) string {
+	return filepath.Join(TerminalUploadRoot(nodeDir), now.Format(UploadDayLayout))
 }
 
-// sweepTerminalUploads removes the day directories older than terminalUploadKeep; it returns how many it removed.
+// SweepTerminalUploads removes the day directories older than TerminalUploadKeep; it returns how many it removed.
 // Only directories whose name is a date are touched, so nothing else a user put there goes.
-func sweepTerminalUploads(nodeDir string, now time.Time) int {
-	root := terminalUploadRoot(nodeDir)
+func SweepTerminalUploads(nodeDir string, now time.Time) int {
+	root := TerminalUploadRoot(nodeDir)
 	ents, err := os.ReadDir(root)
 	if err != nil {
 		return 0
 	}
-	cutoff := now.Add(-terminalUploadKeep)
+	cutoff := now.Add(-TerminalUploadKeep)
 	removed := 0
 	for _, e := range ents {
 		if !e.IsDir() {
 			continue
 		}
-		day, err := time.ParseInLocation(uploadDayLayout, e.Name(), now.Location())
+		day, err := time.ParseInLocation(UploadDayLayout, e.Name(), now.Location())
 		if err != nil || !day.Add(24*time.Hour).Before(cutoff) { // the whole day is older than the cutoff
 			continue
 		}

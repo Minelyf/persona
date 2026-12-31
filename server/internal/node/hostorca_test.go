@@ -183,7 +183,7 @@ func nodeTestModes() (code int, done bool) {
 		if f := os.Getenv("NODE_TEST_PREFLIGHT_STARTED"); f != "" {
 			_ = os.WriteFile(f, []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
 		}
-		preflightChild(os.Args[1:], os.Stdout)
+		PreflightChild(os.Args[1:], os.Stdout)
 		return 0, true
 	}
 	return 0, false

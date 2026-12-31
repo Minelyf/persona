@@ -19,7 +19,7 @@ import (
 // Terminal streams, their frames, fits and local output sockets are termhost's: Node.terms holds them with their own
 // lock, and a termhost.Manager runs them over this connection. This file is the RPC and socket entry.
 
-// termLease is mutable so tests can shorten the hold; a stream keeps the one it was started with.
+// termLease is mutable so tests can doctor.Shorten the hold; a stream keeps the one it was started with.
 var termLease = termhost.Lease
 
 type termStream = termhost.Stream

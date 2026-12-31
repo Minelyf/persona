@@ -43,7 +43,7 @@ func callTransferUpload(t *testing.T, n *Node, p map[string]any, data []byte) (p
 	t.Helper()
 	call := func(method string, p map[string]any) (any, error) {
 		raw, _ := json.Marshal(p)
-		return n.uploadCall(method, raw)
+		return uploadCall(n, method, raw)
 	}
 	p["size"] = len(data)
 	res, err := call("file.upload.begin", p)

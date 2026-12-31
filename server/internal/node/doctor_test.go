@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 // doctorEnv is a node directory, an executable standing in for personad, and the sockets and Claude settings the
 // doctor looks at, all under one temp directory.
 type doctorEnv struct {
-	opts DoctorOptions
+	opts doctor.Options
 	n    *Node
 }
 
@@ -42,7 +43,7 @@ func newDoctorEnv(t *testing.T) *doctorEnv {
 	dir := mkdir(t, filepath.Join(root, "node"))
 	return &doctorEnv{
 		n: &Node{home: root, dir: dir, bin: bin},
-		opts: DoctorOptions{
+		opts: doctor.Options{
 			Dir: dir, Bin: bin,
 			NodeSock: filepath.Join(root, "n.sock"), RuntimeSock: filepath.Join(root, "r.sock"), HerdrSock: filepath.Join(root, "h.sock"),
 			ClaudeConfigDir: mkdir(t, filepath.Join(root, "claude")),
@@ -99,7 +100,7 @@ func (e *doctorEnv) healthy(t *testing.T) {
 	listenPlain(t, e.opts.HerdrSock, herdr.Listen)
 }
 
-func doctorCheckNamed(t *testing.T, rep doctor.Report, name string) DoctorCheck {
+func doctorCheckNamed(t *testing.T, rep doctor.Report, name string) doctor.Check {
 	t.Helper()
 	for _, c := range rep.Checks {
 		if c.Name == name {
@@ -107,10 +108,10 @@ func doctorCheckNamed(t *testing.T, rep doctor.Report, name string) DoctorCheck 
 		}
 	}
 	t.Fatalf("no check %q in %+v", name, rep.Checks)
-	return DoctorCheck{}
+	return doctor.Check{}
 }
 
-func wantStatus(t *testing.T, rep doctor.Report, name, status, state string) DoctorCheck {
+func wantStatus(t *testing.T, rep doctor.Report, name, status, state string) doctor.Check {
 	t.Helper()
 	c := doctorCheckNamed(t, rep, name)
 	if c.Status != status || c.State != state {
@@ -122,16 +123,16 @@ func wantStatus(t *testing.T, rep doctor.Report, name, status, state string) Doc
 func TestDoctorHealthyNode(t *testing.T) {
 	e := newDoctorEnv(t)
 	e.healthy(t)
-	rep := RunDoctor(context.Background(), e.opts)
+	rep := runDoctorTest(context.Background(), e.opts)
 	if !rep.OK {
 		t.Errorf("not ok: %+v", rep.Checks)
 	}
 	for _, name := range []string{"node.sock", "runtime.sock", "command-paths", "claude-version", "herdr", "global-permission-hooks"} {
-		wantStatus(t, rep, name, DoctorOK, "")
+		wantStatus(t, rep, name, doctor.DoctorOK, "")
 	}
 	// What the node wrote at startup is what the doctor expects: the two share the generator.
 	for _, name := range append(slices.Clone(generatedGroups), agentPluginGroup) {
-		wantStatus(t, rep, name, DoctorOK, "current")
+		wantStatus(t, rep, name, doctor.DoctorOK, "current")
 	}
 }
 
@@ -146,29 +147,29 @@ func TestDoctorStaleAndMissingFiles(t *testing.T) {
 	if err := (&Node{dir: e.opts.Dir, bin: other}).writeClaudeConfig(); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(context.Background(), e.opts)
+	rep := runDoctorTest(context.Background(), e.opts)
 	if !rep.OK {
 		t.Errorf("stale files alone must not fail: %+v", rep.Checks)
 	}
 	for _, name := range generatedGroups {
-		wantStatus(t, rep, name, DoctorWarn, "stale")
+		wantStatus(t, rep, name, doctor.DoctorWarn, "stale")
 	}
-	wantStatus(t, rep, agentPluginGroup, DoctorOK, "current") // does not name the program
+	wantStatus(t, rep, agentPluginGroup, doctor.DoctorOK, "current") // does not name the program
 
 	// A file gone, part of a plugin gone, and the skills plugin gone.
 	os.Remove(filepath.Join(e.opts.Dir, "claude-settings.json"))
 	os.Remove(filepath.Join(e.opts.Dir, "assistant-hooks", "hooks", "hooks.json"))
 	os.RemoveAll(filepath.Join(e.opts.Dir, agentPluginGroup))
-	rep = RunDoctor(context.Background(), e.opts)
+	rep = runDoctorTest(context.Background(), e.opts)
 	if rep.OK {
 		t.Errorf("a missing settings file must fail: %+v", rep.Checks)
 	}
 	wantStatus(t, rep, "claude-settings.json", doctor.DoctorFail, "missing")
-	c := wantStatus(t, rep, "assistant-hooks", DoctorWarn, "stale")
+	c := wantStatus(t, rep, "assistant-hooks", doctor.DoctorWarn, "stale")
 	if !slices.Contains(c.Items, "missing assistant-hooks/hooks/hooks.json") {
 		t.Errorf("items %v", c.Items)
 	}
-	wantStatus(t, rep, agentPluginGroup, DoctorWarn, "missing") // only the office skill is lost: not a failure
+	wantStatus(t, rep, agentPluginGroup, doctor.DoctorWarn, "missing") // only the office skill is lost: not a failure
 }
 
 func TestDoctorStandaloneMCPPolicy(t *testing.T) {
@@ -211,18 +212,18 @@ func TestDoctorStandaloneMCPPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rep := RunDoctor(ctx, e.opts)
+			rep := runDoctorTest(ctx, e.opts)
 			var fixed []string
 			if tc.staleBytes {
-				wantStatus(t, rep, "mcp.json", DoctorWarn, "stale")
+				wantStatus(t, rep, "mcp.json", doctor.DoctorWarn, "stale")
 				fixed = []string{"mcp.json"}
 			} else {
-				wantStatus(t, rep, "mcp.json", DoctorOK, "current")
+				wantStatus(t, rep, "mcp.json", doctor.DoctorOK, "current")
 			}
 
 			e.opts.Fix = true
-			rep = RunDoctor(ctx, e.opts)
-			wantStatus(t, rep, "mcp.json", DoctorOK, "current")
+			rep = runDoctorTest(ctx, e.opts)
+			wantStatus(t, rep, "mcp.json", doctor.DoctorOK, "current")
 			if !slices.Equal(rep.Fixed, fixed) {
 				t.Errorf("fixed %v, want %v", rep.Fixed, fixed)
 			}
@@ -238,8 +239,8 @@ func TestDoctorStandaloneMCPPolicy(t *testing.T) {
 			if err := os.Remove(filepath.Join(e.opts.Dir, settings)); err != nil {
 				t.Fatal(err)
 			}
-			rep = RunDoctor(ctx, e.opts)
-			wantStatus(t, rep, settings, DoctorOK, "current")
+			rep = runDoctorTest(ctx, e.opts)
+			wantStatus(t, rep, settings, doctor.DoctorOK, "current")
 			if !slices.Equal(rep.Fixed, []string{settings}) {
 				t.Errorf("fixed %v, want [%s]", rep.Fixed, settings)
 			}
@@ -271,14 +272,14 @@ func TestDoctorKnowsTheUnversionedAgentPlugin(t *testing.T) {
 	writeFile(t, filepath.Join(root, ".claude-plugin", "plugin.json"), `{"name":"persona","version":"0123456789ab"}`)
 	writeFile(t, old, "#!/bin/sh\n")
 	writeFile(t, filepath.Join(root, ".persona-builtin"), "0123456789ab\n")
-	rep := RunDoctor(context.Background(), e.opts)
-	c := wantStatus(t, rep, agentPluginGroup, DoctorWarn, "stale")
+	rep := runDoctorTest(context.Background(), e.opts)
+	c := wantStatus(t, rep, agentPluginGroup, doctor.DoctorWarn, "stale")
 	if !slices.Equal(c.Items, []string{"unversioned"}) {
 		t.Errorf("items %v", c.Items)
 	}
 	e.opts.Fix = true
-	rep = RunDoctor(context.Background(), e.opts)
-	wantStatus(t, rep, agentPluginGroup, DoctorOK, "current")
+	rep = runDoctorTest(context.Background(), e.opts)
+	wantStatus(t, rep, agentPluginGroup, doctor.DoctorOK, "current")
 	if !slices.Contains(rep.Fixed, agentPluginGroup) {
 		t.Errorf("fixed %v", rep.Fixed)
 	}
@@ -310,7 +311,7 @@ func TestDoctorFixRewritesOnlyGeneratedFiles(t *testing.T) {
 	before := sha256.Sum256(mustRead(t, global))
 
 	// Without --fix nothing is written.
-	rep := RunDoctor(context.Background(), e.opts)
+	rep := runDoctorTest(context.Background(), e.opts)
 	if len(rep.Fixed) != 0 || rep.OK {
 		t.Fatalf("read-only run: %+v", rep)
 	}
@@ -319,7 +320,7 @@ func TestDoctorFixRewritesOnlyGeneratedFiles(t *testing.T) {
 	}
 
 	e.opts.Fix = true
-	rep = RunDoctor(context.Background(), e.opts)
+	rep = runDoctorTest(context.Background(), e.opts)
 	if !rep.OK {
 		t.Errorf("after fix: %+v", rep.Checks)
 	}
@@ -327,7 +328,7 @@ func TestDoctorFixRewritesOnlyGeneratedFiles(t *testing.T) {
 		t.Errorf("fixed %v", rep.Fixed)
 	}
 	for _, name := range generatedGroups {
-		wantStatus(t, rep, name, DoctorOK, "current")
+		wantStatus(t, rep, name, doctor.DoctorOK, "current")
 	}
 	if sha256.Sum256(mustRead(t, global)) != before {
 		t.Error("the user's global settings changed")
@@ -336,7 +337,7 @@ func TestDoctorFixRewritesOnlyGeneratedFiles(t *testing.T) {
 		t.Error("a file the doctor does not own changed")
 	}
 	// Nothing to fix: nothing reported.
-	if rep = RunDoctor(context.Background(), e.opts); len(rep.Fixed) != 0 {
+	if rep = runDoctorTest(context.Background(), e.opts); len(rep.Fixed) != 0 {
 		t.Errorf("fixed again: %v", rep.Fixed)
 	}
 }
@@ -355,7 +356,7 @@ func TestDoctorSockets(t *testing.T) {
 	e.healthy(t)
 	// node.sock deleted under a running node (the redeploy that started this): fail.
 	os.Remove(e.opts.NodeSock)
-	rep := RunDoctor(context.Background(), e.opts)
+	rep := runDoctorTest(context.Background(), e.opts)
 	if rep.OK {
 		t.Error("a missing node.sock must fail")
 	}
@@ -369,12 +370,12 @@ func TestDoctorSockets(t *testing.T) {
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	ln.Close()
 	os.Remove(e.opts.RuntimeSock)
-	rep = RunDoctor(context.Background(), e.opts)
+	rep = runDoctorTest(context.Background(), e.opts)
 	wantStatus(t, rep, "node.sock", doctor.DoctorFail, "")
 	if !strings.Contains(doctorCheckNamed(t, rep, "node.sock").Detail, "连不上") {
 		t.Errorf("detail %q", doctorCheckNamed(t, rep, "node.sock").Detail)
 	}
-	wantStatus(t, rep, "runtime.sock", DoctorWarn, "") // optional: no runtime may be wanted
+	wantStatus(t, rep, "runtime.sock", doctor.DoctorWarn, "") // optional: no runtime may be wanted
 }
 
 // ping changes nothing and says which program, build, executable and process answer (persona-link node switch waits for
@@ -481,15 +482,15 @@ func TestSplitBinaryDoctorResolvesPersonaNode(t *testing.T) {
 	opts.CodexHooks = nil
 	opts.CodexHooksFix = nil
 
-	rep := RunDoctor(context.Background(), opts)
+	rep := runDoctorTest(context.Background(), opts)
 	for _, name := range append(slices.Clone(generatedGroups), agentPluginGroup) {
-		wantStatus(t, rep, name, DoctorOK, "current")
+		wantStatus(t, rep, name, doctor.DoctorOK, "current")
 	}
-	wantStatus(t, rep, agyHooksCheck, DoctorOK, "")
+	wantStatus(t, rep, agyHooksCheck, doctor.DoctorOK, "")
 
 	// Running --fix must not rewrite persona-node files back to personad.
 	opts.Fix = true
-	rep = RunDoctor(context.Background(), opts)
+	rep = runDoctorTest(context.Background(), opts)
 	if len(rep.Fixed) != 0 {
 		t.Fatalf("--fix rewrote healthy split-binary files: %v", rep.Fixed)
 	}
@@ -499,23 +500,23 @@ func TestSplitBinaryDoctorResolvesPersonaNode(t *testing.T) {
 
 	// Backward compatibility: older node / standby ping reporting only program="persona-node" without bin.
 	n.bin = ""
-	if got := nodeProgramForDir(context.Background(), sock, root, dir, personadBin); got != nodeBin {
-		t.Fatalf("nodeProgramForDir without ping bin = %q, want %q", got, nodeBin)
+	if got := doctor.ResolveNodeProgram(context.Background(), sock, root, dir, personadBin); got != nodeBin {
+		t.Fatalf("doctor.ResolveNodeProgram without ping bin = %q, want %q", got, nodeBin)
 	}
 
 	// Non-split node reporting program="personad" keeps personad even when persona-node sits beside it.
 	n.Program = "personad"
-	if got := nodeProgramForDir(context.Background(), sock, root, dir, personadBin); got != personadBin {
-		t.Fatalf("nodeProgramForDir when personad serves socket = %q, want %q", got, personadBin)
+	if got := doctor.ResolveNodeProgram(context.Background(), sock, root, dir, personadBin); got != personadBin {
+		t.Fatalf("doctor.ResolveNodeProgram when personad serves socket = %q, want %q", got, personadBin)
 	}
 
 	// Offline split-binary install (no socket): resolves sibling persona-node unless PERSONA_SPLIT_PROGRAMS=0.
-	if got := nodeProgramForDir(context.Background(), filepath.Join(root, "missing.sock"), root, dir, personadBin); got != nodeBin {
-		t.Fatalf("offline nodeProgramForDir = %q, want %q", got, nodeBin)
+	if got := doctor.ResolveNodeProgram(context.Background(), filepath.Join(root, "missing.sock"), root, dir, personadBin); got != nodeBin {
+		t.Fatalf("offline doctor.ResolveNodeProgram = %q, want %q", got, nodeBin)
 	}
 	t.Setenv("PERSONA_SPLIT_PROGRAMS", "0")
-	if got := nodeProgramForDir(context.Background(), filepath.Join(root, "missing.sock"), root, dir, personadBin); got != personadBin {
-		t.Fatalf("offline nodeProgramForDir with split disabled = %q, want %q", got, personadBin)
+	if got := doctor.ResolveNodeProgram(context.Background(), filepath.Join(root, "missing.sock"), root, dir, personadBin); got != personadBin {
+		t.Fatalf("offline doctor.ResolveNodeProgram with split disabled = %q, want %q", got, personadBin)
 	}
 }
 
@@ -574,7 +575,7 @@ func TestDoctorCommandPaths(t *testing.T) {
 	if err := os.Remove(e.opts.Bin); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(context.Background(), e.opts)
+	rep := runDoctorTest(context.Background(), e.opts)
 	c := wantStatus(t, rep, "command-paths", doctor.DoctorFail, "")
 	if len(c.Items) != 1 || !strings.Contains(c.Items[0], "not found") {
 		t.Errorf("items %v", c.Items)
@@ -583,13 +584,13 @@ func TestDoctorCommandPaths(t *testing.T) {
 	if err := os.WriteFile(e.opts.Bin, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c = doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "command-paths")
+	c = doctorCheckNamed(t, runDoctorTest(context.Background(), e.opts), "command-paths")
 	if c.Status != doctor.DoctorFail || !strings.Contains(strings.Join(c.Items, ";"), "not executable") {
 		t.Errorf("not executable: %+v", c)
 	}
 	// Nothing generated yet: nothing to check, said so.
 	empty := newDoctorEnv(t)
-	wantStatus(t, RunDoctor(context.Background(), empty.opts), "command-paths", DoctorWarn, "")
+	wantStatus(t, runDoctorTest(context.Background(), empty.opts), "command-paths", doctor.DoctorWarn, "")
 }
 
 // TestShellFirstWordRootAssign checks the node's own directory prefix in front
@@ -605,9 +606,9 @@ func TestShellFirstWordRootAssign(t *testing.T) {
 
 func TestDoctorClaudeVersion(t *testing.T) {
 	e := newDoctorEnv(t)
-	for v, status := range map[string]string{"": DoctorWarn, "2.0.9": DoctorWarn, "2.1.0": DoctorOK, "3.0.1-beta": DoctorOK} {
+	for v, status := range map[string]string{"": doctor.DoctorWarn, "2.0.9": doctor.DoctorWarn, "2.1.0": doctor.DoctorOK, "3.0.1-beta": doctor.DoctorOK} {
 		e.opts.ClaudeVersion = func(context.Context) string { return v }
-		if c := doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "claude-version"); c.Status != status {
+		if c := doctorCheckNamed(t, runDoctorTest(context.Background(), e.opts), "claude-version"); c.Status != status {
 			t.Errorf("version %q: %s (%s), want %s", v, c.Status, c.Detail, status)
 		}
 	}
@@ -618,30 +619,30 @@ func TestDoctorClaudeVersion(t *testing.T) {
 func TestDoctorClaudeVersionUnanswered(t *testing.T) {
 	e := newDoctorEnv(t)
 	e.opts.ClaudeProbe = func(context.Context) (string, bool) { return "", false }
-	if c := doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "claude-version"); c.Status != DoctorWarn || c.State != doctor.ClaudeVersionUnanswered {
+	if c := doctorCheckNamed(t, runDoctorTest(context.Background(), e.opts), "claude-version"); c.Status != doctor.DoctorWarn || c.State != doctor.ClaudeVersionUnanswered {
 		t.Errorf("unanswered: %+v", c)
 	}
 	e.opts.ClaudeProbe = func(context.Context) (string, bool) { return "", true }
-	if c := doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "claude-version"); c.Status != DoctorWarn || c.State != "" {
+	if c := doctorCheckNamed(t, runDoctorTest(context.Background(), e.opts), "claude-version"); c.Status != doctor.DoctorWarn || c.State != "" {
 		t.Errorf("missing: %+v", c)
 	}
 	e.opts.ClaudeProbe = func(context.Context) (string, bool) { return "2.1.322", false }
-	if c := doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "claude-version"); c.Status != DoctorOK || c.State != "" {
+	if c := doctorCheckNamed(t, runDoctorTest(context.Background(), e.opts), "claude-version"); c.Status != doctor.DoctorOK || c.State != "" {
 		t.Errorf("found: %+v", c)
 	}
 }
 
 func TestDoctorHerdr(t *testing.T) {
 	e := newDoctorEnv(t)
-	wantStatus(t, RunDoctor(context.Background(), e.opts), "herdr", DoctorWarn, "") // not running: only a warning
+	wantStatus(t, runDoctorTest(context.Background(), e.opts), "herdr", doctor.DoctorWarn, "") // not running: only a warning
 	listenPlain(t, e.opts.HerdrSock, herdr.Listen)
-	wantStatus(t, RunDoctor(context.Background(), e.opts), "herdr", DoctorOK, "")
+	wantStatus(t, runDoctorTest(context.Background(), e.opts), "herdr", doctor.DoctorOK, "")
 }
 
 func TestDoctorGlobalPermissionHooks(t *testing.T) {
 	e := newDoctorEnv(t)
 	global := filepath.Join(e.opts.ClaudeConfigDir, "settings.json")
-	wantStatus(t, RunDoctor(context.Background(), e.opts), "global-permission-hooks", DoctorOK, "")
+	wantStatus(t, runDoctorTest(context.Background(), e.opts), "global-permission-hooks", doctor.DoctorOK, "")
 
 	long := "other-tool " + strings.Repeat("x", 200)
 	body := `{"hooks":{"PermissionRequest":[
@@ -651,8 +652,8 @@ func TestDoctorGlobalPermissionHooks(t *testing.T) {
 	if err := os.WriteFile(global, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rep := RunDoctor(context.Background(), e.opts)
-	c := wantStatus(t, rep, "global-permission-hooks", DoctorWarn, "")
+	rep := runDoctorTest(context.Background(), e.opts)
+	c := wantStatus(t, rep, "global-permission-hooks", doctor.DoctorWarn, "")
 	if len(c.Items) != 2 || c.Items[0] != "tool-a gate" || len([]rune(c.Items[1])) > 82 || !strings.HasSuffix(c.Items[1], "…") {
 		t.Errorf("only the 2 synchronous PermissionRequest hooks, cut short: %q", c.Items)
 	}
@@ -667,19 +668,19 @@ func TestDoctorGlobalPermissionHooks(t *testing.T) {
 	}
 	// A warning never fails the run.
 	e.healthy(t)
-	if rep = RunDoctor(context.Background(), e.opts); !rep.OK {
+	if rep = runDoctorTest(context.Background(), e.opts); !rep.OK {
 		t.Errorf("not ok: %+v", rep.Checks)
 	}
 	if err := os.WriteFile(global, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wantStatus(t, RunDoctor(context.Background(), e.opts), "global-permission-hooks", DoctorWarn, "")
+	wantStatus(t, runDoctorTest(context.Background(), e.opts), "global-permission-hooks", doctor.DoctorWarn, "")
 }
 
 // The JSON is what scripts read: the same checks in the same order, every field there, no null lists.
 func TestDoctorJSONIsStable(t *testing.T) {
 	e := newDoctorEnv(t)
-	b, err := json.Marshal(RunDoctor(context.Background(), e.opts))
+	b, err := json.Marshal(runDoctorTest(context.Background(), e.opts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -712,10 +713,10 @@ func TestDoctorJSONIsStable(t *testing.T) {
 
 func TestDoctorCommandArgs(t *testing.T) {
 	var out strings.Builder
-	if _, err := DoctorCommand(context.Background(), []string{"extra"}, &out); err == nil {
+	if _, err := doctor.RunCommand(context.Background(), []string{"extra"}, &out, DefaultDoctorOptions, PreflightChild); err == nil {
 		t.Error("a positional argument is refused")
 	}
-	if _, err := DoctorCommand(context.Background(), []string{"--nope"}, &out); err == nil {
+	if _, err := doctor.RunCommand(context.Background(), []string{"--nope"}, &out, DefaultDoctorOptions, PreflightChild); err == nil {
 		t.Error("an unknown flag is refused")
 	}
 }
@@ -730,12 +731,12 @@ func TestCheckAgentSandbox(t *testing.T) {
 		status string
 		words  []string
 	}{
-		{"off", macSandbox, false, nil, DoctorOK, []string{"未开启", "本机可以开启"}},
-		{"off on linux without bwrap", sandbox.Support{OS: "linux", Why: "机器上没有 bwrap"}, false, nil, DoctorOK, []string{"未开启", "工具不可用", "bwrap"}},
-		{"on", macSandbox, true, &sandbox.AgentStatus{State: sandbox.AgentActive}, DoctorOK, []string{"已开启", "已在沙箱里", "docker", "sudo", "herdr", "personad launch"}},
-		{"on on linux without bwrap", sandbox.Support{OS: "linux", Why: "机器上没有 bwrap"}, true, nil, DoctorWarn, []string{"工具不可用", "bwrap"}},
-		{"on without sandbox-exec", sandbox.Support{OS: "darwin", Why: "机器上没有 sandbox-exec"}, true, nil, DoctorWarn, []string{"工具不可用", "sandbox-exec"}},
-		{"a start skipped", macSandbox, true, &sandbox.AgentStatus{State: sandbox.AgentSkipped, Why: "Claude 开了自带 sandbox"}, DoctorWarn, []string{"跳过", "Claude 开了自带 sandbox"}},
+		{"off", macSandbox, false, nil, doctor.DoctorOK, []string{"未开启", "本机可以开启"}},
+		{"off on linux without bwrap", sandbox.Support{OS: "linux", Why: "机器上没有 bwrap"}, false, nil, doctor.DoctorOK, []string{"未开启", "工具不可用", "bwrap"}},
+		{"on", macSandbox, true, &sandbox.AgentStatus{State: sandbox.AgentActive}, doctor.DoctorOK, []string{"已开启", "已在沙箱里", "docker", "sudo", "herdr", "personad launch"}},
+		{"on on linux without bwrap", sandbox.Support{OS: "linux", Why: "机器上没有 bwrap"}, true, nil, doctor.DoctorWarn, []string{"工具不可用", "bwrap"}},
+		{"on without sandbox-exec", sandbox.Support{OS: "darwin", Why: "机器上没有 sandbox-exec"}, true, nil, doctor.DoctorWarn, []string{"工具不可用", "sandbox-exec"}},
+		{"a start skipped", macSandbox, true, &sandbox.AgentStatus{State: sandbox.AgentSkipped, Why: "Claude 开了自带 sandbox"}, doctor.DoctorWarn, []string{"跳过", "Claude 开了自带 sandbox"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -744,7 +745,7 @@ func TestCheckAgentSandbox(t *testing.T) {
 			if c.record != nil {
 				recordAgentSandbox(n.dir, "launch claude", *c.record)
 			}
-			got := checkAgentSandbox(n.dir)
+			got := doctor.CheckAgentSandbox(n.dir, i18n.Default, agentSandboxOn, agentSandboxProbe, sandboxStatusPort)
 			if got.Name != "agent-sandbox" || got.Status != c.status {
 				t.Errorf("%+v", got)
 			}
@@ -759,8 +760,8 @@ func TestCheckAgentSandbox(t *testing.T) {
 		agentSandboxFakes(t, sandbox.Support{OS: "linux", Bwrap: "/usr/bin/bwrap"})
 		n := agentNode(t, true)
 		recordAgentSandbox(n.dir, "launch claude", sandbox.AgentStatus{State: sandbox.AgentActive})
-		got := checkAgentSandbox(n.dir)
-		if got.Status != DoctorOK {
+		got := doctor.CheckAgentSandbox(n.dir, i18n.Default, agentSandboxOn, agentSandboxProbe, sandboxStatusPort)
+		if got.Status != doctor.DoctorOK {
 			t.Fatalf("%+v", got)
 		}
 		for _, want := range []string{"已开启", "已在沙箱里", "这台电脑上的 Persona 重启后", "一并重启", "node.sock"} {

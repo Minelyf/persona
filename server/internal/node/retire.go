@@ -54,7 +54,7 @@ const (
 )
 
 // stopRounds and stopWait bound session.stop: each round presses Ctrl+C twice and waits up to stopWait for the agent
-// to leave its pane. A working Claude takes a round to interrupt its turn and another to quit (tests shorten them).
+// to leave its pane. A working Claude takes a round to interrupt its turn and another to quit (tests doctor.Shorten them).
 var (
 	stopRounds = 3
 	stopWait   = 2 * time.Second

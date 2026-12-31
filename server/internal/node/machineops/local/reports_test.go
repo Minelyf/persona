@@ -1,9 +1,7 @@
-package node
+package local
 
 import (
 	"encoding/json"
-	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +11,31 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func reportUpload(t *testing.T, home, dir string, dest, space, name string, data []byte) proto.UploadedFile {
+	t.Helper()
+	t.Setenv("PERSONA_HOME", filepath.Join(home, ".persona"))
+	svc := newUploadService(home, dir, nil, nil, NewUploads(testUploadFS{}))
+	begin := map[string]any{"name": name, "size": len(data), "dest": dest}
+	if space != "" {
+		begin["health_dir"] = space
+	}
+	out, err := svc.Call("file.upload.begin", mustJSONReport(begin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := out.(map[string]any)["upload_id"].(string)
+	if _, err := svc.Call("file.upload.chunk", mustJSONReport(map[string]any{"upload_id": id, "offset": 0, "data": data})); err != nil {
+		t.Fatal(err)
+	}
+	end, err := svc.Call("file.upload.end", mustJSONReport(map[string]any{"upload_id": id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return end.(proto.UploadedFile)
+}
+
+func mustJSONReport(v any) []byte { b, _ := json.Marshal(v); return b }
 
 func writeReports(t *testing.T, dir string, names ...string) {
 	t.Helper()
@@ -33,7 +56,7 @@ func writeReports(t *testing.T, dir string, names ...string) {
 
 func TestHealthReportsPairRecordsNewestFirst(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "reports")
-	list, err := listHealthReports(dir)
+	list, err := ListHealthReports(dir)
 	if err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("no directory yet: %v, %v", list, err)
 	}
@@ -44,7 +67,7 @@ func TestHealthReportsPairRecordsNewestFirst(t *testing.T) {
 	if err := os.Symlink("/etc/hosts", filepath.Join(dir, "link.pdf")); err != nil {
 		t.Fatal(err)
 	}
-	list, err = listHealthReports(dir)
+	list, err = ListHealthReports(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +89,7 @@ func TestHealthReportsPairRecordsNewestFirst(t *testing.T) {
 func TestDeleteHealthReportTakesItsRecord(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "reports")
 	writeReports(t, dir, "a.pdf", "a.md", "b.pdf", "c.pdf", "c.png", "c.md")
-	if err := deleteHealthReport(dir, "a.pdf"); err != nil {
+	if err := DeleteHealthReport(dir, "a.pdf"); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{"a.pdf": false, "a.md": false, "b.pdf": true} {
@@ -75,20 +98,20 @@ func TestDeleteHealthReportTakesItsRecord(t *testing.T) {
 		}
 	}
 	// Two originals share the record: it stays until the last of them goes.
-	if err := deleteHealthReport(dir, "c.pdf"); err != nil {
+	if err := DeleteHealthReport(dir, "c.pdf"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "c.md")); err != nil {
 		t.Fatal("the record went with one of two originals")
 	}
-	if err := deleteHealthReport(dir, "c.png"); err != nil {
+	if err := DeleteHealthReport(dir, "c.png"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "c.md")); err == nil {
 		t.Fatal("the record outlived its last original")
 	}
 	// Already gone (another device): fine.
-	if err := deleteHealthReport(dir, "a.pdf"); err != nil {
+	if err := DeleteHealthReport(dir, "a.pdf"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -102,7 +125,7 @@ func TestDeleteHealthReportStaysInItsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"", ".", "..", "../outside.pdf", "sub/../../outside.pdf", filepath.Join(root, "outside.pdf"), `..\outside.pdf`, ".hidden", "link.pdf"} {
-		if err := deleteHealthReport(dir, name); err == nil {
+		if err := DeleteHealthReport(dir, name); err == nil {
 			t.Errorf("%q was accepted", name)
 		}
 	}
@@ -115,12 +138,10 @@ func TestDeleteHealthReportStaysInItsDirectory(t *testing.T) {
 }
 
 func TestHealthReportsCall(t *testing.T) {
-	n := &Node{dir: t.TempDir(), home: t.TempDir(), logger: log.New(io.Discard, "", 0)}
-	out, err := callUpload(t, n, proto.UploadDestHealth, "体检.pdf", []byte("%PDF"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := n.healthReportsCall("health.reports.list", nil)
+	home := t.TempDir()
+	dir := t.TempDir()
+	out := reportUpload(t, home, dir, proto.UploadDestHealth, "", "体检.pdf", []byte("%PDF"))
+	got, err := ReportsCall(home, nil, "health.reports.list", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +150,7 @@ func TestHealthReportsCall(t *testing.T) {
 		t.Fatalf("got %+v", list)
 	}
 	params, _ := json.Marshal(map[string]string{"name": list[0].Name})
-	if _, err := n.healthReportsCall("health.reports.delete", params); err != nil {
+	if _, err := ReportsCall(home, nil, "health.reports.delete", params); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(out.Path); err == nil {
@@ -141,14 +162,15 @@ func TestHealthReportsCall(t *testing.T) {
 // (health_dir, echoed), lists and deletes only its own; the built-in's stays where it was; any other name is refused.
 func TestHealthReportsOfAManagersSpace(t *testing.T) {
 	home := t.TempDir()
+	dataDir := t.TempDir()
 	t.Setenv("PERSONA_HOME", filepath.Join(home, ".persona"))
-	n := &Node{dir: t.TempDir(), home: home, logger: log.New(io.Discard, "", 0)}
+	svc := newUploadService(home, dataDir, nil, nil, NewUploads(testUploadFS{}))
 	call := func(method string, p map[string]any) (any, error) {
 		raw, _ := json.Marshal(p)
 		if strings.HasPrefix(method, "health.reports") {
-			return n.healthReportsCall(method, raw)
+			return ReportsCall(home, nil, method, raw)
 		}
-		return n.uploadCall(method, raw)
+		return svc.Call(method, raw)
 	}
 	upload := func(space, name string) (proto.UploadedFile, error) {
 		p := map[string]any{"name": name, "size": 4, "dest": proto.UploadDestHealth}

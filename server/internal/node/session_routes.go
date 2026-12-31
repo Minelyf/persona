@@ -364,7 +364,7 @@ func (n *Node) doctorSessionRoutesList() []doctorSessionRoutes {
 	return out
 }
 
-func (n *Node) sessionRoutesCheckIn(_ context.Context, lang i18n.Lang) (DoctorCheck, bool) {
+func (n *Node) sessionRoutesCheckIn(_ context.Context, lang i18n.Lang) (doctor.Check, bool) {
 	return formatSessionRoutesCheck(n.doctorSessionRoutesList(), lang)
 }
 
@@ -398,12 +398,12 @@ func sessionRoutesFromNode(sock string) func(context.Context) ([]doctorSessionRo
 	}
 }
 
-func sessionRoutesCheckFromNode(sock string) func(context.Context, i18n.Lang) (DoctorCheck, bool) {
+func sessionRoutesCheckFromNode(sock string) func(context.Context, i18n.Lang) (doctor.Check, bool) {
 	ask := sessionRoutesFromNode(sock)
-	return func(ctx context.Context, lang i18n.Lang) (DoctorCheck, bool) {
+	return func(ctx context.Context, lang i18n.Lang) (doctor.Check, bool) {
 		sessions, err := ask(ctx)
 		if err != nil {
-			return DoctorCheck{}, false
+			return doctor.Check{}, false
 		}
 		return formatSessionRoutesCheck(sessions, lang)
 	}
@@ -435,20 +435,20 @@ func formatDoctorSessionRouteItem(entry doctorSessionRoutes) string {
 
 // formatSessionRoutesCheck reports sessions reachable through more than one Persona-side route (#12604).
 // Omitted when every session has at most one route (Principle 2: progressive disclosure).
-func formatSessionRoutesCheck(sessions []doctorSessionRoutes, lang i18n.Lang) (DoctorCheck, bool) {
+func formatSessionRoutesCheck(sessions []doctorSessionRoutes, lang i18n.Lang) (doctor.Check, bool) {
 	if len(sessions) == 0 {
-		return DoctorCheck{}, false
+		return doctor.Check{}, false
 	}
 	items := make([]string, len(sessions))
 	for i, entry := range sessions {
 		items[i] = formatDoctorSessionRouteItem(entry)
 	}
-	return DoctorCheck{
+	return doctor.Check{
 		Name:   sessionRoutesCheck,
-		Status: DoctorOK,
+		Status: doctor.DoctorOK,
 		Detail: i18n.T(lang, "node-doctor.session_routes_found", i18n.Args{
 			"count": len(sessions),
-			"first": shorten(items[0], 120),
+			"first": doctor.Shorten(items[0], 120),
 		}),
 		Items: items,
 	}, true

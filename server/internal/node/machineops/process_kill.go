@@ -105,3 +105,12 @@ func processKillRefusal(code, message string, data processKillData) error {
 	b, _ := json.Marshal(data)
 	return &rpc.Error{Code: code, Message: message, Data: b}
 }
+
+// ProcessKillCall decodes machine.process.kill and runs the guardrail with the supplied process seam.
+func ProcessKillCall(ctx context.Context, raw json.RawMessage, deps ProcessKillDeps) (any, error) {
+	var p proto.MachineProcessKillParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, errors.New("bad machine.process.kill params")
+	}
+	return KillProcess(ctx, p, deps)
+}

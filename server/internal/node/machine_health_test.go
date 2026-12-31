@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sysmon"
@@ -63,11 +65,11 @@ func TestStartHealthRefusalCodedRPCError(t *testing.T) {
 	ctx := context.Background()
 	n, _ := testNode(t)
 	fakeHealth(n, []proto.MachineProblem{lowDisk}, nil)
-	if err := n.startHealthRefusal(ctx, "/data/app"); err != nil {
+	if err := machineops.StartRefusal(ctx, n.health.StartBlocking(ctx, "/data/app", time.Now(), n.home, n.dir, n.logf)); err != nil {
 		t.Fatalf("warnings must not refuse start: %v", err)
 	}
 	fakeHealth(n, []proto.MachineProblem{{Kind: proto.ProblemOpenFiles, Severity: proto.ProblemCritical, Used: 1010, Limit: 1024}}, nil)
-	err := n.startHealthRefusal(ctx, "")
+	err := machineops.StartRefusal(ctx, n.health.StartBlocking(ctx, "", time.Now(), n.home, n.dir, n.logf))
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.MachineUnhealthy {
 		t.Fatalf("expected coded refusal, got %v", err)

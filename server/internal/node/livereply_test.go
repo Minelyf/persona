@@ -551,18 +551,18 @@ func TestLiveRepliesPlugin(t *testing.T) {
 		}
 	}
 	// The doctor finds the program of the exec-form hook, space and all.
-	if c := doctor.CheckCommandPathsIn(n.dir, i18n.Default); c.Status != DoctorOK {
+	if c := doctor.CheckCommandPathsIn(n.dir, i18n.Default); c.Status != doctor.DoctorOK {
 		t.Fatalf("command paths: %+v", c)
 	}
 	// It is part of the Agents' hooks for the doctor: current now, stale when it goes, and its command checked.
-	if c := checkGenerated(DoctorOptions{Dir: n.dir, Bin: n.bin}); c[slices.IndexFunc(c, func(c DoctorCheck) bool { return c.Name == "claude-hooks" })].Status != DoctorOK {
+	if c := checkGeneratedTest(doctor.Options{Dir: n.dir, Bin: n.bin}); c[slices.IndexFunc(c, func(c doctor.Check) bool { return c.Name == "claude-hooks" })].Status != doctor.DoctorOK {
 		t.Fatalf("doctor: %+v", c)
 	}
 	if err := os.RemoveAll(filepath.Join(n.dir, liveRepliesDir)); err != nil {
 		t.Fatal(err)
 	}
-	c := checkGenerated(DoctorOptions{Dir: n.dir, Bin: n.bin})
-	if got := c[slices.IndexFunc(c, func(c DoctorCheck) bool { return c.Name == "claude-hooks" })]; got.Status == DoctorOK ||
+	c := checkGeneratedTest(doctor.Options{Dir: n.dir, Bin: n.bin})
+	if got := c[slices.IndexFunc(c, func(c doctor.Check) bool { return c.Name == "claude-hooks" })]; got.Status == doctor.DoctorOK ||
 		!slices.Contains(got.Items, "missing "+liveRepliesDir+"/hooks/hooks.json") {
 		t.Fatalf("doctor without the plugin: %+v", got)
 	}

@@ -71,6 +71,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/machineops"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/node/machineops/inputhelper"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	archiveops "github.com/nwverse/persona/server/internal/node/machineops/local/archive"
@@ -205,11 +206,7 @@ type Node struct {
 	serveCtx context.Context
 
 	// doctorAt replaces the places node.doctor looks at (tests; doctor_rpc.go).
-	doctorAt func() DoctorOptions
-	// machineProcs replaces process inspection and signaling in tests (machine_health.go).
-	machineProcs *machineProcsOps
-	// serviceRunner replaces service action commands in tests.
-	serviceRunner *machineServiceRunner
+	doctorAt func() doctor.Options
 	// fileReadDeps replaces file.read's filesystem operations in tests.
 	fileReadDeps   *filelocal.FileReadDeps
 	workspaceState localws.State
@@ -219,7 +216,7 @@ type Node struct {
 	home                string
 	allowTempCodexHomes bool   // tests with short-lived fixture homes only; production leaves this false
 	pruneBeforeRelock   func() // test seam: mutate liveness/configuration after disk checks and before relocking
-	listHomeAlias       listHomeAlias
+	codexHomeAlias      codexhome.AliasCache
 	sessionScope        *nodeSessionScope
 	dir                 string // ~/.persona
 	exe                 string // this program's file, links followed: what an update replaces ("" in tests: bin)
@@ -397,7 +394,7 @@ type Node struct {
 	freshForks        map[string]bool
 	starts            startLog // sessions starting in the background (starting.go)
 	uploadsOnce       sync.Once
-	uploads           *filelocal.Uploads // files arriving from the phone (machineops/local)
+	uploads           *filelocal.Uploads // phone upload registry (machineops/local)
 	machineFilesOnce  sync.Once
 	machineFiles      *filelocal.Files // file operations and knowledge (machineops/local)
 	machineEditorOnce sync.Once
@@ -765,7 +762,7 @@ func New(version string, args ...any) (*Node, error) {
 	n.syncHerdrHostBlocked()
 	n.resetSignals()
 	n.state = newRecords()
-	go sweepTerminalUploads(dir, time.Now()) // pasted files older than a week (upload_sweep.go)
+	go filelocal.SweepTerminalUploads(dir, time.Now()) // pasted files older than a week (upload_sweep.go)
 	if cacheDir, err := localpath.PrivateCacheDir("transcript-index"); err == nil {
 		diskindex.ConfigureRoot(cacheDir, diskindex.DefaultMaxBytes)
 	}
@@ -969,7 +966,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	go n.quotaWindows().Run(ctx)
 	go n.sampleMetrics(ctx)
 	go nodeerrors.Run(ctx, n.peer) // its own error reports, to the manager (nodeerrors.Report)
-	go n.watchPorts(ctx)
+	go machineops.WatchPorts(ctx, &n.ports, portSources{n}, n.logger.Printf, n.notifySessions)
 	go n.processes.WatchMarks(ctx, markRecords{n})
 	go n.closeFinishedLoop(ctx) // finished Agents' terminals after their grace period (finished_close.go)
 	go n.localWorkspace().RunWorktreeCacheSweepLoop(ctx)
@@ -1347,8 +1344,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return netdiag.Diagnose(ctx, params)
 	case proto.MethodMachineCleanup:
 		return netdiag.Cleanup(ctx, params)
-	case proto.MethodMachineStorageCleanup:
-		return n.machineStorageCleanup(ctx, params)
 	}
 	if method == codexTakeoverPrepare || method == codexTakeoverCommit {
 		return n.codexTakeoverCall(ctx, method, params)
@@ -2992,8 +2987,16 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case methodPreviewServers: // a session folder's dev servers, from its .claude/launch.json (preview_launch.go)
 		return previewlocal.Servers(ctx, params)
 	case methodPreviewStart: // run one of them in a new terminal tab, after the user confirmed its command
-		return previewlocal.Start(ctx, params, panePrefix, n.previewTerminal, n.refreshPreview)
-	case methodPreviewOpen: // a headless browser tab on a dev-server port or a remote URL, on a stream (preview.go)
+
+		return previewlocal.Start(ctx, params, panePrefix,
+			func(ctx context.Context, kind, workspace, cwd, name string) (host.Launcher, *host.Created, error) {
+				return previewlocal.OpenTerminal(ctx, previewTerminalHost{n: n}, kind, workspace, cwd, name)
+			},
+			func(ctx context.Context, launch host.Launcher) {
+				previewlocal.RefreshHost(ctx, previewTerminalHost{n: n}, launch)
+			})
+	case methodPreviewOpen: // a headless browser tab on a port of this computer, on a stream (preview.go)
+
 		return n.preview.Open(ctx, params, n.streams, n.logf)
 	case "space.rename":
 		name, err := n.renameSpace(ctx, p.WorkspaceID, p.Name)

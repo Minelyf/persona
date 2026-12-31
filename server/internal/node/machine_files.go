@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/localpath"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/secgate/taskboundary"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // browserHost adapts the Node path-guard kernel and its filesystem primitives to
@@ -97,7 +100,7 @@ func init() {
 		methodFileUploadBegin, methodFileUploadChunk, methodFileUploadEnd, methodFileUploadAbort,
 	} {
 		nodeRequest(name, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
-			return n.uploadCall(name, raw)
+			return filelocal.CallUpload(n.uploadRegistry(), n.home, n.dir, n.logger.Printf, filesHost{n: n}, name, raw)
 		})
 	}
 	for _, name := range []string{
@@ -276,6 +279,34 @@ func (h filesHost) WritableTree(real string) error      { return h.n.writableTre
 func (h filesHost) WritableDir(path, cwd string) (string, string, error) {
 	return h.n.writableDir(path, cwd)
 }
+
+func (h filesHost) UploadWritableDir(path, cwd string, checks ...func(string) error) (string, string, error) {
+	return h.n.writableDir(path, cwd, checks...)
+}
+
+func (h filesHost) AssistantMigrationWritable(real string) error {
+	return h.n.assistantMigrationWritable(real)
+}
+
+func (h filesHost) BoundaryCheck(sessionID string, requested *proto.BoundaryConstraints, reqCwd string) (func(string) error, bool) {
+	bc := proto.MergeBoundaryConstraints(h.n.sessionBoundaryConstraints(sessionID), requested)
+	if !bc.Active() {
+		return nil, false
+	}
+	cwd := strings.TrimSpace(reqCwd)
+	if cwd == "" && strings.TrimSpace(sessionID) != "" {
+		if st, ok := h.n.state.Get(strings.TrimSpace(sessionID)); ok {
+			cwd = st.Cwd()
+		}
+	}
+	return func(p string) error {
+		if decision := taskboundary.CheckTransferPath(bc, h.n.home, cwd, p); decision.Denied() {
+			return &rpc.Error{Code: proto.CodeReadOnly, Message: decision.Reason()}
+		}
+		return nil
+	}, true
+}
+
 func (h filesHost) IsHome(path string) bool               { return isHome(fold(path), h.n.home) }
 func (h filesHost) RenameExclusive(from, to string) error { return workspace.RenameExclusive(from, to) }
 func (h filesHost) Logger() *log.Logger                   { return h.n.logger }

@@ -474,7 +474,7 @@ func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id
 // cold start still registers within it; when the agy runtime package is missing or the companion never comes up, the
 // wait must end as a failed start instead of polling forever: the hub deadline does not cancel the node handler for
 // session.start, so an unbounded loop pinned the RPC, held the reload active slot and blocked node drain, and left the
-// task dispatching with no failed start for task_retry (#24107). A variable so tests shorten the bound.
+// task dispatching with no failed start for task_retry (#24107). A variable so tests doctor.Shorten the bound.
 var workAgentRegisterWait = 90 * time.Second
 
 // waitWorkAgent waits until herdr reports an agent of herdrName in pane, and answers its session id (its own when it
@@ -539,7 +539,7 @@ func (n *Node) waitWorkAgent(ctx context.Context, pane, herdrName string, exited
 }
 
 // abandonStartWait is how long each cleanup discovery window waits for herdr to report a slow-starting agent.
-// It is a variable so tests can shorten the no-agent path.
+// It is a variable so tests can doctor.Shorten the no-agent path.
 var abandonStartWait = time.Second
 
 func (n *Node) abandonStartAfterDone(ctx context.Context, created *host.Created, kind string, done func(), err error) error {

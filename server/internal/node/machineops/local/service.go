@@ -88,6 +88,9 @@ func RunBoundedCommand(ctx context.Context, maxBytes int, name string, args ...s
 	return w.Bytes(), w.Truncated(), err
 }
 
+// PlatformGOOS reports the OS for which the controller's commands are built.
+func (c *ServiceController) PlatformGOOS() string { return c.goos }
+
 // Run dispatches one validated service action on the local machine. The RPC layer owns parameter
 // decoding, action confirmation and the first protection check; this performs the OS operation and
 // repeats the protection check after Docker name resolution.

@@ -90,6 +90,7 @@ struct PromptComposer: View {
         o.selection = $selection
         o.focus = focused
         o.showsDictation = false // the shared mic and stop, over the bar (`sharedButtons`)
+        o.trailingReservedWidth = Theme.Size.tapTarget + Theme.Space.xs
         o.onAttachSource = onAttach
         o.onPickSource = onMention
         o.onPickCommand = onCommand
@@ -326,6 +327,18 @@ enum PromptItems {
         return disambiguatedModelRows(combined)
     }
 
+    /// Maximum character length for keeping a disambiguated `name · id` directly on the compact trigger button before
+    /// falling back to the base display name (menu rows always keep the full disambiguated title, #5575 / #51583).
+    static let maxDisambiguatedTriggerLength = 24
+
+    /// Compact trigger title for a disambiguated model row: keeps `displayName · id` when short, otherwise uses the
+    /// shorter base display name so long custom IDs don't crowd the composer controls (`PromptBar.modelButton` also
+    /// bounds its width).
+    static func disambiguatedTriggerTitle(displayName: String, id: String) -> String {
+        let full = "\(displayName) · \(id)"
+        return full.count <= maxDisambiguatedTriggerLength ? full : displayName
+    }
+
     /// Distinguishes model menu rows that share the same display name (case-insensitively) by appending their exact
     /// model ID, leaving unique names untouched and avoiding self-duplication when a row's name already equals its ID.
     private static func disambiguatedModelRows(_ rows: [PromptModel]) -> [PromptModel] {
@@ -341,7 +354,12 @@ enum PromptItems {
             let trimmed = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = trimmed.lowercased()
             guard (idsByName[key]?.count ?? 0) > 1, !row.id.isEmpty, trimmed != row.id else { return row }
-            return PromptModel(id: row.id, name: "\(trimmed) · \(row.id)", tag: row.tag)
+            return PromptModel(
+                id: row.id,
+                name: "\(trimmed) · \(row.id)",
+                tag: row.tag,
+                triggerTitle: disambiguatedTriggerTitle(displayName: trimmed, id: row.id)
+            )
         }
     }
 

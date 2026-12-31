@@ -34,7 +34,7 @@ class RuntimesParallelTests(unittest.TestCase):
         (tmp / "scripts/ci").mkdir(parents=True)
         (tmp / "sdk/ts").mkdir(parents=True)
         (tmp / "bin").mkdir()
-        for name in ("runtimes.sh", "common.sh", "run.py"):
+        for name in ("runtimes.sh", "common.sh", "run.py", "node-test-shard-hook.mjs"):
             shutil.copyfile(ROOT / "scripts/ci" / name, tmp / "scripts/ci" / name)
         (tmp / "scripts/ci/opencode-contract.mjs").write_text(
             'import fs from "node:fs";\n'
@@ -233,6 +233,52 @@ exec {real_node!r} "$@"
             ]
             self.assertEqual(sorted(seen_agy_files), expected_agy)
             self.assertEqual(len(seen_agy_files), len(set(seen_agy_files)))
+
+    def test_node_test_shard_hook_partitions_target_file_disjointly(self):
+        with tempfile.TemporaryDirectory(prefix="persona-node-hook-") as tmp_str:
+            tmp = Path(tmp_str)
+            hook = ROOT / "scripts/ci/node-test-shard-hook.mjs"
+            target = tmp / "queue-handoff.test.js"
+            other = tmp / "other.test.js"
+            target.write_text(
+                "import { test } from 'node:test'\n"
+                "for (const i of [1, 2, 3, 4, 5, 6, 7]) {\n"
+                "  test(`qh-${i}`, () => { console.log(`RAN_QH_${i}`) })\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            other.write_text(
+                "import { test } from 'node:test'\n"
+                "test('other-1', () => { console.log('RAN_OTHER_1') })\n",
+                encoding="utf-8",
+            )
+            seen = []
+            for idx in (1, 2, 3):
+                env = dict(
+                    os.environ,
+                    PERSONA_NODE_TEST_SPLIT_FILE="queue-handoff.test.js",
+                    PERSONA_NODE_TEST_SPLIT_SHARD=f"{idx}/3",
+                )
+                proc = subprocess.run(
+                    ["node", "--import", str(hook), "--test", str(target), str(other)],
+                    cwd=tmp,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                # Non-target file runs in full on every invocation (TAP prefixes console.log with `# `).
+                self.assertIn("RAN_OTHER_1", proc.stdout)
+                shard_ran = [
+                    line.lstrip("# ").strip()
+                    for line in proc.stdout.splitlines()
+                    if line.lstrip("# ").strip().startswith("RAN_QH_")
+                ]
+                self.assertTrue(shard_ran, proc.stdout)
+                seen.extend(shard_ran)
+            self.assertEqual(sorted(seen), [f"RAN_QH_{i}" for i in range(1, 8)])
+            self.assertEqual(len(seen), len(set(seen)))
 
     def test_opencode_contract_rejects_unknown_version_and_invalid_shard(self):
         script = ROOT / "scripts/ci/opencode-contract.mjs"

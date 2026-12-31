@@ -35,6 +35,8 @@ type AgentDirs interface {
 // its row.
 func (s *Service) HiddenAgentDirsChanged(machine string) {
 	s.snapshotStale()
+	// A saved run title can change visibility without a change in the live list.
+	s.markTodoRunsChanged(machine, true)
 	s.sessionsChanged(machine)
 	s.refreshPendingCards()
 	s.boardChanged()

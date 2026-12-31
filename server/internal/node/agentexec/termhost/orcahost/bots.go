@@ -214,10 +214,9 @@ type botChatMeta struct {
 func nobodysOf(chats []orcaChat, ofBots map[string]bool, homes []orcaBotHome) map[string]bool {
 	nobodys := map[string]bool{}
 	for _, c := range chats {
-		if path := c.tree.Path; path != "" && c.tree.Bot == "" && !c.tree.BotHome && !ofBots[c.orca] &&
-			!slices.ContainsFunc(homes, func(h orcaBotHome) bool { return UnderBot(path, h.folder) }) {
-			nobodys[c.orca] = true
-		}
+		// A recorded false withdraws an earlier finding. An absent chat was not checked.
+		nobodys[c.orca] = c.tree.Path != "" && c.tree.Bot == "" && !c.tree.BotHome && !ofBots[c.orca] &&
+			!slices.ContainsFunc(homes, func(h orcaBotHome) bool { return UnderBot(c.tree.Path, h.folder) })
 	}
 	return nobodys
 }

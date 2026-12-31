@@ -539,10 +539,10 @@ nonisolated enum SessionModes {
         return waiting.effort
     }
 
-    /// Use a named launcher's own catalog. A manually started Codex may report only its engine and surface.
+    /// Use a named launcher's own catalog. A manually started Codex may report only its engine, surface, or space.
     static func launcher(_ s: Session?) -> String {
         if let launcher = s?.launcher, !launcher.isEmpty { return launcher }
-        guard let s, s.isCodex else { return "claude" }
+        guard let s, isCodexSession(s) else { return "claude" }
         return s.spaceKind == Launcher.codexAppSource || s.agentSurface == "desktop" ? "codex-app" : "codex"
     }
 

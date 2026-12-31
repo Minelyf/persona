@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // TestTaskOutcomesAcceptanceMatrix pins the supervisor's acceptance matrix in
@@ -180,7 +181,7 @@ func TestTaskOutcomesAcceptanceMatrix(t *testing.T) {
 		t.Fatalf("cross-model reported names=%v", names)
 	}
 	o := t2.Outcome
-	if o.QualityReworks == nil || *o.QualityReworks != 1 || o.FirstPass == nil || *o.FirstPass || o.AcceptanceCount == nil || *o.AcceptanceCount != 1 {
+	if o.QualityReworks == nil || *o.QualityReworks != 1 || o.FirstPass != proto.BoolFalse || o.AcceptanceCount == nil || *o.AcceptanceCount != 1 {
 		t.Fatalf("t2 acceptance/rework wrong: %+v", o)
 	}
 	// Lifecycle reopen is not a proven same-route retry; the real
@@ -302,7 +303,7 @@ func TestTaskOutcomesAcceptanceMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := map[string]bool{}
+	kinds := map[devicewire.UsageTaskEventKind]bool{}
 	for _, ev := range detailT2.Events {
 		kinds[ev.Kind] = true
 		if _, leak := ev.Detail["todo"]; leak {
@@ -312,7 +313,7 @@ func TestTaskOutcomesAcceptanceMatrix(t *testing.T) {
 	// Reopen -> retry, rework escalation -> upgrade, accepted review ->
 	// acceptance. The real todo-less handoff_taken is message delivery and must
 	// not surface as a task handoff event.
-	for _, want := range []string{"retry", "upgrade", "acceptance"} {
+	for _, want := range []devicewire.UsageTaskEventKind{devicewire.UsageTaskEventRetry, devicewire.UsageTaskEventUpgrade, devicewire.UsageTaskEventAcceptance} {
 		if !kinds[want] {
 			t.Fatalf("event kind %s missing from %+v", want, kinds)
 		}

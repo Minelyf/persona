@@ -626,10 +626,10 @@ func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.Vi
 	params := map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "assistant": true}
 	var cwd string
 	if guest != nil {
-		if err := n.guestPaths(nil).ValidateRuntimePolicy(room, guest.Kind, guest.Tools, guest.Cwd); err != nil {
+		if err := n.guestPaths(nil).ValidateRuntimePolicy(room, string(guest.Kind), guest.Tools, guest.Cwd); err != nil {
 			return "", false, err
 		}
-		guest.Kind, cwd = sessionassistant.GuestRuntimeKind(guest.Kind), guest.Cwd
+		guest.Kind, cwd = agentexec.GuestPolicyKind(sessionassistant.GuestRuntimeKind(string(guest.Kind))), guest.Cwd
 		params["permission_mode"] = "default"
 		if env := n.guestEnvForRuntime(h); env != nil {
 			params["env"] = env
@@ -655,7 +655,7 @@ func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.Vi
 	var started *runtimereg.PendingToken[*runtimeConn]
 	if guest != nil {
 		token := randHex(16)
-		started = n.runtimes.beginGuestStart(h, token, guest.Kind, guest.Tools, st.Launcher(), cwd, st.GuestRoomID(), id)
+		started = n.runtimes.beginGuestStart(h, token, string(guest.Kind), guest.Tools, st.Launcher(), cwd, st.GuestRoomID(), id)
 		defer n.runtimes.abortGuestStart(started)
 		params["guest_policy"], params["guest_token"] = guest, token
 	}
@@ -679,7 +679,7 @@ func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.Vi
 		return "", false, err
 	}
 	if guest != nil && modelpool.GuestModeEscalation(reply) {
-		n.state.RevokeGuest(id, guest.Kind, "")
+		n.state.RevokeGuest(id, string(guest.Kind), "")
 		n.closeUnattestedRuntimeSession(ctx, h, id)
 		return "", false, errors.New("guest runtime session escalated permission mode")
 	}

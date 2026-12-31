@@ -46,8 +46,9 @@ func reconcileForwardedUsage(accounts []proto.UsageAccount, now time.Time) []pro
 			continue
 		}
 		a, b := &out[i], out[j]
-		if deadline := b.Forwarded.StaleAt; deadline != nil && (b.StaleAt == nil || deadline.Before(*b.StaleAt)) {
-			b.StaleAt = deadline
+		if deadline := b.Forwarded.StaleAt; !deadline.IsZero() && (b.StaleAt == nil || deadline.Before(*b.StaleAt)) {
+			t := deadline
+			b.StaleAt = &t
 		}
 		if !compatibleForwardedUsage(*a, b, now) {
 			continue

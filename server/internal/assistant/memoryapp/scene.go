@@ -132,10 +132,6 @@ func FromWire(w wire.MemoryEntry) (Entry, bool, map[string]int) {
 	if w.Topic == "" && len(w.Subjects) > 0 {
 		w.Topic = w.Subjects[0]
 	}
-	if w.SpeakerVerified != nil {
-		verified := *w.SpeakerVerified
-		w.SpeakerVerified = &verified
-	}
 	// Only the validated applicability blocks survive the wire boundary.
 	w.Where, w.Who, w.When = nil, nil, nil
 	return Entry{record: w, where: where, who: who, when: when}, true, drops
@@ -159,7 +155,7 @@ func (e Entry) domain() string {
 }
 
 func (e Entry) Guarded(lang string) string {
-	if e.record.SpeakerVerified == nil || *e.record.SpeakerVerified {
+	if e.record.SpeakerVerified != wire.MemorySpeakerVerifiedFalse {
 		return e.record.Text
 	}
 	l := i18n.Lang(lang)

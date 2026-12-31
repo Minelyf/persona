@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // TestTaskOutcomesNullEvidenceDistinguishesUnknownFromZero pins contract §8:
@@ -67,8 +68,8 @@ func TestTaskOutcomesNullEvidenceDistinguishesUnknownFromZero(t *testing.T) {
 	}
 
 	unk := byID["u_unknown"]
-	if unk.FirstPass != nil {
-		t.Fatalf("unknown first_pass must be null, got %v", *unk.FirstPass)
+	if unk.FirstPass != proto.BoolUnset {
+		t.Fatalf("unknown first_pass must be null, got %v", unk.FirstPass)
 	}
 	if unk.Retries != nil {
 		t.Fatalf("unproven retries must be null, got %v", *unk.Retries)
@@ -81,7 +82,7 @@ func TestTaskOutcomesNullEvidenceDistinguishesUnknownFromZero(t *testing.T) {
 	}
 
 	z := byID["u_zero"]
-	if z.FirstPass == nil || !*z.FirstPass {
+	if z.FirstPass != proto.BoolTrue {
 		t.Fatalf("zero-rework accepted task first_pass must be true: %+v", z.FirstPass)
 	}
 	if z.QualityReworks == nil || *z.QualityReworks != 0 {
@@ -92,7 +93,7 @@ func TestTaskOutcomesNullEvidenceDistinguishesUnknownFromZero(t *testing.T) {
 	}
 
 	f := byID["u_fail"]
-	if f.FirstPass == nil || *f.FirstPass {
+	if f.FirstPass != proto.BoolFalse {
 		t.Fatalf("first rework then accepted must be a real first_pass=false: %v", f.FirstPass)
 	}
 	if f.QualityReworks == nil || *f.QualityReworks != 1 {

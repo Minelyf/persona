@@ -18,7 +18,7 @@ const (
 )
 
 func snap(id string) agentexec.TerminalSnapshot {
-	return agentexec.TerminalSnapshot{Ref: agentexec.PaneRef{Kind: "herdr", ID: id}}
+	return agentexec.TerminalSnapshot{Ref: agentexec.PaneRef{Kind: agentexec.PaneKindHerdr, ID: agentexec.PaneID(id)}}
 }
 
 func detectOne(t *testing.T, d agentexec.TerminalDetector, s agentexec.TerminalSnapshot) agentexec.PaneClaim {
@@ -666,7 +666,7 @@ func TestBuiltinDetectorsThroughArbitrator(t *testing.T) {
 	}
 	res := arb.Scan(context.Background(), panes)
 
-	byPane := map[string]agentexec.PaneClaim{}
+	byPane := map[agentexec.PaneID]agentexec.PaneClaim{}
 	for _, c := range res.Claims {
 		byPane[c.Pane.ID] = c
 	}

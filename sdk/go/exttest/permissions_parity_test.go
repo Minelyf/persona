@@ -734,7 +734,7 @@ func TestStoragePermissionParity(t *testing.T) {
 				name:   "records.commit",
 				method: "storage.records.commit",
 				params: wire.RecordsCommitParams{
-					RequestID:   reqID,
+					RequestID:   wire.RecordsRequestID(reqID),
 					Fingerprint: fingerprint,
 					PartIndex:   0,
 					PartCount:   1,
@@ -743,7 +743,7 @@ func TestStoragePermissionParity(t *testing.T) {
 					Guards:      []wire.RecordGuard{{Collection: guardCol, ExpectedHighSeq: "0"}},
 					Ops:         []wire.RecordOperation{{Op: "put", Collection: opCol, Key: "rec-key-one", ExpectedRevision: "0", SortKeyB64: &sortB64, DataB64: &dataB64}},
 				},
-				answer: wire.RecordsCommitResult{RequestID: reqID, State: "committed", NextPart: 1},
+				answer: wire.RecordsCommitResult{RequestID: wire.RecordsRequestID(reqID), State: wire.RecordsCommitStateCommitted, NextPart: 1},
 			},
 		}
 	}

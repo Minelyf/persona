@@ -225,7 +225,7 @@ type UsageRowID string
 type ForwardedUsage struct {
 	ID           UsageRowID
 	AccountLabel string
-	StaleAt      *time.Time
+	StaleAt      time.Time
 	// HasSources: the original row also listed sources, so its ID may name a gateway's row instead of the account.
 	HasSources bool
 }
@@ -247,7 +247,7 @@ const (
 type UsageAccountUse struct {
 	State        UsageAccountUseState `json:"state"`
 	ActiveOn     []string             `json:"active_on,omitempty"`
-	CoolingUntil *time.Time           `json:"cooling_until,omitempty"`
+	CoolingUntil time.Time            `json:"cooling_until,omitzero"`
 }
 
 // UsageNodeAccount carries internal grouping keys on the node RPC only. Embedding preserves the flat account shape

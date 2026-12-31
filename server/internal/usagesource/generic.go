@@ -63,9 +63,13 @@ func (a genericAccount) forwarded(kept int) *proto.ForwardedUsage {
 		_ = json.Unmarshal(a.AccountLabel, &label)
 	}
 	f := &proto.ForwardedUsage{AccountLabel: clip(strings.TrimSpace(label), 128)}
+	var staleAt *time.Time
 	if string(a.Local) == "true" && a.ID != "" && a.SampledAt != nil && !a.SampledAt.IsZero() &&
 		a.Balance == nil && a.Problem == nil && a.ReadingSource == nil && kept == len(a.Windows) &&
-		(a.StaleAt == nil || json.Unmarshal(a.StaleAt, &f.StaleAt) == nil) {
+		(a.StaleAt == nil || json.Unmarshal(a.StaleAt, &staleAt) == nil) {
+		if staleAt != nil {
+			f.StaleAt = *staleAt
+		}
 		var sources []string // another shape, null, an empty list and blank names all name no source
 		f.ID, f.HasSources = proto.UsageRowID(a.ID), json.Unmarshal(a.Sources, &sources) == nil &&
 			slices.ContainsFunc(sources, func(name string) bool { return strings.TrimSpace(name) != "" })

@@ -53,7 +53,7 @@ func TestAgyAccountsInUseTellsActiveStandbyAndCooling(t *testing.T) {
 	want := map[string]*proto.UsageAccountUse{
 		"work":  {State: proto.UsageAccountActive, ActiveOn: []string{"Desk"}},
 		"home":  {State: proto.UsageAccountStandby},
-		"spare": {State: proto.UsageAccountCooling, CoolingUntil: &soon},
+		"spare": {State: proto.UsageAccountCooling, CoolingUntil: soon},
 		"half":  {State: proto.UsageAccountStandby},
 		"reset": {State: proto.UsageAccountStandby},
 	}
@@ -66,8 +66,8 @@ func TestAgyAccountsInUseTellsActiveStandbyAndCooling(t *testing.T) {
 			continue
 		}
 		if a.Use == nil || a.Use.State != w.State || !slices.Equal(a.Use.ActiveOn, w.ActiveOn) ||
-			(a.Use.CoolingUntil == nil) != (w.CoolingUntil == nil) ||
-			a.Use.CoolingUntil != nil && !a.Use.CoolingUntil.Equal(*w.CoolingUntil) {
+			a.Use.CoolingUntil.IsZero() != w.CoolingUntil.IsZero() ||
+			!a.Use.CoolingUntil.IsZero() && !a.Use.CoolingUntil.Equal(w.CoolingUntil) {
 			t.Errorf("%s: use %+v, want %+v", a.ID, a.Use, w)
 		}
 	}
@@ -88,7 +88,7 @@ func TestAgyAccountsInUseActiveAccountStillSaysWhenItCools(t *testing.T) {
 	}, now)
 	use := got[0].Use
 	if use == nil || use.State != proto.UsageAccountActive || !slices.Equal(use.ActiveOn, []string{"BOX", "DESK"}) ||
-		use.CoolingUntil == nil || !use.CoolingUntil.Equal(reset) {
+		use.CoolingUntil.IsZero() || !use.CoolingUntil.Equal(reset) {
 		t.Fatalf("use %+v", use)
 	}
 }

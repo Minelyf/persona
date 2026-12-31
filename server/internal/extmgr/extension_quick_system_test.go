@@ -36,14 +36,14 @@ func serveQuickExtensionForTest() {
 				case wire.QuickModeSnapshot:
 					return &wire.ShortcutResult{Quick: &wire.QuickResult{Snapshot: &wire.QuickSnapshot{
 						ObservedAt: time.Now().UTC(), ValidUntil: time.Now().Add(time.Minute).UTC(),
-						Metrics: []wire.QuickMetric{{ID: "water_today", Value: 250, Scale: 1, Unit: q.Caller.Role}},
+						Metrics: []wire.QuickMetric{{ID: "water_today", Value: 250, Scale: 1, Unit: string(q.Caller.Role)}},
 						Options: []wire.QuickOption{},
 					}}}, nil
 				case wire.QuickModePrepare:
 					return &wire.ShortcutResult{Quick: &wire.QuickResult{}}, nil
 				case wire.QuickModeExecute, wire.QuickModeReceipt:
 					return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: &wire.QuickReceipt{
-						OperationID: q.OperationID, ReceiptID: "receipt-" + p.Contribution, Status: "committed",
+						OperationID: q.OperationID, ReceiptID: wire.QuickReceiptID("receipt-" + p.Contribution), Status: wire.QuickReceiptStatusCommitted,
 						Duplicate: q.Mode == wire.QuickModeReceipt, ConfirmedAt: time.Now().UTC(),
 					}}}, nil
 				default:

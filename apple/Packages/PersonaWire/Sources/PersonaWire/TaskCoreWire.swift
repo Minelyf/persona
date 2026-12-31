@@ -1856,13 +1856,13 @@ public nonisolated enum RolePipelineHandlerKind: Codable, Hashable, Sendable {
 public nonisolated struct RolePipelineHandler: Codable, Hashable, Sendable {
     public var kind: RolePipelineHandlerKind
     public var role: CollaborationRoleSlug?
-    public var machineId: String?
-    public var sessionId: String?
+    public var machineId: MachineID?
+    public var sessionId: SessionID?
     public var retryCount: Int?
     public var maxRetries: Int?
     public var nextAttemptAt: String?
 
-    public init(kind: RolePipelineHandlerKind = .unknown(""), role: CollaborationRoleSlug? = nil, machineId: String? = nil, sessionId: String? = nil, retryCount: Int? = nil, maxRetries: Int? = nil, nextAttemptAt: String? = nil) {
+    public init(kind: RolePipelineHandlerKind = .unknown(""), role: CollaborationRoleSlug? = nil, machineId: MachineID? = nil, sessionId: SessionID? = nil, retryCount: Int? = nil, maxRetries: Int? = nil, nextAttemptAt: String? = nil) {
         self.kind = kind
         self.role = role
         self.machineId = machineId
@@ -1886,8 +1886,8 @@ public nonisolated struct RolePipelineHandler: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.kind = try c.decode(RolePipelineHandlerKind.self, forKey: .kind)
         self.role = try c.decodeIfPresent(CollaborationRoleSlug.self, forKey: .role)
-        self.machineId = try c.decodeIfPresent(String.self, forKey: .machineId)
-        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        self.machineId = try c.decodeIfPresent(MachineID.self, forKey: .machineId)
+        self.sessionId = try c.decodeIfPresent(SessionID.self, forKey: .sessionId)
         self.retryCount = try c.decodeIfPresent(Int.self, forKey: .retryCount)
         self.maxRetries = try c.decodeIfPresent(Int.self, forKey: .maxRetries)
         self.nextAttemptAt = try c.decodeIfPresent(String.self, forKey: .nextAttemptAt)

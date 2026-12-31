@@ -238,7 +238,7 @@ func TestKBGetBatchRespectsArchiveFence(t *testing.T) {
 			}
 			for i, wantStatus := range wantStatuses {
 				row := got.Documents[i]
-				if row.Status != wantStatus {
+				if string(row.Status) != wantStatus {
 					t.Fatalf("ext=%q body=%v row[%d] (%s): status=%q title=%q rev=%d, want %q",
 						tc.ext, includeBody, i, row.ID, row.Status, row.Title, row.Revision, wantStatus)
 				}

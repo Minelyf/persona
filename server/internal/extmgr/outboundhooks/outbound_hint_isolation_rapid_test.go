@@ -91,7 +91,7 @@ func TestOutboundHintIsolationRapid(t *testing.T) {
 				}
 				// Random declaration order.
 				decls = rapidPermute(rt, decls)
-				item := wire.OutboundItem{ID: id, Surfaces: []string{surface}}
+				item := wire.OutboundItem{ID: wire.OutboundContributionID(id), Surfaces: []string{surface}}
 				for _, d := range decls {
 					item.AnnotationHints = append(item.AnnotationHints, wire.OutboundAnnotationHint{
 						Code: d.code, Hint: d.hint,

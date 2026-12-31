@@ -132,7 +132,6 @@ func cloneRolePipeline(p *assistantwire.RolePipelineSummary) *assistantwire.Role
 		out.Stages[i].VerifySeats = slices.Clone(out.Stages[i].VerifySeats)
 	}
 	out.LastSwap, out.Handler = OwnCopy(p.LastSwap), OwnCopy(p.Handler)
-	out.VisibleInDock, out.OwnerActionRequired = OwnCopy(p.VisibleInDock), OwnCopy(p.OwnerActionRequired)
 	out.SuggestedActions = slices.Clone(p.SuggestedActions)
 	return &out
 }

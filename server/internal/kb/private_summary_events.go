@@ -174,7 +174,7 @@ func (s *Store) privateSummaryLocked(kind, id string, ref kbwire.DurableSourceRe
 	}
 	ref.ChatID = kbwire.ArchiveChatID("kb-summary-" + sourceDigest([]byte(ref.SourceID)))
 	ref.ObservedAt = stamp.UTC()
-	return summaryRevision(kbwire.RetainMaterial{ArchiveSource: kbwire.SourceSummary, Context: kbwire.RetainContext(label, title)}, ref, []byte(content)), nil
+	return summaryRevision(kbwire.RetainMaterial{ArchiveSource: string(kbwire.SourceSummary), Context: kbwire.RetainContext(label, title)}, ref, []byte(content)), nil
 }
 
 func (s *Store) privateSummaryFiles(kind, id string, files []string) (string, time.Time, error) {

@@ -72,7 +72,7 @@ func isMentionsOnlyDoc(signals []string) bool {
 // how much body it has. It leaves out when the hub fetched the body, which moves without the document moving.
 func entryFingerprint(e wire.KBEntry) string {
 	return hash("docobs-fp", e.Kind, e.ID, e.Updated.UTC().Format(time.RFC3339), fmt.Sprint(e.Revision), fmt.Sprint(e.MinutesVersion),
-		strings.ToLower(e.BodyState), fmt.Sprint(e.BodyBytes), e.BodySourceUpdatedAt.UTC().Format(time.RFC3339))[:16]
+		strings.ToLower(string(e.BodyState)), fmt.Sprint(e.BodyBytes), e.BodySourceUpdatedAt.UTC().Format(time.RFC3339))[:16]
 }
 
 // docContentHash is a hash of what a document or meeting shows of itself, independent of the day. Its signals are not

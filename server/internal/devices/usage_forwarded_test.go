@@ -101,7 +101,7 @@ func TestUsageForwardedCompatibility(t *testing.T) {
 		{"protected window", func(a, b *proto.UsageAccount) { a.Windows[0].ProtectPercent = new(float64) }},
 		{"model only", func(a, b *proto.UsageAccount) { a.Windows[0].Model = "small"; b.Windows[0].Model = "small" }},
 		{"failed poll", func(a, b *proto.UsageAccount) { b.Problem = "unreachable" }},
-		{"both stale", func(a, b *proto.UsageAccount) { a.Stale = true; b.Forwarded.StaleAt = &past }},
+		{"both stale", func(a, b *proto.UsageAccount) { a.Stale = true; b.Forwarded.StaleAt = past }},
 		{"rollout", func(a, b *proto.UsageAccount) { a.ReadingSource = proto.UsageReadingRollout }},
 		{"registered file", func(a, b *proto.UsageAccount) { a.ReadingSource = proto.UsageReadingLocalFile }},
 		{"balance", func(a, b *proto.UsageAccount) { a.Balance = &proto.UsageBalance{Amount: "1"} }},
@@ -121,7 +121,7 @@ func TestUsageForwardedCompatibility(t *testing.T) {
 			t.Fatalf("ambiguous display match: %+v", got)
 		}
 	}
-	b.Forwarded.StaleAt = &past
+	b.Forwarded.StaleAt = past
 	for _, rows := range [][]proto.UsageAccount{{a, b}, {b, a}} {
 		got := DisplayUsageAccounts(rows, now)
 		if len(got) != 1 || got[0].Windows[0].UsedPercent != 15 || got[0].AccountLabel != "Local seat" || got[0].Name != "Team seat" {

@@ -131,7 +131,7 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 			w.quote(q.Model, '/')
 			w.quote(q.Effort, '/')
 			w.int(q.At.UnixNano(), '/')
-			w.quote(q.Error, '\n')
+			w.quote(string(q.Error), '\n')
 		}
 		if s.ServiceTier != "" || len(s.ServiceTiers) > 0 {
 			fmt.Fprintf(&w.b, "speed:%q/%v\n", s.ServiceTier, s.ServiceTiers)

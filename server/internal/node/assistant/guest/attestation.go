@@ -59,7 +59,7 @@ func Verify[H comparable](d Sessions, starts Starts[H], ctx context.Context, h H
 
 // Policy keeps the owner's setup and built-in tools out of starts and mode changes.
 func Policy(kind string, tools []string, cwd string) agentexec.GuestPolicy {
-	return agentexec.GuestPolicy{Kind: kind, Tools: tools, Cwd: cwd, StripBuiltinTools: true, IsolateOwnerSetup: true}
+	return agentexec.GuestPolicy{Kind: agentexec.GuestPolicyKind(kind), Tools: tools, Cwd: cwd, StripBuiltinTools: true, IsolateOwnerSetup: true}
 }
 
 // Isolation binds a pending start to the complete, independent policy sent on

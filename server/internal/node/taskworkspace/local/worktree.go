@@ -221,7 +221,7 @@ func (n *Service) CreateFixedWorktree(ctx context.Context, h host.Host, workspac
 		}
 		return result, err
 	}
-	checkoutOnly := in.OpenWorkspace != nil && !*in.OpenWorkspace
+	checkoutOnly := in.OpenWorkspace == proto.BoolFalse
 	w, native := h.(host.Worktreer)
 	if checkoutOnly || native && w.CanWorktree() && nativeWorktreeSource(h, workspace, repo) {
 		return n.CreateWorktreeOnce(ctx, in, checkoutOnly, create)
@@ -259,7 +259,7 @@ func nativeWorktreeSource(h host.Host, workspace string, repo Repo) bool {
 }
 
 // worktreeCreate makes the checkout and, unless a grouped task requests checkout only, opens it as a workspace of the host.
-func (n *Service) worktreeCreate(ctx context.Context, h host.Host, workspace string, repo Repo, branch, path, parentWorkspace string, openWorkspace *bool) (proto.WorktreeCreateResult, error) {
+func (n *Service) worktreeCreate(ctx context.Context, h host.Host, workspace string, repo Repo, branch, path, parentWorkspace string, openWorkspace proto.OptionalBool) (proto.WorktreeCreateResult, error) {
 	var res proto.WorktreeCreateResult
 	var err error
 	if err = RequireCommit(ctx, repo); err != nil {
@@ -273,7 +273,7 @@ func (n *Service) worktreeCreate(ctx context.Context, h host.Host, workspace str
 		return res, err
 	}
 	var created *host.Created
-	checkoutOnly := openWorkspace != nil && !*openWorkspace
+	checkoutOnly := openWorkspace == proto.BoolFalse
 	parent := parentWorkspace
 	if parent == "" {
 		parent = workspace
@@ -377,7 +377,7 @@ func (n *Service) WorktreeCreateAutomatic(ctx context.Context, h host.Host, work
 			if BranchExists(ctx, repo.root, branch) || PathTaken(path) {
 				continue
 			}
-			return n.worktreeCreate(ctx, h, workspace, repo, branch, path, parent, nil)
+			return n.worktreeCreate(ctx, h, workspace, repo, branch, path, parent, proto.BoolUnset)
 		}
 		return res, errors.New("Could not find an unused worktree name")
 	}

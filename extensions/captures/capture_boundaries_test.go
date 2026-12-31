@@ -410,9 +410,9 @@ func TestQuickActionConcurrentExecuteSameOperation(t *testing.T) {
 				t.Fatalf("worker %d missing receipt", i)
 			}
 			if id == "" {
-				id = receipts[i].ReceiptID
+				id = string(receipts[i].ReceiptID)
 			}
-			if receipts[i].ReceiptID != id {
+			if string(receipts[i].ReceiptID) != id {
 				t.Fatalf("worker %d id = %s, want %s", i, receipts[i].ReceiptID, id)
 			}
 			if receipts[i].Duplicate {
@@ -477,8 +477,8 @@ func TestQuickActionConcurrentExecuteSameOperation(t *testing.T) {
 				}
 				successes++
 				if winnerID == "" {
-					winnerID = out.receipt.ReceiptID
-				} else if out.receipt.ReceiptID != winnerID {
+					winnerID = string(out.receipt.ReceiptID)
+				} else if string(out.receipt.ReceiptID) != winnerID {
 					t.Fatalf("receipt id mismatch: %s vs %s", out.receipt.ReceiptID, winnerID)
 				}
 			}
@@ -522,7 +522,7 @@ func TestQuickActionConcurrentExecuteSameOperation(t *testing.T) {
 				res, err := service.quickSave(ctx, request(fmt.Sprintf("operation-distinct-%02d", i), fmt.Sprintf("note %d", i)))
 				errs[i] = err
 				if err == nil {
-					ids[i] = res.Quick.Receipt.ReceiptID
+					ids[i] = string(res.Quick.Receipt.ReceiptID)
 				}
 			}(i)
 		}
@@ -561,7 +561,7 @@ func TestQuickActionConcurrentExecuteSameOperation(t *testing.T) {
 		close(start)
 		wg.Wait()
 		for i := range workers {
-			if lookups[i] == nil || !lookups[i].Duplicate || lookups[i].ReceiptID != ids[0] {
+			if lookups[i] == nil || !lookups[i].Duplicate || string(lookups[i].ReceiptID) != ids[0] {
 				t.Fatalf("lookup %d = %+v", i, lookups[i])
 			}
 		}

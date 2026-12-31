@@ -223,7 +223,7 @@ func (p process) ConnectorChanged(string, string) error { return nil }
 type wireProcess struct{ process }
 
 func (w wireProcess) RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error) {
-	return w.process.RecordsCommit(ctx, ext.RecordBatch{RequestID: p.RequestID, Guards: p.Guards, Ops: p.Ops})
+	return w.process.RecordsCommit(ctx, ext.RecordBatch{RequestID: string(p.RequestID), Guards: p.Guards, Ops: p.Ops})
 }
 
 // hubTokens are what the extension kept of the hub's refreshes.

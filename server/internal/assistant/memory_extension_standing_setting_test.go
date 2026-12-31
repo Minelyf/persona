@@ -61,10 +61,9 @@ func TestMemoryExtensionStandingChoiceEndToEnd(t *testing.T) {
 
 func TestMemoryStandingPinAndDynamicScope(t *testing.T) {
 	s, src := memoryExtensionService(t, true)
-	no := false
 	rows := []wire.MemoryEntry{
 		{ID: "rule", Text: "initial", Standing: true, Domain: "work"},
-		{ID: "stance", Text: "verify this", Layer: "stance", Topic: "sampletopic", Domain: "work", SpeakerVerified: &no},
+		{ID: "stance", Text: "verify this", Layer: "stance", Topic: "sampletopic", Domain: "work", SpeakerVerified: wire.MemorySpeakerVerifiedFalse},
 		{ID: "other", Text: "private", Layer: "stance", Topic: "sampletopic", Domain: "life", Standing: true},
 	}
 	src.batch.Entries = qaSourceEntries(rows...)

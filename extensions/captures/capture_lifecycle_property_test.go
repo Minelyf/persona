@@ -434,7 +434,7 @@ func checkLifecycleInvariants(
 	}
 	metrics := map[string]int64{}
 	for _, metric := range snapshotResult.Quick.Snapshot.Metrics {
-		metrics[metric.ID] = metric.Value
+		metrics[string(metric.ID)] = metric.Value
 	}
 	if metrics["waiting"] != int64(active.Waiting) || metrics["new"] != int64(active.New) ||
 		metrics["sensitive"] != int64(active.Sensitive) || metrics["safe"] != int64(active.Safe) {
@@ -645,7 +645,7 @@ func TestCaptureLifecycleBoundedStateMachineAcrossSeeds(t *testing.T) {
 					}
 				case 3:
 					oracle, receipt, err := executeQuick("quick:")
-					if err != nil || receipt == nil || receipt.Duplicate || string(oracle.id) != receipt.ReceiptID {
+					if err != nil || receipt == nil || receipt.Duplicate || string(oracle.id) != string(receipt.ReceiptID) {
 						t.Fatalf("step %d quick save = %+v err=%v", step, receipt, err)
 					}
 					if rng.IntN(2) == 0 {

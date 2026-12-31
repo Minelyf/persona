@@ -115,13 +115,35 @@ type GuestIsolation struct {
 	Policy GuestPolicy
 }
 
+// GuestPolicyKind classifies a guest isolation policy (for example "guest", "meeting", "visitor", "bot_group").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type GuestPolicyKind string
+
+const (
+	GuestPolicyKindGuest    GuestPolicyKind = "guest"
+	GuestPolicyKindMeeting  GuestPolicyKind = "meeting"
+	GuestPolicyKindVisitor  GuestPolicyKind = "visitor"
+	GuestPolicyKindBotGroup GuestPolicyKind = "bot_group"
+	GuestPolicyKindLarkxDM  GuestPolicyKind = "larkx_dm"
+)
+
+// Valid reports whether k is one of the known GuestPolicyKind values.
+func (k GuestPolicyKind) Valid() bool {
+	switch k {
+	case GuestPolicyKindGuest, GuestPolicyKindMeeting, GuestPolicyKindVisitor, GuestPolicyKindBotGroup, GuestPolicyKindLarkxDM:
+		return true
+	default:
+		return false
+	}
+}
+
 // GuestPolicy is the isolation contract of a guest's session, the same for every owner (#20011).
 type GuestPolicy struct {
-	Kind              string   `json:"kind,omitempty"`
-	Tools             []string `json:"tools"`
-	Cwd               string   `json:"cwd"`
-	StripBuiltinTools bool     `json:"strip_builtin_tools"`
-	IsolateOwnerSetup bool     `json:"isolate_owner_setup"`
+	Kind              GuestPolicyKind `json:"kind,omitempty"`
+	Tools             []string        `json:"tools"`
+	Cwd               string          `json:"cwd"`
+	StripBuiltinTools bool            `json:"strip_builtin_tools"`
+	IsolateOwnerSetup bool            `json:"isolate_owner_setup"`
 }
 
 // AnswerReading is how a caller takes an answer that is not the object it should be.

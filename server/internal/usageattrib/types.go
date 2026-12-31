@@ -27,6 +27,9 @@ type (
 	Result          = usageattribwire.Result
 	DedupStats      = usageattribwire.DedupStats
 	TypePartition   = usageattribwire.TypePartition
+	TokenType       = usageattribwire.TokenType
+	TaskType        = usageattribwire.TaskType
+	VerdictTriState = usageattribwire.VerdictTriState
 	ReasonPartition = usageattribwire.ReasonPartition
 	Reconciliation  = usageattribwire.Reconciliation
 	Window          = usageattribwire.Window
@@ -57,4 +60,18 @@ const (
 	ReasonMultiBinding    = usageattribwire.ReasonMultiBinding
 	ReasonSummaryOnly     = usageattribwire.ReasonSummaryOnly
 	ReasonMissingEvidence = usageattribwire.ReasonMissingEvidence
+
+	TokenTypeIn         = usageattribwire.TokenTypeIn
+	TokenTypeCacheRead  = usageattribwire.TokenTypeCacheRead
+	TokenTypeCacheWrite = usageattribwire.TokenTypeCacheWrite
+	TokenTypeOut        = usageattribwire.TokenTypeOut
+
+	TaskTypeUnknown = usageattribwire.TaskTypeUnknown
+
+	VerdictUnset = usageattribwire.VerdictUnset
+	VerdictFalse = usageattribwire.VerdictFalse
+	VerdictTrue  = usageattribwire.VerdictTrue
 )
+
+// VerdictOf maps a boolean verdict into VerdictTriState.
+func VerdictOf(v bool) VerdictTriState { return usageattribwire.VerdictOf(v) }

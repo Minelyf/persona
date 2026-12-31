@@ -235,10 +235,30 @@ type WorkspacePublication struct {
 	Artifacts  []WorkspaceArtifact `json:"artifacts"`
 }
 
+// WorkspaceDecisionStatus classifies a workspace publication decision ("confirmed", "proposed", "superseded").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type WorkspaceDecisionStatus string
+
+const (
+	WorkspaceDecisionConfirmed  WorkspaceDecisionStatus = "confirmed"
+	WorkspaceDecisionProposed   WorkspaceDecisionStatus = "proposed"
+	WorkspaceDecisionSuperseded WorkspaceDecisionStatus = "superseded"
+)
+
+// Valid reports whether s is a known WorkspaceDecisionStatus.
+func (s WorkspaceDecisionStatus) Valid() bool {
+	switch s {
+	case WorkspaceDecisionConfirmed, WorkspaceDecisionProposed, WorkspaceDecisionSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
 // WorkspaceDecision carries the current status of a selected decision.
 type WorkspaceDecision struct {
-	Text   string `json:"text"`
-	Status string `json:"status"`
+	Text   string                  `json:"text"`
+	Status WorkspaceDecisionStatus `json:"status"`
 }
 
 // WorkspaceArtifact carries only the visibility and summary of a selected item.

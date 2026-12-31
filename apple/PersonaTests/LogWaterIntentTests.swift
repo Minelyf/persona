@@ -100,7 +100,7 @@ struct LogWaterIntentTests {
 
     @Test func quickDrinkUsesTheAuthorizedCupOptionAndConfirmedProgress() async throws {
         let hub = QuickHub(now: .now)
-        await hub.setReceiptStatus("committed")
+        await hub.setReceiptStatus(.committed)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let surfaces = ExtensionSurfaceStore(root: root.appendingPathComponent("Extensions"))
@@ -118,7 +118,7 @@ struct LogWaterIntentTests {
         #expect(text == String(localized: "Logged a glass, today \(750) / \(2000) ml"))
         let sent = await hub.snapshot()
         #expect(sent.modes == ["discovery", "snapshot", "discovery", "prepare", "execute", "receipt", "discovery", "snapshot"])
-        #expect(sent.inputs.compactMap { $0?.optionId } == ["cup", "cup"])
+        #expect(sent.inputs.compactMap { $0?.optionId?.rawValue } == ["cup", "cup"])
         #expect(Set(sent.operationIDs.filter { !$0.isEmpty }).count == 1)
         #expect(legacy.sent("POST", path).isEmpty)
     }

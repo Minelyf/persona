@@ -393,6 +393,16 @@
       "enum": ["stage_agent", "supervisor", "external_wait", "owner"],
       "description": "Who currently handles the pipeline: the bound stage agent, the supervisor, an external wait, or the owner."
     },
+    "RolePipelineVisibleInDock": {
+      "type": "boolean",
+      "x-tristate": "RolePipelineVisibleInDock",
+      "description": "Whether the task dock should show this pipeline. Archived and settled pipelines are hidden."
+    },
+    "RolePipelineOwnerActionRequired": {
+      "type": "boolean",
+      "x-tristate": "RolePipelineOwnerActionRequired",
+      "description": "True when the owner must act (attention_state is owner_action_required)."
+    },
     "RolePipelineHandler": {
       "type": "object",
       "additionalProperties": false,
@@ -400,8 +410,8 @@
       "properties": {
         "kind": {"$ref": "#/$defs/RolePipelineHandlerKind"},
         "role": {"$ref": "#/$defs/CollaborationRoleSlug"},
-        "machine_id": {"type": "string"},
-        "session_id": {"type": "string"},
+        "machine_id": {"type": "string", "x-id": "MachineID"},
+        "session_id": {"type": "string", "x-id": "SessionID"},
         "retry_count": {"type": "integer"},
         "max_retries": {"type": "integer"},
         "next_attempt_at": {"type": "string", "format": "date-time"}
@@ -426,9 +436,9 @@
         "last_finding": {"type": "string"},
         "last_swap": {"$ref": "#/$defs/RolePipelineSummarySwap"},
         "updated_at": {"type": "string", "format": "date-time"},
-        "visible_in_dock": {"type": "boolean", "x-go-pointer": true, "description": "Whether the task dock should show this pipeline. Archived and settled pipelines are hidden."},
+        "visible_in_dock": {"$ref": "#/$defs/RolePipelineVisibleInDock", "description": "Whether the task dock should show this pipeline. Archived and settled pipelines are hidden."},
         "attention_state": {"$ref": "#/$defs/RolePipelineAttentionState", "description": "The authoritative attention category; older managers omit it and clients derive it from effective_state."},
-        "owner_action_required": {"type": "boolean", "x-go-pointer": true, "description": "True when the owner must act (attention_state is owner_action_required)."},
+        "owner_action_required": {"$ref": "#/$defs/RolePipelineOwnerActionRequired", "description": "True when the owner must act (attention_state is owner_action_required)."},
         "handler": {"$ref": "#/$defs/RolePipelineHandler", "description": "Who is handling the pipeline now, including automatic retry progress."},
         "human_reason": {"type": "string", "description": "Plain-language explanation of the pipeline's current state, without raw paths or commands."},
         "suggested_actions": {"type": "array", "items": {"$ref": "#/$defs/RolePipelineRecoveryKind"}, "description": "Recovery actions the owner can take through POST /api/v1/todos/{id}/pipeline/recover."},

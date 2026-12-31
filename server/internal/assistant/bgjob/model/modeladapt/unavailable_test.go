@@ -47,7 +47,7 @@ func TestUnavailableAfterRestStaysHealthyUntilResumeGrace(t *testing.T) {
 	j := w.Job{UpdatedAt: base, ObservedState: w.StateResting, AlertState: "healthy", ResumeAt: w.TimeAt(resume),
 		CursorChangedAt: w.TimeAt(old), StepTimeoutSec: 900, MaxRestSec: 86400, PollIntervalSec: 60}
 
-	resting := Observe(j, w.JobSnapshot{State: w.StateResting, ResumeAt: &resume, ReasonCode: "deferred"})
+	resting := Observe(j, w.JobSnapshot{State: w.StateResting, ResumeAt: resume, ReasonCode: "deferred"})
 	if resting.AlertState != "healthy" || resting.StoppedAt.IsSet() {
 		t.Fatalf("ordinary scheduled rest raised an outage: %+v", resting)
 	}
@@ -145,7 +145,7 @@ func TestLateRestIsOverdueInsteadOfUnavailable(t *testing.T) {
 	resume := now.Add(-16 * time.Minute)
 	j := w.Job{UpdatedAt: now, ObservedState: w.StateResting, AlertState: "healthy", ResumeAt: w.TimeAt(resume),
 		CursorChangedAt: w.TimeAt(resume), StepTimeoutSec: 900, MaxRestSec: 86400, PollIntervalSec: 60}
-	got := Observe(j, w.JobSnapshot{State: w.StateResting, ResumeAt: &resume, ReasonCode: "deferred"})
+	got := Observe(j, w.JobSnapshot{State: w.StateResting, ResumeAt: resume, ReasonCode: "deferred"})
 	if got.AlertState != "resting_overdue" || got.ReasonCode != "resting_overdue" || got.StoppedAt.IsSet() {
 		t.Fatalf("a merely late rest was classified as a disappeared runtime: %+v", got)
 	}
@@ -176,7 +176,7 @@ func TestUnexpectedStopAndFailureRecordStoppedAt(t *testing.T) {
 	base := w.Job{UpdatedAt: now, ObservedState: w.StateRunning, AlertState: "healthy",
 		StepTimeoutSec: 900, MaxRestSec: 86400, PollIntervalSec: 60}
 
-	paused := Observe(base, w.JobSnapshot{State: w.StatePaused, ReasonCode: "driver_self_stop", Since: &stoppedSince})
+	paused := Observe(base, w.JobSnapshot{State: w.StatePaused, ReasonCode: "driver_self_stop", Since: stoppedSince})
 	if !paused.StoppedAt.Equal(stoppedSince) {
 		t.Fatalf("unexpected pause must persist its stop time: %+v", paused)
 	}

@@ -75,7 +75,7 @@ func (s *Service) visitor(ctx context.Context, id string) (visitorSource, error)
 // Remember the destination before handing the question to the host. A
 // redelivery may repeat the same evidence but cannot change it.
 func (s *Service) keepVisitor(ctx context.Context, who policy, m wire.ChannelMessage) error {
-	v := visitorSource{m.ID, m.ChatID, m.Guest.SenderID, who.Pair, who.Generation}
+	v := visitorSource{m.ID, m.ChatID, string(m.Guest.SenderID), who.Pair, who.Generation}
 	old, err := s.visitor(ctx, m.ID)
 	if err != nil || old == v {
 		return err

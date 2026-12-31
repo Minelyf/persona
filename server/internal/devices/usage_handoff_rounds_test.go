@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // TestTaskOutcomesHandoffRoundMatching pins the round/interval hand-off
@@ -389,8 +390,8 @@ func TestTaskOutcomesEmptySupervisionRowKeepsCountsZeroButFirstPassNull(t *testi
 			o = tw.Outcome
 		}
 	}
-	if o.FirstPass != nil {
-		t.Fatalf("empty ledger must leave first_pass null, got %v", *o.FirstPass)
+	if o.FirstPass != proto.BoolUnset {
+		t.Fatalf("empty ledger must leave first_pass null, got %v", o.FirstPass)
 	}
 	if o.QualityReworks == nil || *o.QualityReworks != 0 {
 		t.Fatalf("quality_reworks must be measured 0, got %v", o.QualityReworks)

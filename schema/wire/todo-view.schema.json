@@ -200,6 +200,12 @@
         }
       }
     },
+    "OwnerAskLinkKind": {
+      "description": "Optional link kind for an external http(s) link attached to an owner ask.",
+      "type": "string",
+      "enum": ["preview", "recording", "report", "dashboard", "diff"],
+      "x-enum": "closed"
+    },
     "OwnerAskLink": {
       "description": "One validated external http(s) link attached to an owner ask.",
       "type": "object",
@@ -214,7 +220,7 @@
           "description": "Validated http(s) URL."
         },
         "kind": {
-          "type": "string",
+          "$ref": "#/$defs/OwnerAskLinkKind",
           "description": "Optional link kind (preview, recording, report, dashboard, diff)."
         }
       }

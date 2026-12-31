@@ -289,7 +289,7 @@ func TestMemorySceneStrictFallbackAndRestart(t *testing.T) {
 		gen++
 		c.reject = nil
 		e := read().Pages[0].Entries[0]
-		if c.requests[3].Query != "demo" || e.SpeakerVerified == nil || *e.SpeakerVerified || e.Where.Places[0].ID != "demo" || e.Domain != "work" || e.Layer != "stance" || e.Topic != "demo" || e.SourceRef != "doc:a" || e.UpdatedAt == "" {
+		if c.requests[3].Query != "demo" || e.SpeakerVerified != wire.MemorySpeakerVerifiedFalse || e.Where.Places[0].ID != "demo" || e.Domain != "work" || e.Layer != "stance" || e.Topic != "demo" || e.SourceRef != "doc:a" || e.UpdatedAt == "" {
 			t.Fatal(e)
 		}
 	}

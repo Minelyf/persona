@@ -392,6 +392,30 @@ type OwnerAskOption struct {
 	ExecutionPermission *TodoExecutionPermission `json:"execution_permission,omitempty"`
 }
 
+// OwnerAskLinkKind: optional link kind for an external http(s) link attached to an owner ask.
+// A value this side does not know keeps its raw string and is not Valid.
+type OwnerAskLinkKind string
+
+const (
+	OwnerAskLinkKindPreview   OwnerAskLinkKind = "preview"
+	OwnerAskLinkKindRecording OwnerAskLinkKind = "recording"
+	OwnerAskLinkKindReport    OwnerAskLinkKind = "report"
+	OwnerAskLinkKindDashboard OwnerAskLinkKind = "dashboard"
+	OwnerAskLinkKindDiff      OwnerAskLinkKind = "diff"
+)
+
+// OwnerAskLinkKinds are the values of OwnerAskLinkKind, in order.
+var OwnerAskLinkKinds = []OwnerAskLinkKind{OwnerAskLinkKindPreview, OwnerAskLinkKindRecording, OwnerAskLinkKindReport, OwnerAskLinkKindDashboard, OwnerAskLinkKindDiff}
+
+// Valid reports whether v is one of OwnerAskLinkKinds.
+func (v OwnerAskLinkKind) Valid() bool {
+	switch v {
+	case OwnerAskLinkKindPreview, OwnerAskLinkKindRecording, OwnerAskLinkKindReport, OwnerAskLinkKindDashboard, OwnerAskLinkKindDiff:
+		return true
+	}
+	return false
+}
+
 // OwnerAskLink: one validated external http(s) link attached to an owner ask.
 type OwnerAskLink struct {
 	// Human-readable label for the link.
@@ -399,7 +423,7 @@ type OwnerAskLink struct {
 	// Validated http(s) URL.
 	URL string `json:"url"`
 	// Optional link kind (preview, recording, report, dashboard, diff).
-	Kind string `json:"kind,omitempty"`
+	Kind OwnerAskLinkKind `json:"kind,omitempty"`
 }
 
 // OwnerAsk: one ask that holds the to-do in Needs you or Can wait: the to-do's own (home todo) or one of its runs'

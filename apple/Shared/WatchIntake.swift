@@ -373,7 +373,7 @@ nonisolated enum WatchIntakeTimeline {
         guard let expiry = JSON.parseDate(snapshot.validUntil), expiry > now, expiry <= reading.nextDay,
               snapshot.dayEnd.flatMap(JSON.parseDate) == reading.nextDay,
               snapshot.timezone == reading.zone else { return }
-        let metrics = snapshot.metrics.filter { $0.id == "protein_today" }
+        let metrics = snapshot.metrics.filter { $0.id.rawValue == "protein_today" }
         if let metric = metrics.first {
             guard metrics.count == 1, metric.unit == "g" else { return }
             reading.protein = try portion(metric)
@@ -385,7 +385,7 @@ nonisolated enum WatchIntakeTimeline {
     }
 
     private static func quickReading(_ snapshot: ExtensionQuickSnapshot, at now: Date) throws -> WatchIntakeReading {
-        guard let metric = snapshot.metrics.first(where: { $0.id == "water_today" }),
+        guard let metric = snapshot.metrics.first(where: { $0.id.rawValue == "water_today" }),
               let validUntil = JSON.parseDate(snapshot.validUntil), validUntil > now,
               let dayEnd = snapshot.dayEnd.flatMap(JSON.parseDate), dayEnd > now,
               let zone = snapshot.timezone, TimeZone(identifier: zone) != nil else {

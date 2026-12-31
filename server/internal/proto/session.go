@@ -932,12 +932,15 @@ func (s *Session) SetUpdatesPaused(paused bool, count int) {
 	s.SessionPending = &pending
 }
 
+// QueuedModelError holds the reason a queued model change was dropped on the wire.
+type QueuedModelError string
+
 // QueuedModel is an in-place model change waiting for the Agent to rest. Error marks a dropped change.
 type QueuedModel struct {
-	Model  string    `json:"model"`
-	Effort string    `json:"effort,omitempty"`
-	At     time.Time `json:"at"`
-	Error  string    `json:"error,omitempty"`
+	Model  string           `json:"model"`
+	Effort string           `json:"effort,omitempty"`
+	At     time.Time        `json:"at"`
+	Error  QueuedModelError `json:"error,omitempty"`
 }
 
 // PendingSwitch records the launcher the Agent moves to, the model and effort to run it with ("":

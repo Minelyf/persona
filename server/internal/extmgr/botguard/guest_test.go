@@ -14,7 +14,7 @@ import (
 )
 
 func asked(id, chat, topic, root, sender string) wire.ChannelMessage {
-	return wire.ChannelMessage{ID: id, ChatID: chat, TopicID: topic, TopicRoot: root, Guest: &wire.ChannelGuestIdentity{SenderID: sender}}
+	return wire.ChannelMessage{ID: id, ChatID: chat, TopicID: topic, TopicRoot: root, Guest: &wire.ChannelGuestIdentity{SenderID: wire.ChannelGuestSenderID(sender)}}
 }
 
 func TestGuestSourceKeepsIdsAndTheConversation(t *testing.T) {

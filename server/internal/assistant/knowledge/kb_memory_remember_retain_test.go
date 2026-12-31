@@ -34,7 +34,7 @@ func TestMemoryRetainDeliversRememberDocument(t *testing.T) {
 	if got.Context != "Document: Language" || got.Ref.Kind != kbwire.SourceRemember || string(got.Ref.DocID) != "remember-retain-pref" || got.Ref.Revision != 1 {
 		t.Fatalf("material ref = %+v", got.Ref)
 	}
-	if got.ArchiveSource != kbwire.SourceRemember || got.Content != "The owner wants Chinese replies." {
+	if got.ArchiveSource != string(kbwire.SourceRemember) || got.Content != "The owner wants Chinese replies." {
 		t.Fatalf("material source=%q content=%q", got.ArchiveSource, got.Content)
 	}
 	state, err := store.KBRetainCheckpoint(context.Background(), stream, p.consumer)

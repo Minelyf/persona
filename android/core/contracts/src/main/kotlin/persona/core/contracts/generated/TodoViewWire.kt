@@ -544,6 +544,51 @@ data class OwnerAskOption(
 )
 
 /**
+ * Optional link kind for an external http(s) link attached to an owner ask. A value this app does not know decodes to
+ * Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = OwnerAskLinkKindSerializer::class)
+sealed interface OwnerAskLinkKind {
+    val raw: String
+
+    data object Preview : OwnerAskLinkKind { override val raw: String = "preview" }
+    data object Recording : OwnerAskLinkKind { override val raw: String = "recording" }
+    data object Report : OwnerAskLinkKind { override val raw: String = "report" }
+    data object Dashboard : OwnerAskLinkKind { override val raw: String = "dashboard" }
+    data object Diff : OwnerAskLinkKind { override val raw: String = "diff" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : OwnerAskLinkKind
+
+    companion object {
+        val ALL: List<OwnerAskLinkKind> = listOf(OwnerAskLinkKind.Preview, OwnerAskLinkKind.Recording, OwnerAskLinkKind.Report, OwnerAskLinkKind.Dashboard, OwnerAskLinkKind.Diff)
+
+        fun of(raw: String): OwnerAskLinkKind = when (raw) {
+            "preview" -> OwnerAskLinkKind.Preview
+            "recording" -> OwnerAskLinkKind.Recording
+            "report" -> OwnerAskLinkKind.Report
+            "dashboard" -> OwnerAskLinkKind.Dashboard
+            "diff" -> OwnerAskLinkKind.Diff
+            else -> OwnerAskLinkKind.Unknown(raw)
+        }
+    }
+}
+
+object OwnerAskLinkKindSerializer : KSerializer<OwnerAskLinkKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.OwnerAskLinkKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): OwnerAskLinkKind {
+        val raw = decoder.decodeString()
+        val value = OwnerAskLinkKind.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: OwnerAskLinkKind) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
  * One validated external http(s) link attached to an owner ask.
  */
 @Serializable
@@ -559,7 +604,7 @@ data class OwnerAskLink(
     /**
      * Optional link kind (preview, recording, report, dashboard, diff).
      */
-    val kind: String? = null,
+    val kind: OwnerAskLinkKind? = null,
 )
 
 /**

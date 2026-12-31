@@ -121,7 +121,7 @@ func (h *Handle) RecordsCommit(ctx context.Context, batch wire.RecordsCommitPara
 	if err != nil {
 		return wire.RecordsCommitResult{}, err
 	}
-	requestID := batch.RequestID
+	requestID := string(batch.RequestID)
 	if requestID == "" {
 		requestID = storage.NewRequestID(time.Now())
 	}

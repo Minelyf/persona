@@ -26,7 +26,7 @@ import (
 type switchTestRecords struct{ *syncstoretest.Records }
 
 func (r switchTestRecords) RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error) {
-	return r.Records.RecordsCommit(ctx, ext.RecordBatch{RequestID: p.RequestID, Guards: p.Guards, Ops: p.Ops})
+	return r.Records.RecordsCommit(ctx, ext.RecordBatch{RequestID: string(p.RequestID), Guards: p.Guards, Ops: p.Ops})
 }
 
 type switchTestSuccessor struct {

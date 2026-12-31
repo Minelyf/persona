@@ -19,10 +19,13 @@ type CompactSessionID string
 // CompactClientMsgID names the held message in a CompactDeliveryEvent.
 type CompactClientMsgID string
 
+// CompactDeliveryError holds the failure message reported by a failed post-turn compaction send.
+type CompactDeliveryError string
+
 // CompactDeliveryEvent is the payload of EventCompactDelivery.
 type CompactDeliveryEvent struct {
-	SessionID   CompactSessionID   `json:"session_id"`
-	ClientMsgID CompactClientMsgID `json:"client_msg_id,omitempty"`
-	Delivered   bool               `json:"delivered"`
-	Error       string             `json:"error,omitempty"`
+	SessionID   CompactSessionID     `json:"session_id"`
+	ClientMsgID CompactClientMsgID   `json:"client_msg_id,omitempty"`
+	Delivered   bool                 `json:"delivered"`
+	Error       CompactDeliveryError `json:"error,omitempty"`
 }

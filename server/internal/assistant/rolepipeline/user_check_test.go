@@ -250,7 +250,7 @@ func TestUserCheckHoldsAHandOverUnderWay(t *testing.T) {
 	now = h.sweeps(t, now.Add(time.Minute), time.Hour)
 	h.wasTold(t)
 	sum := SummaryWithFacts(h.doc(t), nil, now, h.facts)
-	if sum.EffectiveState == assistantwire.RolePipelineEffectiveStateNeedsUser || sum.OwnerActionRequired == nil || *sum.OwnerActionRequired {
+	if sum.EffectiveState == assistantwire.RolePipelineEffectiveStateNeedsUser || sum.OwnerActionRequired != assistantwire.RolePipelineOwnerActionRequiredFalse {
 		t.Fatalf("%+v", sum)
 	}
 	h.facts.UserCheck = false
@@ -468,7 +468,7 @@ func (r *userCheckRun) check() {
 		if r.node.writes != r.wrote {
 			fail("reminded while the owner checks")
 		}
-		if slices.Contains(sum.SuggestedActions, assistantwire.RolePipelineRecoveryActionNudgeReceipt) || *sum.OwnerActionRequired && r.m.stored != "blocked" {
+		if slices.Contains(sum.SuggestedActions, assistantwire.RolePipelineRecoveryActionNudgeReceipt) || sum.OwnerActionRequired == assistantwire.RolePipelineOwnerActionRequiredTrue && r.m.stored != "blocked" {
 			fail("asks for something: %+v", sum)
 		}
 	}

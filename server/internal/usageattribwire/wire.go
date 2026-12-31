@@ -181,9 +181,60 @@ type DedupStats struct {
 	RemovedBySource map[string]int
 }
 
+// TokenType names one reconciled token partition ("in", "cache_read", "cache_write", "out").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type TokenType string
+
+const (
+	TokenTypeIn         TokenType = "in"
+	TokenTypeCacheRead  TokenType = "cache_read"
+	TokenTypeCacheWrite TokenType = "cache_write"
+	TokenTypeOut        TokenType = "out"
+)
+
+// Valid reports whether t is one of the known token partition kinds.
+func (t TokenType) Valid() bool {
+	switch t {
+	case TokenTypeIn, TokenTypeCacheRead, TokenTypeCacheWrite, TokenTypeOut:
+		return true
+	default:
+		return false
+	}
+}
+
+// TaskType classifies a task in the usage outcomes projection ("unknown" until classified).
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type TaskType string
+
+const (
+	TaskTypeUnknown TaskType = "unknown"
+)
+
+// Valid reports whether t is a known TaskType.
+func (t TaskType) Valid() bool {
+	return t == TaskTypeUnknown
+}
+
+// VerdictTriState distinguishes an absent verdict from an explicit false or true.
+type VerdictTriState uint8
+
+const (
+	VerdictUnset VerdictTriState = iota
+	VerdictFalse
+	VerdictTrue
+)
+
+// VerdictOf maps a boolean verdict into VerdictTriState.
+func VerdictOf(v bool) VerdictTriState {
+	if v {
+		return VerdictTrue
+	}
+	return VerdictFalse
+}
+
 // TypePartition is one token kind's source/attributed/unattributed split.
 type TypePartition struct {
-	TokenType    string
+	TokenType    TokenType
 	SourceTotal  int64
 	Attributed   int64
 	Unattributed int64
@@ -259,7 +310,7 @@ type TaskFacts struct {
 	Title        string
 	ProjectKey   string
 	ProjectName  string
-	TaskType     string
+	TaskType     TaskType
 	Complexity   string
 	Nature       string
 	ParentTodoID wireids.TodoID
@@ -282,9 +333,9 @@ type TaskFacts struct {
 	// FirstAcceptanceExists reports whether a first acceptance/rework verdict
 	// exists in the durable ledger.
 	FirstAcceptanceExists bool
-	// FirstPassed is nil when no first verdict exists (missing evidence); a
-	// non-nil false is a real first rework conclusion.
-	FirstPassed *bool
+	// FirstPassed is VerdictUnset when no first verdict exists (missing evidence);
+	// VerdictFalse is a real first rework conclusion.
+	FirstPassed VerdictTriState
 	// AcceptanceCount/QualityReworks are nil when the supervision ledger row
 	// is absent (unknown); a present ledger yields a pointer, possibly to 0.
 	AcceptanceCount *int

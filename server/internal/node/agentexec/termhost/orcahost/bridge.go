@@ -660,7 +660,7 @@ func (b *Bridge) orcaRow(c orcaChat, h *orcaHead, e orcawire.BookEntry) *orcawir
 		rev = e.Updated // a chat with no turn yet: when the bridge first saw it
 	}
 	updated := time.UnixMilli(rev).UTC()
-	status := proto.StatusIdle
+	status := orcawire.SessionStatus(proto.StatusIdle)
 	if c.row != nil {
 		status = orcaChatStatus(*c.row)
 	}
@@ -702,7 +702,7 @@ func (b *Bridge) orcaRow(c orcaChat, h *orcaHead, e orcawire.BookEntry) *orcawir
 
 // orcaChatStatus is a chat's status from its row (AgentRow.PaneState): its main agent's own state (the row's folds in
 // its subagents), blocked while one of its subagents waits on the user.
-func orcaChatStatus(a orcart.AgentRow) string {
+func orcaChatStatus(a orcart.AgentRow) orcawire.SessionStatus {
 	switch a.PaneState() {
 	case "working":
 		return proto.StatusWorking

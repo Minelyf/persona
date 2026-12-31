@@ -46,7 +46,7 @@ func TestJobSnapshotDistinguishesEngineSelfStopFromIntentionalStop(t *testing.T)
 	if j.Expected || string(j.State) != "paused" || j.ReasonCode != "driver_self_stop:engine_halt" {
 		t.Fatalf("driver self-stop: %+v", j)
 	}
-	if j.Since == nil || !j.Since.Equal(stoppedAt) {
+	if j.Since.IsZero() || !j.Since.Equal(stoppedAt) {
 		t.Fatalf("stop time: %+v", j.Since)
 	}
 
@@ -76,7 +76,7 @@ func TestSupervisedJobsHistoryBlocks(t *testing.T) {
 		{"", "running", "running", false}, {"", "idle", "unknown", false}, {"", "error", "failed", false},
 	} {
 		j := jobSnapshot(c.block, lineStatus{State: c.state, Until: now.Add(time.Hour)}, c.stop, now, now, history.KBHistoryStop{})
-		if string(j.State) != c.want || c.want == "resting" && j.ResumeAt == nil {
+		if string(j.State) != c.want || c.want == "resting" && j.ResumeAt.IsZero() {
 			t.Errorf("%+v: %+v", c, j)
 		}
 	}

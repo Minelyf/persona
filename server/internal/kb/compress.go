@@ -488,7 +488,7 @@ func (e *Engine) writeChatDigest(c *Chat, w compressWindow, d kbwire.ChatDigest)
 	if HasPeople(c) {
 		at := timelineAt(c, w, now)
 		for _, p := range d.Projects {
-			slug, linked := e.evolveProjectLocked(p.Name, p.Kind, p.Aliases, p.MyRole, c, link, p.Update, at, now)
+			slug, linked := e.evolveProjectLocked(p.Name, string(p.Kind), p.Aliases, string(p.MyRole), c, link, p.Update, at, now)
 			projects = addUnique(projects, slug)
 			for _, pid := range linked {
 				dirtyPeople[pid] = true

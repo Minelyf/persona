@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/usageattrib"
 )
 
@@ -12,13 +13,13 @@ import (
 // only accepted/rework map to acceptance/quality_rework; every other review
 // verdict is a decision, never a quality rework.
 func TestWireEventKindReviewVerdictMapping(t *testing.T) {
-	cases := map[string]string{
-		"accepted":   "acceptance",
-		"rework":     "quality_rework",
-		"parked":     "decision",
-		"needs_user": "decision",
-		"cancelled":  "decision",
-		"":           "decision",
+	cases := map[string]devicewire.UsageTaskEventKind{
+		"accepted":   devicewire.UsageTaskEventAcceptance,
+		"rework":     devicewire.UsageTaskEventQualityRework,
+		"parked":     devicewire.UsageTaskEventDecision,
+		"needs_user": devicewire.UsageTaskEventDecision,
+		"cancelled":  devicewire.UsageTaskEventDecision,
+		"":           devicewire.UsageTaskEventDecision,
 	}
 	for verdict, want := range cases {
 		got, ok := wireEventKind("task_reviewed", map[string]any{"verdict": verdict})

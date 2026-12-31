@@ -69,13 +69,18 @@
         "source_refs": {"type": "array", "maxItems": 32, "items": {"type": "string"}},
         "observation": {"type": "boolean"},
         "updated_at": {"type": "string", "description": "RFC 3339 timestamp.", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T"},
-        "speaker_verified": {"type": "boolean", "x-go-pointer": true},
+        "speaker_verified": {"type": "boolean", "x-tristate": "MemorySpeakerVerified"},
         "topic": {"type": "string"},
         "where": {"$ref": "#/$defs/MemoryWhere", "description": "Optional applicability location (where the entry's rule or fact holds): the wide-to-narrow line of system, space, project/workspace and task places, with the three-way mode limited / any / unstated. Left out: the extension states no location condition and the hub's current behavior is unchanged. A malformed block or an unknown enum is ignored as the where dimension alone; the entry, who and when are kept."},
         "who": {"$ref": "#/$defs/MemoryWho", "description": "Optional applicability actor (who is doing the work the entry is for): main conversation, direction supervisor, dispatched worker assistant or background processing, with the same three-way mode. Left out: no actor condition and current behavior unchanged. A malformed block or an unknown enum is ignored as the who dimension alone; the entry, where and when are kept."},
         "when": {"$ref": "#/$defs/MemoryWhen", "description": "Optional validity window (start and end, a date or an event that closes the window), with the same three-way mode. Left out: no time condition and current behavior unchanged. A malformed block, a bad date or an unknown enum is ignored as the when dimension alone; the entry, where and who are kept. An explicit todo_closed end that fails validation, including a block whose other fields have a JSON type error, keeps an unresolvable close constraint with any invalid ref cleared so the entry hides when applicability filtering is on."}
       },
       "required": ["id", "text", "status"]
+    },
+    "MemorySpeakerVerified": {
+      "type": "boolean",
+      "x-tristate": "MemorySpeakerVerified",
+      "description": "Whether the speaker attribution of the memory entry was verified."
     },
     "MemoryApplicabilityMode": {
       "description": "The three-way value of one applicability dimension. limited: the entry names the places, actors or window it is for and the collections carry the evidence; any: the entry or the owner states the dimension is unrestricted (everywhere, or long-lived with no end); unstated: the entry never says how far it reaches, so the hub neither narrows it to its origin nor widens it to global — it is carried with its own conditions and provenance.",

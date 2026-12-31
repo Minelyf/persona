@@ -34,7 +34,7 @@ import PersonaExtensionWire
     private func operation(_ id: String, updatedAt: Date, text: String? = nil) -> ExtensionQuickOperation {
         let credential = ExtensionSurfaceCredential(url: URL(string: "https://hub.example.com")!,
                                                     token: "fixture-token", deviceID: "watch-device", name: "Watch")
-        let receipt = ExtensionQuickReceipt(operationId: .init(id), receiptId: "receipt-\(id)",
+        let receipt = ExtensionQuickReceipt(operationId: .init(id), receiptId: .init("receipt-\(id)"),
                                             status: ExtensionQuickReceiptStatus.executed,
                                             confirmedAt: ISO8601DateFormatter().string(from: updatedAt))
         return ExtensionQuickOperation(
@@ -53,7 +53,7 @@ import PersonaExtensionWire
         let occurrence = "occurrence-123456"
         let place = try await fixture.client.discover(extension: "health", shortcut: "reminder_log",
                                                        source: "notification", occurrenceRef: occurrence)
-        #expect(place.quick?.inputKind == "integer")
+        #expect(place.quick?.inputKind == .integer)
         for input in [ExtensionQuickInput(integer: 0), .init(integer: 3001), .init(text: "250")] {
             await #expect(throws: ExtensionQuickError.self) {
                 try await fixture.client.perform(place: place, source: "notification", input: input, occurrenceRef: occurrence)
@@ -71,7 +71,7 @@ import PersonaExtensionWire
 
         let receipt = try await fixture.client.perform(extension: "health", shortcut: "reminder_drink",
                                                       input: nil, occurrenceRef: occurrence, now: now)
-        #expect(receipt.receiptId == "receipt-1")
+        #expect(receipt.receiptId == .init("receipt-1"))
         let snapshot = await hub.snapshot()
         #expect(snapshot.modes == ["discovery", "prepare", "execute", "receipt"])
         #expect(Set(snapshot.operationIDs).count == 1)
@@ -80,7 +80,7 @@ import PersonaExtensionWire
         #expect(snapshot.valuesAreAbsent)
         let operationID = try #require(snapshot.operationIDs.first)
         let saved = try #require(fixture.store.savedOperation(operationID))
-        #expect(saved.phase == .confirmed && saved.receipt?.receiptId == "receipt-1")
+        #expect(saved.phase == .confirmed && saved.receipt?.receiptId == .init("receipt-1"))
     }
 
     /// The store's file and its lock stay off the main thread even for a caller on it (a watch page, an intent), and what
@@ -157,7 +157,7 @@ import PersonaExtensionWire
 
         await #expect(throws: ExtensionQuickError.self) {
             _ = try await fixture.client.perform(extension: "health", shortcut: "water_drink",
-                                                 input: .init(optionId: "cup"), now: now)
+                                                 input: .init(optionId: .init("cup")), now: now)
         }
         let snapshot = await hub.snapshot()
         #expect(snapshot.modes == ["discovery", "prepare", "execute"])
@@ -229,7 +229,7 @@ import PersonaExtensionWire
 
         #expect(store.savedOperation("old-receipt") == nil)
         let retained = try #require(store.savedOperation("new-receipt"))
-        #expect(retained.phase == .confirmed && retained.receipt?.receiptId == "receipt-new-receipt")
+        #expect(retained.phase == .confirmed && retained.receipt?.receiptId == .init("receipt-new-receipt"))
     }
 
     @Test func deterministicNotificationIDsAreStableOnlyForTheSameOccurrenceAndDevice() throws {
@@ -277,7 +277,7 @@ actor QuickHub {
     var receiptTimeouts = 0
     var executeStatus: Int?
     var prepareStatus: Int?
-    var receiptStatus = "received"
+    var receiptStatus: ExtensionQuickReceiptStatus = .received
     var alwaysLoseExecute = false
     var receiptNotFoundAlways = false
 
@@ -295,7 +295,7 @@ actor QuickHub {
     func setPrepareStatus(_ status: Int) { prepareStatus = status }
     func setAlwaysLoseExecute(_ value: Bool) { alwaysLoseExecute = value }
     func setReceiptNotFoundAlways(_ value: Bool) { receiptNotFoundAlways = value }
-    func setReceiptStatus(_ status: String) { receiptStatus = status }
+    func setReceiptStatus(_ status: ExtensionQuickReceiptStatus) { receiptStatus = status }
 
     func handle(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
@@ -303,17 +303,17 @@ actor QuickHub {
         if url.path.hasSuffix("/shortcuts") {
             modes.append("discovery")
             let place = ExtensionShortcutPlace(extension: "health", id: "reminder_drink", title: "Drink",
-                                               quick: spec(input: "none", requiresOccurrence: true))
+                                               quick: spec(input: .none, requiresOccurrence: true))
             let tell = ExtensionShortcutPlace(extension: "health", id: "health_tell", title: "Tell",
-                                              quick: spec(input: "text", maxText: 8192))
+                                              quick: spec(input: .text, maxText: 8192))
             let drink = ExtensionShortcutPlace(extension: "health", id: "water_drink", title: "Drink",
-                                               quick: spec(input: "option"))
+                                               quick: spec(input: .option))
             let amount = ExtensionShortcutPlace(extension: "health", id: "water_amount", title: "Amount",
-                                                quick: spec(input: "integer", min: 1, max: 3000))
+                                                quick: spec(input: .integer, min: 1, max: 3000))
             let today = ExtensionShortcutPlace(extension: "health", id: "water_today", title: "Today",
-                                               quick: spec(input: "none", requiresOccurrence: false))
+                                               quick: spec(input: .none, requiresOccurrence: false))
             let log = ExtensionShortcutPlace(extension: "health", id: "reminder_log", title: "Log water",
-                                              quick: spec(input: "integer", min: 1, max: 3000, requiresOccurrence: true))
+                                              quick: spec(input: .integer, min: 1, max: 3000, requiresOccurrence: true))
             let answer = ExtensionShortcutPlaces(shortcuts: [place, tell, drink, amount, today, log])
             return (try JSONEncoder().encode(answer), response)
         }
@@ -333,8 +333,8 @@ actor QuickHub {
                 observedAt: ISO8601DateFormatter().string(from: now),
                 validUntil: ISO8601DateFormatter().string(from: now.addingTimeInterval(300)),
                 dayEnd: ISO8601DateFormatter().string(from: now.addingTimeInterval(3600)), timezone: "UTC",
-                metrics: [.init(id: "water_today", value: 7500, scale: 1, goal: 20000, unit: "ml")],
-                options: [.init(id: "cup", label: "250 ml")])
+                metrics: [.init(id: .init("water_today"), value: 7500, scale: 1, goal: 20000, unit: "ml")],
+                options: [.init(id: .init("cup"), label: "250 ml")])
             return (try JSONEncoder().encode(ExtensionShortcutResult(quick: .init(snapshot: snapshot))), response)
         case ExtensionQuickMode.prepare:
             prepareCalls += 1
@@ -375,14 +375,14 @@ actor QuickHub {
         }
     }
 
-    private func spec(input: String, maxText: Int? = nil, min: Int? = nil, max: Int? = nil,
+    private func spec(input: ExtensionQuickInputKind, maxText: Int? = nil, min: Int? = nil, max: Int? = nil,
                       requiresOccurrence: Bool? = nil) -> ExtensionQuickActionSpec {
-        .init(inputKind: input, audience: "answer", sources: ["watch", "shortcut", "notification"],
+        .init(inputKind: input, audience: .answer, sources: ["watch", "shortcut", "notification"],
               min: min, max: max, maxTextBytes: maxText, requiresOccurrence: requiresOccurrence)
     }
 
     private func receipt(operation: String) -> ExtensionQuickReceipt {
-        .init(operationId: .init(operation), receiptId: "receipt-1", status: receiptStatus,
+        .init(operationId: .init(operation), receiptId: .init("receipt-1"), status: receiptStatus,
               confirmedAt: ISO8601DateFormatter().string(from: now))
     }
 }

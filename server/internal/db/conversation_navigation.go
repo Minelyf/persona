@@ -55,14 +55,16 @@ func scanNavigationRows(rows pgx.Rows) ([]logwire.NavigationRow, error) {
 	for rows.Next() {
 		var row logwire.NavigationRow
 		var highlight, meta []byte
-		var id string
-		if err := rows.Scan(&id, &row.Seq, &row.Position, &row.Role, &row.Kind,
+		var id, role, kind string
+		if err := rows.Scan(&id, &row.Seq, &row.Position, &role, &kind,
 			&row.SafePlain, &row.SafeHighlight, &highlight, &meta); err != nil {
 			return nil, err
 		}
 		row.ID = logwire.NavigationItemID(id)
-		row.Highlight = append(json.RawMessage(nil), highlight...)
-		row.Meta = append(json.RawMessage(nil), meta...)
+		row.Role = logwire.NavigationRole(role)
+		row.Kind = logwire.NavigationKind(kind)
+		row.Highlight = append(logwire.NavigationHighlightJSON(nil), highlight...)
+		row.Meta = append(logwire.NavigationMetaJSON(nil), meta...)
 		out = append(out, row)
 	}
 	return out, rows.Err()
@@ -502,7 +504,7 @@ func queueNavigationUpsert(b *pgx.Batch, machine, session, history string, nav l
 			  AND ci.session_id=conversation_navigation_items.session_id
 			  AND ci.item_id=conversation_navigation_items.item_id
 			  AND ci.complete))`,
-		machine, session, history, string(nav.ID), nav.Seq, nav.Position, nav.Role, nav.Kind, ts, nav.SourceFingerprint,
+		machine, session, history, string(nav.ID), nav.Seq, nav.Position, string(nav.Role), string(nav.Kind), ts, nav.SourceFingerprint,
 		nav.UserInput, nav.TurnMarker, nav.Preview, nav.ReplyExcerpt, nav.Compact, nav.BeforeCompact,
 		nav.SafePlain, nav.SafeHighlight, highlight, meta, incomingComplete)
 }

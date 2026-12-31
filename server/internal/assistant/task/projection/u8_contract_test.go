@@ -334,12 +334,11 @@ func u8Facts(t *testing.T, c u8Case, id string, req *u8Request, rollup string, n
 }
 
 func u8PipelineSummary() *assistantwire.RolePipelineSummary {
-	yes := true
 	return &assistantwire.RolePipelineSummary{
 		State:               assistantwire.RolePipelineNeedsUser,
 		EffectiveState:      assistantwire.RolePipelineEffectiveStateNeedsUser,
-		OwnerActionRequired: &yes,
-		VisibleInDock:       &yes,
+		OwnerActionRequired: assistantwire.RolePipelineOwnerActionRequiredTrue,
+		VisibleInDock:       assistantwire.RolePipelineVisibleInDockTrue,
 	}
 }
 
@@ -493,7 +492,7 @@ func TestU8TaskProjectionContractTable(t *testing.T) {
 // pipeline folds an open non-needs_you task into needs_you (decision, or retry for failed/interrupted), leaves
 // done/cancelled and already-needs_you rows alone, and ignores a pipeline without the owner flag.
 func TestU8ApplyPipelineAttentionCharacterization(t *testing.T) {
-	yes, no := true, false
+	yes, no := assistantwire.RolePipelineOwnerActionRequiredTrue, assistantwire.RolePipelineOwnerActionRequiredFalse
 	base := assistantwire.TaskSummary{ID: "t", Phase: assistantwire.CoreTaskPhaseIdle}
 	cases := []struct {
 		name string
@@ -503,13 +502,13 @@ func TestU8ApplyPipelineAttentionCharacterization(t *testing.T) {
 		kind assistantwire.CoreTaskNeedsKind
 	}{
 		{"nil pipeline", base, nil, assistantwire.CoreTaskPhaseIdle, ""},
-		{"owner action false", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: &no}, assistantwire.CoreTaskPhaseIdle, ""},
-		{"needs_user decision", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: &yes, EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindDecision},
-		{"blocked decision", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: &yes, EffectiveState: assistantwire.RolePipelineEffectiveStateBlocked}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindDecision},
-		{"failed retry", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: &yes, EffectiveState: assistantwire.RolePipelineEffectiveStateFailed}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindRetry},
-		{"interrupted retry", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: &yes, EffectiveState: assistantwire.RolePipelineEffectiveStateInterrupted}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindRetry},
-		{"done stays done", assistantwire.TaskSummary{ID: "t", Phase: assistantwire.CoreTaskPhaseDone}, &assistantwire.RolePipelineSummary{OwnerActionRequired: &yes, EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser}, assistantwire.CoreTaskPhaseDone, ""},
-		{"cancelled stays cancelled", assistantwire.TaskSummary{ID: "t", Phase: assistantwire.CoreTaskPhaseCancelled}, &assistantwire.RolePipelineSummary{OwnerActionRequired: &yes, EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser}, assistantwire.CoreTaskPhaseCancelled, ""},
+		{"owner action false", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: no}, assistantwire.CoreTaskPhaseIdle, ""},
+		{"needs_user decision", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: yes, EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindDecision},
+		{"blocked decision", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: yes, EffectiveState: assistantwire.RolePipelineEffectiveStateBlocked}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindDecision},
+		{"failed retry", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: yes, EffectiveState: assistantwire.RolePipelineEffectiveStateFailed}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindRetry},
+		{"interrupted retry", base, &assistantwire.RolePipelineSummary{OwnerActionRequired: yes, EffectiveState: assistantwire.RolePipelineEffectiveStateInterrupted}, assistantwire.CoreTaskPhaseNeedsYou, assistantwire.CoreTaskNeedsKindRetry},
+		{"done stays done", assistantwire.TaskSummary{ID: "t", Phase: assistantwire.CoreTaskPhaseDone}, &assistantwire.RolePipelineSummary{OwnerActionRequired: yes, EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser}, assistantwire.CoreTaskPhaseDone, ""},
+		{"cancelled stays cancelled", assistantwire.TaskSummary{ID: "t", Phase: assistantwire.CoreTaskPhaseCancelled}, &assistantwire.RolePipelineSummary{OwnerActionRequired: yes, EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser}, assistantwire.CoreTaskPhaseCancelled, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

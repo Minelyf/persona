@@ -99,16 +99,19 @@ func availabilityBlocker(node *integrationNode) assistantwire.CapabilityReasonCo
 }
 
 func effectiveState(lang i18n.Lang, code assistantwire.CapabilityReasonCode, providerMissing bool) *assistantwire.CapabilityEffectiveState {
-	providerMissingValue := providerMissing
+	providerMissingValue := assistantwire.CapabilityProviderMissingFalse
+	if providerMissing {
+		providerMissingValue = assistantwire.CapabilityProviderMissingTrue
+	}
 	if code == "" {
 		return &assistantwire.CapabilityEffectiveState{
 			Usable: true, State: assistantwire.CapabilityEffectiveStatusReady,
-			NextAction: assistantwire.CapabilityNextActionNone, ProviderMissing: &providerMissingValue,
+			NextAction: assistantwire.CapabilityNextActionNone, ProviderMissing: providerMissingValue,
 		}
 	}
 	result := &assistantwire.CapabilityEffectiveState{
 		State: assistantwire.CapabilityEffectiveStatusUnavailable, ReasonCode: code,
-		NextAction: assistantwire.CapabilityNextActionInspectError, ProviderMissing: &providerMissingValue,
+		NextAction: assistantwire.CapabilityNextActionInspectError, ProviderMissing: providerMissingValue,
 	}
 	switch code {
 	case assistantwire.CapabilityReasonCodeDisabled:

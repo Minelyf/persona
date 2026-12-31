@@ -314,7 +314,7 @@ func (chats botChats) describe(b *proto.OrcaBot, space string, sessions map[stri
 	b.AgentLabel = agentLabel(b.Agent)
 	for _, c := range chats.bySpace[space] {
 		changed = max(changed, c.rev)
-		switch state := botStateOfStatus(orcaChatStatus(*c.row)); state {
+		switch state := botStateOfStatus(string(orcaChatStatus(*c.row))); state {
 		case proto.OrcaBotStateBlocked:
 			b.State = proto.OrcaBotStateBlocked
 			blocked = append(blocked, botWait{chat: c.orca, OrcaBotWaiting: proto.OrcaBotWaiting{ID: proto.OrcaRef(proto.OrcaWaitingChat + c.orca),

@@ -93,8 +93,8 @@ func NavigationRow(row logwire.Item, position int) logwire.NavigationRow {
 		ID:                logwire.NavigationItemID(it.ID),
 		Seq:               it.Seq,
 		Position:          position,
-		Role:              it.Role,
-		Kind:              it.Kind,
+		Role:              logwire.NavigationRole(it.Role),
+		Kind:              logwire.NavigationKind(it.Kind),
 		TS:                it.TS,
 		SourceFingerprint: it.SourceFingerprint,
 		Compact:           it.Compact != nil,
@@ -187,8 +187,10 @@ func NavigationRow(row logwire.Item, position int) logwire.NavigationRow {
 		TaskReviewBackground:   ev.taskReviewBackground,
 		SupervisionFinishVis:   ev.supervisionFinishVis,
 	}
-	nav.Highlight, _ = json.Marshal(highlight)
-	nav.Meta, _ = json.Marshal(meta)
+	highlightBytes, _ := json.Marshal(highlight)
+	metaBytes, _ := json.Marshal(meta)
+	nav.Highlight = logwire.NavigationHighlightJSON(highlightBytes)
+	nav.Meta = logwire.NavigationMetaJSON(metaBytes)
 	return nav
 }
 
@@ -201,7 +203,7 @@ func decodeNavigationMeta(row logwire.NavigationRow) navigationMetaPayload {
 }
 
 func decodeNavigationHighlight(row logwire.NavigationRow) highlightEvent {
-	ev := highlightEvent{id: string(row.ID), seq: row.Seq, role: row.Role, kind: row.Kind}
+	ev := highlightEvent{id: string(row.ID), seq: row.Seq, role: string(row.Role), kind: string(row.Kind)}
 	if len(row.Highlight) == 0 {
 		return ev
 	}
@@ -241,7 +243,7 @@ func inputGroupsFromNavigation(rows []logwire.NavigationRow, extract func(proto.
 	var order []inputGroup
 	for i, row := range rows {
 		meta := decodeNavigationMeta(row)
-		if row.Role != "user" || (row.Kind != proto.KindText && row.Kind != proto.KindImage) || meta.ToolUseID != "" {
+		if row.Role != logwire.NavigationRoleUser || (row.Kind != logwire.NavigationKindText && row.Kind != logwire.NavigationKindImage) || meta.ToolUseID != "" {
 			continue
 		}
 		id := inputStem(string(row.ID))

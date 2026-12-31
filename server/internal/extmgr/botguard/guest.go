@@ -39,8 +39,8 @@ func VisitorMessage(raw json.RawMessage) (m wire.ChannelMessage, ok bool) {
 		return m, false
 	}
 	g := m.Guest
-	return m, g.Version == 2 && g.Trigger == "mention" && g.SenderID != "" && m.ID != "" && g.RequestID == m.ID &&
-		m.ChatID != "" && g.ChatID == m.ChatID && (m.ChatKind == "group" || m.ChatKind == "topic")
+	return m, g.Version == 2 && g.Trigger == "mention" && g.SenderID != "" && m.ID != "" && string(g.RequestID) == m.ID &&
+		m.ChatID != "" && string(g.ChatID) == m.ChatID && (m.ChatKind == "group" || m.ChatKind == "topic")
 }
 
 // GuestQuestion says whether text is a question for the assistant (every command stays the owner's), and whether it is

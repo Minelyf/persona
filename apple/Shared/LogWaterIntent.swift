@@ -99,7 +99,7 @@ nonisolated enum LogWaterFlow {
         let before = try await client.snapshot(extension: quickExtension, shortcut: quickToday)
         let beforeWater = waterMetric(before, id: "water_today")
         let goal = beforeWater?.goal
-        let option = before.options.first { $0.id == "cup" }
+        let option = before.options.first { $0.id.rawValue == "cup" }
         if amount == nil, option == nil { throw ExtensionQuickError(kind: .denied) }
         let input: ExtensionQuickInput
         let shortcut: String
@@ -130,7 +130,7 @@ nonisolated enum LogWaterFlow {
     }
 
     private static func waterMetric(_ snapshot: ExtensionQuickSnapshot, id: String) -> (value: Double, goal: Double?)? {
-        guard let metric = snapshot.metrics.first(where: { $0.id == id }) else { return nil }
+        guard let metric = snapshot.metrics.first(where: { $0.id.rawValue == id }) else { return nil }
         let divisor = pow(10.0, Double(metric.scale))
         guard divisor > 0 else { return nil }
         let value = Double(metric.value) / divisor

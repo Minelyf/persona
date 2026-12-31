@@ -20,7 +20,7 @@ func BuildAttestation(id, askID, label, why, mode, gate string,
 		revision = int(*rev)
 	}
 	return assistantwire.TodoOwnerAttestation{
-		DecisionID: id, AskID: askID, OptionLabel: label, WhyOwner: why,
+		DecisionID: assistantwire.TodoDecisionID(id), AskID: assistantwire.TodoAskID(askID), OptionLabel: label, WhyOwner: why,
 		CompletionMode: mode, Gate: gate, DeliveryPrs: slices.Clone(prs), DeliveryIssues: slices.Clone(issues),
 		PrHeads: heads, RepoRevision: revision, AttestedAt: at,
 	}

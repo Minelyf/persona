@@ -130,7 +130,7 @@ func validateQuickInput(q *wire.QuickActionSpec, in *wire.QuickInput) (*wire.Qui
 		}
 		return nil, nil
 	case wire.QuickInputKindOption:
-		if in == nil || in.Integer != nil || in.Text != "" || !quickOptionPattern.MatchString(in.OptionID) {
+		if in == nil || in.Integer != nil || in.Text != "" || !quickOptionPattern.MatchString(string(in.OptionID)) {
 			return nil, errQuickRequest
 		}
 		return &wire.QuickInput{OptionID: in.OptionID}, nil
@@ -324,8 +324,8 @@ func (h *Manager) quickCall(ctx context.Context, p *extension.Extension, hp *hub
 	}
 
 	paramsQuick.Caller = &wire.QuickCaller{
-		DeviceID:     identity.device,
-		Role:         identity.role,
+		DeviceID:     wire.QuickDeviceID(identity.device),
+		Role:         wire.QuickAudience(identity.role),
 		Source:       identity.source,
 		Installation: identity.installation,
 		Owner:        quickOwner(identity.hub),
@@ -451,14 +451,14 @@ func capQuickSnapshot(s *wire.QuickSnapshot, now time.Time) {
 	}
 	metrics := s.Metrics[:0]
 	for _, m := range s.Metrics {
-		if quickMetricIDPattern.MatchString(m.ID) && m.Unit != "" && len(m.Unit) <= 16 && m.Scale >= 0 && m.Scale <= 8 {
+		if quickMetricIDPattern.MatchString(string(m.ID)) && m.Unit != "" && len(m.Unit) <= 16 && m.Scale >= 0 && m.Scale <= 8 {
 			metrics = append(metrics, m)
 		}
 	}
 	s.Metrics = metrics
 	options := s.Options[:0]
 	for _, o := range s.Options {
-		if quickOptionPattern.MatchString(o.ID) && o.Label != "" && utf8.RuneCountInString(o.Label) <= 40 {
+		if quickOptionPattern.MatchString(string(o.ID)) && o.Label != "" && utf8.RuneCountInString(o.Label) <= 40 {
 			options = append(options, o)
 		}
 	}

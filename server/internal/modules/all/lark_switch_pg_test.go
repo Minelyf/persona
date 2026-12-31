@@ -86,7 +86,7 @@ func (h *switchHost) Records(context.Context) (capabilitywire.Records, error) {
 type pgWireRecords struct{ *extensionRecords }
 
 func (w pgWireRecords) RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error) {
-	return w.extensionRecords.RecordsCommit(ctx, ext.RecordBatch{RequestID: p.RequestID, Guards: p.Guards, Ops: p.Ops})
+	return w.extensionRecords.RecordsCommit(ctx, ext.RecordBatch{RequestID: string(p.RequestID), Guards: p.Guards, Ops: p.Ops})
 }
 
 // sums reads both sides' stores to the same kind of digest.

@@ -35,13 +35,10 @@ func integrationUnavailable(reason assistantwire.IntegrationReason) assistantwir
 	return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateUnavailable, Reason: reason}
 }
 
-func boolPointer(v bool) *bool { return &v }
-
 func effectiveEqual(got, want assistantwire.CapabilityEffectiveState) bool {
-	if got.ProviderMissing == nil || want.ProviderMissing == nil || *got.ProviderMissing != *want.ProviderMissing {
+	if got.ProviderMissing == assistantwire.CapabilityProviderMissingDefault || want.ProviderMissing == assistantwire.CapabilityProviderMissingDefault {
 		return false
 	}
-	got.ProviderMissing, want.ProviderMissing = nil, nil
 	return got == want
 }
 
@@ -700,7 +697,7 @@ func TestCapabilityEffectiveHTTP(t *testing.T) {
 			}
 			item := detail.Item
 			want := assistantwire.CapabilityEffectiveState{Usable: test.state == "ready", State: test.state, ReasonCode: test.code, NextAction: test.action}
-			want.ProviderMissing = boolPointer(false)
+			want.ProviderMissing = assistantwire.CapabilityProviderMissingFalse
 			if test.code != "" {
 				want.Reason = assistantwire.CapabilityReasonText(i18n.T(i18n.Ja, "extension-catalog."+string(test.code)))
 			}

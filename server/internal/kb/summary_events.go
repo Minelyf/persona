@@ -207,7 +207,7 @@ func (s *Store) readSummaryLocked(source string) (kbwire.RetainMaterial, error) 
 		return kbwire.RetainMaterial{}, nil
 	}
 	ref := kbwire.DurableSourceRef{Kind: kbwire.SourceSummary, SourceID: kbwire.SourceID(source), SourceEpoch: "summary"}
-	material := kbwire.RetainMaterial{ArchiveSource: kbwire.SourceSummary}
+	material := kbwire.RetainMaterial{ArchiveSource: string(kbwire.SourceSummary)}
 	switch kind {
 	case KindProject:
 		p, ok, err := s.ProjectStrict(id)
@@ -382,7 +382,7 @@ func (s *Store) visitProjectLogsLocked(id, tail string, revision kbwire.SourceRe
 				ref = legacy
 			}
 		}
-		m := kbwire.RetainMaterial{Ref: ref, ArchiveSource: kbwire.SourceSummary, Categories: p.SensitiveCategories, Content: body, Context: kbwire.RetainContext("Project timeline", p.Name)}
+		m := kbwire.RetainMaterial{Ref: ref, ArchiveSource: string(kbwire.SourceSummary), Categories: p.SensitiveCategories, Content: body, Context: kbwire.RetainContext("Project timeline", p.Name)}
 		if !visit(m) {
 			break
 		}
@@ -438,7 +438,7 @@ func visitCurrentDecisions(p *Project, rows []ProjectMemoryRecord, visit func(st
 		}
 		text := strings.TrimSpace(r.Question + " " + r.Decision + " " + r.Reason)
 		ref := kbwire.DurableSourceRef{Kind: kbwire.SourceSummary, SourceID: kbwire.SourceID(source), SourceEpoch: kbwire.SourceEpoch(p.Created.UTC().Format(time.RFC3339Nano)), ChatID: kbwire.ArchiveChatID("kb-summary-" + sourceDigest([]byte(source))), SourceRevision: kbwire.SourceRevision("decision-" + sourceDigest([]byte(r.ID))), Digest: sourceDigest([]byte(text)), ObservedAt: stamp.UTC()}
-		if err := visit(r.ID, kbwire.RetainMaterial{Ref: ref, ArchiveSource: kbwire.SourceSummary, Content: text, Context: kbwire.RetainContext("Project decision", p.Name)}); err != nil {
+		if err := visit(r.ID, kbwire.RetainMaterial{Ref: ref, ArchiveSource: string(kbwire.SourceSummary), Content: text, Context: kbwire.RetainContext("Project decision", p.Name)}); err != nil {
 			return err
 		}
 	}

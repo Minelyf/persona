@@ -56,8 +56,8 @@ func (s *controls) JobSnapshots(ctx context.Context, slot knowledgeuihost.Instal
 			j.ReasonCode = "unavailable"
 		}
 		j.JobKey = src.Name
-		if p != nil {
-			j.ApprovedAt = p.ApprovedAt()
+		if p != nil && p.ApprovedAt() != nil {
+			j.ApprovedAt = *p.ApprovedAt()
 		}
 		out = append(out, j)
 	}
@@ -83,7 +83,7 @@ func jobSnapshot(block string, st lineStatus, stopped bool, heartbeat, now time.
 		heartbeat = st.LastCall.At
 	}
 	if !heartbeat.IsZero() {
-		j.ProgressAt = &heartbeat
+		j.ProgressAt = heartbeat
 	}
 	switch block {
 	case "not_approved", "widened":
@@ -102,7 +102,7 @@ func jobSnapshot(block string, st lineStatus, stopped bool, heartbeat, now time.
 		if next.IsZero() {
 			next = now.Truncate(time.Minute).Add(time.Minute)
 		}
-		j.ResumeAt = &next
+		j.ResumeAt = next
 	case "":
 		j.ReasonCode = st.State
 		switch {
@@ -136,16 +136,16 @@ func jobSnapshot(block string, st lineStatus, stopped bool, heartbeat, now time.
 				j.ReasonCode = "driver_self_stop"
 			}
 			if !stop.At.IsZero() {
-				j.Since = &stop.At
+				j.Since = stop.At
 			} else if st.LastStop != nil && !st.LastStop.At.IsZero() {
-				j.Since = &st.LastStop.At
+				j.Since = st.LastStop.At
 			} else if !st.Since.IsZero() {
-				j.Since = &st.Since
+				j.Since = st.Since
 			}
 		case st.State == "resting" || st.State == "quiet" || st.State == "retry_wait" || st.State == "paused" && !st.Until.IsZero():
 			j.State = bgjobwire.StateResting
 			if !st.Until.IsZero() {
-				j.ResumeAt = &st.Until
+				j.ResumeAt = st.Until
 			}
 		case st.State == "running":
 			j.State = bgjobwire.StateRunning

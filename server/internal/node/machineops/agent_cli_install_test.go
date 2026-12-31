@@ -173,7 +173,7 @@ func TestAgentCLIInstallTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	if rep.CLIs[0].State != proto.AgentCLIStateFailed || !strings.Contains(rep.CLIs[0].Error, "timed out") {
+	if rep.CLIs[0].State != proto.AgentCLIStateFailed || !strings.Contains(string(rep.CLIs[0].Error), "timed out") {
 		t.Fatalf("timeout state = %+v", rep.CLIs[0])
 	}
 }

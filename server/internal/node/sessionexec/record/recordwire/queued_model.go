@@ -35,6 +35,6 @@ func (q *QueuedModel) Failed(reason string) *QueuedModel {
 		off := *q.ConfirmationOffset
 		failed.ConfirmationOffset = &off
 	}
-	failed.Error = reason
+	failed.Error = proto.QueuedModelError(reason)
 	return &failed
 }

@@ -110,7 +110,7 @@ func wireReconciliation(r usageattrib.Reconciliation, records []usageattrib.Reco
 	}
 	for _, p := range r.ByType {
 		out.ByTokenType = append(out.ByTokenType, devicewire.UsageTokenPartition{
-			TokenType: p.TokenType, SourceTotal: p.SourceTotal, Attributed: p.Attributed,
+			TokenType: devicewire.UsageTokenType(p.TokenType), SourceTotal: p.SourceTotal, Attributed: p.Attributed,
 			Unattributed: p.Unattributed, Diff: p.Diff,
 		})
 	}
@@ -150,7 +150,7 @@ func wireTotals(tasks []devicewire.UsageTask) devicewire.UsageTaskOutcomeTotals 
 		at.CacheRead += t.Tokens.CacheRead
 		at.Output += t.Tokens.Output
 		at.Requests += t.Tokens.Requests
-		if t.Status == "open" {
+		if t.Status == devicewire.UsageTaskStatusOpen {
 			open++
 		} else {
 			delivered++

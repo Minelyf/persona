@@ -43,7 +43,7 @@ func TestGetDocumentsLimitsAndCache(t *testing.T) {
 	}
 	for i, status := range []string{"ok", "too_large", "too_large", "not_found", "ok"} {
 		row := got.Documents[i]
-		if row.Status != status || row.ID != p.IDs[i] || status != "ok" && (row.Body != "" || row.Title != "") {
+		if string(row.Status) != status || row.ID != p.IDs[i] || status != "ok" && (row.Body != "" || row.Title != "") {
 			t.Fatalf("row %d status %s", i, row.Status)
 		}
 	}

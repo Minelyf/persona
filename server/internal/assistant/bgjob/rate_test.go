@@ -267,7 +267,7 @@ func TestRateNonRunningTransitionAndResume(t *testing.T) {
 			stop := w.JobSnapshot{State: state, Expected: state == w.StatePaused}
 			if state == w.StateResting {
 				resume := now.Add(2 * time.Minute)
-				stop.ResumeAt = &resume
+				stop.ResumeAt = resume
 			}
 			poll(stop)
 			line := m.rates.lines[f.j.ID]

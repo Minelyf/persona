@@ -34,15 +34,32 @@ type Relation struct {
 	At     time.Time `json:"at,omitzero"`
 }
 
+// RelationKind classifies a knowledge-graph relation edge.
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type RelationKind string
+
+// Valid reports whether k is one of the known knowledge-graph relation kinds.
+func (k RelationKind) Valid() bool {
+	switch string(k) {
+	case RelationOwns, RelationReportsTo, RelationDependsOn,
+		RelationConsumesFrom, RelationOverlapsWith, RelationDecidesFor:
+		return true
+	default:
+		return false
+	}
+}
+
 // RelationKey identifies an edge independently of its provenance and weight.
 type RelationKey struct {
 	From string
-	Kind string
+	Kind RelationKind
 	To   string
 }
 
 // Key returns the edge's identity.
-func (r Relation) Key() RelationKey { return RelationKey{From: r.From, Kind: r.Kind, To: r.To} }
+func (r Relation) Key() RelationKey {
+	return RelationKey{From: r.From, Kind: RelationKind(r.Kind), To: r.To}
+}
 
 // RelationCaller carries relation visibility and write policy for the current assistant turn. SpaceDenyMainRead is a
 // policy callback rather than serialized wire data.

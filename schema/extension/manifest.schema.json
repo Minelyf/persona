@@ -1007,12 +1007,18 @@
       },
       "required": ["id"]
     },
+    "OutboundContributionID": {
+      "type": "string",
+      "x-id": "OutboundContributionID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "description": "Identifies one outbound hook contribution within its extension."
+    },
     "OutboundItem": {
       "description": "A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub asks the program to prepare candidate outbound text for the surfaces this item declares and to observe delivery. The hook never sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is absent, times out or returns invalid output. No permission scope is added; the owner installs and enables the extension as usual.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "id": {"$ref": "#/$defs/ID"},
+        "id": {"$ref": "#/$defs/OutboundContributionID"},
         "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "Optional display name for the contribution; the extension id when absent."},
         "surfaces": {
           "type": "array",
@@ -1801,8 +1807,8 @@
       },
       "required": ["input_kind", "audience", "sources"]
     },
-    "QuickInputKind": {"type": "string", "enum": ["none", "option", "integer", "text"]},
-    "QuickAudience": {"type": "string", "enum": ["full", "answer"]},
+    "QuickInputKind": {"type": "string", "x-enum": "closed", "enum": ["none", "option", "integer", "text"]},
+    "QuickAudience": {"type": "string", "x-enum": "closed", "enum": ["full", "answer"]},
     "QuickSource": {"type": "string", "enum": ["watch", "shortcut", "notification"]},
     "ShortcutParam": {
       "description": "A value the shortcut asks for; it reaches the extension as a string (a toggle's \"true\" / \"false\").",

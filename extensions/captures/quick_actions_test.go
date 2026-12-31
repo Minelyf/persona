@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-func captureQuickRequest(mode, operation, text string, role string) *ext.ShortcutRequest {
+func captureQuickRequest(mode, operation, text string, role wire.QuickAudience) *ext.ShortcutRequest {
 	q := &wire.QuickRequest{Mode: mode, OperationID: wire.QuickOperationID(operation),
 		Caller: &wire.QuickCaller{DeviceID: "phone-1", Role: role, Source: wire.QuickSourceShortcut,
 			Installation: "installation-a", Owner: "owner-a"}}
@@ -68,7 +68,7 @@ func TestCaptureQuickSnapshotHasCountsAndNoSensitiveText(t *testing.T) {
 	}
 	raw := ""
 	for _, metric := range snapshot.Metrics {
-		raw += metric.ID
+		raw += string(metric.ID)
 	}
 	if raw == "sensitive body" || len(raw) > 128 {
 		t.Fatalf("snapshot leaked content: %q", raw)

@@ -17,7 +17,7 @@ import (
 // hintItems builds one message-surface outbound item with the given bindings.
 func hintItems(id string, hints ...wire.OutboundAnnotationHint) []wire.OutboundItem {
 	return []wire.OutboundItem{{
-		ID:              id,
+		ID:              wire.OutboundContributionID(id),
 		Surfaces:        []string{string(outboundhookwire.SurfaceMessage)},
 		AnnotationHints: hints,
 	}}
@@ -218,7 +218,7 @@ func TestOutboundHintsFromManifests(t *testing.T) {
 				t.Fatalf("want one outbound item, got %d", len(items))
 			}
 			item := items[0]
-			if item.ID != tc.id || !slices.Equal(item.Surfaces, tc.surfaces) {
+			if string(item.ID) != tc.id || !slices.Equal(item.Surfaces, tc.surfaces) {
 				t.Fatalf("item = %+v, want id %s surfaces %v", item, tc.id, tc.surfaces)
 			}
 			if len(item.AnnotationHints) != len(tc.hints) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/causaltrace"
 	"github.com/nwverse/persona/server/internal/node"
@@ -75,5 +76,9 @@ func queryNodeRing(ring *causaltrace.Ring, q proto.CausalTraceQuery) proto.Causa
 			Tags:         tags,
 		})
 	}
-	return proto.CausalTraceResult{Spans: spans, Truncated: truncated, EarliestRetainedAt: earliest, EvictedCount: evicted}
+	var earliestAt time.Time
+	if earliest != nil {
+		earliestAt = *earliest
+	}
+	return proto.CausalTraceResult{Spans: spans, Truncated: truncated, EarliestRetainedAt: earliestAt, EvictedCount: evicted}
 }

@@ -77,7 +77,7 @@ func wantUserCheck(t *testing.T, svc *assistant.Service, id string) {
 		t.Fatalf("list: %+v, want %s", row.RolePipeline, want)
 	}
 	sum := pipelineSummaryIn(t, todoDetailJSON(t, svc, id))
-	if sum.EffectiveState != want || sum.OwnerActionRequired == nil || *sum.OwnerActionRequired || sum.VisibleInDock == nil || *sum.VisibleInDock ||
+	if sum.EffectiveState != want || sum.OwnerActionRequired != assistantwire.RolePipelineOwnerActionRequiredFalse || sum.VisibleInDock != assistantwire.RolePipelineVisibleInDockFalse ||
 		len(sum.SuggestedActions) != 0 || !strings.Contains(sum.HumanReason, "your check") {
 		t.Fatalf("detail: %+v", sum)
 	}

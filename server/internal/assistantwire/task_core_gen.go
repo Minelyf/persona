@@ -972,12 +972,133 @@ func (v *RolePipelineHandlerKind) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// RolePipelineVisibleInDock: whether the task dock should show this pipeline. Archived and settled pipelines are
+// hidden.
+// It has three values: RolePipelineVisibleInDockDefault (absent from the JSON), RolePipelineVisibleInDockTrue and
+// RolePipelineVisibleInDockFalse.
+type RolePipelineVisibleInDock uint8
+
+const (
+	// RolePipelineVisibleInDockDefault: absent.
+	RolePipelineVisibleInDockDefault RolePipelineVisibleInDock = iota
+	// RolePipelineVisibleInDockTrue: true.
+	RolePipelineVisibleInDockTrue
+	// RolePipelineVisibleInDockFalse: false.
+	RolePipelineVisibleInDockFalse
+)
+
+// IsZero reports RolePipelineVisibleInDockDefault, which omitzero leaves out of the JSON.
+func (v RolePipelineVisibleInDock) IsZero() bool { return v == RolePipelineVisibleInDockDefault }
+
+// Or is the boolean v says, or absent when v is the default.
+func (v RolePipelineVisibleInDock) Or(absent bool) bool {
+	switch v {
+	case RolePipelineVisibleInDockTrue:
+		return true
+	case RolePipelineVisibleInDockFalse:
+		return false
+	}
+	return absent
+}
+
+// MarshalJSON writes true or false; RolePipelineVisibleInDockDefault is null (a field tagged omitzero leaves it out
+// instead).
+func (v RolePipelineVisibleInDock) MarshalJSON() ([]byte, error) {
+	switch v {
+	case RolePipelineVisibleInDockDefault:
+		return []byte("null"), nil
+	case RolePipelineVisibleInDockTrue:
+		return []byte("true"), nil
+	case RolePipelineVisibleInDockFalse:
+		return []byte("false"), nil
+	}
+	return nil, errors.New("RolePipelineVisibleInDock: not one of its three values")
+}
+
+// UnmarshalJSON reads true or false, and null as absent; anything else fails.
+func (v *RolePipelineVisibleInDock) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*v = RolePipelineVisibleInDockDefault
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*v = RolePipelineVisibleInDockFalse
+	if b {
+		*v = RolePipelineVisibleInDockTrue
+	}
+	return nil
+}
+
+// RolePipelineOwnerActionRequired: true when the owner must act (attention_state is owner_action_required).
+// It has three values: RolePipelineOwnerActionRequiredDefault (absent from the JSON),
+// RolePipelineOwnerActionRequiredTrue and RolePipelineOwnerActionRequiredFalse.
+type RolePipelineOwnerActionRequired uint8
+
+const (
+	// RolePipelineOwnerActionRequiredDefault: absent.
+	RolePipelineOwnerActionRequiredDefault RolePipelineOwnerActionRequired = iota
+	// RolePipelineOwnerActionRequiredTrue: true.
+	RolePipelineOwnerActionRequiredTrue
+	// RolePipelineOwnerActionRequiredFalse: false.
+	RolePipelineOwnerActionRequiredFalse
+)
+
+// IsZero reports RolePipelineOwnerActionRequiredDefault, which omitzero leaves out of the JSON.
+func (v RolePipelineOwnerActionRequired) IsZero() bool {
+	return v == RolePipelineOwnerActionRequiredDefault
+}
+
+// Or is the boolean v says, or absent when v is the default.
+func (v RolePipelineOwnerActionRequired) Or(absent bool) bool {
+	switch v {
+	case RolePipelineOwnerActionRequiredTrue:
+		return true
+	case RolePipelineOwnerActionRequiredFalse:
+		return false
+	}
+	return absent
+}
+
+// MarshalJSON writes true or false; RolePipelineOwnerActionRequiredDefault is null (a field tagged omitzero leaves it
+// out instead).
+func (v RolePipelineOwnerActionRequired) MarshalJSON() ([]byte, error) {
+	switch v {
+	case RolePipelineOwnerActionRequiredDefault:
+		return []byte("null"), nil
+	case RolePipelineOwnerActionRequiredTrue:
+		return []byte("true"), nil
+	case RolePipelineOwnerActionRequiredFalse:
+		return []byte("false"), nil
+	}
+	return nil, errors.New("RolePipelineOwnerActionRequired: not one of its three values")
+}
+
+// UnmarshalJSON reads true or false, and null as absent; anything else fails.
+func (v *RolePipelineOwnerActionRequired) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*v = RolePipelineOwnerActionRequiredDefault
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*v = RolePipelineOwnerActionRequiredFalse
+	if b {
+		*v = RolePipelineOwnerActionRequiredTrue
+	}
+	return nil
+}
+
 // RolePipelineHandler: the current handler of an automatically processed pipeline and its retry progress.
 type RolePipelineHandler struct {
 	Kind          RolePipelineHandlerKind `json:"kind"`
 	Role          CollaborationRoleSlug   `json:"role,omitempty"`
-	MachineID     string                  `json:"machine_id,omitempty"`
-	SessionID     string                  `json:"session_id,omitempty"`
+	MachineID     wireids.MachineID       `json:"machine_id,omitempty"`
+	SessionID     wireids.SessionID       `json:"session_id,omitempty"`
 	RetryCount    int                     `json:"retry_count,omitempty"`
 	MaxRetries    int                     `json:"max_retries,omitempty"`
 	NextAttemptAt time.Time               `json:"next_attempt_at,omitzero"`
@@ -1001,11 +1122,11 @@ type RolePipelineSummary struct {
 	LastSwap        *RolePipelineSummarySwap   `json:"last_swap,omitempty"`
 	UpdatedAt       time.Time                  `json:"updated_at"`
 	// Whether the task dock should show this pipeline. Archived and settled pipelines are hidden.
-	VisibleInDock *bool `json:"visible_in_dock,omitempty"`
+	VisibleInDock RolePipelineVisibleInDock `json:"visible_in_dock,omitzero"`
 	// The authoritative attention category; older managers omit it and clients derive it from effective_state.
 	AttentionState RolePipelineAttentionState `json:"attention_state,omitempty"`
 	// True when the owner must act (attention_state is owner_action_required).
-	OwnerActionRequired *bool `json:"owner_action_required,omitempty"`
+	OwnerActionRequired RolePipelineOwnerActionRequired `json:"owner_action_required,omitzero"`
 	// Who is handling the pipeline now, including automatic retry progress.
 	Handler *RolePipelineHandler `json:"handler,omitempty"`
 	// Plain-language explanation of the pipeline's current state, without raw paths or commands.

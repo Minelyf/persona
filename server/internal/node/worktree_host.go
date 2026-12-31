@@ -116,18 +116,18 @@ func (n *Node) worktreePrepareBranch(ctx context.Context, in worktreePreparePara
 func (n *Node) worktreeCreateFixed(ctx context.Context, in localws.WorktreeCreateParams) (proto.WorktreeCreateResult, error) {
 	var res proto.WorktreeCreateResult
 	in.Branch = strings.TrimSpace(in.Branch)
-	if rt, runtime, err := n.worktreeRuntime(ctx, in.Kind); runtime {
+	if rt, runtime, err := n.worktreeRuntime(ctx, string(in.Kind)); runtime {
 		if err != nil {
 			return res, err
 		}
-		if in.OpenWorkspace != nil && !*in.OpenWorkspace {
+		if in.OpenWorkspace == proto.BoolFalse {
 			return res, errors.New("open_workspace=false is supported only on classic herdr or Orca")
 		}
 		return n.localWorkspace().CreateWorktreeOnce(ctx, in, false, func() (proto.WorktreeCreateResult, error) {
 			return n.runtimeWorktreeCreate(ctx, rt, in.WorkspaceID.String(), in.Cwd, in.Branch, in.Path, in.ParentWorkspaceID.String())
 		})
 	}
-	h, workspace, repo, err := n.repoOfWorkspace(ctx, in.Kind, in.WorkspaceID.String(), in.Cwd)
+	h, workspace, repo, err := n.repoOfWorkspace(ctx, string(in.Kind), in.WorkspaceID.String(), in.Cwd)
 	if err != nil {
 		return res, err
 	}

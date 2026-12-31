@@ -1627,6 +1627,15 @@ data class ExtensionTerminalSessionItem(
 )
 
 /**
+ * Identifies one outbound hook contribution within its extension. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionOutboundContributionID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
  * A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub asks the program
  * to prepare candidate outbound text for the surfaces this item declares and to observe delivery. The hook never
  * sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is absent, times out or
@@ -1634,7 +1643,7 @@ data class ExtensionTerminalSessionItem(
  */
 @Serializable
 data class ExtensionOutboundItem(
-    val id: String = "",
+    val id: ExtensionOutboundContributionID = ExtensionOutboundContributionID(""),
     /**
      * Optional display name for the contribution; the extension id when absent.
      */
@@ -2728,8 +2737,8 @@ data class ExtensionShortcutItem(
  */
 @Serializable
 data class ExtensionQuickActionSpec(
-    @SerialName("input_kind") val inputKind: String = "",
-    val audience: String = "",
+    @SerialName("input_kind") val inputKind: ExtensionQuickInputKind = ExtensionQuickInputKind.Unknown(""),
+    val audience: ExtensionQuickAudience = ExtensionQuickAudience.Unknown(""),
     val sources: List<String> = emptyList(),
     /**
      * integer input only; inclusive.
@@ -2747,23 +2756,85 @@ data class ExtensionQuickActionSpec(
 )
 
 /**
- * Values of QuickInputKind.
+ * QuickInputKind: a closed set of values. A value this app does not know decodes to Unknown with the raw value, and
+ * encodes back as it came.
  */
-object ExtensionQuickInputKind {
-    const val NONE = "none"
-    const val OPTION = "option"
-    const val INTEGER = "integer"
-    const val TEXT = "text"
-    val ALL = listOf("none", "option", "integer", "text")
+@Serializable(with = ExtensionQuickInputKindSerializer::class)
+sealed interface ExtensionQuickInputKind {
+    val raw: String
+
+    data object None : ExtensionQuickInputKind { override val raw: String = "none" }
+    data object Option : ExtensionQuickInputKind { override val raw: String = "option" }
+    data object Integer : ExtensionQuickInputKind { override val raw: String = "integer" }
+    data object Text : ExtensionQuickInputKind { override val raw: String = "text" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionQuickInputKind
+
+    companion object {
+        val ALL: List<ExtensionQuickInputKind> = listOf(ExtensionQuickInputKind.None, ExtensionQuickInputKind.Option, ExtensionQuickInputKind.Integer, ExtensionQuickInputKind.Text)
+
+        fun of(raw: String): ExtensionQuickInputKind = when (raw) {
+            "none" -> ExtensionQuickInputKind.None
+            "option" -> ExtensionQuickInputKind.Option
+            "integer" -> ExtensionQuickInputKind.Integer
+            "text" -> ExtensionQuickInputKind.Text
+            else -> ExtensionQuickInputKind.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionQuickInputKindSerializer : KSerializer<ExtensionQuickInputKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionQuickInputKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionQuickInputKind {
+        val raw = decoder.decodeString()
+        val value = ExtensionQuickInputKind.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionQuickInputKind) {
+        encoder.encodeString(value.raw)
+    }
 }
 
 /**
- * Values of QuickAudience.
+ * QuickAudience: a closed set of values. A value this app does not know decodes to Unknown with the raw value, and
+ * encodes back as it came.
  */
-object ExtensionQuickAudience {
-    const val FULL = "full"
-    const val ANSWER = "answer"
-    val ALL = listOf("full", "answer")
+@Serializable(with = ExtensionQuickAudienceSerializer::class)
+sealed interface ExtensionQuickAudience {
+    val raw: String
+
+    data object Full : ExtensionQuickAudience { override val raw: String = "full" }
+    data object Answer : ExtensionQuickAudience { override val raw: String = "answer" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionQuickAudience
+
+    companion object {
+        val ALL: List<ExtensionQuickAudience> = listOf(ExtensionQuickAudience.Full, ExtensionQuickAudience.Answer)
+
+        fun of(raw: String): ExtensionQuickAudience = when (raw) {
+            "full" -> ExtensionQuickAudience.Full
+            "answer" -> ExtensionQuickAudience.Answer
+            else -> ExtensionQuickAudience.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionQuickAudienceSerializer : KSerializer<ExtensionQuickAudience> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionQuickAudience", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionQuickAudience {
+        val raw = decoder.decodeString()
+        val value = ExtensionQuickAudience.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionQuickAudience) {
+        encoder.encodeString(value.raw)
+    }
 }
 
 /**
@@ -3641,12 +3712,48 @@ object ExtensionQuickMode {
 }
 
 /**
+ * Stable identifier for one selectable quick-action option. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionQuickOptionID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * Authenticated device identity filled by the manager for a quick action. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionQuickDeviceID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * Stable identifier for one quick-action snapshot metric. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionQuickMetricID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * Durable receipt identifier for a quick-action operation. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionQuickReceiptID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
  * Exactly one value, matching the declaration's input_kind: option_id for `option`, integer for `integer`, text for
  * `text`; none sends no input.
  */
 @Serializable
 data class ExtensionQuickInput(
-    @SerialName("option_id") val optionId: String? = null,
+    @SerialName("option_id") val optionId: ExtensionQuickOptionID? = null,
     val integer: Long? = null,
     val text: String? = null,
 )
@@ -3658,8 +3765,8 @@ data class ExtensionQuickInput(
  */
 @Serializable
 data class ExtensionQuickCaller(
-    @SerialName("device_id") val deviceId: String = "",
-    val role: String = "",
+    @SerialName("device_id") val deviceId: ExtensionQuickDeviceID = ExtensionQuickDeviceID(""),
+    val role: ExtensionQuickAudience = ExtensionQuickAudience.Unknown(""),
     val source: String = "",
     /**
      * Opaque current extension installation generation resolved by the manager; a reinstall changes it.
@@ -3687,7 +3794,7 @@ data class ExtensionQuickSnapshot(
 
 @Serializable
 data class ExtensionQuickMetric(
-    val id: String = "",
+    val id: ExtensionQuickMetricID = ExtensionQuickMetricID(""),
     val value: Long = 0L,
     val scale: Int = 0,
     val goal: Long? = null,
@@ -3696,7 +3803,7 @@ data class ExtensionQuickMetric(
 
 @Serializable
 data class ExtensionQuickOption(
-    val id: String = "",
+    val id: ExtensionQuickOptionID = ExtensionQuickOptionID(""),
     val label: String = "",
 )
 
@@ -3718,22 +3825,54 @@ data class ExtensionQuickTicket(
 @Serializable
 data class ExtensionQuickReceipt(
     @SerialName("operation_id") val operationId: ExtensionQuickOperationID = ExtensionQuickOperationID(""),
-    @SerialName("receipt_id") val receiptId: String = "",
-    val status: String = "",
+    @SerialName("receipt_id") val receiptId: ExtensionQuickReceiptID = ExtensionQuickReceiptID(""),
+    val status: ExtensionQuickReceiptStatus = ExtensionQuickReceiptStatus.Unknown(""),
     val duplicate: Boolean = false,
     @SerialName("confirmed_at") val confirmedAt: String = "",
     val message: String? = null,
 )
 
 /**
- * Values of QuickReceiptStatus.
+ * QuickReceiptStatus: a closed set of values. A value this app does not know decodes to Unknown with the raw value,
+ * and encodes back as it came.
  */
-object ExtensionQuickReceiptStatus {
-    const val RECEIVED = "received"
-    const val COMMITTED = "committed"
-    const val DELIVERED = "delivered"
-    const val EXECUTED = "executed"
-    val ALL = listOf("received", "committed", "delivered", "executed")
+@Serializable(with = ExtensionQuickReceiptStatusSerializer::class)
+sealed interface ExtensionQuickReceiptStatus {
+    val raw: String
+
+    data object Received : ExtensionQuickReceiptStatus { override val raw: String = "received" }
+    data object Committed : ExtensionQuickReceiptStatus { override val raw: String = "committed" }
+    data object Delivered : ExtensionQuickReceiptStatus { override val raw: String = "delivered" }
+    data object Executed : ExtensionQuickReceiptStatus { override val raw: String = "executed" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionQuickReceiptStatus
+
+    companion object {
+        val ALL: List<ExtensionQuickReceiptStatus> = listOf(ExtensionQuickReceiptStatus.Received, ExtensionQuickReceiptStatus.Committed, ExtensionQuickReceiptStatus.Delivered, ExtensionQuickReceiptStatus.Executed)
+
+        fun of(raw: String): ExtensionQuickReceiptStatus = when (raw) {
+            "received" -> ExtensionQuickReceiptStatus.Received
+            "committed" -> ExtensionQuickReceiptStatus.Committed
+            "delivered" -> ExtensionQuickReceiptStatus.Delivered
+            "executed" -> ExtensionQuickReceiptStatus.Executed
+            else -> ExtensionQuickReceiptStatus.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionQuickReceiptStatusSerializer : KSerializer<ExtensionQuickReceiptStatus> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionQuickReceiptStatus", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionQuickReceiptStatus {
+        val raw = decoder.decodeString()
+        val value = ExtensionQuickReceiptStatus.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionQuickReceiptStatus) {
+        encoder.encodeString(value.raw)
+    }
 }
 
 /**

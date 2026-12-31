@@ -671,12 +671,21 @@ export interface TodoWriteDelta {
 }
 
 /**
+ * A recorded owner decision identifier.
+ */
+export type TodoDecisionID = string & { readonly __brand: "TodoDecisionID" };
+/** A TodoDecisionID from its raw string. */
+export function todoDecisionID(raw: string): TodoDecisionID {
+  return raw as TodoDecisionID;
+}
+
+/**
  * The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live.
  * Written only from an owner card answer.
  */
 export interface TodoOwnerAttestation {
-  decision_id?: string;
-  ask_id: string;
+  decision_id?: TodoDecisionID;
+  ask_id: TodoAskID;
   option_label: string;
   why_owner?: string;
   completion_mode: string;

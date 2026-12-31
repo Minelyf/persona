@@ -1001,13 +1001,22 @@ data class TodoWriteDelta(
 )
 
 /**
+ * A recorded owner decision identifier. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TodoDecisionID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
  * The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live.
  * Written only from an owner card answer.
  */
 @Serializable
 data class TodoOwnerAttestation(
-    @SerialName("decision_id") val decisionId: String? = null,
-    @SerialName("ask_id") val askId: String = "",
+    @SerialName("decision_id") val decisionId: TodoDecisionID? = null,
+    @SerialName("ask_id") val askId: TodoAskID = TodoAskID(""),
     @SerialName("option_label") val optionLabel: String = "",
     @SerialName("why_owner") val whyOwner: String? = null,
     @SerialName("completion_mode") val completionMode: String = "",

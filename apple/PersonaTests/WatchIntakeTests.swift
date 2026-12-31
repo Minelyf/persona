@@ -193,9 +193,9 @@ import PersonaExtensionWire
         auth.capabilities = ["modules", "module.health", "quick_actions"] + (scenario == "absent" ? [] : ["health_intake"])
         try surfaces.replaceCredentials(["": auth])
         let water = ExtensionShortcutPlace(extension: "health", id: "water_today", title: "Water",
-                                           quick: .init(inputKind: "none", audience: "answer", sources: ["watch"]))
+                                           quick: .init(inputKind: .none, audience: .answer, sources: ["watch"]))
         let protein = ExtensionShortcutPlace(extension: "health", id: "protein_today", title: "Protein",
-                                             quick: .init(inputKind: "none", audience: "answer",
+                                             quick: .init(inputKind: .none, audience: .answer,
                                                           sources: scenario == "denied" ? ["shortcut"] : ["watch"]))
         let catalog = ["absent", "legacy"].contains(scenario) ? [water] : [water, protein]
         let paths = OSAllocatedUnfairLock(initialState: [String]())
@@ -218,11 +218,11 @@ import PersonaExtensionWire
             if isProtein && scenario == "unavailable" {
                 return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
             }
-            let metric = ExtensionQuickMetric(id: "protein_today", value: scenario == "negative" ? -1 : 4275,
+            let metric = ExtensionQuickMetric(id: .init("protein_today"), value: scenario == "negative" ? -1 : 4275,
                                               scale: scenario == "badScale" ? 9 : 2,
                                               goal: scenario == "missingGoal" ? nil : (scenario == "negativeGoal" ? -1 : 6500),
                                               unit: scenario == "wrongUnit" ? "ml" : "g")
-            let waterMetric = ExtensionQuickMetric(id: "water_today", value: 7500, scale: 1, goal: 20000, unit: "ml")
+            let waterMetric = ExtensionQuickMetric(id: .init("water_today"), value: 7500, scale: 1, goal: 20000, unit: "ml")
             let lifetime: TimeInterval = switch scenario {
             case "expired": 0
             case "pastMidnight": 86400
@@ -274,7 +274,7 @@ import PersonaExtensionWire
         quickCredential.capabilities = ["modules", "module.health", "quick_actions"]
         try surfaces.replaceCredentials(["": quickCredential])
         let place = ExtensionShortcutPlace(extension: "health", id: "water_today", title: "Today",
-                                           quick: .init(inputKind: "none", audience: "answer", sources: ["watch", "shortcut"]))
+                                           quick: .init(inputKind: .none, audience: .answer, sources: ["watch", "shortcut"]))
         let validUntil = now.addingTimeInterval(300)
         let dayEnd = now.addingTimeInterval(3600)
         let transport: ExtensionSurfaceClient.Transport = { request in
@@ -291,7 +291,7 @@ import PersonaExtensionWire
                 observedAt: ISO8601DateFormatter().string(from: now),
                 validUntil: ISO8601DateFormatter().string(from: validUntil),
                 dayEnd: ISO8601DateFormatter().string(from: dayEnd), timezone: "UTC",
-                metrics: [.init(id: "water_today", value: 7500, scale: 1, goal: 20000, unit: "ml")],
+                metrics: [.init(id: .init("water_today"), value: 7500, scale: 1, goal: 20000, unit: "ml")],
                 options: [])
             return (try JSONEncoder().encode(ExtensionShortcutResult(quick: .init(snapshot: snapshot))), response)
         }
@@ -326,7 +326,7 @@ import PersonaExtensionWire
         quickCredential.capabilities = ["modules", "module.health", "quick_actions"]
         try surfaces.replaceCredentials(["": quickCredential])
         let place = ExtensionShortcutPlace(extension: "health", id: "water_today", title: "Today",
-                                           quick: .init(inputKind: "none", audience: "answer", sources: ["watch"]))
+                                           quick: .init(inputKind: .none, audience: .answer, sources: ["watch"]))
         let success: ExtensionSurfaceClient.Transport = { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             if request.url?.path.hasSuffix("/shortcuts") == true {
@@ -336,7 +336,7 @@ import PersonaExtensionWire
                 observedAt: ISO8601DateFormatter().string(from: now),
                 validUntil: ISO8601DateFormatter().string(from: now.addingTimeInterval(300)),
                 dayEnd: ISO8601DateFormatter().string(from: now.addingTimeInterval(3600)), timezone: "UTC",
-                metrics: [.init(id: "water_today", value: 7500, scale: 1, goal: 20000, unit: "ml")], options: [])
+                metrics: [.init(id: .init("water_today"), value: 7500, scale: 1, goal: 20000, unit: "ml")], options: [])
             return (try JSONEncoder().encode(ExtensionShortcutResult(quick: .init(snapshot: snapshot))), response)
         }
         let original = await WatchIntakeTimeline.load(group: nil, surfaces: surfaces, cache: cache,

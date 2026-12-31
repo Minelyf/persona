@@ -53,7 +53,7 @@ type CausalTraceSpan struct {
 
 // CausalTraceQuery requests matching or recent spans from a node.
 type CausalTraceQuery struct {
-	Status        string             `json:"status,omitempty"`
+	Status        CausalTraceStatus  `json:"status,omitempty"`
 	MinDurationMS int64              `json:"min_duration_ms,omitempty"`
 	IncludeHealth bool               `json:"include_health,omitempty"`
 	ID            CausalTraceQueryID `json:"id,omitempty"`
@@ -65,6 +65,6 @@ type CausalTraceResult struct {
 	Spans     []CausalTraceSpan `json:"spans"`
 	Truncated bool              `json:"truncated,omitempty"`
 	// Process-wide coverage, including exceptional spans retained after wraparound.
-	EarliestRetainedAt *time.Time `json:"earliest_retained_at,omitempty"`
-	EvictedCount       uint64     `json:"evicted_count,omitempty"`
+	EarliestRetainedAt time.Time `json:"earliest_retained_at,omitzero"`
+	EvictedCount       uint64    `json:"evicted_count,omitempty"`
 }

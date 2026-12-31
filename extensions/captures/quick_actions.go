@@ -192,7 +192,7 @@ func captureQuickReceipt(operation OperationID, stored Capture, duplicate bool) 
 		at = stored.UpdatedAt
 	}
 	return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: &wire.QuickReceipt{
-		OperationID: wire.QuickOperationID(operation), ReceiptID: string(stored.ID), Status: "committed",
+		OperationID: wire.QuickOperationID(operation), ReceiptID: wire.QuickReceiptID(stored.ID), Status: wire.QuickReceiptStatusCommitted,
 		Duplicate: duplicate, ConfirmedAt: at.UTC(),
 	}}}
 }

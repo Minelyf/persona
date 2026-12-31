@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // TestTaskOutcomesSortsByNetNewConsumption pins the first-step default order:
@@ -113,7 +114,7 @@ func TestEventsForTaskAddsSafeReviewAndUpgradeSummary(t *testing.T) {
 		},
 	}
 	events := eventsForTask("t1", b)
-	byKind := map[string]map[string]any{}
+	byKind := map[devicewire.UsageTaskEventKind]devicewire.UsageTaskEventDetail{}
 	for _, ev := range events {
 		byKind[ev.Kind] = ev.Detail
 	}
@@ -179,18 +180,18 @@ func TestBuildDispatchAdvicePairsShadowWithActual(t *testing.T) {
 	if adv[0].SuggestedModel != "shadow-model" || adv[0].ActualModel != "actual-model" {
 		t.Fatalf("pair fields wrong: %+v", adv[0])
 	}
-	if adv[0].Matched == nil || *adv[0].Matched {
+	if adv[0].Matched != proto.BoolFalse {
 		t.Fatalf("want matched=false, got %+v", adv[0].Matched)
 	}
 	if adv[0].Mode != "shadow" || adv[0].Tier != "dev" || adv[0].Reason != "candidate scoring" {
 		t.Fatalf("mode/tier/reason wrong: %+v", adv[0])
 	}
 	// Second shadow has no same-instant active row; nearest same-todo fallback
-	// pairs it to id2 but the exact flag is false so Matched stays nil.
+	// pairs it to id2 but the exact flag is false so Matched stays unset.
 	if adv[1].SuggestedModel != "same-model" || adv[1].ActualModel != "actual-model" {
 		t.Fatalf("nearest pair wrong: %+v", adv[1])
 	}
-	if adv[1].Matched != nil {
+	if adv[1].Matched != proto.BoolUnset {
 		t.Fatalf("nearby-only match must not assert Matched: %+v", adv[1].Matched)
 	}
 
@@ -213,7 +214,7 @@ func TestBuildDispatchAdviceIgnoresFarActivePairing(t *testing.T) {
 	if len(adv) != 1 {
 		t.Fatalf("want one advice, got %d", len(adv))
 	}
-	if adv[0].ActualModel != "" || adv[0].Matched != nil {
+	if adv[0].ActualModel != "" || adv[0].Matched != proto.BoolUnset {
 		t.Fatalf("far active row must not pair: %+v", adv[0])
 	}
 }
@@ -244,7 +245,7 @@ func TestBuildTaskDetailAdviceEndToEnd(t *testing.T) {
 	if len(detail.Advice) != 1 || detail.Advice[0].SuggestedModel != "suggested" {
 		t.Fatalf("advice missing/wrong: %+v", detail.Advice)
 	}
-	if detail.Advice[0].Reason != "建议换更强模型" || detail.Advice[0].Matched == nil || *detail.Advice[0].Matched {
+	if detail.Advice[0].Reason != "建议换更强模型" || detail.Advice[0].Matched != proto.BoolFalse {
 		t.Fatalf("advice reason/matched wrong: %+v", detail.Advice[0])
 	}
 

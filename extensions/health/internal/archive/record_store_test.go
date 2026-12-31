@@ -159,17 +159,18 @@ func (h *fakeArchiveHost) commit(raw json.RawMessage) (any, error) {
 	if p.PartCount > h.maxPartCount {
 		h.maxPartCount = p.PartCount
 	}
-	if result, ok := h.done[p.RequestID]; ok {
+	reqID := string(p.RequestID)
+	if result, ok := h.done[reqID]; ok {
 		return result, nil
 	}
 	if p.PartIndex == 0 {
-		h.staged[p.RequestID] = nil
+		h.staged[reqID] = nil
 	}
-	h.staged[p.RequestID] = append(h.staged[p.RequestID], p.Ops...)
+	h.staged[reqID] = append(h.staged[reqID], p.Ops...)
 	if p.PartIndex+1 < p.PartCount {
-		return wire.RecordsCommitResult{RequestID: p.RequestID, State: "staging", NextPart: p.PartIndex + 1}, nil
+		return wire.RecordsCommitResult{RequestID: p.RequestID, State: wire.RecordsCommitStateStaging, NextPart: p.PartIndex + 1}, nil
 	}
-	ops := h.staged[p.RequestID]
+	ops := h.staged[reqID]
 	for _, guard := range p.Guards {
 		expected, _ := strconv.ParseInt(guard.ExpectedHighSeq, 10, 64)
 		if h.seq[guard.Collection] != expected {
@@ -225,8 +226,8 @@ func (h *fakeArchiveHost) commit(raw json.RawMessage) (any, error) {
 		result.Heads = append(result.Heads, wire.RecordCommitHead{Collection: collection, HighSeq: ext.RecordSequence(h.seq[collection]), Changed: 1})
 	}
 	sort.Slice(result.Heads, func(i, j int) bool { return result.Heads[i].Collection < result.Heads[j].Collection })
-	h.done[p.RequestID] = result
-	delete(h.staged, p.RequestID)
+	h.done[reqID] = result
+	delete(h.staged, reqID)
 	if h.failNextSweepCommit != nil {
 		failure := h.failNextSweepCommit
 		h.failNextSweepCommit = nil

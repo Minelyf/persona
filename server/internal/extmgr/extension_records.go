@@ -124,7 +124,7 @@ func (ps *extensions) recordsCall(ctx context.Context, p *extension.Extension, m
 		if !storage.GuardsAllowed(scope.Granted, req.Guards) {
 			return nil, storeError(ctx, storage.ErrDenied)
 		}
-		if err := storage.ValidateRecordRequest(in.RequestID, time.Now()); err != nil {
+		if err := storage.ValidateRecordRequest(string(in.RequestID), time.Now()); err != nil {
 			return nil, storeError(ctx, err)
 		}
 		value, err := backend.ExtensionRecordsCommitPart(call, scope, req)

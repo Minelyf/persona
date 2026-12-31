@@ -75,7 +75,7 @@ func TestOrcaChatSubagentWaitingNeedsYou(t *testing.T) {
 				State string `json:"state"`
 			}{State: c.main}
 		}
-		if got := orcaChatStatus(row); got != c.want {
+		if got := orcaChatStatus(row); string(got) != c.want {
 			t.Errorf("chat: row %s, main %s: %s, want %s", c.row, c.main, got, c.want)
 		}
 	}

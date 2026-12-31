@@ -11,12 +11,29 @@ type ChatDigest struct {
 	People     []ChatPersonNote     `json:"people"`
 }
 
+// ChatProjectKind classifies a project mentioned in a compressed chat digest ("short" or "long").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type ChatProjectKind string
+
+const (
+	ChatProjectKindShort ChatProjectKind = "short"
+	ChatProjectKindLong  ChatProjectKind = "long"
+)
+
+// Valid reports whether k is one of the known ChatProjectKind values.
+func (k ChatProjectKind) Valid() bool {
+	return k == ChatProjectKindShort || k == ChatProjectKindLong
+}
+
+// ChatProjectRole is the owner's role in a mentioned project as extracted by chat compression.
+type ChatProjectRole string
+
 type ChatProjectMention struct {
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Aliases []string `json:"aliases"`
-	Update  string   `json:"update"`
-	MyRole  string   `json:"my_role"`
+	Name    string          `json:"name"`
+	Kind    ChatProjectKind `json:"kind"`
+	Aliases []string        `json:"aliases"`
+	Update  string          `json:"update"`
+	MyRole  ChatProjectRole `json:"my_role"`
 }
 
 type ChatPersonNote struct {

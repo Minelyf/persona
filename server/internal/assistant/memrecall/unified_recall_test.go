@@ -732,6 +732,19 @@ func TestUnifiedRecallSuppressLegacyMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("degraded response with no items falls back to legacy", func(t *testing.T) {
+		caller := &fakeRecallCaller{
+			handle: func(context.Context, string, wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+				return wire.MemoryRecallResult{Items: []wire.MemoryRecallItem{}, Degraded: true}, nil
+			},
+		}
+		in := memrecall.NewUnifiedRecallInput(true, "sess-degraded", "Check rollout plan", ownerPrivate)
+		out := memrecall.ExecuteUnifiedRecall(t.Context(), caller, memrecall.NewTurnRecallLedger(8), memrecall.NewTurnDedup(), in, nil, nil)
+		if !out.Called() || !out.Degraded() || !out.FallbackLegacy() || out.SuppressLegacy() {
+			t.Fatalf("degraded outcome = %+v, want legacy fallback", out)
+		}
+	})
+
 	t.Run("timeout falls back to legacy", func(t *testing.T) {
 		caller := &fakeRecallCaller{
 			handle: func(ctx context.Context, _ string, _ wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {

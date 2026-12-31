@@ -507,6 +507,9 @@ func TestContextUnifiedRecallNoLegacyBackfill(t *testing.T) {
 	recallZeroItems := func(context.Context, string, wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
 		return wire.MemoryRecallResult{Items: []wire.MemoryRecallItem{}, TotalBytes: 0}, nil
 	}
+	recallDegraded := func(context.Context, string, wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+		return wire.MemoryRecallResult{Items: []wire.MemoryRecallItem{}, Degraded: true}, nil
+	}
 	recallTimeout := func(callCtx context.Context, _ string, _ wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
 		<-callCtx.Done()
 		return wire.MemoryRecallResult{}, callCtx.Err()
@@ -589,6 +592,7 @@ func TestContextUnifiedRecallNoLegacyBackfill(t *testing.T) {
 			name   string
 			handle func(context.Context, string, wire.MemoryRecallParams) (wire.MemoryRecallResult, error)
 		}{
+			{name: "degraded", handle: recallDegraded},
 			{name: "timeout", handle: recallTimeout},
 			{name: "error", handle: recallError},
 			{name: "unsupported undeclared", handle: recallUndeclared},

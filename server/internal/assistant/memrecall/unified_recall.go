@@ -505,12 +505,13 @@ func ExecuteUnifiedRecall(
 	lines, acceptedIDs := selectUnifiedRecallLines(callCtx, res.Items, strings.TrimSpace(extID), callerScene, string(domain), authTiers, maxBytes, dedup, norm, in.itemAllowed)
 	ledger.CommitUnifiedRecall(session, acceptedIDs)
 	return UnifiedRecallOutcome{
-		lines:    lines,
-		itemIDs:  acceptedIDs,
-		trigger:  trigger,
-		taskType: taskType,
-		called:   true,
-		degraded: res.Degraded,
+		lines:          lines,
+		itemIDs:        acceptedIDs,
+		trigger:        trigger,
+		taskType:       taskType,
+		called:         true,
+		fallbackLegacy: res.Degraded,
+		degraded:       res.Degraded,
 	}
 }
 

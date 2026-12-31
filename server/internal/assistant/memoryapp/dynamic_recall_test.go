@@ -187,6 +187,26 @@ func TestSceneDynamicWithRecallNoLegacyBackfill(t *testing.T) {
 		}
 	})
 
+	t.Run("degraded recall keeps partial results, legacy matches and styles", func(t *testing.T) {
+		const partial = "Verify canary metrics before rollout."
+		dedup := memrecall.NewTurnDedup()
+		out := runRecall(true, mainOwn, 0, func(context.Context, string, wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+			return wire.MemoryRecallResult{
+				Degraded:   true,
+				TotalBytes: len(partial),
+				Items: []wire.MemoryRecallItem{
+					{ID: "rec-partial", Text: partial, Status: wire.MemoryRecallItemStatusActive, Domain: wire.MemoryBriefDomainWork, Kind: wire.MemoryRecallKindWorkflowCard},
+				},
+			}, nil
+		}, nil, dedup)
+		section, _ := mainScene.DynamicWithRecall(out, entries, "en", 512, dedup, norm, noTail, withStyles)
+		for _, want := range []string{partial, "Legacy entity fact", styleLine} {
+			if !strings.Contains(section, want) {
+				t.Fatalf("degraded recall missing %q:\n%s", want, section)
+			}
+		}
+	})
+
 	t.Run("timeout, error, and unsupported fall back to all legacy channels", func(t *testing.T) {
 		errUnsupported := errors.New("method_undeclared")
 		cases := []struct {

@@ -107,6 +107,9 @@ func (s *Service) channelProgressTick(id string) {
 	}
 	t.Typed(now)
 	ts.typing(ctx, true)
+	if e, ok := sink.(extensionSink); ok {
+		t.ShowToolProgress(ctx, e.message(ctx, &r), s.locateRun)
+	}
 }
 
 // tellUnconfirmed tells the owner once that their message's receipt is still looked for. The note has its own

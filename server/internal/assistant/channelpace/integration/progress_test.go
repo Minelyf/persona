@@ -201,3 +201,29 @@ func TestPluginProgressOfAFoldedRequest(t *testing.T) {
 	}
 	h.shows(t, s, i18n.T(i18n.En, "assistant-feishu.folded"))
 }
+
+func TestSendOnlyProgressCommandAndAnswer(t *testing.T) {
+	s, h := progress(t, channel.Capabilities{Typing: true, MaxText: 128}, direct)
+	command := func(id, value string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"id": id, "text": "/progress " + value, "owner": true, "chat_kind": "direct"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ChannelReceive(t.Context(), assistant.ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command("enable", "on")
+	h.shows(t, s, "Progress updates are on", working)
+	command("disable", "off")
+	h.shows(t, s, "Progress updates are on", working, "Progress updates are off")
+	h.add(toolResult, says("All green."))
+	h.turn(proto.StatusIdle, 0)
+	h.shows(t, s, "Progress updates are on", working, "Progress updates are off", "All green.")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.calls != 4 || len(h.asks) != 0 {
+		t.Fatalf("got %d sends or edits and %d forwarded commands", h.calls, len(h.asks))
+	}
+}

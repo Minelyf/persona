@@ -1,6 +1,8 @@
 package channels
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -125,6 +127,83 @@ func (t *Turn) Typed(at time.Time) {
 	t.b.mu.Lock()
 	defer t.b.mu.Unlock()
 	t.live.updated = at
+}
+
+const (
+	progressNoteKey   = "progress_note"
+	progressNoteEvery = 30 * time.Second
+	progressNotesMost = 4
+)
+
+// ShowToolProgress runs on the typing tick, independently of typing support.
+// Serialize with the final answer and check the preference again after locating the input.
+func (t *Turn) ShowToolProgress(ctx context.Context, progress channelpace.Progress, locate func(context.Context, *Turn)) {
+	settings, read := t.b.Settings(ctx, t.Channel())
+	if !read || !settings.p.ProgressNotes {
+		return
+	}
+	release, ok := t.TryProgress()
+	if !ok {
+		return
+	}
+	defer release()
+	r := t.Run()
+	if !progress.CanNote(&r) || r.ReceiptPending || r.Recalled || !r.Seen {
+		return
+	}
+	locate(ctx, t)
+	if took, number := t.reserveNote(progress); number != 0 {
+		progress.Note(ctx, took, number)
+	}
+}
+
+// Reserve the attempt before sending so a timeout or restart cannot replay a burst.
+// Only the ordinal, last tool sequence and time are kept with the turn.
+func (t *Turn) reserveNote(progress channelpace.Progress) (time.Duration, int) {
+	b, r, p := t.b, t.run, t.live
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.live[r.ID] != p || channelpace.FindRun(b.st.Runs, r.ID) != r || b.marks.Answering(r.ID) ||
+		p.finished || p.shared || p.queued || p.turnWait || !p.failing.IsZero() || r.ReceiptPending || r.Recalled ||
+		!b.loaded || !b.stLoaded || !b.prefsOfLocked(r.Channel).ProgressNotes || !progress.CanNote(r) {
+		return 0, 0
+	}
+	now := b.now()
+	took := now.Sub(r.WaitFrom())
+	if took < channel.ProgressAfter {
+		return 0, 0
+	}
+	var count, last int
+	var at int64
+	if saved := r.Ext[progressNoteKey]; saved != "" {
+		if _, err := fmt.Sscan(saved, &count, &last, &at); err != nil || count >= progressNotesMost || now.Sub(time.Unix(0, at)) < progressNoteEvery {
+			return 0, 0
+		}
+	}
+	if len(p.items) == 0 || p.items[len(p.items)-1].Seq <= last {
+		return 0, 0
+	}
+	// Follow and transcript recovery can both deliver the same call.
+	seen := make(map[string]bool)
+	seq := last
+	for _, it := range p.items {
+		if it.Kind != proto.KindToolUse || seen[it.ToolUseID] {
+			continue
+		}
+		if it.ToolUseID != "" {
+			seen[it.ToolUseID] = true
+		}
+		seq = max(seq, it.Seq)
+	}
+	if seq == last {
+		return 0, 0
+	}
+	count++
+	channelpace.SetExt(r, progressNoteKey, fmt.Sprintf("%d %d %d", count, seq, now.UnixNano()))
+	if b.saveStateLocked() != nil {
+		return 0, 0
+	}
+	return took, count
 }
 
 // Shown is what a progress message shows.
@@ -498,7 +577,7 @@ func (t *Turn) TryAgain(now time.Time, most time.Duration) bool {
 }
 
 // agentMessageExts are what a run keeps of its turn's agent message: the next turn gets its own.
-var agentMessageExts = []string{"card", "cot", "cot_msg", "cot_para", "cot_calls", "cot_done", "cot_off", "cot_answer"}
+var agentMessageExts = []string{progressNoteKey, "card", "cot", "cot_msg", "cot_para", "cot_calls", "cot_done", "cot_off", "cot_answer"}
 
 // Answered ends the run at now, or, for a held result, keeps it for the turn its background work starts. It runs
 // inside HoldProgress and reports whether the channel still waits for other answers.

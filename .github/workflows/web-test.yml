@@ -73,6 +73,7 @@ jobs:
     env:
       PERSONA_WEB_TEST_SHARD: ${{ matrix.shard }}
       PERSONA_WEB_SKIP_BUILD_ON_SHARD: '1'
+      PERSONA_WEB_VITEST_MAX_WORKERS: '6'
     steps:
       - uses: actions/checkout@v4
         with:

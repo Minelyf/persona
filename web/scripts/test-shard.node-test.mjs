@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { vitestShard } from "./test-shard.mjs";
+import { vitestShard, vitestWorkerArgs } from "./test-shard.mjs";
 
 test("an unset or empty shard keeps the complete suite and the Node regressions", (t) => {
   const previous = process.env.PERSONA_WEB_TEST_SHARD;
@@ -36,5 +36,16 @@ test("shard bounds must be safe integers before comparison and formatting", () =
     `1/${"9".repeat(400)}`,
   ]) {
     assert.throws(() => vitestShard(value), /PERSONA_WEB_TEST_SHARD must be <index>\/<count>/, value);
+  }
+});
+
+test("PERSONA_WEB_VITEST_MAX_WORKERS passes --maxWorkers unless explicitly overridden", () => {
+  assert.deepEqual(vitestWorkerArgs(undefined, []), []);
+  assert.deepEqual(vitestWorkerArgs("", []), []);
+  assert.deepEqual(vitestWorkerArgs("6", []), ["--maxWorkers=6"]);
+  assert.deepEqual(vitestWorkerArgs("6", ["--maxWorkers=4"]), []);
+  assert.deepEqual(vitestWorkerArgs("6", ["--max-workers", "4"]), []);
+  for (const value of ["0", "-1", "6 ", "abc", "9007199254740992"]) {
+    assert.throws(() => vitestWorkerArgs(value, []), /PERSONA_WEB_VITEST_MAX_WORKERS/, value);
   }
 });

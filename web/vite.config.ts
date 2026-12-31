@@ -545,8 +545,10 @@ export default defineConfig({
     env: testCompileCacheEnv(),
     execArgv: ["--no-experimental-webstorage"],
     // Cold `beforeAll(() => loadPages())` hooks transform ~150 lazy modules on fresh workers; under parallel CI load
-    // that occasionally crosses Vitest's 10s default hookTimeout.
+    // that occasionally crosses Vitest's 10s default hookTimeout, and cold dynamic imports inside test bodies can
+    // occasionally cross the 5s default testTimeout.
     hookTimeout: 30_000,
+    testTimeout: 15_000,
     // A late console line (a React act warning from a lazy chunk that settles as the file ends) is forwarded to the
     // runner over the worker's RPC; if the worker is already closing, Vitest fails the whole run with
     // EnvironmentTeardownError even though every test passed. Writing straight to the worker's stdio has no RPC to race.

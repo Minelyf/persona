@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadPages } from "../../lib/lazy-page";
 import type { UserMessage } from "../../lib/turns";
 import { Composer } from "../shell/chat/Composer";
@@ -8,6 +8,10 @@ import { QuoteBar, quoteSource } from "./ComposerQuoteBars";
 import { UserBubble } from "./SegmentView";
 
 vi.mock("../../lib/links", async (orig) => ({ ...(await orig<typeof import("../../lib/links")>()), useContexts: () => [] }));
+
+beforeAll(async () => {
+  await loadPages();
+}, 60_000);
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,7 +31,6 @@ describe("引用 above the composer", () => {
   });
 
   it("keeps the input empty: the quote waits in the bar, not as > lines", async () => {
-    await loadPages();
     const store = new Map([["quote:t", JSON.stringify({ text: "第一行\n第二行", from: "Persona" })]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null });
     const html = renderToStaticMarkup(<Composer draftKey="t" placeholder="…" onSend={async () => true} />);

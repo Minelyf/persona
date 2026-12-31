@@ -3,6 +3,7 @@ import module from "node:module";
 import {
   WeightedShardSequencer,
   crossPassShardBiases,
+  parseConfiguredWorkers,
   selectWeightedShard,
   testCompileCacheEnv,
   testFileWeight,
@@ -28,6 +29,17 @@ it("keeps an explicit caller or project worker limit", () => {
 
 it("sets a default through Vite's config hook without replacing other test options", () => {
   expect(testWorkerLimit(64, {}).config?.call({}, { test: { isolate: true } }, {} as never)).toEqual({ test: { maxWorkers: 8 } });
+  expect(testWorkerLimit(64, { PERSONA_WEB_VITEST_MAX_WORKERS: "6" }).config?.call({}, { test: { isolate: true } }, {} as never)).toEqual({
+    test: { maxWorkers: 6 },
+  });
+  expect(testWorkerLimit(64, { PERSONA_WEB_TEST_SHARD: "7/12", PERSONA_WEB_VITEST_MAX_WORKERS: "6" }).config?.call({}, { test: { isolate: true } }, {} as never)).toEqual({
+    test: { maxWorkers: 6, sequence: { sequencer: WeightedShardSequencer } },
+  });
+  expect(parseConfiguredWorkers(undefined)).toBeUndefined();
+  expect(parseConfiguredWorkers("")).toBeUndefined();
+  expect(parseConfiguredWorkers("6")).toBe(6);
+  expect(() => parseConfiguredWorkers("0")).toThrow(/PERSONA_WEB_VITEST_MAX_WORKERS/);
+  expect(() => parseConfiguredWorkers("abc")).toThrow(/PERSONA_WEB_VITEST_MAX_WORKERS/);
   expect(testWorkerLimit(64, { PERSONA_WEB_TEST_SHARD: "7/12" }).config?.call({}, { test: { isolate: true } }, {} as never)).toEqual({
     test: { maxWorkers: 8, sequence: { sequencer: WeightedShardSequencer } },
   });

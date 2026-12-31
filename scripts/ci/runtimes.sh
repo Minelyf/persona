@@ -48,17 +48,47 @@ wait_slot() {
   done
 }
 
-# Phase 1: fast independent installs and build check (sdk/ts install || antigravity install+build check).
-prereq_labels=(
-  'TypeScript SDK install'
-  'Antigravity runtime TypeScript install, typecheck and build check'
-)
-run_task 0 'sdk/ts install' "${prereq_labels[0]}" 600 bash -c 'cd sdk/ts && npm ci --no-audit --no-fund' &
-run_task 1 'integrations/antigravity check:build' "${prereq_labels[1]}" 300 bash -c 'cd integrations/antigravity && npm ci --no-audit --no-fund && npm run check:build' &
+# Keep filenames intact and propagate selection failures before launching tests.
+select_files() {
+  node "$CI_IMPLEMENTATION_ROOT/scripts/ci/runtime-shards.mjs" "$@" > "$log_dir/files"
+  [ -s "$log_dir/files" ] || { echo "runtimes: empty shard $1" >&2; exit 2; }
+  files=()
+  local file
+  while IFS= read -r -d '' file; do files+=("$file"); done < "$log_dir/files"
+}
+
+shard="${1:-all}"
+contract_label='Pinned OpenCode MCP isolation and policy contracts (fake model)'
+antigravity_label='Antigravity runtime TypeScript install, typecheck and build check'
+antigravity_build='cd integrations/antigravity && npm ci --no-audit --no-fund && npm run check:build'
+
+case "$shard" in
+  opencode-1|opencode-2)
+    ci_run "$contract_label" 600 node scripts/ci/opencode-contract.mjs "$shard"
+    exit 0
+    ;;
+  antigravity-1|antigravity-2)
+    ci_run "$antigravity_label" 300 bash -c "$antigravity_build"
+    cd integrations/antigravity
+    select_files "$shard" test/*.test.js
+    ci_run "integrations/antigravity tests" 300 node --test "--test-concurrency=$test_concurrency" "${files[@]}"
+    exit 0
+    ;;
+  all|sdk-and-integrations) ;;
+  *) printf 'runtimes: unknown shard %s\n' "$shard" >&2; exit 2 ;;
+esac
+
+# Phase 1: install only the prerequisites of this job.
+prereqs=(0)
+run_task 0 'sdk/ts install' 'TypeScript SDK install' 600 bash -c 'cd sdk/ts && npm ci --no-audit --no-fund' &
+if [ "$shard" = all ]; then
+  prereqs+=(1)
+  run_task 1 'integrations/antigravity check:build' "$antigravity_label" 300 bash -c "$antigravity_build" &
+fi
 wait
 
 prereq_rc=0
-for idx in 0 1; do
+for idx in "${prereqs[@]}"; do
   cat "${log_dir}/${idx}.log"
   rc="$(cat "${log_dir}/${idx}.rc")"
   if [ "$rc" -ne 0 ] && [ "$prereq_rc" -eq 0 ]; then
@@ -92,25 +122,15 @@ launch_suite() {
   task_idx=$((task_idx + 1))
 }
 
-# Collect integration directories sorted deterministically, putting antigravity first if present so it starts on slot 1.
-integration_dirs=()
-if [ -f "integrations/antigravity/package.json" ]; then
-  integration_dirs+=("integrations/antigravity")
-fi
-for package in integrations/*/package.json; do
-  [ -f "$package" ] || continue
-  directory="${package%/package.json}"
-  if [ "$directory" = "integrations/antigravity" ]; then
-    continue
-  fi
-  integration_dirs+=("$directory")
-done
+# Keep the default local schedule and replay order. The SDK shard owns every
+# other integration, including newly added packages.
+select_files "$shard" integrations/*/package.json
+integration_dirs=("${files[@]}")
 
-# Schedule long-running suites first to minimize wall-clock critical path.
-if [ "${#integration_dirs[@]}" -gt 0 ] && [ "${integration_dirs[0]}" = "integrations/antigravity" ]; then
+if [ "$shard" = all ]; then
   launch_suite "integrations/antigravity" "integrations/antigravity tests" 300 bash -c 'cd "$1" && npm test -- "--test-concurrency=$2"' bash "integrations/antigravity" "$test_concurrency"
+  launch_suite "opencode-contract" "$contract_label" 600 node scripts/ci/opencode-contract.mjs
 fi
-launch_suite "opencode-contract" 'Pinned OpenCode MCP isolation and policy contracts (fake model)' 600 node scripts/ci/opencode-contract.mjs
 launch_suite "sdk/ts" 'TypeScript SDK source authoring, portability, types and tests' 600 bash -c 'cd sdk/ts && npm run test:portable && npm run typecheck && bun test'
 
 for directory in "${integration_dirs[@]}"; do
@@ -137,12 +157,12 @@ find_idx() {
 }
 
 replay_order+=("$(find_idx "sdk/ts")")
-for package in integrations/*/package.json; do
-  [ -f "$package" ] || continue
-  directory="${package%/package.json}"
+for directory in "${integration_dirs[@]}"; do
   replay_order+=("$(find_idx "$directory")")
 done
-replay_order+=("$(find_idx "opencode-contract")")
+if [ "$shard" = all ]; then
+  replay_order+=("$(find_idx "opencode-contract")")
+fi
 
 failures=()
 for idx in "${replay_order[@]}"; do

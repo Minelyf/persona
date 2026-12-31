@@ -1,5 +1,6 @@
 // Real-engine contracts use verified native executables and fake local models.
 // No package lifecycle scripts, login, or provider credentials are used.
+import { selectEngines } from './runtime-shards.mjs'
 import { createHash } from 'node:crypto'
 import { mkdtemp, writeFile, rm, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -56,7 +57,7 @@ async function runEngine(engine) {
   }
 }
 
-const results = await Promise.all(engines.map(runEngine))
+const results = await Promise.all(selectEngines(engines, process.argv[2]).map(runEngine))
 let firstError = null
 for (const result of results) {
   for (const chunk of result.chunks) {

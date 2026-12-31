@@ -555,12 +555,56 @@ def _git_fetch(*args, git_filter="blob:none"):
     )
 
 
-def _has_alternates():
+DEFAULT_MIRROR = Path("/var/cache/persona-git/persona.git")
+
+
+def _alternates():
     result = subprocess.run(["git", "rev-parse", "--git-path", "objects/info/alternates"], capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
-        return False
+        return []
     alt_path = Path(result.stdout.strip())
-    return alt_path.is_file() and bool(alt_path.read_text(encoding="utf-8", errors="replace").strip())
+    if not alt_path.is_file():
+        return []
+    # Relative alternate paths are relative to the object database, not the worktree.
+    return [alt_path.parents[1] / line for line in alt_path.read_text(errors="replace").splitlines()
+            if line and not line.startswith("#")]
+
+
+def _local_mirrors(alternates):
+    candidates = [path.parent for path in alternates if path.name == "objects"]
+    for path in dict.fromkeys([*candidates, DEFAULT_MIRROR]):
+        if not (path / "HEAD").is_file():
+            continue
+        try:
+            result = subprocess.run(
+                ["git", f"--git-dir={path}", "rev-parse", "--is-bare-repository"],
+                capture_output=True, text=True, timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        if result.returncode == 0 and result.stdout.strip() == "true":
+            yield str(path.resolve())
+
+
+def _fetch_local_history(mirrors, oids, *, unshallow=False):
+    # The mirror may have main but not the synthetic PR merge. Ask only for
+    # commits it has, including shallow parents behind the merge on either side.
+    requested = [oid for oid in dict.fromkeys(oids) if oid and re.fullmatch(r"[0-9a-f]{40}", oid)]
+    for mirror in mirrors:
+        try:
+            result = subprocess.run(
+                ["git", f"--git-dir={mirror}", "cat-file", "--batch-check=%(objecttype)"],
+                input="\n".join(requested) + "\n", capture_output=True, text=True, check=True, timeout=30,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            )
+            available = [oid for oid, kind in zip(requested, result.stdout.splitlines()) if kind == "commit"]
+            if available:
+                depth = "--unshallow" if unshallow else "--depth=50"
+                _git_fetch(depth, mirror, *available, git_filter=None)
+                return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # A concurrent mirror refresh or incomplete cache must not block origin.
+            continue
 
 
 def _is_promisor_repo():
@@ -584,7 +628,7 @@ def _resolve_remote_branch_oid(branch):
     return None
 
 
-def _try_pin_origin_ref_locally(ref):
+def _try_pin_origin_ref_locally(ref, mirrors):
     """If `ref` is `origin/<branch>` and its remote tip commit is already present locally (for example via
     the checkout's depth=20 PR merge commit or a shared alternates object store), update `refs/remotes/origin/<branch>`
     directly without running `git fetch`."""
@@ -592,6 +636,9 @@ def _try_pin_origin_ref_locally(ref):
         return None
     branch = ref[len("origin/"):]
     remote_oid = _resolve_remote_branch_oid(branch)
+    # A mirror can lag behind origin. Use it for objects, never to choose the branch tip.
+    if mirrors and remote_oid and _commit_oid(remote_oid) is None:
+        _fetch_local_history(mirrors, [remote_oid])
     if remote_oid and _commit_oid(remote_oid) == remote_oid:
         subprocess.run(
             ["git", "update-ref", f"refs/remotes/origin/{branch}", remote_oid],
@@ -602,7 +649,7 @@ def _try_pin_origin_ref_locally(ref):
     return None
 
 
-def _default_fetch_filter():
+def _default_fetch_filter(alternates):
     """Choose the fetch filter for targeted base/merge-base fetches.
 
     On a non-promisor repository that uses Git object alternates (e.g., self-hosted runners with a shared
@@ -610,7 +657,7 @@ def _default_fetch_filter():
     `pack-objects` to repack local links (~25s overhead, and prone to Git 2.56 `pack-objects` SIGABRT on
     partial/alternates links). In that case, omit `--filter` so `git fetch` stays non-promisor and fast.
     """
-    if _has_alternates() and not _is_promisor_repo():
+    if alternates and not _is_promisor_repo():
         return None
     return "tree:0"
 
@@ -622,11 +669,17 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
     also deepens HEAD until every commit in `<base>..HEAD` is un-grafted so commit-message privacy scans and
     ratchet ancestry checks see the complete branch history.
     """
-    fetch_filter = _default_fetch_filter()
+    alternates = _alternates()
+    mirrors = list(_local_mirrors(alternates))
+    fetch_filter = _default_fetch_filter(alternates)
     head_oid = _commit_oid("HEAD")
     base_oid = _commit_oid(base)
     if base_oid is None:
-        base_oid = _try_pin_origin_ref_locally(base)
+        if mirrors and re.fullmatch(r"[0-9a-f]{40}", base):
+            _fetch_local_history(mirrors, [base])
+            base_oid = _commit_oid(base)
+        else:
+            base_oid = _try_pin_origin_ref_locally(base, mirrors)
     if base_oid is None:
         _git_fetch("--depth=50", "origin", _fetch_refspec(base), git_filter=fetch_filter)
         base_oid = _commit_oid(base)
@@ -635,7 +688,7 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
 
     if fetch_origin_main and _commit_oid("origin/main") is None:
         try:
-            if _try_pin_origin_ref_locally("origin/main") is None:
+            if _try_pin_origin_ref_locally("origin/main", mirrors) is None:
                 # Use depth=20 rather than depth=1 so when origin/main equals base_oid (the common PR merge
                 # case), git does not graft base_oid into .git/shallow and falsely trigger --fetch-full-range
                 # deepening on already-fetched history.
@@ -643,7 +696,14 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
         except subprocess.CalledProcessError:
             pass
 
-    if not _has_merge_base(base_oid):
+    has_merge_base = _has_merge_base(base_oid)
+    if mirrors and (not has_merge_base or (full_range and _range_hits_shallow(base_oid))):
+        shallow = _shallow_commits()
+        if shallow:
+            _fetch_local_history(mirrors, [base_oid, head_oid, *sorted(shallow)], unshallow=True)
+            has_merge_base = _has_merge_base(base_oid)
+
+    if not has_merge_base:
         # Deepen both ends in bounded steps before falling back to single-ref unshallow.
         for deepen in (50, 200):
             refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]

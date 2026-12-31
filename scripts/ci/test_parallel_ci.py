@@ -34,7 +34,7 @@ class RuntimesParallelTests(unittest.TestCase):
         (tmp / "scripts/ci").mkdir(parents=True)
         (tmp / "sdk/ts").mkdir(parents=True)
         (tmp / "bin").mkdir()
-        for name in ("runtimes.sh", "common.sh", "run.py"):
+        for name in ("runtimes.sh", "runtime-shards.mjs", "common.sh", "run.py"):
             shutil.copyfile(ROOT / "scripts/ci" / name, tmp / "scripts/ci" / name)
         (tmp / "scripts/ci/opencode-contract.mjs").write_text(
             'console.log("OPENCODE_CONTRACT_OK");\n', encoding="utf-8"

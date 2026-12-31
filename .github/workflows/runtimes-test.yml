@@ -6,10 +6,16 @@ permissions:
   contents: read
 jobs:
   runtimes:
-    name: Runtime integrations and TypeScript SDK
+    name: Runtime ${{ matrix.shard }}
     runs-on: persona-linux-heavy
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: [antigravity-1, antigravity-2, opencode-1, opencode-2, sdk-and-integrations]
     env:
+      CI_RUNTIME_SHARD: ${{ matrix.shard }}
       CI_RUNTIMES_JOBS: '3'
       CI_RUNTIMES_TEST_CONCURRENCY: '3'
     steps:
@@ -25,4 +31,4 @@ jobs:
         with:
           bun-version: '1.4.2'
       - name: Runtime and SDK checks
-        run: scripts/ci/runtimes.sh
+        run: scripts/ci/runtimes.sh "$CI_RUNTIME_SHARD"

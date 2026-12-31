@@ -132,3 +132,13 @@ func OnlineTarget(rows []db.LogicalConversation, machine string, summary func(st
 	}
 	return "", false
 }
+
+// EachMachine calls f with the id of every one of computers. Nil computers have none.
+func EachMachine(computers Computers, f func(machine string)) {
+	if computers == nil {
+		return
+	}
+	for _, computer := range computers.List() {
+		f(computer.ID)
+	}
+}

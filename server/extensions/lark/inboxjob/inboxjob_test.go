@@ -369,7 +369,7 @@ func (h *changing) RecordsGet(ctx context.Context, p wire.RecordsGetParams) (wir
 // A process that ends between keeping the things and their progress reads the messages again and makes the same things.
 // One that ends after both hands the whole set over again. Progress is never ahead of the things.
 func TestInboxRestartRecoversUncollectedItems(t *testing.T) {
-	for commit := 1; commit <= 2; commit++ {
+	for commit := 1; commit <= 3; commit++ { // the things, the progress, whose they are
 		for _, after := range []bool{false, true} {
 			w := newWorld(t)
 			w.Configure(w.Config())
@@ -418,5 +418,102 @@ func TestInboxStatus(t *testing.T) {
 	}
 	if _, err := job.Handler()(t.Context(), "status", json.RawMessage(`{"contribution":"larksync"}`)); err == nil {
 		t.Error("answered for another contribution")
+	}
+}
+
+// Settings the host writes and asks about are taken up at once: not after the wait of a program that has just started, and
+// not after the minute between two looks. Asking under the same settings reads nothing.
+func TestInboxTakesUpNewSettingsWhenAsked(t *testing.T) {
+	w := newWorld(t)
+	w.Say(inboxjobtest.Direct, "ou_example_peer", "Direct question", "", false, 0)
+	w.Publish()
+	told := make(chan struct{}, 8)
+	job := inboxjob.New(func() time.Time { return w.Now })
+	job.Use(telling{w.Host, told})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); job.Loop(ctx) }()
+	defer func() { cancel(); <-done }()
+	began := time.Now()
+	for _, step := range []struct {
+		change func() error
+		want   string
+	}{
+		{func() error { _, err := inboxjob.Admit(ctx, w.Host, w.Config()); return err }, inboxjobtest.Direct},
+		{func() error { return inboxjob.Dismiss(ctx, w.Host, 0) }, ""},
+		{func() error { _, err := inboxjob.Admit(ctx, w.Host, w.Config()); return err }, inboxjobtest.Direct},
+	} {
+		if err := step.change(); err != nil {
+			t.Fatal(err)
+		}
+		w.threads(job)
+		select {
+		case <-told:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("nothing happened for %s after the host asked", time.Since(began))
+		}
+		if got := w.threads(job); got != step.want {
+			t.Fatalf("handed over %q, want %q", got, step.want)
+		}
+	}
+	if took := time.Since(began); took >= 20*time.Second {
+		t.Fatalf("it took %s", took)
+	}
+}
+
+// telling says when the host was told of a change.
+type telling struct {
+	*inboxjobtest.Host
+	told chan struct{}
+}
+
+func (h telling) ConnectorChanged(string, string) error { h.told <- struct{}{}; return nil }
+
+// The host's own way to the records: the same settings are written once, only the settings it wrote are taken away, and one
+// account's progress is replaced without touching another's.
+func TestInboxRecordsAsTheHostWritesThem(t *testing.T) {
+	w, ctx := newWorld(t), t.Context()
+	first, err := inboxjob.Admit(ctx, w.Host, w.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits := w.Commits
+	if again, err := inboxjob.Admit(ctx, w.Host, w.Config()); err != nil || again != first || w.Commits != commits {
+		t.Fatalf("the same settings: revision %d after %d, %v", again, first, err)
+	}
+	other := w.Config()
+	other.Lang = "ja"
+	second, err := inboxjob.Admit(ctx, w.Host, other)
+	if err != nil || second == first {
+		t.Fatalf("other settings: %d, %v", second, err)
+	}
+	if err := inboxjob.Dismiss(ctx, w.Host, first); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := inboxjob.Admit(ctx, w.Host, other); err != nil || now != second {
+		t.Fatalf("somebody else's settings were taken away: %d, %v", now, err)
+	}
+
+	long := []byte(`{"things":{"t":{"context":"` + strings.Repeat("long ", 40<<10) + `"}}}`)
+	a, b := inboxjob.Kept{Things: long, Progress: []byte(`{"cursor":"1"}`)}, inboxjob.Kept{Progress: []byte(`{"cursor":"2"}`)}
+	for account, kept := range map[string]inboxjob.Kept{"a": a, "b": b} {
+		if err := inboxjob.Keep(ctx, w.Host, account, kept); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a = inboxjob.Kept{Things: []byte(`{"things":{}}`), Progress: []byte(`{"cursor":"3"}`)} // fewer parts
+	if err := inboxjob.Keep(ctx, w.Host, "a", a); err != nil {
+		t.Fatal(err)
+	}
+	for account, want := range map[string]inboxjob.Kept{"a": a, "b": b} {
+		if got, err := inboxjob.ReadKept(ctx, w.Host, account); err != nil || string(got.Things) != string(want.Things) || string(got.Progress) != string(want.Progress) {
+			t.Fatalf("%s has %s, %s, %v", account, got.Things, got.Progress, err)
+		}
+	}
+	if last, err := inboxjob.LastAccount(ctx, w.Host); err != nil || last != "a" {
+		t.Fatalf("the last account is %q, %v", last, err)
+	}
+	if err := inboxjob.Keep(ctx, w.Host, "", a); err == nil {
+		t.Fatal("kept something for nobody")
 	}
 }

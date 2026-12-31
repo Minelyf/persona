@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -299,4 +301,53 @@ func TestSettingsFromTheirOwner(t *testing.T) {
 	}
 	refused("an owner from before", first)
 	saved(1)
+}
+
+// The owner and the capability's settings change together or not at all. The callback sees the settings as nobody can save
+// them any more, and a manager on probation, whose settings are not in the database, changes nothing.
+func TestCapabilityOwnerChangesWithItsSettings(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	clearCapabilityOwners(t, d)
+	const capability, key, other = "example.capability", "example.capability.state", "example.capability.other"
+	hold := capabilitywire.Hold{Capability: capability, Tenure: capabilitywire.FirstTenure()}
+	if err := d.PutSettingsAsOwner(ctx, hold, map[string]any{key: map[string]any{"n": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		t.Helper()
+		var raw json.RawMessage
+		if _, err := d.Setting(ctx, key, &raw); err != nil {
+			t.Fatal(err)
+		}
+		held, err := d.CapabilityTenure(ctx, capability)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%s %s %d", raw, held.Owner, held.Generation)
+	}
+	refusal := errors.New("synthetic refusal")
+	change := func(answer error) error {
+		_, err := d.ChangeCapabilityOwnerWithSettings(ctx, capability, hold.Tenure, capabilitywire.OwnerExtension, "example", []string{key, other}, func(now map[string]json.RawMessage) (map[string]any, error) {
+			if len(now) != 1 || string(now[key]) != `{"n": 1}` {
+				t.Errorf("the settings are %s", now)
+			}
+			return map[string]any{key: map[string]any{"n": 2}}, answer
+		})
+		return err
+	}
+	if err := change(refusal); !errors.Is(err, refusal) || state() != `{"n": 1} builtin 1` {
+		t.Fatalf("a refused change: %v, %s", err, state())
+	}
+	d.EnableProbationOverlay(key)
+	err := change(nil)
+	d.DisableProbationOverlay()
+	if !errors.Is(err, ErrSwitchOnProbation) || state() != `{"n": 1} builtin 1` {
+		t.Fatalf("on probation: %v, %s", err, state())
+	}
+	if err := change(nil); err != nil || state() != `{"n": 2} extension 2` {
+		t.Fatalf("the change: %v, %s", err, state())
+	}
+	if err := d.PutSettingsAsOwner(ctx, hold, map[string]any{key: map[string]any{"n": 3}}); !errors.Is(err, capabilitywire.ErrNotOwner) || state() != `{"n": 2} extension 2` {
+		t.Fatalf("a save of the owner before: %v, %s", err, state())
+	}
 }

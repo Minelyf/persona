@@ -40,8 +40,7 @@ var (
 	// orcaBridgePoll is how often the bridge reads worktree.ps (unchanged answers are a few bytes) and, for sessions
 	// waiting for an answer, their pending requests. Kept swappable for hostorca_update_test.go.
 	orcaBridgePoll = 1500 * time.Millisecond
-	// orcaBotsPoll is how often the bridge reads the bots: an item is answered by a person, so seconds do not matter.
-	// Kept swappable for hostorca_live_test.go.
+	// orcaBotsPoll is how often the bridge reads the bots: a person answers an item, so slowly. Swappable for hostorca_live_test.go.
 	orcaBotsPoll = 20 * time.Second
 	// orcaBookPath is the book's file; "" keeps it in memory only. Kept swappable for hostorca_test.go TestMain.
 	orcaBookPath = orca.BookPath

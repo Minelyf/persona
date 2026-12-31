@@ -105,6 +105,26 @@ fn c_abi_stream_chunks_replays_all_cases_and_rejects_bad_input() {
 }
 
 #[test]
+fn stream_end_describes_the_original_prefix_not_the_synthetic_closure() {
+    for (text, repaired, end) in [
+        (" \t", "", "text"),
+        ("```rust\nx\n  ", "```rust\nx\n```", "code"),
+        ("```\nx\n```\n\t", "```\nx\n```\n", "text"),
+        ("$$\nx\n$$\n", "$$\nx\n$$\n", "text"),
+        ("\\(x\\)", "\\(x\\)", "math"),
+        ("before $x+y$", "before $x+y$", "text"),
+        ("|a|b|\n|-|-|\n|c", "|a|b|\n|-|-|\n", "table"),
+    ] {
+        let input = serde_json::json!({"text":text});
+        assert_eq!(
+            project(persona_core_project_stream_repair, &input),
+            serde_json::json!({"repaired":repaired,"end":end}),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn c_abi_stream_repair_calls_the_projection_and_rejects_bad_utf8_and_expectations() {
     // Independently transcribed from StreamRepairTests.closesAnOpenCodeFenceWithItsOwnMarker and
     // tellsWhereTheTextEnds; the second field is not derived from the projected output.

@@ -343,17 +343,15 @@ func larkEntries(f *ast.File, file string, add func(string)) {
 				capability := ""
 				if typeName == "capabilitywire.SuccessorDecl" {
 					for _, field := range x.Elts {
-						if pair, ok := field.(*ast.KeyValueExpr); ok && types.ExprString(pair.Key) == "Point" {
-							if lit, ok := pair.Value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-								capability = strings.Trim(lit.Value, `"`)
-							}
+						if pair, ok := field.(*ast.KeyValueExpr); ok && types.ExprString(pair.Key) == "Capability" {
+							_, capability, _ = strings.Cut(types.ExprString(pair.Value), ".")
 						}
 					}
 				}
 				for _, field := range x.Elts {
 					if pair, ok := field.(*ast.KeyValueExpr); ok {
 						key := typeName + "." + types.ExprString(pair.Key)
-						// Several successor declarations share one shape (sync and bot); disambiguate
+						// Several successor declarations share one shape (sync, Inbox and bot); disambiguate
 						// by their capability so each field is owned exactly once.
 						if capability != "" {
 							key += "@" + capability

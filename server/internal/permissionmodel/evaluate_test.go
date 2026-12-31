@@ -1090,3 +1090,147 @@ func TestWildcardAllowlistsFailClosedOnEmptyOrWhitespaceTargets(t *testing.T) {
 		t.Fatalf("vault wildcard non-empty target = %+v, want allow_vault_auto_fill", res)
 	}
 }
+
+func TestCompoundTiesPreserveStepUp(t *testing.T) {
+	t.Parallel()
+	personalCompound := permissionmodel.ActionDescriptor{
+		Name:       "personal_compound",
+		Tracks:     []permissionmodel.CapabilityTrack{permissionmodel.TrackOutwardPersonal},
+		SideEffect: permissionmodel.SideEffectOutward,
+		TargetKind: permissionmodel.TargetKindGeneric,
+	}
+	policyMutationCompound := permissionmodel.ActionDescriptor{
+		Name: "policy_and_password",
+		Tracks: []permissionmodel.CapabilityTrack{
+			permissionmodel.TrackCredentialsSovereignty,
+		},
+		SubDomains: []permissionmodel.SubDomain{
+			permissionmodel.SubPasswordsLogin,
+			permissionmodel.SubPolicySettingsMutation,
+		},
+		SideEffect: permissionmodel.SideEffectPolicyMutation,
+		TargetKind: permissionmodel.TargetKindSettings,
+	}
+	registry := mustRegistry(t, personalCompound, policyMutationCompound)
+
+	// (a) The personal compound has no declared sub-domains, so money_spending is
+	// evaluated first as a plain confirm and health_privacy second as confirm+step-up.
+	policy := permissionmodel.FullCustodyPreset()
+	policy = setPersonalTier(policy, permissionmodel.OutwardMoneySpending, permissionmodel.PersonalAskEveryTime)
+	policy = setPersonalTier(policy, permissionmodel.OutwardHealthPrivacy, permissionmodel.PersonalAutoWithinScope)
+	policy.Personal.HealthPrivacy.Scope = permissionmodel.ScopeLimits{AllowedChannels: []string{"clinic.example"}}
+	req := permissionmodel.EvalRequest{
+		Trigger: permissionmodel.TriggerContext{Source: permissionmodel.TriggerOwnerDirect},
+		Action:  "personal_compound",
+		Channel: "web.example",
+	}
+	res := evaluate(t, req, policy, registry)
+	if res.Outcome != permissionmodel.OutcomeConfirm || !res.StepUpRequired ||
+		res.ReasonCode != permissionmodel.ReasonConfirmScopeExceeded ||
+		res.StrictestTrack != permissionmodel.TrackOutwardPersonal {
+		t.Fatalf("personal tie step-up = %+v, want confirm step-up from scope exceeded", res)
+	}
+
+	// An earlier step-up verdict followed by a plain confirm tie keeps the step-up and reason.
+	policy = setPersonalTier(policy, permissionmodel.OutwardMoneySpending, permissionmodel.PersonalAutoWithinScope)
+	policy.Personal.MoneySpending.Scope = permissionmodel.ScopeLimits{AllowedMerchants: []string{"shop.example"}}
+	policy = setPersonalTier(policy, permissionmodel.OutwardHealthPrivacy, permissionmodel.PersonalAskEveryTime)
+	req.Merchant = "evil.example"
+	res = evaluate(t, req, policy, registry)
+	if res.Outcome != permissionmodel.OutcomeConfirm || !res.StepUpRequired ||
+		res.ReasonCode != permissionmodel.ReasonConfirmScopeExceeded ||
+		res.StrictestTrack != permissionmodel.TrackOutwardPersonal {
+		t.Fatalf("earlier step-up tie = %+v, want confirm step-up from scope exceeded", res)
+	}
+
+	// (b) The policy mutation verdict wins the tie on outcome and ownership while the
+	// passwords_login vault step-up is preserved.
+	credPolicy := permissionmodel.FullCustodyPreset()
+	credPolicy = setCredentialTier(credPolicy, permissionmodel.CredentialPasswordsLogin, permissionmodel.CredentialManagedVaultAutoFill)
+	credPolicy.Credentials.PasswordsLogin.AllowedVaultTargets = []string{"vault://login/*"}
+	credPolicy = setCredentialTier(credPolicy, permissionmodel.CredentialPolicySettingsMutation, permissionmodel.CredentialManagedVaultAutoFill)
+	credReq := permissionmodel.EvalRequest{
+		Trigger: permissionmodel.TriggerContext{Source: permissionmodel.TriggerOwnerDirect},
+		Action:  "policy_and_password",
+		Target:  "vault://bank/example",
+	}
+	res = evaluate(t, credReq, credPolicy, registry)
+	if res.Outcome != permissionmodel.OutcomeConfirm || !res.StepUpRequired ||
+		res.StrictestTrack != permissionmodel.TrackCredentialsSovereignty ||
+		res.ReasonCode != permissionmodel.ReasonConfirmPolicyMutationEdit {
+		t.Fatalf("policy mutation tie step-up = %+v, want confirm policy mutation reason with step-up", res)
+	}
+}
+
+func TestStricterOutcomeClearsStepUp(t *testing.T) {
+	t.Parallel()
+	personalCompound := permissionmodel.ActionDescriptor{
+		Name:       "personal_compound",
+		Tracks:     []permissionmodel.CapabilityTrack{permissionmodel.TrackOutwardPersonal},
+		SideEffect: permissionmodel.SideEffectOutward,
+		TargetKind: permissionmodel.TargetKindGeneric,
+	}
+	stepUpAction := personalAction("spend_scope", permissionmodel.SubMoneySpending, permissionmodel.SideEffectMoney)
+	registry := mustRegistry(t, personalCompound, stepUpAction)
+
+	// A later disabled sub-domain escalates the track outcome to deny and clears step-up.
+	policy := permissionmodel.FullCustodyPreset()
+	policy = setPersonalTier(policy, permissionmodel.OutwardMoneySpending, permissionmodel.PersonalAutoWithinScope)
+	policy.Personal.MoneySpending.Scope = permissionmodel.ScopeLimits{AllowedMerchants: []string{"shop.example"}}
+	policy = setPersonalTier(policy, permissionmodel.OutwardHealthPrivacy, permissionmodel.PersonalDisabled)
+	req := permissionmodel.EvalRequest{
+		Trigger:  permissionmodel.TriggerContext{Source: permissionmodel.TriggerOwnerDirect},
+		Action:   "personal_compound",
+		Merchant: "evil.example",
+	}
+	res := evaluate(t, req, policy, registry)
+	if res.Outcome != permissionmodel.OutcomeDeny || res.StepUpRequired ||
+		res.ReasonCode != permissionmodel.ReasonDenyPersonalDisabled {
+		t.Fatalf("track deny clears step-up = %+v, want deny without step-up", res)
+	}
+
+	stepPolicy := permissionmodel.DeveloperVelocityPreset()
+	stepPolicy = setPersonalTier(stepPolicy, permissionmodel.OutwardMoneySpending, permissionmodel.PersonalAutoWithinScope)
+	stepPolicy.Personal.MoneySpending.Scope = permissionmodel.ScopeLimits{AllowedMerchants: []string{"shop.example"}}
+
+	// A strictly stricter trigger ceiling clears step-up.
+	stepPolicy.Trigger.ExternalTier = permissionmodel.ExternalIgnore
+	res = evaluate(t, permissionmodel.EvalRequest{
+		Trigger:  permissionmodel.TriggerContext{Source: permissionmodel.TriggerExternalUntrusted},
+		Action:   "spend_scope",
+		Merchant: "evil.example",
+	}, stepPolicy, registry)
+	if res.Outcome != permissionmodel.OutcomeDeny || res.StepUpRequired ||
+		res.ReasonCode != permissionmodel.ReasonDenyExternalIgnored {
+		t.Fatalf("trigger deny clears step-up = %+v, want deny without step-up", res)
+	}
+
+	// A strictly stricter inherited ceiling clears step-up.
+	inheritedReq := ownerRequest("spend_scope")
+	inheritedReq.Merchant = "evil.example"
+	inheritedReq.InheritedCeiling = permissionmodel.OutcomeDeny
+	res = evaluate(t, inheritedReq, stepPolicy, registry)
+	if res.Outcome != permissionmodel.OutcomeDeny || res.StepUpRequired ||
+		res.ReasonCode != permissionmodel.ReasonDenyInheritedCeiling {
+		t.Fatalf("inherited deny clears step-up = %+v, want deny without step-up", res)
+	}
+
+	// Equal-rank trigger and inherited ceilings leave the track step-up in place.
+	stepPolicy.Trigger.AutomationTier = permissionmodel.AutomationDraft
+	res = evaluate(t, permissionmodel.EvalRequest{
+		Trigger:  permissionmodel.TriggerContext{Source: permissionmodel.TriggerAutomationRule},
+		Action:   "spend_scope",
+		Merchant: "evil.example",
+	}, stepPolicy, registry)
+	if res.Outcome != permissionmodel.OutcomeConfirm || !res.StepUpRequired ||
+		res.ReasonCode != permissionmodel.ReasonConfirmScopeExceeded {
+		t.Fatalf("equal trigger ceiling = %+v, want confirm step-up preserved", res)
+	}
+	equalInherited := ownerRequest("spend_scope")
+	equalInherited.Merchant = "evil.example"
+	equalInherited.InheritedCeiling = permissionmodel.OutcomeConfirm
+	res = evaluate(t, equalInherited, stepPolicy, registry)
+	if res.Outcome != permissionmodel.OutcomeConfirm || !res.StepUpRequired {
+		t.Fatalf("equal inherited ceiling = %+v, want confirm step-up preserved", res)
+	}
+}

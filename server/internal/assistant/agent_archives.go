@@ -86,14 +86,14 @@ func (svc *Service) loadAgentArchivesLocked(ctx context.Context) error {
 	}
 	records := map[string]agentArchive{}
 	if _, err := store.Setting(ctx, agentArchivesKey, &records); err != nil {
-		return err
+		return b.snapshot.Unread(err)
 	}
 	if records == nil {
 		records = map[string]agentArchive{}
 	}
 	idleclose.NormalizeLoadedArchiveTitles(records)
 	b.records, b.pending, b.loaded = records, map[string]bool{}, true
-	b.snapshot.Store(&records)
+	b.snapshot.First(&records, func() { fleetinventory.EachMachine(svc.devs, svc.HiddenAgentDirsChanged) })
 	return nil
 }
 

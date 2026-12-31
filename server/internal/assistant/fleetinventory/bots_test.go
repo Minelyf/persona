@@ -278,6 +278,18 @@ type ruledFolders struct {
 	known  []string
 	// nobodys are the sessions of the archive that studio has said to be nobody's.
 	nobodys []string
+	// orcas are the sessions that studio's Orca had, whatever a row says of them.
+	orcas []string
+}
+
+func (d ruledFolders) Withholds(machine string) func(*proto.Session) bool {
+	unknown := d.UnknownOwners(machine)
+	if unknown == nil {
+		return nil
+	}
+	return func(row *proto.Session) bool {
+		return slices.Contains(d.known, row.SessionID) || slices.Contains(d.orcas, row.SessionID) && unknown(row.SessionID, row.Cwd)
+	}
 }
 
 func (d ruledFolders) UnknownOwners(machine string) func(session, folder string) bool {
@@ -363,12 +375,14 @@ func TestArchivedBots(t *testing.T) {
 		key := archiveread.RuntimeListID("studio", row.SessionID)
 		part.Keys, part.Records[key] = append(part.Keys, key), archiveread.Record{Session: archiveread.KeepSession(archiveread.Snapshot(row)), Archived: true}
 	}
-	blocked := ruledFolders{folder: "/bots/helper", nobodys: []string{"proven"}}
+	again := archiveread.RuntimeListID("studio", "written again") // while it was listed from its transcript
+	part.Keys, part.Records[again] = append(part.Keys, again), archiveread.Record{Session: archiveread.KeepSession(botRow("written again", "/bots/helper", "")), Archived: true, Orca: true}
+	blocked := ruledFolders{folder: "/bots/helper", nobodys: []string{"proven"}, orcas: []string{"written again"}}
 	rows := fleetinventory.ArchivedBots(blocked, "studio", part)
-	if listed(rows) != "old chat unknown " || !rows[0].Archived || rows[0].Bot().ID != "bot-1" {
+	if listed(rows) != "old chat unknown written again " || !rows[0].Archived || rows[0].Bot().ID != "bot-1" {
 		t.Errorf("blocked there: %+v", rows)
 	}
-	if keys := fleetinventory.BlockedBots(blocked, "studio", rows); len(keys) != 2 || !keys[[2]string{"studio", "unknown"}] {
+	if keys := fleetinventory.BlockedBots(blocked, "studio", rows); len(keys) != 3 || !keys[[2]string{"studio", "unknown"}] || !keys[[2]string{"studio", "written again"}] {
 		t.Errorf("given to nobody: %v", keys)
 	}
 	for what, got := range map[string][]proto.Session{"no rule": fleetinventory.ArchivedBots(ruledFolders{}, "studio", part), "elsewhere": fleetinventory.ArchivedBots(blocked, "laptop", part),
@@ -406,6 +420,13 @@ func TestRowsOfUnknownOwners(t *testing.T) {
 		{"on another computer", archivedRow("row", "/bots/helper"), "laptop", rule, false},
 		{"no rule", archivedRow("row", "/bots/helper"), "studio", ruledFolders{}, false},
 		{"devices that do not know", archivedRow("row", "/bots/helper"), "studio", nil, false},
+		// Listed from its transcript, a chat says neither whose it is nor that it was Orca's. The devices know.
+		{"a known bot's, from its transcript", botRow("row", "/work/site", ""), "studio", ruledFolders{folder: "/bots/helper", known: []string{"row"}}, true},
+		{"nobody knows whose, from its transcript", botRow("row", "/bots/helper", ""), "studio", ruledFolders{folder: "/bots/helper", orcas: []string{"row"}}, true},
+		{"that, seen to be nobody's", botRow("row", "/bots/helper", ""), "studio", ruledFolders{folder: "/bots/helper", orcas: []string{"row"}, nobodys: []string{"row"}}, false},
+		{"that, on another computer", botRow("row", "/bots/helper", ""), "laptop", ruledFolders{folder: "/bots/helper", orcas: []string{"row"}, known: []string{"row"}}, false},
+		{"that, no rule", botRow("row", "/bots/helper", ""), "studio", ruledFolders{orcas: []string{"row"}, known: []string{"row"}}, false},
+		{"an ordinary session there", botRow("row", "/bots/helper", ""), "studio", rule, false},
 	} {
 		if got := fleetinventory.Withheld(tc.devices, tc.machine, &tc.row); got != tc.withheld {
 			t.Errorf("%s: withheld %t", tc.what, got)
@@ -495,5 +516,15 @@ func TestWithheldRunProjections(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A computer marks the bot of a chat that it lists as blocked. A task that has the chat says whose it is, and not that.
+func TestATaskDoesNotTellThatABotIsBlocked(t *testing.T) {
+	row := botRow("row", "/bots/helper", "bot-1")
+	row.SetBot(&proto.BotRef{ID: "bot-1", Name: "Helper", Blocked: true})
+	told := fleetinventory.TaskRow(ruledFolders{folder: "/bots/helper"}, "studio", row)
+	if bot := told.Bot(); bot == nil || *bot != (proto.BotRef{ID: "bot-1", Name: "Helper"}) || told.Title != "" || !row.Bot().Blocked {
+		t.Errorf("%+v, %q", bot, told.Title)
 	}
 }

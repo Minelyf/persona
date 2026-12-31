@@ -170,18 +170,25 @@ func BlockedBots(devices any, machine string, groups ...[]proto.Session) map[[2]
 	return keys
 }
 
-// withholds says of a row of machine's whether its chat is one of BlockedBots, by the row itself.
+// withholds says of a row of machine's whether its chat is one of BlockedBots: by the row itself, and by what the devices know of its
+// session, since a row that is listed from a transcript says neither whose chat it is nor that it is from Orca (devices.Withholds).
 func withholds(devices any, machine string) func(*proto.Session) bool {
 	blocks, unknown := BlockedChats(devices), unknownOwners(devices, machine)
-	return func(row *proto.Session) bool {
-		if row.IsBot() {
-			if blocks == nil {
-				return false
-			}
-			_, blocked := blocks(machine, row.SessionID, row.Cwd)
-			return blocked
+	known := func(*proto.Session) bool { return false }
+	if d, ok := devices.(interface {
+		Withholds(machine string) func(*proto.Session) bool
+	}); ok {
+		if withheld := d.Withholds(machine); withheld != nil {
+			known = withheld
 		}
-		return ofOrcasArchive(row) && unknown(row.SessionID, row.Cwd)
+	}
+	return func(row *proto.Session) bool {
+		if row.IsBot() && blocks != nil {
+			if _, blocked := blocks(machine, row.SessionID, row.Cwd); blocked {
+				return true
+			}
+		}
+		return !row.IsBot() && ofOrcasArchive(row) && unknown(row.SessionID, row.Cwd) || known(row)
 	}
 }
 
@@ -203,14 +210,11 @@ func ofOrcasArchive(row *proto.Session) bool {
 
 // Withheld reports whether row, of machine's, is of one of BlockedBots.
 func Withheld(devices any, machine string, row *proto.Session) bool {
-	if !row.IsBot() && !ofOrcasArchive(row) {
-		return false
-	}
 	if withholds(devices, machine)(row) {
 		return true
 	}
 	blocks := BlockedChats(devices)
-	if blocks == nil {
+	if blocks == nil || !row.IsBot() && !ofOrcasArchive(row) {
 		return false
 	}
 	_, blocked := blocks(machine, row.SessionID, "") // a record from before records said whose chat it is
@@ -362,7 +366,7 @@ func ArchivedBots(devices any, machine string, part archiveread.Part) (rows []pr
 		d.LearnBotChats(machine, part.Of, func() (sessions []string) {
 			defer part.Read()()
 			for _, rec := range part.Records {
-				if kept := &rec.Session; kept.MachineID == machine && ofOrca(kept) {
+				if kept := &rec.Session; kept.MachineID == machine && rec.OfOrca() {
 					sessions = append(sessions, kept.SessionID)
 				}
 			}
@@ -376,15 +380,11 @@ func ArchivedBots(devices any, machine string, part archiveread.Part) (rows []pr
 	unknown := unknownOwners(devices, machine)
 	defer part.Read()()
 	for _, key := range part.Keys {
-		if rec := part.Records[key]; rec.OfBot() || ofOrca(&rec.Session) && unknown(rec.Session.SessionID, rec.Session.Cwd) {
+		if rec := part.Records[key]; rec.OfBot() || rec.OfOrca() && unknown(rec.Session.SessionID, rec.Session.Cwd) {
 			rows = append(rows, archiveread.Row(rec))
 		}
 	}
 	return rows
-}
-
-func ofOrca(kept *archiveread.StoredSession) bool {
-	return kept.SourceKind == proto.SourceRuntime && kept.SourceInstanceID == proto.EngineOrca
 }
 
 // ChatName is what a card calls the bot's chat it is in: the chat's own title, "" where the title policy gives the card none,

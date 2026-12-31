@@ -54,6 +54,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/fullclient"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
@@ -1241,7 +1242,7 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 		return n.handleSessionImage(ctx, params)
 	}
 	result, resultErr = n.handleMethod(ctx, method, params)
-	if resultErr == nil {
+	if result = orca.Told(result, orcaBookPath, n.claudeDirsOwner()); resultErr == nil {
 		n.markHubServing(method)
 	} else if method == "session.screen" || method == "session.screen.before" || method == "session.keys" {
 		// Classify at the RPC boundary so internal screen readers still see the original host error.

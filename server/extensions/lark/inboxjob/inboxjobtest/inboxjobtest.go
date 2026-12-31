@@ -34,12 +34,17 @@ const (
 	doc  = "https://example.feishu.cn/docx/doc_example"
 )
 
+// scopes are all that reading as the user asks for.
+const scopes = "im:chat:read im:message:readonly im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user im:message.reactions:read search:message " +
+	"search:docs:read contact:user:search docs:document.content:read docs:document.comment:read wiki:space:retrieve wiki:node:retrieve"
+
 // The fake answers each command from a file of its own, and fails the way lark-cli does when there is none.
 const script = `#!/bin/sh
 d='%s'
 printf '%%s\n' "$*" >> "$d/calls"
 [ "$1" = --profile ] && shift 2
 case "$1 $2 $*" in
+  "--version "*) echo 'lark-cli version 1.0.99'; exit 0 ;;
   "auth "*) f=auth ;;
   "api "*/bot/v3/info*) f=bot ;;
   "im +messages-search "*--sender*) f=seed ;;
@@ -94,7 +99,7 @@ func (w *World) SignIn(openID string) {
 	user := map[string]any{"status": "not_logged_in", "tokenStatus": "missing"}
 	if openID != "" {
 		user = map[string]any{"status": "ready", "available": true, "openId": openID, "userName": "Example User", "tokenStatus": "valid",
-			"scope": "im:message:readonly search:message search:docs:read docs:document.comment:read", "expiresAt": "2031-01-01T00:00:00Z", "refreshExpiresAt": "2031-02-01T00:00:00Z"}
+			"scope": scopes, "expiresAt": "2031-01-01T00:00:00Z", "refreshExpiresAt": "2031-02-01T00:00:00Z"}
 	}
 	w.put("auth", map[string]any{"appId": "cli_example", "brand": "lark", "identity": "user", "identities": map[string]any{"user": user}})
 }
@@ -126,6 +131,9 @@ func (w *World) Say(chat, from, text, topic string, mention bool, ago time.Durat
 	}
 	w.messages = append(w.messages, m)
 }
+
+// Said is how many messages there are, which are om_0 and on.
+func (w *World) Said() int { return len(w.messages) }
 
 // Comment adds a comment that mentions the owner, or a reply to the last one.
 func (w *World) Comment(from string, reply bool) {

@@ -6,7 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/capabilitywire"
 )
 
-// WireSuccessor presents the generic successor through the lark sync module's contract. The module
+// WireSuccessor presents the generic successor through the contracts of the lark module's sync and Inbox. The module
 // owns the copy/state machine; this package owns the verified runtime, owner rule and lock.
 type WireSuccessor struct{ s *Successor }
 
@@ -17,6 +17,11 @@ func NewWire(rt Runtime, extensionID string, missing error) *WireSuccessor {
 
 func (w *WireSuccessor) VerifyToken(ctx context.Context) (capabilitywire.SuccessorID, error) {
 	id, err := w.s.VerifyToken(ctx)
+	return capabilitywire.SuccessorID(id), err
+}
+
+func (w *WireSuccessor) Ready(ctx context.Context) (capabilitywire.SuccessorID, error) {
+	id, err := w.s.Ready(ctx)
 	return capabilitywire.SuccessorID(id), err
 }
 

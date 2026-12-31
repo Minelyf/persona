@@ -8,8 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/sdk/go/ext"
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
@@ -24,22 +22,11 @@ import (
 // again, and both can be asked again at any time.
 
 // Successor is the host's verified implementation of the extension side of the handover; its records use the pure
-// wire contract, which newSyncStore adapts to the extension's ext.RecordBatch surface.
+// wire contract, which newSyncStore gives to the extension's own store.
 type Successor = larksyncwire.SyncSuccessor
 
-// syncRecords adapts the host's wire records to syncstore.Records (the SDK ext batch shape).
-type syncRecords struct {
-	capabilitywire.Records
-}
-
-func (r syncRecords) RecordsCommit(ctx context.Context, batch ext.RecordBatch) (wire.RecordsCommitResult, error) {
-	return r.Records.RecordsCommit(ctx, wire.RecordsCommitParams{
-		RequestID: batch.RequestID, Guards: batch.Guards, Ops: batch.Ops,
-	})
-}
-
 func newSyncStore(records capabilitywire.Records, clock func() time.Time) *syncstore.Store {
-	return syncstore.New(syncRecords{records}, clock)
+	return syncstore.New(syncstore.OfHost(records), clock)
 }
 
 // successorHost is a Host that has a verified successor. Any other keeps the sync here.

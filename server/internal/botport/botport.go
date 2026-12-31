@@ -246,6 +246,8 @@ type Provider struct {
 	SyncSuccessor capabilitywire.SuccessorDecl
 	// BotSuccessor names the verified extension that may take the bot capability and its reserved channel.
 	BotSuccessor capabilitywire.SuccessorDecl
+	// InboxSuccessor names the verified extension that may collect the Inbox, and the hub connector its own one feeds.
+	InboxSuccessor capabilitywire.SuccessorDecl
 	// WakeConnectorID authorizes one installed extension and its own channel to hand off a paired-bot mention.
 	WakeConnectorID string
 	// NewMeetingService constructs the manager's meeting session service (nil falls back to NopMeetingService).
@@ -294,7 +296,7 @@ func SuccessorDeclarations() []capabilitywire.SuccessorDecl {
 		return nil
 	}
 	var out []capabilitywire.SuccessorDecl
-	for _, decl := range []capabilitywire.SuccessorDecl{provided.SyncSuccessor, provided.BotSuccessor} {
+	for _, decl := range []capabilitywire.SuccessorDecl{provided.SyncSuccessor, provided.InboxSuccessor, provided.BotSuccessor} {
 		if decl.ExtensionID != "" {
 			out = append(out, decl)
 		}

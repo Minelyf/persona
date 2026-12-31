@@ -727,6 +727,9 @@ const CapabilitySync = "lark.sync"
 // receive, send and card interactions share this one owner and generation.
 const CapabilityBot = "lark.bot"
 
+// CapabilityInbox is the capability_owners row the collection of the lark-cli Inbox changes hands under.
+const CapabilityInbox = "lark.inbox"
+
 // ErrNoSuccessor is the refusal when no verified successor extension can take the sync over. The service and the
 // manager share this sentinel so the scheduler can ignore the expected absence.
 var ErrNoSuccessor = errors.New("lark sync: no verified extension can take it over")

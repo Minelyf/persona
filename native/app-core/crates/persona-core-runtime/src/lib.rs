@@ -7,6 +7,9 @@
 
 pub mod wire;
 
+#[cfg(test)]
+mod hotpaths;
+
 pub use persona_core::transport;
 
 #[cfg(any(target_os = "android", feature = "test-support"))]
@@ -84,6 +87,30 @@ struct Patches {
     /// The last patch committed to each client, with no pending operations. An unchanged drain returns this state
     /// rather than mixing a newly emptied pending patch with the next input's state.
     drained: HashMap<String, ChatPatch>,
+}
+
+impl Patches {
+    fn drain(&mut self, chat: &str, encode: impl FnOnce(&ChatPatch) -> Vec<u8>) -> Vec<u8> {
+        let pending = self.woken.contains(chat);
+        let patch = if pending {
+            self.chats.get(chat)
+        } else {
+            self.drained.get(chat)
+        };
+        // Borrow while encoding, then move the pending metadata into the committed map. If encoding panics,
+        // neither the patch nor the wake has been consumed. Don't retain a large batch's operation buffer.
+        let encoded = encode(patch.unwrap_or(&ChatPatch::default()));
+        if pending {
+            self.woken.remove(chat);
+            let (key, mut committed) = self
+                .chats
+                .remove_entry(chat)
+                .unwrap_or_else(|| (chat.to_owned(), ChatPatch::default()));
+            committed.ops = Vec::new();
+            self.drained.insert(key, committed);
+        }
+        encoded
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -177,45 +204,22 @@ impl Runtime {
         #[cfg(any(target_os = "android", feature = "test-support"))]
         {
             diagnostics::measure_patch_held(&self.shared, || {
-                let started = Instant::now();
-                let patch = if patches.woken.contains(chat) {
-                    patches.chats.get(chat).cloned().unwrap_or_default()
-                } else {
-                    patches.drained.get(chat).cloned().unwrap_or_default()
+                let Some(diagnostics) = self.shared.diagnostics.get() else {
+                    return patches.drain(chat, wire::encode);
                 };
-                if let Some(diagnostics) = self.shared.diagnostics.get() {
-                    diagnostics::add(&diagnostics.counters.patch_clone, started);
-                }
                 let started = Instant::now();
-                let encoded = wire::encode(&patch);
-                if let Some(diagnostics) = self.shared.diagnostics.get() {
+                patches.drain(chat, |patch| {
+                    // Preserve the diagnostic slot for patch preparation, now a lookup instead of a deep clone.
+                    diagnostics::add(&diagnostics.counters.patch_clone, started);
+                    let started = Instant::now();
+                    let encoded = wire::encode(patch);
                     diagnostics::add(&diagnostics.counters.patch_encode, started);
-                }
-                if patches.woken.remove(chat) {
-                    patches.chats.remove(chat);
-                    let mut committed = patch;
-                    committed.ops.clear();
-                    patches.drained.insert(chat.to_owned(), committed);
-                }
-                encoded
+                    encoded
+                })
             })
         }
         #[cfg(not(any(target_os = "android", feature = "test-support")))]
-        {
-            let patch = if patches.woken.contains(chat) {
-                patches.chats.get(chat).cloned().unwrap_or_default()
-            } else {
-                patches.drained.get(chat).cloned().unwrap_or_default()
-            };
-            let encoded = wire::encode(&patch);
-            if patches.woken.remove(chat) {
-                patches.chats.remove(chat);
-                let mut committed = patch;
-                committed.ops.clear();
-                patches.drained.insert(chat.to_owned(), committed);
-            }
-            encoded
-        }
+        patches.drain(chat, wire::encode)
     }
 
     /// Waits until every queued action is applied, up to `timeout`. Zero checks once without waiting. For tests and
@@ -568,10 +572,13 @@ impl Worker {
         let Some(state) = self.chats.get_mut(chat) else { return };
         let reducer = state.session.reducer();
         let current = reducer.items();
-        let ops = diff(&state.published, current);
+        let (common, ops) = diff_with_prefix(&state.published, current);
         let items_changed = !ops.is_empty();
         if items_changed {
-            state.published = current.to_vec();
+            // Keep the shared prefix and its Arc references. The rest must match the new snapshot even when
+            // some replacements have identical JSON and therefore no Update operation.
+            state.published.truncate(common);
+            state.published.extend_from_slice(&current[common..]);
         }
         let wake = {
             let mut patches = lock(&self.shared.patches);
@@ -769,8 +776,12 @@ fn apply(session: &mut Session, event: ChatEvent) -> Result<Step, String> {
 
 /// The list operations that turn `old` into `new`. Identical items retain their Arc. Removals go from the end;
 /// a changed item with the same position and id is an Update, preserving its native list identity.
-fn diff(old: &[Arc<Item>], new: &[Arc<Item>]) -> Vec<ListOp> {
+fn diff_with_prefix(old: &[Arc<Item>], new: &[Arc<Item>]) -> (usize, Vec<ListOp>) {
     let common = old.iter().zip(new).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
+    (common, diff_after(old, new, common))
+}
+
+fn diff_after(old: &[Arc<Item>], new: &[Arc<Item>], common: usize) -> Vec<ListOp> {
     let overlap = old.len().min(new.len());
     let mut ops = Vec::new();
     let mut paired = vec![false; old.len()];
@@ -782,6 +793,12 @@ fn diff(old: &[Arc<Item>], new: &[Arc<Item>]) -> Vec<ListOp> {
                 ops.push(update(index, &new[index]));
             }
         }
+    }
+    // Streaming replacements, pure appends and the initial page leave no old item to remove or relocate.
+    // All same-position updates are already in order; only the appended suffix can still need inserts.
+    if paired[common..].iter().all(|&same| same) {
+        ops.extend(new.iter().enumerate().skip(old.len()).map(|(i, item)| insert(i, item)));
+        return ops;
     }
     let kept: HashSet<*const Item> = new
         .iter()
@@ -845,6 +862,10 @@ mod tests {
         Item::list_from_json(json).unwrap().into_iter().map(Arc::new).collect()
     }
 
+    fn diff(old: &[Arc<Item>], new: &[Arc<Item>]) -> Vec<ListOp> {
+        diff_with_prefix(old, new).1
+    }
+
     fn replay(old: &[Arc<Item>], ops: &[ListOp]) -> Vec<String> {
         let mut list: Vec<String> = old.iter().map(|i| i.id.clone()).collect();
         for op in ops {
@@ -877,6 +898,54 @@ mod tests {
         let new = items(r#"[{"id":"1#0","seq":1,"text":"new"},{"id":"2#0","seq":2}]"#);
         assert_eq!(diff(&old, &new), vec![update(0, &new[0])]);
         assert_eq!(replay(&old, &diff(&old, &new)), vec!["1#0", "2#0"]);
+    }
+
+    #[test]
+    fn paired_updates_precede_appends_and_preserve_raw_bytes() {
+        let old = items(r#"[{"id":"a","seq":1},{"id":"b","seq":2},{"id":"c","seq":3}]"#);
+        let changed =
+            items(r#"[{"id":"a","seq":1,"text":"A"},{"id":"b","seq":2,"text":"B"},{"id":"c","seq":3,"text":"C"}]"#);
+        let extra = items(r#"[{"id":"d","seq":4},{"id":"e","seq":5}]"#);
+        for mask in 0..8 {
+            for extra_len in 0..=extra.len() {
+                let mut new = old.clone();
+                let mut expected = Vec::new();
+                for i in 0..old.len() {
+                    if mask & (1 << i) != 0 {
+                        new[i] = changed[i].clone();
+                        expected.push(update(i, &changed[i]));
+                    }
+                }
+                for item in &extra[..extra_len] {
+                    expected.push(insert(new.len(), item));
+                    new.push(item.clone());
+                }
+                assert_eq!(diff(&old, &new), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn encode_failure_leaves_the_wake_and_full_patch_available_for_retry() {
+        let mut patches = Patches::default();
+        let mut patch = ChatPatch {
+            version: 7,
+            history: Some("history".into()),
+            covered: 3,
+            verified: true,
+            acked: Some(9),
+            ops: vec![ListOp::Remove { index: 2 }],
+            ..ChatPatch::default()
+        };
+        patches.chats.insert("chat".into(), patch.clone());
+        patches.woken.insert("chat".into());
+        let failure = catch_unwind(AssertUnwindSafe(|| patches.drain("chat", |_| panic!("encode failed"))));
+        assert!(failure.is_err());
+        assert!(patches.woken.contains("chat"));
+        assert!(!patches.drained.contains_key("chat"));
+        assert_eq!(patches.drain("chat", wire::encode), wire::encode(&patch));
+        patch.ops.clear();
+        assert_eq!(patches.drain("chat", wire::encode), wire::encode(&patch));
     }
 
     #[test]

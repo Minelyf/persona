@@ -1,6 +1,7 @@
 package permissionmodel_test
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -250,5 +251,34 @@ func TestMigrateLegacyBypassGuidedNeverElevates(t *testing.T) {
 				orch, got.LegacyMixed, got.ReconciliationRequired)
 		}
 		assertMigrationSafetyInvariants(t, got)
+	}
+}
+
+func TestMigrateLegacyInvalidOptionalBoolFailsClosed(t *testing.T) {
+	t.Parallel()
+	baseline := permissionmodel.MigrateLegacy(permissionmodel.LegacySnapshot{})
+	for _, raw := range []permissionmodel.OptionalBool{"yes", "TRUE", "1", " true", "false ", "unset "} {
+		got := permissionmodel.MigrateLegacy(permissionmodel.LegacySnapshot{
+			OutboundUserConfirm: raw,
+			AutoReversible:      raw,
+		})
+		assertMigrationSafetyInvariants(t, got)
+		if !reflect.DeepEqual(got.Policy, baseline.Policy) {
+			t.Fatalf("invalid OptionalBool %q changed policy: %+v", raw, got.Policy)
+		}
+		if got.LegacyMixed || !got.ReconciliationRequired {
+			t.Fatalf("invalid OptionalBool %q flags = mixed:%v reconcile:%v", raw, got.LegacyMixed, got.ReconciliationRequired)
+		}
+		joined := strings.Join(got.Warnings, "\n")
+		for _, field := range []string{"outbound_user_confirm", "auto_reversible"} {
+			want := fmt.Sprintf("legacy %s %q is not a recognized state; treated as unset", field, raw)
+			if !strings.Contains(joined, want) {
+				t.Fatalf("invalid OptionalBool %q warnings %q missing %q", raw, joined, want)
+			}
+		}
+		reasons := strings.Join(got.Reasons, "\n")
+		if strings.Contains(reasons, "outbound_user_confirm=false") || strings.Contains(reasons, "auto_reversible=true") {
+			t.Fatalf("invalid OptionalBool %q produced a recognized-state reason: %q", raw, reasons)
+		}
 	}
 }

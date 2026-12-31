@@ -188,6 +188,18 @@ While the assistant process is restarting or disconnected from hub, **receivers 
    - While running: send progress if `progress` is supported (latest 4 steps, text being written, elapsed time), and call "typing" if `typing` is supported.
 9. **Send back**: split the answer by `max_text` and send it back; with `progress`, write it into the progress message. Don't send this turn's phone "completion" notification (the result is already in the channel), or send it again through `sync`.
 
+### Progress without edits
+
+For an IM extension without `progress`, the verified owner can send `/progress on` in a private chat and
+`/progress off` to stop updates, including during a turn. The preference is off by default and saved per channel.
+Send `/progress` for usage. Group chats, topics and mentions cannot change the preference or receive these notes.
+
+After at least 5 seconds, a new tool call can trigger a short `channel.send` note showing only elapsed time.
+Calls between updates share one note. Attempts are at least 30 seconds apart, at most four per turn.
+The run keeps the last tool sequence, attempt count and time across restarts. Each attempt has its own stable
+`ref` and the original `reply_to`. A failed note uses its slot. Typing continues where supported and the final
+answer is sent separately. Tool names, arguments, results, files and draft text stay out of the notes.
+
 ### Questions and approvals
 
 - **Which channel receives them**: a channel "drives" the chat if it is the channel's target, has a run waiting on it, or has a thread binding from the last 24 hours (`threads`), and `asks` is on;
@@ -431,4 +443,4 @@ if the assistant is disconnected, return `503 assistant_offline`; fields are unc
 - Each channel still has one owner. Plugin IM channels can route each group and each topic to a separate conversation, or split topics only. A public mention turn is the exception: only the owner's own request enters main, while a non-owner request uses a guest conversation.
 - The native migration tracks read-only `target_override` presentation and the `settings/integrations` deep link on iOS, Android, and HarmonyOS. Their partial channel writes preserve routing preferences. [Native migration](https://github.com/nwverse/persona/issues/18024)
 - Once `text` questions have been answered elsewhere, already-sent text can't be withdrawn.
-- An extension channel with `progress` gets its progress as text: one note after 5 seconds, changed in place with `channel.edit` on the Lark card's schedule. An answer of one piece without pictures replaces it. For a longer answer, or a turn that ends without one, it says that the turn is over. Progress shows only in a chat the owner alone reads (`channel.PrivateReply`), since the steps name files and commands. Everywhere else, and without `progress`, the channel only has "typing".
+- An extension channel with `progress` gets its progress as text: one note after 5 seconds, changed in place with `channel.edit` on the Lark card's schedule. An answer of one piece without pictures replaces it. For a longer answer, or a turn that ends without one, it says that the turn is over. Progress shows only in a chat the owner alone reads (`channel.PrivateReply`), since the steps name files and commands. Channels without `progress` can use the opt-in notes described in "Progress without edits".

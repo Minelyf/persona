@@ -41,6 +41,10 @@ func (h *Manager) needsTriageModel(rec extension.Record, m *extension.Manifest) 
 	if h.trustedGitHub(rec, m) {
 		return false
 	}
+	// What only feeds a hub connector is sorted as that connector's items are.
+	if h.successorRule().InstalledFeedsInbox(rec, m) {
+		return false
+	}
 	if h.approvedIMessageReader(rec, m) {
 		return slices.ContainsFunc(needs, func(id string) bool { return id != imessagewire.ID })
 	}

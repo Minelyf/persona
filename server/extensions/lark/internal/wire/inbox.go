@@ -1,6 +1,8 @@
 package wire
 
 import (
+	"encoding/json"
+
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
@@ -66,6 +68,12 @@ type ReleaseCardRule struct {
 	Site      string            `json:"site"`
 	Query     map[string]string `json:"query,omitempty"`
 }
+
+// InboxDocument is one of the collector's two saved values, as the JSON it is stored in. Nil was never saved.
+type InboxDocument json.RawMessage
+
+// InboxKept is what one account's collection keeps. The host only carries it from one side's storage to the other's.
+type InboxKept struct{ Things, Progress InboxDocument }
 
 // KnownThing is a chat thread of the running collection. Excluded says that its chat may not be read now.
 type KnownThing struct {

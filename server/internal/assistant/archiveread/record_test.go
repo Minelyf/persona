@@ -2,8 +2,10 @@ package archiveread
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -238,4 +240,100 @@ func TestChangedAtAndNextChangedAt(t *testing.T) {
 			t.Fatalf("NextChangedAt(%v) = %v, want prev+1ns", now, got)
 		}
 	}
+}
+
+// A record that takes the place of another keeps whose chat it is and that it is from Orca, when the row that it is made of says neither: a
+// chat that Orca lists no more is listed from its transcript. It is read back so, and nothing else of the new record is another's.
+func TestARecordKeepsWhereTheChatCameFrom(t *testing.T) {
+	row := func(source, instance string, bot *proto.BotRef) Record {
+		s := proto.Session{MachineID: "mac", SessionID: "chat", Title: "now", SourceKind: source, SourceInstanceID: instance}
+		s.SetBot(bot)
+		return Record{Session: KeepSession(s)}
+	}
+	helper, second := &proto.BotRef{ID: "b1", Name: "Helper"}, &proto.BotRef{ID: "b2", Name: "Second"}
+	fromOrca, transcript := row(proto.SourceRuntime, proto.EngineOrca, helper), row("", "", nil)
+	twice := row("", "", nil)
+	twice.Orca = true
+	for _, tc := range []struct {
+		what       string
+		old, now   Record
+		orca, flag bool
+		bot        proto.BotID
+	}{
+		{"listed from its transcript", fromOrca, transcript, true, true, "b1"},
+		{"and once more", twice, transcript, true, true, ""},
+		{"listed by Orca again", twice, row(proto.SourceRuntime, proto.EngineOrca, nil), true, false, ""},
+		{"another bot's now", fromOrca, row(proto.SourceRuntime, proto.EngineOrca, second), true, false, "b2"},
+		{"another tool's all the while", row(proto.SourceRuntime, "another", nil), transcript, false, false, ""},
+		{"the first record", Record{}, transcript, false, false, ""},
+	} {
+		tc.now.Replaces(tc.old)
+		raw, err := json.Marshal(tc.now)
+		var back Record
+		if err != nil || json.Unmarshal(raw, &back) != nil {
+			t.Fatalf("%s: %v", tc.what, err)
+		}
+		for when, rec := range map[string]Record{"now": tc.now, "read back": back} {
+			got := rec.Session.Expand()
+			if rec.OfOrca() != tc.orca || rec.Orca != tc.flag || rec.OfBot() != (tc.bot != "") || tc.bot != "" && got.Bot().ID != tc.bot || got.Title != "now" || got.SourceKind != tc.now.Session.SourceKind {
+				t.Errorf("%s, %s: from Orca %t (%t), a bot's %t: %s", tc.what, when, rec.OfOrca(), rec.Orca, rec.OfBot(), raw)
+			}
+		}
+	}
+}
+
+// Who asks whose chat a session is hears that it is from Orca, whatever its record was last made of. The row that apps get says where it is listed.
+func TestTheArchiveSaysWhatIsFromOrca(t *testing.T) {
+	kept := Record{Session: KeepSession(proto.Session{MachineID: "mac", SessionID: "chat"}), Archived: true, Orca: true}
+	other := Record{Session: KeepSession(proto.Session{MachineID: "mac", SessionID: "other"}), Archived: true}
+	records := map[string]Record{RuntimeListID("mac", "chat"): kept, RuntimeListID("mac", "other"): other}
+	var p Publication
+	if row, ok, read := p.Row("mac", "chat"); ok || read || row.FromOrca() {
+		t.Errorf("before it is read: %+v, %t, %t", row, ok, read)
+	}
+	p.Store(&records)
+	for session, want := range map[string][2]bool{"chat": {true, true}, "other": {true, false}, "gone": {}} {
+		if row, ok, read := p.Row("mac", session); !read || ok != want[0] || row.FromOrca() != want[1] {
+			t.Errorf("%s: %+v, %t, %t", session, row, ok, read)
+		}
+	}
+	if row, _, _ := p.Row("win", "chat"); row.FromOrca() {
+		t.Error("the same id on another computer")
+	}
+	if row := Row(kept); row.FromOrca() {
+		t.Errorf("its row in the archive: %+v", row)
+	}
+}
+
+// Whose chat it is is kept with a session. That its bot is blocked, or that it is the bot's open Home Chat, is said by the list of now alone: a
+// record that said it would keep the chat back after the rule is lifted.
+func TestARecordDoesNotKeepThatTheBotIsBlocked(t *testing.T) {
+	row := proto.Session{MachineID: "mac", SessionID: "chat"}
+	row.SetBot(&proto.BotRef{ID: "b1", Name: "Helper", Home: true, Blocked: true})
+	kept := Snapshot(row)
+	if got := kept.Bot(); got == nil || *got != (proto.BotRef{ID: "b1", Name: "Helper"}) || !row.Bot().Blocked {
+		t.Errorf("kept %+v of %+v", got, row.Bot())
+	}
+}
+
+// Whoever was answered without the archive is told again once it is read, and only then: an archive that is read at once changes nothing.
+func TestAnArchiveThatIsReadLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		records, told := map[string]Record{}, 0
+		publish := func(p *Publication, want int) {
+			t.Helper()
+			p.First(&records, func() { told++ })
+			if synctest.Wait(); told != want || p.Load() != &records {
+				t.Errorf("told %d times, want %d", told, want)
+			}
+		}
+		var once, late Publication
+		publish(&once, 0)
+		failed := errors.New("not read")
+		if late.Unread(failed) != failed || late.Load() != nil {
+			t.Error("what could not be read is there")
+		}
+		publish(&late, 1)
+		publish(&late, 1)
+	})
 }

@@ -1,5 +1,7 @@
 // Package inboxjob collects the Inbox in the extension (docs/extensions/lark-migration.md "The Inbox in the extension").
-// The host says how to read, in the config record. Without one nothing here runs lark-cli or writes.
+// The host says how to read, in the config record. Without one nothing here runs lark-cli or writes. A new process
+// also starts no round until the host asks it for its things: a config left by an earlier process is not permission to
+// go on collecting after the host's connector stopped following the owner.
 //
 //persona:layer application
 package inboxjob
@@ -56,15 +58,18 @@ type Job struct {
 	revision  int64                // of the config the collector was made from
 	account   string               // whose messages the collector has (Account); empty until somebody is signed in
 	untold    bool                 // the host has not heard that the collector is another one
+	awake     bool                 // this process was asked for its things by the running host
 	failed    error                // the last round's
+
+	asked chan struct{} // the host asked for the things: it may have written another config
 }
 
-func New(now func() time.Time) *Job { return &Job{now: now} }
+func New(now func() time.Time) *Job { return &Job{now: now, asked: make(chan struct{}, 1)} }
 
 // Use is called once, before anything else.
 func (j *Job) Use(host Host) { j.host = host }
 
-// Loop collects until ctx ends.
+// Loop collects until ctx ends. A new config that the host asks about does not wait for the next round.
 func (j *Job) Loop(ctx context.Context) {
 	next := time.NewTimer(firstRound)
 	defer next.Stop()
@@ -73,7 +78,15 @@ func (j *Job) Loop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-j.asked:
+			if !j.outdated(ctx) {
+				continue
+			}
 		case <-next.C:
+			if !j.awakeNow() {
+				next.Reset(idleEvery)
+				continue
+			}
 		}
 		err := j.Round(ctx)
 		if ctx.Err() != nil {
@@ -95,12 +108,27 @@ func (j *Job) Loop(ctx context.Context) {
 	}
 }
 
+// awakeNow says whether this process was asked for its things since it started.
+func (j *Job) awakeNow() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.awake
+}
+
+// outdated says whether the host's config is another one than the collector's.
+func (j *Job) outdated(ctx context.Context) bool {
+	_, revision, err := readConfig(ctx, j.host)
+	return err == nil && revision != j.revision
+}
+
 // Round reads the config and polls once under it. Without a config that can be read nothing is collected or shown.
 func (j *Job) Round(ctx context.Context) error {
 	c, err := j.prepare(ctx)
 	moved := false
 	if c != nil && err == nil {
-		moved, err = c.Poll(ctx)
+		if moved, err = c.Poll(ctx); err == nil && j.account != "" {
+			err = collectsFor(ctx, j.host, j.account, ext.RecordCheck(Collection, configKey, j.revision))
+		}
 		// Not every read reports why it failed, and a commit is refused with an error of the host's.
 		if gone := j.confirm(ctx, j.revision); gone != nil {
 			err = gone
@@ -236,11 +264,18 @@ func (j *Job) current() *inboxread.Collector {
 	return j.collector
 }
 
-// Handler answers the host for the connector, from memory.
+// Handler answers the host for the connector, from memory. Asking for the things has the loop look for another config.
 func (j *Job) Handler() ext.Handler {
 	return ext.Methods{
 		"status": ext.Method(j.status),
 		"inbox.collect": ext.Method(func(ctx context.Context, _ wire.ConnectorParams) (out wire.ConnectorCollectResult, err error) {
+			j.mu.Lock()
+			j.awake = true
+			j.mu.Unlock()
+			select {
+			case j.asked <- struct{}{}:
+			default:
+			}
 			if c := j.current(); c != nil {
 				out.Things, err = c.Collect(ctx)
 			}
@@ -271,17 +306,13 @@ func (j *Job) status(ctx context.Context, _ wire.ConnectorParams) (wire.Connecto
 	return out, nil
 }
 
-func readConfig(ctx context.Context, host Host) (cfg Config, revision int64, err error) {
-	got, err := host.RecordsGet(ctx, wire.RecordsGetParams{Collection: Collection, Keys: []string{configKey}})
-	if err != nil || len(got.Results) == 0 || !got.Results[0].Found || got.Results[0].Record == nil {
+func readConfig(ctx context.Context, host syncstore.Records) (cfg Config, revision int64, err error) {
+	have, err := one(ctx, host, configKey)
+	if err != nil || have.revision == 0 {
 		return cfg, 0, err
 	}
-	data, revision, err := decode(*got.Results[0].Record)
-	if err == nil {
-		err = json.Unmarshal(data, &cfg)
-	}
-	if err != nil {
+	if err := json.Unmarshal(have.data, &cfg); err != nil {
 		return cfg, 0, fmt.Errorf("the Inbox settings: %w", err)
 	}
-	return cfg, revision, nil
+	return cfg, have.revision, nil
 }

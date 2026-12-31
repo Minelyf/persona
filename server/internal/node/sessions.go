@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
-	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -406,10 +406,10 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	nodekit.LinkPersonaSides(out, n.state.SideLinks()) // and the side chats opened here under theirs (fork_side.go, #19005)
 	// Orca's workers as their coordinator's children (orcaworkers.go, #25242).
 	linkOrcaWorkers(out, orcaWorkerSigns{agents: agents, chats: n.orcaChatSessions(), dispatched: func(s *proto.Session) (string, bool) { return n.orcaDispatchedRow(s, agyRuntimeIDs) }})
-	linkHostChildren(out, agents)               // herdr's sub-agent terminals under the pane that started them
-	orcahost.LinkBotRuns(out, n.orcaBotHomes()) // an Orca bot's own runs under its Home Chat (orcabots.go, #16891)
-	listing.Place(out, n.home, physicalRoot)    // and in their projects (#8521)
-	n.joinFolderSpaces(out, agents)             // one folder, one space, whichever app placed a session there (folderspace.go)
+	linkHostChildren(out, agents)                                           // herdr's sub-agent terminals under the pane that started them
+	orca.MarkBots(out, orcaBookPath, n.orcaBotHomes(), n.claudeDirsOwner()) // whose chats they are, an Orca bot's runs under its Home Chat (#16891)
+	listing.Place(out, n.home, physicalRoot)                                // and in their projects (#8521)
+	n.joinFolderSpaces(out, agents)                                         // one folder, one space, whichever app placed a session there (folderspace.go)
 	if n.peer != nil {
 		n.checkpoints.NoteEnds(checkpointPort{n: n}, n.logf, out)
 	}

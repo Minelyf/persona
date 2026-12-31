@@ -3,6 +3,7 @@ package fleetinventory_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -76,5 +77,14 @@ func TestProjectMachines(t *testing.T) {
 	got, ok := fleetinventory.ResolvePhysicalSummary("laptop", func(id string) string { return id }, summary, func(string) (string, bool) { return "mac", true })
 	if !ok || !got.Online || got.ID != "laptop" {
 		t.Fatalf("ResolvePhysicalSummary(laptop) = (%+v, %t), want online laptop", got, ok)
+	}
+}
+
+func TestEachMachine(t *testing.T) {
+	var told []string
+	fleetinventory.EachMachine(nil, func(string) { t.Error("nil computers have one") })
+	fleetinventory.EachMachine(computers{"laptop": nil, "studio": nil}, func(machine string) { told = append(told, machine) })
+	if slices.Sort(told); !slices.Equal(told, []string{"gone", "laptop", "studio"}) {
+		t.Errorf("told %q", told)
 	}
 }

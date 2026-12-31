@@ -551,6 +551,10 @@ Gradle then called the tests up to date and skipped them. A deliberately broken 
 
 **To check the setup**, break one rule on purpose and confirm the binding tests fail before trusting them.
 
+Run `scripts/ci/core.sh` and `:core:rustcore:test` serially in a checkout (#51759). The Gradle host build writes to
+the same Cargo debug directory. Cargo can finish linking the tests, then rustdoc can lose an `--extern` library
+while the other build replaces it. A missing JNI rlib at that point does not necessarily mean a missing dependency.
+
 ## Linux shows a child still in exec with an empty environment (2026-12-08, #25627)
 
 `exec.Cmd.Start` returns once the child has started its `exec`, not once it has finished: on Linux, for some

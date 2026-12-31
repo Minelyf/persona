@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	larkext "github.com/nwverse/persona/server/extensions/lark"
+	"github.com/nwverse/persona/server/extensions/lark/inboxjob"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/capabilitywire"
@@ -71,6 +72,13 @@ func init() {
 			Point:          "connectors",
 			ExtensionID:    successorExtensionID,
 			ContributionID: capabilitywire.ContributionID(larksyncwire.ConnectorID),
+		},
+		InboxSuccessor: capabilitywire.SuccessorDecl{
+			Capability:     larksyncwire.CapabilityInbox,
+			Point:          "connectors",
+			ExtensionID:    successorExtensionID,
+			ContributionID: inboxjob.ConnectorID,
+			Feeds:          cliwire.ConnectorID,
 		},
 		BotSuccessor: capabilitywire.SuccessorDecl{
 			Capability:     larksyncwire.CapabilityBot,

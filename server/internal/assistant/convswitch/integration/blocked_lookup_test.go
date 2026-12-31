@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,6 +33,21 @@ type ruledDevices struct {
 	// asked is called whenever the rules are read, as the decoration of every row does.
 	asked atomic.Pointer[func()]
 	asks  atomic.Pointer[func() []string] // what LearnBotChats was given
+	// orcas are the sessions that the archive has from the computer's Orca, whatever a row says of them. unread: it has not been read, and
+	// any may be one.
+	orcas  []string
+	unread atomic.Bool
+}
+
+// Withholds is devices.Withholds: by what is known of a row's session.
+func (d *ruledDevices) Withholds(machine string) func(*proto.Session) bool {
+	unknown := d.UnknownOwners(machine)
+	if unknown == nil {
+		return nil
+	}
+	return func(row *proto.Session) bool {
+		return slices.Contains(d.known, row.SessionID) || (d.unread.Load() || slices.Contains(d.orcas, row.SessionID)) && unknown(row.SessionID, row.Cwd)
+	}
 }
 
 func (d *ruledDevices) LearnBotChats(machine string, _ any, kept func() []string) {
@@ -308,4 +324,74 @@ func TestFleetAsksForAnOlderHubToo(t *testing.T) {
 	}
 	devs.nobodys("old-plain", "back-plain")
 	b.wantTold(t, "seen to be nobody's", "back-plain old-plain old-site other-tool plain second", "")
+}
+
+// What a computer lists from a transcript says neither whose chat it is nor that it was Orca's. It is out of its lists and has no row by its
+// id by what is known of the session. An ordinary session there stays.
+func TestFleetOfChatsListedFromTheirTranscripts(t *testing.T) {
+	devs, b := ruledLookup(t)
+	row := func(id string) proto.Session {
+		return proto.Session{MachineID: "box", SessionID: id, Agent: "claude", Title: "SECRET " + id, Cwd: "/bots/helper", Status: proto.StatusOffline, UpdatedAt: time.Now().Add(-2 * time.Hour).UTC()}
+	}
+	devs.orcas = []string{"old-plain", "back-plain"}
+	devs.mu.Lock()
+	devs.rows["box"] = []proto.Session{row("from-before"), row("old-plain"), row("back-plain"), row("ordinary")}
+	devs.mu.Unlock()
+	rowless := func(what string, want ...string) {
+		t.Helper()
+		for _, id := range []string{"from-before", "old-plain", "back-plain", "ordinary"} {
+			if got := b.lookup(t, "box", wireids.SessionID(id)); (got == nil) != slices.Contains(want, id) {
+				t.Errorf("%s: %s: %+v", what, id, got)
+			}
+		}
+	}
+	b.wantTold(t, "no rule", "back-plain ordinary put-back", "from-before old old-plain old-site other-tool")
+	rowless("no rule")
+	devs.set(proto.AgentDirBlock)
+	b.wantTold(t, "blocked", "ordinary", "old-site other-tool")
+	rowless("blocked", "from-before", "old-plain", "back-plain")
+	devs.nobodys("old-plain")
+	b.wantTold(t, "seen to be nobody's", "ordinary", "old-plain old-site other-tool")
+	rowless("seen to be nobody's", "from-before", "back-plain")
+	devs.set("")
+	b.wantTold(t, "lifted", "back-plain ordinary put-back", "from-before old old-plain old-site other-tool")
+}
+
+// lateArchive is a store whose archive cannot be read at first.
+type lateArchive struct {
+	*handoffTestStore
+	devs *ruledDevices
+}
+
+func (s *lateArchive) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == "sessions.archived" && s.devs.unread.Load() {
+		return false, errors.New("not read")
+	}
+	return s.handoffTestStore.Setting(ctx, key, out)
+}
+
+// While the archive cannot be read any session in a blocked folder may be one that it has from Orca. As soon as it is read the others are
+// told again, by themselves.
+func TestFleetWhileTheArchiveCannotBeRead(t *testing.T) {
+	store := newHandoffTestStore()
+	kept := proto.Session{MachineID: "box", SessionID: "old", SourceKind: proto.SourceRuntime, SourceInstanceID: proto.EngineOrca, Cwd: "/bots/helper", UpdatedAt: time.Now().UTC()}
+	seedLookupArchives(t, store, kept)
+	row := func(id, folder string) proto.Session {
+		return proto.Session{MachineID: "box", SessionID: id, Cwd: folder, Status: proto.StatusIdle, UpdatedAt: time.Now().Add(-time.Hour).UTC()}
+	}
+	devs := &ruledDevices{orcas: []string{"old"}, lookupTestDevices: &lookupTestDevices{Devices: devices.New(devices.Options{}), rows: map[string][]proto.Session{
+		"box": {row("old", "/bots/helper"), row("ordinary", "/bots/helper"), row("site", "/work/site")}, "remote": nil}}}
+	devs.set(proto.AgentDirBlock)
+	devs.unread.Store(true)
+	b := fleetLookupPeer(t, &lateArchive{store, devs}, devs)
+	b.wantTold(t, "not read", "site", "")
+	devs.unread.Store(false)
+	b.lookup(t, "box", "site") // which reads it, as anything does
+	for b.told.of("box") != [2]string{"ordinary site", ""} {
+		select {
+		case <-b.told.changed:
+		case <-b.ctx.Done():
+			t.Fatalf("read by now, and told %q", b.told.of("box"))
+		}
+	}
 }

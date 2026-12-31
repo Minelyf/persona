@@ -875,6 +875,38 @@ fn nested_rows_and_folded_children_match_ios_counts() {
 }
 
 #[test]
+fn word_search_lowercases_whole_fields_without_joining_them() {
+    // Dotted capital I expands; final sigma depends on its context. A word can match either field but cannot
+    // span the boundary, and a later word must still be able to match the first field.
+    for title in ["İstanbul", "ΟΣ", "Café", "Rust"] {
+        for suffix in ["Branch", "ÉTÉ", "Project"] {
+            for query in [
+                format!("{suffix} {title}"),
+                format!("{title}{suffix}"),
+                "i\u{307}stan".into(),
+                "ος".into(),
+            ] {
+                let input: Input = serde_json::from_value(serde_json::json!({
+                    "sessions":[{"machine_id":"node","session_id":"one","title":title,"space_name":suffix,"state":"working"}],
+                    "machines":[], "pins":{}, "mutes":{},
+                    "settings":{"grouping":"state", "quick":"all", "search_scope":"title", "query":query, "inventory":true}
+                })).unwrap();
+                let wanted = query.split_whitespace().all(|word| {
+                    [title, suffix]
+                        .iter()
+                        .any(|field| field.to_lowercase().contains(&word.to_lowercase()))
+                });
+                assert_eq!(
+                    !persona_core::sort::project(&input).filtered.unwrap().is_empty(),
+                    wanted,
+                    "{query}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn search_retains_parent_when_nested_subtask_matches() {
     // iOS retains a prepared root when any task below it admits the query. Pinning the offline parent makes its
     // otherwise invisible inventory membership observable in the one section that can render an offline row.

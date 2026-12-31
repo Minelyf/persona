@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -49,6 +50,10 @@ type Connector interface {
 	SetStateStore(store cliwire.StateStore)
 	SetInboxSource(prefer string, gatewayAvailable func(context.Context) bool)
 	SetManagedInboxVisibility(chats []string, direct bool) error
+	// SetInboxSuccessor names the extension that may collect the Inbox. Without one only the connector does.
+	SetInboxSuccessor(next connectorwire.InboxSuccessor)
+	// SwitchInbox makes to the collector of the Inbox. An error before the new owner is saved leaves the old one at work.
+	SwitchInbox(ctx context.Context, to capabilitywire.Owner) error
 	ObserveTopic(ctx context.Context, watch connectorwire.LarkTopicWatch) (connectorwire.LarkTopicObservation, error)
 	ObserveReply(ctx context.Context, watch connectorwire.LarkReplyWatch) (connectorwire.LarkReplyObservation, error)
 }

@@ -97,6 +97,7 @@ type prefs struct {
 	GroupPolicy    channel.GroupPolicy     `json:"group_policy,omitzero"`
 	GroupOverrides []channel.GroupOverride `json:"group_overrides,omitempty"`
 	Features       map[string]bool         `json:"features,omitempty"`
+	ProgressNotes  bool                    `json:"progress_notes,omitempty"` // private /progress command, off by default
 	// RoutingVersion advances on every accepted settings PUT, including a no-op.
 	RoutingVersion uint64 `json:"routing_version,omitempty"`
 	// Recent are the conversations its messages went to lately (newest first, a few).

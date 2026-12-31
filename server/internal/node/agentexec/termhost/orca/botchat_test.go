@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -154,5 +157,126 @@ func TestWhichSessionsAreABotsChats(t *testing.T) {
 	}
 	if _, err, done := AboutChats(context.Background(), "session.info", json.RawMessage(`{"session_id":"x"}`), func() string { return path }, nil, func(string) string { return "" }, blockedDirs("")); err != nil || done {
 		t.Errorf("another call: %v, %t", err, done)
+	}
+}
+
+// While a folder is blocked, a session of the computer's list is marked as the bot's that the book has it of, by its own id or its agent's,
+// which is what a chat is listed by from its transcript, with nothing read from Orca. The mark says that the bot itself is blocked when its
+// own folder is. Its history and what a search finds are answered without it. Nothing goes by a folder, a title or a name.
+func TestABlockedBotsChatsListedFromTheirTranscripts(t *testing.T) {
+	const home = "/bots/helper"
+	path, now := filepath.Join(t.TempDir(), "chats.json"), time.Unix(1_700_000_000, 0)
+	book := OpenBook(path)
+	for _, e := range []Entry{
+		{Orca: "home", Agent: "claude", Provider: "11111111-1234-5678-90ab-cdef12345678", Cwd: home, Bot: "Helper", BotID: "b1", Home: true},
+		{Orca: "side", Agent: "codex", Provider: "its-thread", Cwd: "/work/site", Bot: "Helper", BotID: "b1"},
+		{Orca: "by-name", Agent: "codex", Provider: "named", Cwd: home, Bot: "Helper"},
+		{Orca: "second", Agent: "codex", Provider: "seconds", Cwd: home, Bot: "Second", BotID: "b2"},
+		{Orca: "plain", Agent: "codex", Provider: "nobodys", Cwd: home, Nobodys: true},
+		{Orca: "unsaid", Agent: "codex", Provider: "unsaid-of-its-agent", Cwd: home},
+	} {
+		book.Note(e, now)
+	}
+	book.Flush(now, true)
+	ids := []string{"11111111-1234-5678-90ab-cdef12345678", "side", "its-thread", "named", "seconds", "nobodys", "unsaid-of-its-agent", "stranger"}
+	marks := func(dirs blockedDirs) map[string]string {
+		var list []proto.Session
+		for _, id := range ids {
+			list = append(list, proto.Session{SessionID: id, Cwd: home, Title: "Helper", Asks: "Shall I?"})
+		}
+		own := proto.Session{SessionID: "its-thread", Assistant: true}
+		listed := proto.Session{SessionID: "side"}
+		listed.SetBot(&proto.BotRef{ID: "b1", Name: "Renamed", Home: true})
+		list = append(list, own, listed)
+		looked := false
+		MarkBots(list, func() string { looked = true; return path }, nil, dirs)
+		if looked != dirs.BlocksAgents() {
+			t.Errorf("%q: the book was looked at: %t", dirs, looked)
+		}
+		if bot := list[len(list)-1].Bot(); bot.Name != "Renamed" || !bot.Home || bot.Blocked || list[len(list)-2].IsBot() {
+			t.Errorf("%q: a row that says whose it is, or the assistant's own, was changed: %+v", dirs, bot)
+		}
+		got := map[string]string{}
+		for _, s := range list[:len(ids)] {
+			if bot := s.Bot(); bot != nil {
+				got[s.SessionID] = string(bot.ID) + "/" + bot.Name
+				if bot.Blocked {
+					got[s.SessionID] += "/blocked"
+				}
+				if bot.Home || s.Asks != "" || !s.AsksRead {
+					t.Errorf("%s: %+v, asks %q", s.SessionID, bot, s.Asks)
+				}
+			}
+		}
+		return got
+	}
+	answered := func(dirs blockedDirs) (history, found []string) {
+		var page historywire.Answer
+		var reply devicewire.SessionsSearchReply
+		for _, id := range ids {
+			page.Rows = append(page.Rows, historywire.Row{Session: proto.Session{SessionID: id}})
+			reply.Sessions = append(reply.Sessions, devicewire.SearchSession{SessionID: wireids.SessionID(id)})
+		}
+		page.NextCursor, reply.More = "next", true
+		where := func() string { return path }
+		told, other := Told(page, where, dirs).(historywire.Answer), Told("another answer", func() string { t.Errorf("%q: the book is read for another answer", dirs); return "" }, dirs)
+		for _, row := range told.Rows {
+			history = append(history, row.Session.SessionID)
+		}
+		hits := Told(reply, where, dirs).(devicewire.SessionsSearchReply)
+		for _, s := range hits.Sessions {
+			found = append(found, s.SessionID.String())
+		}
+		if told.NextCursor != "next" || !hits.More || other != "another answer" || len(page.Rows) != len(ids) || len(reply.Sessions) != len(ids) {
+			t.Errorf("%q: something else of an answer changed: %+v, %+v, %v", dirs, told, hits, other)
+		}
+		return history, found
+	}
+	all := "b1/Helper/blocked"
+	for _, tc := range []struct {
+		what string
+		dirs blockedDirs
+		want map[string]string
+	}{
+		{"its folder", home, map[string]string{ids[0]: all, "side": all, "its-thread": all, "named": "/Helper", "seconds": "b2/Second"}},
+		{"that of one chat", "/work/site", map[string]string{"side": "b1/Helper", "its-thread": "b1/Helper"}},
+		{"another folder", "/work/other", map[string]string{}},
+		{"no rule", "", map[string]string{}},
+	} {
+		if got := marks(tc.dirs); !maps.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.what, got, tc.want)
+		}
+		left := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return tc.want[id] != "" })
+		if history, found := answered(tc.dirs); !slices.Equal(history, left) || !slices.Equal(found, left) {
+			t.Errorf("%s: the history has %q and a search %q, want %q", tc.what, history, found, left)
+		}
+	}
+	// A Codex session of a home of its own has an id made of both. Its thread is the one that the book has.
+	other := []proto.Session{{SessionID: "c0de-1", SourceThreadID: "its-thread"}, {SessionID: "c0de-2", SourceThreadID: "another"}}
+	page := historywire.Answer{Rows: []historywire.Row{{Session: other[0]}, {Session: other[1]}}}
+	MarkBots(other, func() string { return path }, nil, blockedDirs(home))
+	if left := Told(page, func() string { return path }, blockedDirs(home)).(historywire.Answer).Rows; !other[0].IsBot() || other[1].IsBot() || len(left) != 1 || left[0].Session.SessionID != "c0de-2" {
+		t.Errorf("by its thread: %+v, %+v, the history has %+v", other[0].Bot(), other[1].Bot(), left)
+	}
+	// A book that is not there, or cannot be read, marks nothing.
+	list := []proto.Session{{SessionID: "side"}}
+	MarkBots(list, func() string { return "" }, nil, blockedDirs(home))
+	if list[0].IsBot() {
+		t.Errorf("without a book: %+v", list[0].Bot())
+	}
+}
+
+// Asked about a chat by its agent's own id, the computer says of it what it says of the chat.
+func TestWhoseChatsByTheAgentsOwnId(t *testing.T) {
+	path, now := filepath.Join(t.TempDir(), "chats.json"), time.Unix(1_700_000_000, 0)
+	book := OpenBook(path)
+	for _, e := range []Entry{{Orca: "side", Agent: "codex", Provider: "p-side", Cwd: "/work/site", Bot: "Helper", BotID: "b1"}, {Orca: "nobodys", Agent: "codex", Provider: "p-nobodys", Cwd: "/work/site", Nobodys: true},
+		{Orca: "unsaid", Agent: "codex", Provider: "p-unsaid", Cwd: "/work/site"}} {
+		book.Note(e, now)
+	}
+	book.Flush(now, true)
+	got := chatsOfBots(path, []wireids.SessionID{"p-side", "p-nobodys", "p-unsaid", "unsaid"})
+	if len(got.Chats) != 1 || got.Chats[0].SessionID != "p-side" || got.Chats[0].Bot.ID != "b1" || !slices.Equal(got.Nobodys, []wireids.SessionID{"p-nobodys"}) || !slices.Equal(got.Unknown, []wireids.SessionID{"unsaid", "p-unsaid"}) {
+		t.Errorf("%+v", got)
 	}
 }

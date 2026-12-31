@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::turns;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Input {
     pub items: Vec<Item>,
@@ -158,11 +160,45 @@ fn fold_key(image: &FoldImage) -> String {
     .unwrap_or_else(|| format!("i:{}", image.item_id.as_deref().unwrap_or(&image.tool_use_id)))
 }
 
+// Match the intersection of the two item schemas without materializing JSON for image data, tool inputs or
+// fold images. Fields absent from this leaf (notably wake, text and timestamps) must remain absent on the turn.
+fn turn_item(item: &Item) -> turns::Item {
+    turns::Item {
+        id: item.id.clone(),
+        seq: item.seq,
+        role: item.role.clone(),
+        kind: item.kind.clone(),
+        tool_use_id: item.tool_use_id.clone(),
+        task: item.task.as_ref().map(|task| turns::Task {
+            kind: task.kind.clone(),
+        }),
+        fold: item.fold.as_ref().map(|fold| turns::Fold {
+            tools: fold.tools,
+            thoughts: fold.thoughts,
+            through_seq: fold.through_seq,
+            through_id: fold.through_id.clone(),
+            until: fold.until.clone(),
+        }),
+        ts: None,
+        text: None,
+        queued: None,
+        wake: None,
+        client_msg_id: None,
+        from: None,
+        injected: None,
+        compact: None,
+        model_refusal: None,
+    }
+}
+
 /// Projects the viewed strip from the first tool group in the first represented turn. Every call/fold step in that
 /// group contributes its images in order; later turns have separate viewed lines and are outside this leaf.
 pub fn project(input: &Input) -> Option<ViewedLine> {
-    let turn_input: crate::turns::Input = serde_json::from_value(serde_json::json!({"items": input.items})).ok()?;
-    let turns = crate::turns::project(&turn_input);
+    let turns = turns::project(&turns::Input {
+        items: input.items.iter().map(turn_item).collect(),
+        frozen: None,
+        options: Default::default(),
+    });
     let (owner, groups) = turns.as_array()?.iter().find_map(|turn| {
         let mut groups = Vec::new();
         let mut has_user = false;
@@ -311,4 +347,34 @@ pub fn project(input: &Input) -> Option<ViewedLine> {
         is_input: false,
         kind: "viewed".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn typed_turn_input_matches_the_previous_json_bridge() {
+        for kind in ["image", "tool_use", "tool_result", "fold", "notice"] {
+            for tool in [None, Some("call")] {
+                for task in [Value::Null, json!({"kind":"agent", "status":"running"})] {
+                    let input: Input = serde_json::from_value(json!({"items":[
+                        {"id":"a#0", "seq":1, "role":"user", "kind":kind, "tool_use_id":tool, "task":task,
+                         "tool_input":{"file_path":"test.png"}, "image":{"data":"test"},
+                         "fold":{"tools":2, "thoughts":1, "until":"2026-01-01T01:00:00Z"}},
+                        {"id":"a#1", "seq":1, "role":"user", "kind":"text"}
+                    ]}))
+                    .unwrap();
+                    let legacy = serde_json::from_value(json!({"items":input.items})).unwrap();
+                    let direct = turns::Input {
+                        items: input.items.iter().map(turn_item).collect(),
+                        frozen: None,
+                        options: Default::default(),
+                    };
+                    assert_eq!(turns::project(&direct), turns::project(&legacy));
+                }
+            }
+        }
+    }
 }

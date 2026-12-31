@@ -379,8 +379,7 @@ impl<'a> Scan<'a> {
     }
 
     /// Hold back a half-written last row, or add the header's delimiter with the header's indentation.
-    fn repair_table(&self, text: &str) -> Option<String> {
-        let table = self.table()?;
+    fn repair_table(&self, text: &str, table: &Table) -> Option<String> {
         let last = self.lines.len() - 1;
         if table.divided {
             if self.ends_with_newline || last <= table.header + 1 || !trimmed(self.lines[last]).starts_with('|') {
@@ -453,14 +452,7 @@ fn hold_markers(text: &str) -> Option<String> {
     markers_only(last).then(|| format!("{prefix}\n"))
 }
 
-fn project_repair(text: &str) -> String {
-    if text.is_empty() {
-        return String::new();
-    }
-    if let Some(shorter) = without_indent_so_far(text) {
-        return project_repair(shorter);
-    }
-    let scan = Scan::new(text);
+fn project_repair(text: &str, scan: &Scan<'_>, table: Option<&Table>) -> String {
     if let Some(open) = &scan.fence {
         let marker = format!(
             "{}{}",
@@ -482,23 +474,16 @@ fn project_repair(text: &str) -> String {
     if scan.math_open || scan.closed_last.is_some() {
         return text.to_owned();
     }
-    if let Some(table) = scan.repair_table(text) {
-        return table;
+    if let Some(table) = table {
+        return scan.repair_table(text, table).unwrap_or_else(|| text.to_owned());
     }
-    if scan.table().is_some() || scan.ends_with_newline {
+    if scan.ends_with_newline {
         return text.to_owned();
     }
     hold_markers(text).unwrap_or_else(|| scan.repair_inlines(text).unwrap_or_else(|| text.to_owned()))
 }
 
-fn project_end(text: &str) -> &'static str {
-    if text.is_empty() {
-        return "text";
-    }
-    if let Some(shorter) = without_indent_so_far(text) {
-        return project_end(shorter);
-    }
-    let scan = Scan::new(text);
+fn project_end(scan: &Scan<'_>, table: Option<&Table>) -> &'static str {
     if scan.fence.is_some() {
         return "code";
     }
@@ -512,7 +497,7 @@ fn project_end(text: &str) -> &'static str {
     } else if !scan.ends_with_newline && scan.lines.last().is_some_and(|line| is_display_math(trimmed(line))) {
         return "math";
     }
-    if scan.table().is_some() { "table" } else { "text" }
+    if table.is_some() { "table" } else { "text" }
 }
 
 /// Apple `StreamRepair.plainOpenFence`: strip only the still-open fence's drawn info string. Its Scan trimming is
@@ -558,6 +543,10 @@ fn is_whitespace_and_newline(character: char) -> bool {
 /// Apple `MathMarkdown.display`: a trimmed line containing exactly one formula. Its inline scanner uses Swift
 /// `Character` indices, so this separate predicate walks extended graphemes rather than reusing scalar offsets.
 fn is_display_math(line: &str) -> bool {
+    // Both display delimiters and a single full-line inline span must start at byte zero.
+    if !line.starts_with(['$', '\\']) {
+        return false;
+    }
     for (open, close) in [("$$", "$$"), ("\\[", "\\]")] {
         if line.graphemes(true).count() > open.len() + close.len()
             && let Some(tex) = line.strip_prefix(open).and_then(|rest| rest.strip_suffix(close))
@@ -1061,8 +1050,23 @@ impl InlineRepair {
 
 /// Repairs the named bounded slices, including Apple's math end classification.
 pub fn project(input: &Input) -> Projection {
+    // Both outputs describe the same input prefix, not the text after repair. An unfinished indent is removed
+    // in full by trim_end_matches, so the shorter prefix is empty or already ends in a newline.
+    let text = without_indent_so_far(&input.text).unwrap_or(&input.text);
+    if text.is_empty() {
+        return Projection {
+            repaired: String::new(),
+            end: "text",
+        };
+    }
+    let scan = Scan::new(text);
+    let table = if scan.fence.is_some() || scan.math_open || scan.closed_last.is_some() {
+        None
+    } else {
+        scan.table()
+    };
     Projection {
-        repaired: project_repair(&input.text),
-        end: project_end(&input.text),
+        repaired: project_repair(text, &scan, table.as_ref()),
+        end: project_end(&scan, table.as_ref()),
     }
 }

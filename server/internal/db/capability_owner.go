@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -140,6 +141,36 @@ func (d *DB) ChangeCapabilityOwner(ctx context.Context, capability string, held 
 		return capabilitywire.Tenure{}, err
 	}
 	return next, nil
+}
+
+// ErrSwitchOnProbation refuses a change of owner while this process's settings are not in the database.
+var ErrSwitchOnProbation = errors.New("capability owner: the manager is on probation")
+
+// ChangeCapabilityOwnerWithSettings is ChangeCapabilityOwner for a capability whose built-in side keeps its state in the
+// settings keys. In the owner's transaction, when nobody can save them any more, change is given those that exist as they
+// are, and answers what to save with the new owner or refuses with its error.
+func (d *DB) ChangeCapabilityOwnerWithSettings(ctx context.Context, capability string, held capabilitywire.Tenure, to capabilitywire.Owner, extension capabilitywire.SuccessorID, keys []string,
+	change func(now map[string]json.RawMessage) (map[string]any, error)) (capabilitywire.Tenure, error) {
+	if d.ProbationOverlayEnabled() {
+		return capabilitywire.Tenure{}, ErrSwitchOnProbation
+	}
+	return d.ChangeCapabilityOwner(ctx, capability, held, to, extension, func(tx pgx.Tx) error {
+		now := map[string]json.RawMessage{}
+		rows, err := tx.Query(ctx, `SELECT key, `+settingmap.Value(d.settingsTable())+` FROM `+d.settingsTable()+` WHERE key = ANY($1)`, keys)
+		if err != nil {
+			return err
+		}
+		var key string
+		var raw []byte
+		if _, err := pgx.ForEachRow(rows, []any{&key, &raw}, func() error { now[key] = bytes.Clone(raw); return nil }); err != nil {
+			return err
+		}
+		values, err := change(now)
+		if err != nil || len(values) == 0 {
+			return err
+		}
+		return d.PutSettingsTx(ctx, tx, values)
+	})
 }
 
 // ExtensionCapabilityOwners returns every capability currently owned by an extension, with the

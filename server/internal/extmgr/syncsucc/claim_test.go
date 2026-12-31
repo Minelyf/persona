@@ -3,6 +3,7 @@ package syncsucc
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,9 +15,10 @@ import (
 )
 
 func testRule() Rule {
-	return NewRule("lark",
-		map[string]string{"connectors": "larksync", "channel": "feishu"},
-		map[string]string{"connectors": "lark.sync", "channel": "lark.bot"})
+	return NewRule(
+		capabilitywire.SuccessorDecl{Capability: "lark.sync", Point: "connectors", ExtensionID: "lark", ContributionID: "larksync"},
+		capabilitywire.SuccessorDecl{Capability: "lark.inbox", Point: "connectors", ExtensionID: "lark", ContributionID: "larkinbox", Feeds: "larkcli"},
+		capabilitywire.SuccessorDecl{Capability: "lark.bot", Point: "channel", ExtensionID: "lark", ContributionID: "feishu"})
 }
 
 func TestClaimOnlyVerifiedSuccessor(t *testing.T) {
@@ -86,14 +88,13 @@ func TestClaimProperty(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		extID := rapid.SampledFrom([]string{"lark", "other", "larkx"}).Draw(t, "extID")
 		point := rapid.SampledFrom([]string{"connectors", "channel", "mcp_tools"}).Draw(t, "point")
-		id := rapid.SampledFrom([]string{"larksync", "larkcli", "feishu", "app", "ask_user"}).Draw(t, "id")
+		id := rapid.SampledFrom([]string{"larksync", "larkinbox", "larkcli", "feishu", "app", "ask_user"}).Draw(t, "id")
 		kind := rapid.SampledFrom([]string{
 			extension.SourceBuiltin, "market", "dir", "upload", "file", "https", "remote", "installed",
 		}).Draw(t, "kind")
 		official := rapid.Bool().Draw(t, "official")
 		src := extension.Source{Kind: kind}
-		reserved, knownPoint := r.IDFor(point)
-		want := extID == "lark" && knownPoint && id == reserved && VerifiedSource(src, official)
+		want := extID == "lark" && slices.Contains(r.IDs(point), id) && VerifiedSource(src, official)
 		got := r.Claim(point, id, &extension.Manifest{ID: extID}, src, official)
 		if got != want {
 			t.Fatalf("Claim(%s/%s ext=%q kind=%q official=%v)=%v want %v", point, id, extID, kind, official, got, want)
@@ -202,4 +203,102 @@ func TestMayRemoveProperty(t *testing.T) {
 			t.Fatalf("states=%+v err=%v wantBlocked=%v", states, err, wantBlocked)
 		}
 	})
+}
+
+func manifestWith(id string, connectors ...string) *extension.Manifest {
+	raw := `{"manifest_version":1,"id":"` + id + `","name":"Example","version":"1.0.0","engines":{"extension_protocol":1},
+		"runtime":{"command":{"linux-amd64":"bin/run"},"rpc":"stdio"},"contributes":{"connectors":[` + strings.Join(connectors, ",") + `]}}`
+	m, err := extension.Parse([]byte(raw))
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+const (
+	feedInbox  = `{"id":"larkinbox","name":"Inbox","capabilities":["status","inbox"],"kinds":["dm"]}`
+	otherInbox = `{"id":"exampleinbox","name":"Another Inbox","capabilities":["status","inbox"],"kinds":["dm"]}`
+	syncOnly   = `{"id":"larksync","name":"Sync","capabilities":["status"]}`
+	syncInbox  = `{"id":"larksync","name":"Sync","capabilities":["status","inbox"],"kinds":["dm"]}`
+)
+
+// The Inbox admission rules are left out for one kind of package alone: the declared successor, from a verified source,
+// whose every Inbox only feeds a hub connector. Any other keeps them, however much it looks like that one.
+func TestOnlyAVerifiedFeederSkipsTheInboxRules(t *testing.T) {
+	r := testRule()
+	builtin, market := extension.Source{Kind: extension.SourceBuiltin}, extension.Source{Kind: "market", Path: "official/lark"}
+	for name, c := range map[string]struct {
+		m        *extension.Manifest
+		source   extension.Source
+		official bool
+		want     bool
+	}{
+		"built in":                         {manifestWith("lark", feedInbox), builtin, true, true},
+		"signed by the official market":    {manifestWith("lark", syncOnly, feedInbox), market, true, true},
+		"another market":                   {manifestWith("lark", feedInbox), market, false, false},
+		"a directory":                      {manifestWith("lark", feedInbox), extension.Source{Kind: "dir"}, true, false},
+		"an upload":                        {manifestWith("lark", feedInbox), extension.Source{Kind: "upload"}, true, false},
+		"a download":                       {manifestWith("lark", feedInbox), extension.Source{Kind: "https"}, true, false},
+		"a remote program":                 {manifestWith("lark", feedInbox), extension.Source{Kind: "remote"}, true, false},
+		"installed from elsewhere":         {manifestWith("lark", feedInbox), extension.Source{Kind: "installed"}, true, false},
+		"another extension":                {manifestWith("example", feedInbox), builtin, true, false},
+		"an Inbox of its own as well":      {manifestWith("lark", feedInbox, otherInbox), builtin, true, false},
+		"only an Inbox of its own":         {manifestWith("lark", otherInbox), builtin, true, false},
+		"a connector that takes its place": {manifestWith("lark", feedInbox, syncInbox), builtin, true, false},
+		"no Inbox":                         {manifestWith("lark", syncOnly), builtin, true, false},
+		"no manifest":                      {nil, builtin, true, false},
+	} {
+		if got := r.FeedsInbox(c.m, c.source, c.official); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	if NewRule().FeedsInbox(manifestWith("lark", feedInbox), builtin, true) {
+		t.Error("a build that declares no successor lets one skip the rules")
+	}
+}
+
+// Attaching an installed official package runs a remote program. The market origin and signature stay on the record,
+// but neither the Inbox admission exemption nor the successor readiness check may accept it as the local package.
+func TestAnAttachedOfficialPackageIsNotAStoredFeederOrSuccessor(t *testing.T) {
+	r := testRule()
+	m := manifestWith("lark", feedInbox)
+	officialSpec, err := extension.ParseMarket(extension.Official.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := extension.Record{ID: "lark", Source: extension.SourceInstalled,
+		Origin: extension.MarketOrigin(extension.MarketID(officialSpec), "lark"), MarketKey: extension.Official.SigningKey}
+	if !r.InstalledFeedsInbox(rec, m) {
+		t.Fatal("the installed official package does not skip the Inbox rules")
+	}
+	s := New(nil, "lark", errors.New("missing"))
+	if !s.verified(rec) {
+		t.Fatal("the installed official package is not a verified successor")
+	}
+	rec.Remote = &extension.Remote{RPCSocket: "/tmp/attached-lark.sock", Package: true}
+	if r.InstalledFeedsInbox(rec, m) {
+		t.Error("an attached remote program skipped the Inbox rules")
+	}
+	if s.verified(rec) {
+		t.Error("an attached remote program passed successor readiness")
+	}
+}
+
+// A connector that only feeds one of the hub's is never registered itself, whoever has the capability.
+func TestAFeederIsNeverRegistered(t *testing.T) {
+	r := testRule()
+	for _, owner := range []capabilitywire.Tenure{capabilitywire.FirstTenure(), {Owner: capabilitywire.OwnerExtension, Generation: 2, Extension: "lark"}} {
+		if r.MayRegister("connectors", "larkinbox", "lark", owner, nil) {
+			t.Errorf("registered under %+v", owner)
+		}
+	}
+	if r.MayFeed("larkinbox", "lark", nil) || r.MayFeed("larksync", "lark", nil) || r.MayFeed("larkinbox", "example", nil) {
+		t.Error("what is not installed and verified feeds the hub")
+	}
+	if into, ok := r.Feeds("larkinbox"); !ok || into != "larkcli" {
+		t.Errorf("it feeds %q", into)
+	}
+	if _, ok := r.Feeds("larksync"); ok {
+		t.Error("the sync's connector takes the hub's place")
+	}
 }

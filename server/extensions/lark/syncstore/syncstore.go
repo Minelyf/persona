@@ -63,6 +63,24 @@ type Records interface {
 	RecordsCommit(ctx context.Context, batch ext.RecordBatch) (wire.RecordsCommitResult, error)
 }
 
+// HostRecords is the extension's storage as the host opens it beside or instead of the program: the same calls, with a
+// commit in the protocol's own form.
+type HostRecords interface {
+	StorageRequest(ctx context.Context) (wire.StorageRequestResult, error)
+	RecordsGet(ctx context.Context, p wire.RecordsGetParams) (wire.RecordsGetResult, error)
+	RecordsScan(ctx context.Context, p wire.RecordsScanParams) (wire.RecordsScanResult, error)
+	RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error)
+}
+
+// OfHost makes the host's side of the storage Records.
+func OfHost(records HostRecords) Records { return hostRecords{records} }
+
+type hostRecords struct{ HostRecords }
+
+func (r hostRecords) RecordsCommit(ctx context.Context, batch ext.RecordBatch) (wire.RecordsCommitResult, error) {
+	return r.HostRecords.RecordsCommit(ctx, wire.RecordsCommitParams{RequestID: batch.RequestID, Guards: batch.Guards, Ops: batch.Ops})
+}
+
 // Store is every account's sync state. One per process: the host lets only the current process write.
 type Store struct {
 	hub Records

@@ -3434,8 +3434,10 @@ function afterStartupRead(startup: Promise<unknown>, read: () => Promise<unknown
 export function refresh() {
   return refreshState();
 }
+/** The same without the list of chats, which would open a chat again that the hub refuses (lib/bot-blocked.ts). */
+export const refreshCards = () => refreshState(undefined, undefined, !state.loaded);
 
-async function refreshState(readAssistant: () => Promise<unknown> = refreshAssistant, readTodos: () => Promise<void> = refreshTodos) {
+async function refreshState(readAssistant: () => Promise<unknown> = refreshAssistant, readTodos: () => Promise<void> = refreshTodos, list = true) {
   void refreshAgentsDisplay();
   const gen = ++refreshes.asked;
   const machinesAt = machinesRev;
@@ -3450,7 +3452,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
   // By to-do (the default, #2812) can use the to-dos as soon as they answer.
   const todosDone = readTodos();
   const [sessions, interactions, machines, mutes, pins] = await Promise.allSettled([
-    state.features.includes(SESSIONS_LIST_FEATURE)
+    !list ? null : state.features.includes(SESSIONS_LIST_FEATURE)
       ? runtimeSessions.load().then(() => null)
       : state.loaded ? Promise.resolve(null) : api<{ sessions: Session[] }>("/sessions", { dedupe: false }),
     api<{ interactions: Interaction[] }>("/interactions", { dedupe: false }),

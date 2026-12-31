@@ -2891,6 +2891,13 @@ A blocked bot has to be known from the first frame, or its cached chat shows for
 works it out cost 630 B of the first screen, most of the room left. Only the kept answer and a short queue stayed there
 (`lib/bot-shut.ts`, 260 B with the calls). The rest loads after the first render and reads what the queue held, in order.
 
+## What answers a refusal must not bring back what was refused (#51599)
+
+A refused chat had the waiting cards read, with the one function there was for that, which also reads the list of chats. The list
+had the chat, so it opened, asked again and was refused again: 300 requests a second, without an end. There was a count against
+that, but each list set it back. The test of it had a hub whose list lacks the chat, so it passed. Give such a test a hub that
+answers everything else as a real one does, and count the requests in the built app as well.
+
 ## Ask the list a row is drawn from, and let the newest read win (#50839)
 
 The hover card looked its row up in the whole list of Bots. By account each section reads by itself, so the whole list can

@@ -287,8 +287,7 @@ func (w rapidModelWindow) snapshot() assistantwire.SpendingCapWindowUsage {
 		OwnerNotified:    w.ownerNotified,
 	}
 	if w.ownerNotifiedAt != nil {
-		ts := *w.ownerNotifiedAt
-		out.OwnerNotifiedAt = &ts
+		out.OwnerNotifiedAt = assistantwire.OptionalTimeOf(*w.ownerNotifiedAt)
 	}
 	return out
 }
@@ -775,11 +774,11 @@ func rapidCompareWindow(tb rapid.TB, label string, got, want assistantwire.Spend
 		got.OwnerNotified != want.OwnerNotified {
 		tb.Fatalf("%s: breach flags got=%+v want=%+v", label, got, want)
 	}
-	if (got.OwnerNotifiedAt == nil) != (want.OwnerNotifiedAt == nil) {
+	if got.OwnerNotifiedAt.IsZero() != want.OwnerNotifiedAt.IsZero() {
 		tb.Fatalf("%s: owner_notified_at presence got=%v want=%v", label, got.OwnerNotifiedAt, want.OwnerNotifiedAt)
 	}
-	if got.OwnerNotifiedAt != nil && !got.OwnerNotifiedAt.Equal(*want.OwnerNotifiedAt) {
-		tb.Fatalf("%s: owner_notified_at got=%v want=%v", label, *got.OwnerNotifiedAt, *want.OwnerNotifiedAt)
+	if !got.OwnerNotifiedAt.Equal(want.OwnerNotifiedAt) {
+		tb.Fatalf("%s: owner_notified_at got=%v want=%v", label, got.OwnerNotifiedAt, want.OwnerNotifiedAt)
 	}
 }
 
@@ -881,7 +880,7 @@ func rapidCheckSnapshotInvariants(tb rapid.TB, label string, snap assistantwire.
 		if !w.PeriodStart.Equal(start) || !w.ResetsAt.Equal(end) {
 			tb.Fatalf("%s: %s window bounds got [%v,%v) want [%v,%v)", label, entry.name, w.PeriodStart, w.ResetsAt, start, end)
 		}
-		if w.OwnerNotifiedAt != nil && !w.OwnerNotified {
+		if !w.OwnerNotifiedAt.IsZero() && !w.OwnerNotified {
 			tb.Fatalf("%s: %s owner_notified_at set while owner_notified false", label, entry.name)
 		}
 	}
@@ -1681,7 +1680,7 @@ func rapidCheckStoreRows(tb rapid.TB, label string, store *rapidWindowStore) {
 		if math.IsNaN(row.EstimatedCostUSD) || math.IsInf(row.EstimatedCostUSD, 0) || row.EstimatedCostUSD < 0 {
 			tb.Fatalf("%s: persisted invalid cost: %+v", label, row)
 		}
-		if row.OwnerNotifiedAt != nil && !row.OwnerNotified {
+		if !row.OwnerNotifiedAt.IsZero() && !row.OwnerNotified {
 			tb.Fatalf("%s: persisted owner_notified_at without owner_notified: %+v", label, row)
 		}
 	}
@@ -2417,7 +2416,7 @@ func rapidRunRolloverCase(tb rapid.TB, hits map[string]int, c rapidRolloverCase)
 		snap.Daily.Calls != 0 || snap.Daily.ModelCalls != 0 || snap.Daily.AgentRuns != 0 ||
 		snap.Daily.InputTokens != 0 || snap.Daily.OutputTokens != 0 || snap.Daily.TotalTokens != 0 ||
 		snap.Daily.EstimatedCostUSD != 0 || snap.Daily.Breached || snap.Daily.BreachMetric != "" || snap.Daily.OwnerNotified ||
-		snap.Daily.OwnerNotifiedAt != nil {
+		!snap.Daily.OwnerNotifiedAt.IsZero() {
 		tb.Fatalf("%s: new daily window carried prior usage or bad bounds: got=%+v want [%v,%v) zero", c.name, snap.Daily, c.newDailyStart, c.newDailyEnd)
 	}
 	if c.monthRolls {

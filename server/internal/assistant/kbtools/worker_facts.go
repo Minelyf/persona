@@ -77,7 +77,7 @@ func (c *Component) WorkerSearch(authorize func(context.Context) (string, string
 			}
 			row := assistantwire.KBAgentMatch{Kind: "memory", ID: proto.AssistantEntryID(fact.ID()), Text: text, Note: note}
 			if at := fact.SourceTime(); !at.IsZero() {
-				row.UpdatedAt = &at
+				row.UpdatedAt = assistantwire.OptionalTimeOf(at)
 			}
 			ids = append(ids, row.ID)
 			rows = append(rows, row)

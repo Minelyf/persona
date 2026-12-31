@@ -490,7 +490,7 @@ func (c config) guestTurn(m message, expiresAt time.Time) assistantwire.LarkxDMG
 		MemoryFiles: slices.Clone(c.memory), MainSummaries: slices.Clone(c.mainSummaries), OwnerNote: c.ownerNote,
 		VisitorRules: c.rulesFor(m.Guest.SenderID, m.ChatID), ReadOnlyTools: c.readonlyTools, FullSession: c.fullSession,
 		Review:        c.review,
-		OnReviewError: c.reviewError, ReviewPrompt: c.reviewPrompt,
+		OnReviewError: assistantwire.LarkxReviewErrorPolicy(c.reviewError), ReviewPrompt: c.reviewPrompt,
 		GuestPrompt: c.guestPrompt, HoldNotice: c.holdNotice,
 		MaxAnswer: c.answerMax, IdleHours: c.idleHours, ExpiresAt: expiresAt,
 	}

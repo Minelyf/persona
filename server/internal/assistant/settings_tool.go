@@ -1030,7 +1030,7 @@ func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
 			return ctx, s.prefs.profile.PrepareBatchProfile(ctx, req, s.store, withProfileDigest, s.logf, errAssistantSettingsUnread)
 		},
 		func(ctx context.Context, action, key string, value json.RawMessage) error {
-			return s.checkPersonaSettingLocation(ctx, call, personaSettingsInput{Action: action, Key: key, Value: value})
+			return s.checkPersonaSettingLocation(ctx, call, personaSettingsInput{Action: action, Key: key, Value: assistantwire.RawPayload(value)})
 		},
 		func(ctx context.Context) (map[string]bool, map[string]settings.TrustHome, error) {
 			if s.store() == nil {
@@ -1164,7 +1164,7 @@ func (s *Service) managedSettingTool(ctx context.Context, call ToolCall, a perso
 		return fail(err)
 	}
 	if found {
-		text, err := s.ownSettingActionExact(ctx, call, setting, a.Action, a.Value, execution)
+		text, err := s.ownSettingActionExact(ctx, call, setting, a.Action, a.Value.Raw(), execution)
 		if err != nil {
 			return proto.TextResult(err.Error(), true), true
 		}
@@ -1341,7 +1341,7 @@ func (s *Service) setCapabilityPinning(ctx context.Context, raw json.RawMessage)
 	if before == after {
 		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-capabilities.pinning_unchanged")}, nil
 	}
-	undo := personaSettingsInput{Action: "set", Key: settings.CapabilityPinningKey, Value: reversibleSettingJSON(restore)}
+	undo := personaSettingsInput{Action: "set", Key: settings.CapabilityPinningKey, Value: assistantwire.RawPayload(reversibleSettingJSON(restore))}
 	apply := func(ctx context.Context) (string, error) {
 		p, err := s.fleet.telemetry.CommitPinEdit(ctx, edit, s.capabilitySensitivity, func() tooltelemetry.Catalog { return s.capabilityCatalog(ctx) })
 		if errors.Is(err, tooltelemetry.ErrPinsChanged) {

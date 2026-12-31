@@ -63,7 +63,7 @@ func (c *Client) handleTraceQuery(ctx context.Context, params json.RawMessage) (
 		Process:            assistantwire.TraceProcessManager,
 		Instance:           c.InstanceTag(),
 		Outcome:            assistantwire.TraceSourceOK,
-		EarliestRetainedAt: earliest,
+		EarliestRetainedAt: assistantwire.OptionalTimeFromPtr(earliest),
 		EvictedCount:       evicted,
 		SpanCount:          len(spans),
 	}}

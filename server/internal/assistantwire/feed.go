@@ -64,13 +64,33 @@ type FeedNoticeBody struct {
 // NoticeCauseRestart is FeedNoticeBody.Cause for a turn interrupted by a restart.
 const NoticeCauseRestart = "restart"
 
+// WorkerReportKind is the closed set of report_to_supervisor report kinds.
+type WorkerReportKind string
+
+const (
+	WorkerReportProgress WorkerReportKind = "progress"
+	WorkerReportQuestion WorkerReportKind = "question"
+	WorkerReportBlocked  WorkerReportKind = "blocked"
+	WorkerReportDone     WorkerReportKind = "done"
+)
+
+// Valid reports whether k is one of the recognized worker report kinds.
+func (k WorkerReportKind) Valid() bool {
+	switch k {
+	case WorkerReportProgress, WorkerReportQuestion, WorkerReportBlocked, WorkerReportDone:
+		return true
+	default:
+		return false
+	}
+}
+
 // FeedReportBody is the payload of a supervisor's task report.
 type FeedReportBody struct {
-	Kind     string   `json:"kind"`
-	Text     string   `json:"text"`
-	Evidence []string `json:"evidence,omitempty"`
-	Step     int      `json:"step,omitempty"`
-	Steps    int      `json:"steps,omitempty"`
+	Kind     WorkerReportKind `json:"kind"`
+	Text     string           `json:"text"`
+	Evidence []string         `json:"evidence,omitempty"`
+	Step     int              `json:"step,omitempty"`
+	Steps    int              `json:"steps,omitempty"`
 	// Later marks a question deferred without waking the supervisor.
 	Later bool `json:"later,omitempty"`
 }

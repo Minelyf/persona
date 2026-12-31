@@ -27,7 +27,7 @@ func StartSnapshot(ctx context.Context, store any, c Config, todo, plan, kind st
 	}
 	attempt := runID(*run)
 	p, err := profile(ctx)
-	return Initial(Snapshot{Todo: todo, Revision: Digest(plan, attempt, material.Revision(), kind), Requirements: material.Revision(), Attempt: attempt, Policy: "v1", Phase: "initial", Kind: kind, Signal: "none", Locked: locked || kind == "unknown" || kind == "research"}, c, p, err), nil
+	return Initial(Snapshot{Todo: todo, Revision: Digest(plan, attempt, material.Revision(), kind), Requirements: material.Revision(), Attempt: attempt, Policy: "v1", Phase: "initial", Kind: assistantwire.DispatchTaskKind(kind), Signal: "none", Locked: locked || kind == "unknown" || kind == "research"}, c, p, err), nil
 }
 
 func runID(run db.TodoRun) string { return fmt.Sprintf("%d.%d", run.ReopenEpoch, run.RunEpoch) }

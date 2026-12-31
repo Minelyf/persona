@@ -1,7 +1,6 @@
 package assistantwire
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -608,7 +607,7 @@ type AgentSendInput struct {
 
 // AgentStartInput holds the launch arguments shared across runtime choices.
 type AgentStartInput struct {
-	ReadScopes        json.RawMessage    `json:"read_scopes"`
+	ReadScopes        ReadScopeSelector  `json:"read_scopes"`
 	Machine           string             `json:"machine"`
 	Cwd               string             `json:"cwd"`
 	Workspace         *TaskWorkspace     `json:"workspace"`

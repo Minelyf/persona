@@ -84,7 +84,7 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request, space Space) {
 	active := ""
 	for _, c := range cards {
 		if c.Active {
-			active = c.ID
+			active = string(c.ID)
 			break
 		}
 	}
@@ -134,7 +134,7 @@ func (h HTTP) put(w http.ResponseWriter, r *http.Request, space Space) {
 	if base == 0 {
 		base = meta.ExpectedRevision
 	}
-	card.ID = id
+	card.ID = anchorwire.CardID(id)
 	card.SpaceSlug = space.Slug
 	card.UpdatedBy = "user"
 	saved, err := Save(r.Context(), repo, space.Slug, card, base, space.Projects)

@@ -227,18 +227,41 @@ type InboxSuggestionLink struct {
 	URL   string `json:"url"`
 }
 
+// InboxForwardReceiptStatus is the delivery status of an InboxForwardReceipt.
+type InboxForwardReceiptStatus string
+
+const (
+	InboxForwardStatusForwarded InboxForwardReceiptStatus = "forwarded"
+	InboxForwardStatusQueued    InboxForwardReceiptStatus = "queued"
+	InboxForwardStatusResumed   InboxForwardReceiptStatus = "resumed"
+	InboxForwardStatusFallback  InboxForwardReceiptStatus = "fallback"
+	InboxForwardStatusVisible   InboxForwardReceiptStatus = "visible"
+	InboxForwardStatusUncertain InboxForwardReceiptStatus = "uncertain"
+)
+
+// Valid reports whether s is a known InboxForwardReceipt status.
+func (s InboxForwardReceiptStatus) Valid() bool {
+	switch s {
+	case InboxForwardStatusForwarded, InboxForwardStatusQueued, InboxForwardStatusResumed,
+		InboxForwardStatusFallback, InboxForwardStatusVisible, InboxForwardStatusUncertain:
+		return true
+	default:
+		return false
+	}
+}
+
 // InboxForwardReceipt is the stored value in the Inbox forwarding ledger and pending map.
 // It is never included in a client response or sent to the node.
 type InboxForwardReceipt struct {
-	InboxItemID  wireids.InboxItemID `json:"inbox_item_id"`
-	TodoID       wireids.TodoID      `json:"todo_id"`
-	Last         string              `json:"last,omitempty"`
-	CanonicalURL string              `json:"canonical_url,omitempty"`
-	Status       string              `json:"status"`
-	MachineID    wireids.MachineID   `json:"machine_id,omitempty"`
-	SessionID    wireids.SessionID   `json:"session_id,omitempty"`
-	ClientMsgID  wireids.ClientMsgID `json:"client_msg_id,omitempty"`
-	WasResume    bool                `json:"was_resume,omitempty"`
-	Reason       string              `json:"reason,omitempty"`
-	ForwardedAt  time.Time           `json:"forwarded_at"`
+	InboxItemID  wireids.InboxItemID       `json:"inbox_item_id"`
+	TodoID       wireids.TodoID            `json:"todo_id"`
+	Last         string                    `json:"last,omitempty"`
+	CanonicalURL string                    `json:"canonical_url,omitempty"`
+	Status       InboxForwardReceiptStatus `json:"status"`
+	MachineID    wireids.MachineID         `json:"machine_id,omitempty"`
+	SessionID    wireids.SessionID         `json:"session_id,omitempty"`
+	ClientMsgID  wireids.ClientMsgID       `json:"client_msg_id,omitempty"`
+	WasResume    bool                      `json:"was_resume,omitempty"`
+	Reason       string                    `json:"reason,omitempty"`
+	ForwardedAt  time.Time                 `json:"forwarded_at"`
 }

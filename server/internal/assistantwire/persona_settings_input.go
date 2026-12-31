@@ -1,7 +1,5 @@
 package assistantwire
 
-import "encoding/json"
-
 // PersonaSettingsID is the remove target identifier the hub's own settings route accepts.
 type PersonaSettingsID string
 
@@ -11,7 +9,7 @@ type PersonaSettingsID string
 type PersonaSettingsInput struct {
 	Action string            `json:"action"`
 	Key    string            `json:"key"`
-	Value  json.RawMessage   `json:"value"`
+	Value  RawPayload        `json:"value"`
 	ID     PersonaSettingsID `json:"id"` // remove's, as the hub's own settings take it
 	// Reason and UserQuote are what the approval card shows besides the change (settingcard): why the
 	// assistant asks, and the owner's own words that asked for it. Optional; never the setting's value.

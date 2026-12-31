@@ -181,7 +181,7 @@ func CollectDeviceRecords(
 }
 
 // Meta builds a PhoneFallbackMeta value for one Hub failure branch.
-func Meta(kind, primaryCred string, activeCreds []string, authoritative bool) *assistantwire.PhoneFallbackMeta {
+func Meta(kind assistantwire.PhoneFallbackFailureKind, primaryCred string, activeCreds []string, authoritative bool) *assistantwire.PhoneFallbackMeta {
 	return &assistantwire.PhoneFallbackMeta{
 		FailureKind:                 kind,
 		PrimaryCred:                 primaryCred,

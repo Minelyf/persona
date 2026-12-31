@@ -36,6 +36,9 @@ const (
 	DaemonAlertCritical DaemonAlertSeverity = "critical"
 )
 
+// DaemonAlertState is the sender-provided observation state label carried on a daemon alert (bounded untrusted text).
+type DaemonAlertState string
+
 // DaemonAlertRequest is `personad daemon-alert`'s input over node.sock. Every field except the identity, key and title
 // is optional. Body and State are untrusted observation data, never prompt instructions.
 type DaemonAlertRequest struct {
@@ -45,7 +48,7 @@ type DaemonAlertRequest struct {
 	Severity       string                 `json:"severity,omitempty"`
 	Source         string                 `json:"source,omitempty"`
 	Body           string                 `json:"body,omitempty"`
-	State          string                 `json:"state,omitempty"`
+	State          DaemonAlertState       `json:"state,omitempty"`
 }
 
 // DaemonAlertReply is the node's answer to a conversation.daemon_alert request.
@@ -88,7 +91,7 @@ type DaemonAlertObservation struct {
 	Severity       string
 	Source         string
 	Body           string
-	State          string
+	State          DaemonAlertState
 }
 
 // DaemonAlertTarget is the manager's read-only destination facts plus the profile settings for one request.
@@ -121,7 +124,7 @@ type DaemonAlertMessage struct {
 	Key         string
 	Title       string
 	Body        string
-	State       string
+	State       DaemonAlertState
 	Severity    string
 	Text        string
 }

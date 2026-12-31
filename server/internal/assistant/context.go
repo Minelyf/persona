@@ -494,9 +494,9 @@ func (s *Service) snapshotMatterHealth(ctx context.Context, now time.Time, web s
 				facts := livesnapshot.TodoFacts{ID: assistantwire.RadarTodoID(t.ID), Title: t.Title, Origin: t.Origin,
 					Done: !scheduleTodoOpen(t), Supervisor: supervisorOf(t)}
 				if v := t.Supervision; v != nil {
-					facts.FollowedUpAt, facts.ResumedAt = v.FollowedUpAt, v.ResumedAt
+					facts.FollowedUpAt, facts.ResumedAt = assistantwire.OptionalTimeFromPtr(v.FollowedUpAt), assistantwire.OptionalTimeFromPtr(v.ResumedAt)
 					if v.Progress != nil {
-						facts.ProgressAt = &v.Progress.At
+						facts.ProgressAt = assistantwire.OptionalTimeOf(v.Progress.At)
 					}
 				}
 				return facts

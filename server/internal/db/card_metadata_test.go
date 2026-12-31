@@ -56,7 +56,7 @@ func TestInteractionMetadataHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, old := page.Interactions[0], page.Interactions[1]
-	if !current.CreatedAt.Equal(ix.CreatedAt) || current.Status != "pending" || len(current.Attempts) != 0 || old.Status != "resolved" || old.ResolvedAt == nil || old.DirectionID != "direction" || old.TodoID != "task" || !old.CreatedAt.Equal(now) || len(old.Attempts) != 3 || old.Attempts[0].Status != "queued" || old.Attempts[2].Status != "accepted" {
+	if !current.CreatedAt.Equal(ix.CreatedAt) || current.Status != "pending" || len(current.Attempts) != 0 || old.Status != "resolved" || old.ResolvedAt.IsZero() || old.DirectionID != "direction" || old.TodoID != "task" || !old.CreatedAt.Equal(now) || len(old.Attempts) != 3 || old.Attempts[0].Status != "queued" || old.Attempts[2].Status != "accepted" {
 		t.Fatalf("incorrect occurrence: %+v", page)
 	}
 	raw, err := json.Marshal(page)

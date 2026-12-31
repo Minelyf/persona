@@ -52,7 +52,7 @@ func DecodeWorkerReport(raw json.RawMessage) (WorkerReportArgs, error) {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return WorkerReportArgs{}, err
 	}
-	a.Kind = strings.ToLower(strings.TrimSpace(a.Kind))
+	a.Kind = WorkerReportKind(strings.ToLower(strings.TrimSpace(string(a.Kind))))
 	a.Verdict = strings.ToLower(strings.TrimSpace(a.Verdict))
 	a.ReportedAt = input.ReportedAt.Time
 	if a.Phase != nil {

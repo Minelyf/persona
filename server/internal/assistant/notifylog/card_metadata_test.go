@@ -25,7 +25,7 @@ func (f *metadataFixture) InteractionMetadata(_ context.Context, id string, limi
 		return assistantwire.CardMetadataPage{}, errors.New("private-sentinel")
 	}
 	now := time.Unix(100, 0).UTC()
-	return assistantwire.CardMetadataPage{Interactions: []assistantwire.CardMetadata{{ID: "card", Kind: "permission", Status: "resolved", CreatedAt: now, ResolvedAt: &now, TodoID: "task", DirectionID: "direction", Attempts: []assistantwire.CardAttempt{{At: now, Channel: "hub", Status: "held", ErrorCode: "secret_batch"}}}}}, nil
+	return assistantwire.CardMetadataPage{Interactions: []assistantwire.CardMetadata{{ID: "card", Kind: "permission", Status: "resolved", CreatedAt: now, ResolvedAt: assistantwire.OptionalTimeOf(now), TodoID: "task", DirectionID: "direction", Attempts: []assistantwire.CardAttempt{{At: now, Channel: "hub", Status: "held", ErrorCode: "secret_batch"}}}}}, nil
 }
 
 func TestCardMetadataOwnerOnly(t *testing.T) {

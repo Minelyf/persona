@@ -228,7 +228,7 @@ func (h approvaldurableHost) ApplyHubSetting(ctx context.Context, interactionID 
 
 func (h approvaldurableHost) ApplyOwnSetting(ctx context.Context, call ToolCall, action, key string, value json.RawMessage, lang, proposal, expectedDigest string) (string, error) {
 	s := h.s
-	if err := s.checkPersonaSettingLocation(ctx, call, personaSettingsInput{Action: action, Key: key, Value: value}); err != nil {
+	if err := s.checkPersonaSettingLocation(ctx, call, personaSettingsInput{Action: action, Key: key, Value: assistantwire.RawPayload(value)}); err != nil {
 		return "", fmt.Errorf("%w: %v", approvalops.ErrNotApplied, err)
 	}
 	o, found, err := s.lookupManagedOwnSetting(ctx, key)

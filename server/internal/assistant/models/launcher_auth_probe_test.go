@@ -398,7 +398,7 @@ func TestBuildTrackLaunchersExcludesSignedOutAndKeepsNonSignedOutDefault(t *test
 	if len(out.Launchers) != 1 || out.Launchers[0].Name != "gw_claude" {
 		t.Fatalf("out.Launchers = %+v, want only gw_claude", out.Launchers)
 	}
-	if len(out.Unavailable) != 1 || out.Unavailable[0].Name != "claude" || out.Unavailable[0].AuthStatus != assistantwire.LauncherAuthNotLoggedIn {
+	if len(out.Unavailable) != 1 || out.Unavailable[0].Name != "claude" || string(out.Unavailable[0].AuthStatus) != assistantwire.LauncherAuthNotLoggedIn {
 		t.Fatalf("out.Unavailable = %+v, want claude with auth_status=not_logged_in", out.Unavailable)
 	}
 	if out.Default.Launcher != "gw_claude" {

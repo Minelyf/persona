@@ -185,18 +185,49 @@ type AutoReviewID string
 // OwnerDecisionID identifies an owner's recorded decision.
 type OwnerDecisionID string
 
+// AutoReviewDispositionKind classifies why an accepted review passed a gated auto-review.
+type AutoReviewDispositionKind string
+
+const (
+	AutoReviewDispositionWaiver        AutoReviewDispositionKind = "waiver"
+	AutoReviewDispositionOwnerDecision AutoReviewDispositionKind = "owner_decision"
+	AutoReviewDispositionFollowUp      AutoReviewDispositionKind = "follow_up"
+	AutoReviewDispositionCoveredBy     AutoReviewDispositionKind = "covered_by"
+)
+
+// Valid reports whether k is a known AutoReviewDisposition kind.
+func (k AutoReviewDispositionKind) Valid() bool {
+	switch k {
+	case AutoReviewDispositionWaiver, AutoReviewDispositionOwnerDecision, AutoReviewDispositionFollowUp, AutoReviewDispositionCoveredBy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid reports whether s is a known AutoReviewRunState.
+func (s AutoReviewRunState) Valid() bool {
+	switch s {
+	case AutoReviewRunStateRunning, AutoReviewRunStateClean, AutoReviewRunStateBlocking,
+		AutoReviewRunStateSkipped, AutoReviewRunStateFailed, AutoReviewRunStateCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
 // AutoReviewDisposition is the persisted audit of an accepted review's structured auto-review disposition.
 type AutoReviewDisposition struct {
-	Kind            string          `json:"kind"`
-	Reason          string          `json:"reason,omitempty"`
-	OwnerDecisionID OwnerDecisionID `json:"owner_decision_id,omitempty"`
-	FollowUpTodoID  wireids.TodoID  `json:"follow_up_todo_id,omitempty"`
-	CoveredByTodoID wireids.TodoID  `json:"covered_by_todo_id,omitempty"`
-	ReviewID        AutoReviewID    `json:"review_id,omitempty"`
-	ReviewState     string          `json:"review_state,omitempty"`
-	ReviewOutcome   string          `json:"review_outcome,omitempty"`
-	ReviewRound     int             `json:"review_round,omitempty"`
-	TaskRound       int             `json:"task_round,omitempty"`
+	Kind            AutoReviewDispositionKind `json:"kind"`
+	Reason          string                    `json:"reason,omitempty"`
+	OwnerDecisionID OwnerDecisionID           `json:"owner_decision_id,omitempty"`
+	FollowUpTodoID  wireids.TodoID            `json:"follow_up_todo_id,omitempty"`
+	CoveredByTodoID wireids.TodoID            `json:"covered_by_todo_id,omitempty"`
+	ReviewID        AutoReviewID              `json:"review_id,omitempty"`
+	ReviewState     AutoReviewRunState        `json:"review_state,omitempty"`
+	ReviewOutcome   string                    `json:"review_outcome,omitempty"`
+	ReviewRound     int                       `json:"review_round,omitempty"`
+	TaskRound       int                       `json:"task_round,omitempty"`
 }
 
 // AutoReviewWaiver is a task_review argument: an explicit, review-targeted structured rationale

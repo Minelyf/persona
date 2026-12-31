@@ -6,15 +6,29 @@ import "github.com/nwverse/persona/server/internal/proto"
 // structured offline fallback metadata alongside proto.ToolResult without modifying proto.ToolResult.
 const PhoneCallV2 = "phone.call.v2"
 
+// PhoneFallbackFailureKind classifies a Hub-side phone tool failure carried inside PhoneFallbackMeta.
+type PhoneFallbackFailureKind string
+
 // FailureKind values carried inside PhoneFallbackMeta.
 const (
-	PhoneFallbackOffline        = "offline"
-	PhoneFallbackPrimaryOffline = "primary_offline"
-	PhoneFallbackTimeout        = "timeout"
-	PhoneFallbackNotOffered     = "not_offered"
-	PhoneFallbackNoIOSDevice    = "no_ios_device"
-	PhoneFallbackDisabled       = "disabled"
+	PhoneFallbackOffline        PhoneFallbackFailureKind = "offline"
+	PhoneFallbackPrimaryOffline PhoneFallbackFailureKind = "primary_offline"
+	PhoneFallbackTimeout        PhoneFallbackFailureKind = "timeout"
+	PhoneFallbackNotOffered     PhoneFallbackFailureKind = "not_offered"
+	PhoneFallbackNoIOSDevice    PhoneFallbackFailureKind = "no_ios_device"
+	PhoneFallbackDisabled       PhoneFallbackFailureKind = "disabled"
 )
+
+// Valid reports whether k is a known PhoneFallbackFailureKind.
+func (k PhoneFallbackFailureKind) Valid() bool {
+	switch k {
+	case PhoneFallbackOffline, PhoneFallbackPrimaryOffline, PhoneFallbackTimeout,
+		PhoneFallbackNotOffered, PhoneFallbackNoIOSDevice, PhoneFallbackDisabled:
+		return true
+	default:
+		return false
+	}
+}
 
 // PhoneCallResponse is the private Hub <-> Manager envelope for phone.call.v2.
 // Manager unwraps and strips Fallback before returning Result to nodes, transcripts, or models.
@@ -25,8 +39,8 @@ type PhoneCallResponse struct {
 
 // PhoneFallbackMeta carries Hub-side offline classification and the live active iOS full-role credential allowlist.
 type PhoneFallbackMeta struct {
-	FailureKind                 string   `json:"failure_kind,omitempty"`
-	PrimaryCred                 string   `json:"primary_cred,omitempty"`
-	ActiveIOSFallbackCreds      []string `json:"active_ios_fallback_creds,omitempty"`
-	ActiveIOSCredsAuthoritative bool     `json:"active_ios_creds_authoritative,omitempty"`
+	FailureKind                 PhoneFallbackFailureKind `json:"failure_kind,omitempty"`
+	PrimaryCred                 string                   `json:"primary_cred,omitempty"`
+	ActiveIOSFallbackCreds      []string                 `json:"active_ios_fallback_creds,omitempty"`
+	ActiveIOSCredsAuthoritative bool                     `json:"active_ios_creds_authoritative,omitempty"`
 }

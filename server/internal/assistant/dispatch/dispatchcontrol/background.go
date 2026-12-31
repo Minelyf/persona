@@ -126,7 +126,7 @@ func CompleteBackground(ctx context.Context, store any, id bgjobwire.JobID) erro
 	if err != nil {
 		return err
 	}
-	r, err := st.FindOpenByCondition(ctx, dw.KindBackground, string(id))
+	r, err := st.FindOpenByCondition(ctx, string(dw.KindBackground), string(id))
 	if errors.Is(err, dw.ErrNotFound) {
 		return nil
 	}

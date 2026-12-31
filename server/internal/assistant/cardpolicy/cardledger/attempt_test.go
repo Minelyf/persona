@@ -47,7 +47,7 @@ func TestCardAttemptHistory(t *testing.T) {
 			t.Fatal("lost earlier attempts")
 		}
 		a := log["first"][i]
-		if a.Status != tc.status || a.ErrorCode != tc.code || a.Channel != "hub" || a.At.IsZero() || a.Kept != tc.res.Kept {
+		if string(a.Status) != tc.status || a.ErrorCode != tc.code || a.Channel != "hub" || a.At.IsZero() || a.Kept != tc.res.Kept {
 			t.Errorf("attempt %d = %+v", i, a)
 		}
 	}

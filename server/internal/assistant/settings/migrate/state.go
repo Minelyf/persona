@@ -188,7 +188,7 @@ func (b *batch) wire() assistantwire.AssistantMigrationBatch {
 			item.Retryable = false
 		case st.UndoStatus != "":
 			item.Status = st.UndoStatus
-			item.Error = st.UndoError
+			item.Error = assistantwire.AssistantMigrationErrorText(st.UndoError)
 			item.Attempts = st.UndoAttempts
 			item.Retryable = st.Status == assistantwire.AssistantMigrationSucceeded
 		}
@@ -216,7 +216,7 @@ func (st *step) wireItem() assistantwire.AssistantMigrationItem {
 	return assistantwire.AssistantMigrationItem{
 		ID: assistantwire.AssistantMigrationItemID(st.ID), Kind: st.Kind, Title: st.Title, Path: st.Path, Status: st.Status,
 		ReasonCode: st.ReasonCode, Selected: st.Selected, Required: st.Required,
-		Retryable: st.Retryable, Attempts: st.Attempts, BatchID: assistantwire.AssistantMigrationBatchID(first(st.NativeBatches)), Error: st.Error,
+		Retryable: st.Retryable, Attempts: st.Attempts, BatchID: assistantwire.AssistantMigrationBatchID(first(st.NativeBatches)), Error: assistantwire.AssistantMigrationErrorText(st.Error),
 	}
 }
 

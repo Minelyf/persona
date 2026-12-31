@@ -32,7 +32,7 @@ func TestInitialSecondRouteAliasProjection(t *testing.T) {
 			p := &assistantwire.ModelProfile{Tiers: map[string]assistantwire.ModelTier{
 				tc.role: {Candidates: []assistantwire.TierCandidate{tc.first, tc.second}},
 			}}
-			q := Initial(Snapshot{Kind: tc.kind, Phase: "initial", Signal: "none"}, Config{}, p, nil)
+			q := Initial(Snapshot{Kind: assistantwire.DispatchTaskKind(tc.kind), Phase: "initial", Signal: "none"}, Config{}, p, nil)
 			if q.Locked || !equalStrings(q.Routes, tc.want) {
 				t.Fatalf("routes=%v locked=%v, want %v", q.Routes, q.Locked, tc.want)
 			}

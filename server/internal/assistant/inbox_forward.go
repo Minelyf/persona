@@ -463,7 +463,7 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, f inboxlink.For
 
 	rec := inboxTodoForwardRecord{
 		InboxItemID: wireids.InboxItemID(snap.ID), TodoID: wireids.TodoID(curTodo.ID), Last: snap.Last, CanonicalURL: m.canonicalURL,
-		Status: res.status, MachineID: wireids.MachineID(res.machineID), SessionID: wireids.SessionID(res.sessionID),
+		Status: inboxlink.ForwardStatusOf(res.status), MachineID: wireids.MachineID(res.machineID), SessionID: wireids.SessionID(res.sessionID),
 		ClientMsgID: wireids.ClientMsgID(res.clientMsgID), WasResume: res.wasResume, Reason: res.reason, ForwardedAt: now,
 	}
 	if res.uncertain {

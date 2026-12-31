@@ -507,7 +507,7 @@ func (a *App) detail(st *store.State, ps pageState, now time.Time, loc *time.Loc
 	rows := make([][]string, 0, len(r.Trend))
 	for i := len(r.Trend) - 1; i >= 0; i-- {
 		d := r.Trend[i]
-		if d.Total() == 0 {
+		if d.Total() == 0 && d.Requests == 0 {
 			continue
 		}
 		rows = append(rows, []string{d.Date, formatTokens(d.Total()), formatTokens(d.Input), formatTokens(d.Output), formatTokens(d.CacheRead), strconv.Itoa(d.Requests)})

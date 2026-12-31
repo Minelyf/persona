@@ -281,7 +281,7 @@ func TestSpendCapWindowsRestartPersistenceAndReset(t *testing.T) {
 		Window: assistantwire.SpendingCapWindowDaily, PeriodStart: start, ResetsAt: end,
 		Calls: 7, ModelCalls: 5, AgentRuns: 2, InputTokens: 1000, OutputTokens: 500, TotalTokens: 1500,
 		EstimatedCostUSD: 12.3456, Breached: true, BreachMetric: assistantwire.SpendingCapMetricCostUSD,
-		OwnerNotified: true, OwnerNotifiedAt: &notified,
+		OwnerNotified: true, OwnerNotifiedAt: assistantwire.OptionalTimeOf(notified),
 	}
 	if err := d.UpsertSpendCapWindow(ctx, in); err != nil {
 		t.Fatalf("UpsertSpendCapWindow: %v", err)
@@ -292,7 +292,7 @@ func TestSpendCapWindowsRestartPersistenceAndReset(t *testing.T) {
 	if err != nil || !ok || upd.IsZero() {
 		t.Fatalf("LoadSpendCapWindow: ok=%v upd=%v err=%v", ok, upd, err)
 	}
-	if got.Calls != 7 || got.TotalTokens != 1500 || got.EstimatedCostUSD != 12.3456 || !got.Breached || !got.OwnerNotified || got.OwnerNotifiedAt == nil || !got.OwnerNotifiedAt.Equal(notified) {
+	if got.Calls != 7 || got.TotalTokens != 1500 || got.EstimatedCostUSD != 12.3456 || !got.Breached || !got.OwnerNotified || got.OwnerNotifiedAt.IsZero() || !got.OwnerNotifiedAt.Equal(assistantwire.OptionalTimeOf(notified)) {
 		t.Fatalf("persisted window mismatch: %+v", got)
 	}
 

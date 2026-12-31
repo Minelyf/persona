@@ -54,7 +54,7 @@ func Post(ctx context.Context, in assistantwire.DaemonAlertRequest, book *Book, 
 
 	text := prompts.RenderDaemonAlert(prompts.DaemonAlert{
 		Source: alert.Source, Key: alert.Key, Title: alert.Title, Body: alert.Body,
-		State: alert.State, Severity: alert.Severity,
+		State: string(alert.State), Severity: alert.Severity,
 	})
 	msg := assistantwire.DaemonAlertMessage{
 		Source: alert.Source, SourceTitle: alert.Source, Key: alert.Key, Title: alert.Title,

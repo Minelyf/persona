@@ -69,7 +69,7 @@ func CheckRequest(in assistantwire.DaemonAlertRequest) (assistantwire.DaemonAler
 		Severity:       strings.TrimSpace(in.Severity),
 		Source:         keptwatch.Title(in.Source),
 		Body:           keptwatch.Text(in.Body),
-		State:          keptwatch.Title(in.State),
+		State:          assistantwire.DaemonAlertState(keptwatch.Title(string(in.State))),
 	}
 	if a.ConversationID == "" {
 		return assistantwire.DaemonAlertObservation{}, invalid("conversation_id_required", "exactly one non-empty conversation id is required")
@@ -95,7 +95,7 @@ func CheckRequest(in assistantwire.DaemonAlertRequest) (assistantwire.DaemonAler
 	if utf8.RuneCountInString(a.Source) > SourceMost {
 		return assistantwire.DaemonAlertObservation{}, invalid("source_too_long", fmt.Sprintf("source exceeds %d characters", SourceMost))
 	}
-	if utf8.RuneCountInString(a.State) > StateMost {
+	if utf8.RuneCountInString(string(a.State)) > StateMost {
 		return assistantwire.DaemonAlertObservation{}, invalid("state_too_long", fmt.Sprintf("state exceeds %d characters", StateMost))
 	}
 	if utf8.RuneCountInString(a.Body) > BodyMost {

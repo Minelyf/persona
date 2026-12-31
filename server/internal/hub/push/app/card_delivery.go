@@ -30,7 +30,7 @@ func (l CardLog) Record(channel, status, code string) {
 	if l.key == "" || l.manager == "" || l.writer == nil {
 		return
 	}
-	a := assistantwire.CardAttempt{At: time.Now().UTC(), Channel: channel, Status: status, ErrorCode: code}
+	a := assistantwire.CardAttempt{At: time.Now().UTC(), Channel: channel, Status: assistantwire.CardAttemptStatus(status), ErrorCode: code}
 	l.writer.enqueue(cardWrite{manager: l.manager, key: l.key, attempt: a})
 }
 

@@ -263,11 +263,11 @@ func (s *Service) applyObservation(ctx context.Context, rec *Record, obs Observa
 		// Lost the race to a terminal outcome: do NOT attach a Wake so only the winning call reports
 		// Woke=true for this transition. A later Register still reads the durable wake through
 		// existingRegisterResult for idempotent replay.
-		state, code := "waiting", CodeWaiting
+		state, code := RegisterState("waiting"), CodeWaiting
 		if updated.Outcome == OutcomeHit {
-			state, code = "satisfied", CodeSatisfied
+			state, code = RegisterState("satisfied"), CodeSatisfied
 		} else if Terminal(updated.Outcome) {
-			state, code = "already_waiting", CodeAlreadyWaiting
+			state, code = RegisterState("already_waiting"), CodeAlreadyWaiting
 		}
 		return &RegisterResult{WaitID: updated.WaitID, Key: updated.Key, Generation: updated.Generation,
 			State: state, Code: code, Record: updated}, nil
@@ -335,11 +335,11 @@ func (s *Service) expire(ctx context.Context, key string, now time.Time) (*Regis
 	if !changed {
 		// Lost the race to a terminal outcome: do NOT attach a Wake via existingRegisterResult,
 		// because Resume computes Woke from Wake != nil and only the winning open->hit call may wake.
-		state, code := "waiting", CodeWaiting
+		state, code := RegisterState("waiting"), CodeWaiting
 		if updated.Outcome == OutcomeHit {
-			state, code = "satisfied", CodeSatisfied
+			state, code = RegisterState("satisfied"), CodeSatisfied
 		} else if Terminal(updated.Outcome) {
-			state, code = "already_waiting", CodeAlreadyWaiting
+			state, code = RegisterState("already_waiting"), CodeAlreadyWaiting
 		}
 		return &RegisterResult{WaitID: updated.WaitID, Key: updated.Key, Generation: updated.Generation,
 			State: state, Code: code, Record: updated}, nil

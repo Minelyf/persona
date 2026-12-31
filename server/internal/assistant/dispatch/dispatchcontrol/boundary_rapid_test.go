@@ -82,7 +82,7 @@ func TestRapidBoundaryInitialRouteCommitProfileConsistency(t *testing.T) {
 			firstAlias := map[string]string{"dev": "seed", "core": "seed", "review": "neon_medium", "architecture": "neon_xhigh"}[role]
 			cfg.Routes = map[string][]string{kind: {firstAlias}}
 		}
-		q := Initial(Snapshot{Kind: kind, Phase: "initial", Signal: "none"}, cfg, initProf, nil)
+		q := Initial(Snapshot{Kind: assistantwire.DispatchTaskKind(kind), Phase: "initial", Signal: "none"}, cfg, initProf, nil)
 		route := ""
 		if len(q.Routes) > 0 {
 			route = q.Routes[rapid.IntRange(0, len(q.Routes)-1).Draw(rt, "routeIdx")]
@@ -101,7 +101,7 @@ func TestRapidBoundaryInitialRouteCommitProfileConsistency(t *testing.T) {
 			},
 		)(context.Background(), q, p)
 
-		projected := Initial(Snapshot{Kind: kind}, Config{}, driftProf, nil)
+		projected := Initial(Snapshot{Kind: assistantwire.DispatchTaskKind(kind)}, Config{}, driftProf, nil)
 		idx := slices.Index(q.Routes, p.Route)
 		wantCommit := !q.Locked && !projected.Locked && idx >= 0 && idx < len(projected.Routes) && projected.Routes[idx] == p.Route
 		if committed != wantCommit || (err == nil) != wantCommit {

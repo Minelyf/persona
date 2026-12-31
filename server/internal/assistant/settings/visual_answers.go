@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/visualanswers"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // ErrLabsConflict wraps an optimistic-lock mismatch on a Labs or visual-answers setting.
@@ -45,14 +46,15 @@ func ApplyOptionalBools(pairs ...BoolPtrPair) {
 
 // boolLock is one optional boolean setting's write/expected/current values for optimistic-lock checking (BoolLock).
 type boolLock struct {
-	name              string
-	written, expected *bool
-	current           bool
+	name     string
+	written  *bool
+	expected assistantwire.LabChoice
+	current  bool
 }
 
-// BoolLock is one optional boolean setting for CheckLabsConflicts: its name, the written and expected values (nil:
+// BoolLock is one optional boolean setting for CheckLabsConflicts: its name, the written and expected values (unset:
 // not sent) and the value now in force.
-func BoolLock(name string, written, expected *bool, current bool) boolLock {
+func BoolLock(name string, written *bool, expected assistantwire.LabChoice, current bool) boolLock {
 	return boolLock{name: name, written: written, expected: expected, current: current}
 }
 
@@ -60,7 +62,7 @@ func BoolLock(name string, written, expected *bool, current bool) boolLock {
 // currentDensity is the one in effect.
 func CheckLabsConflicts(densityRaw json.RawMessage, expectedDensity *string, currentDensity string, bools ...boolLock) error {
 	for _, b := range bools {
-		if b.written != nil && b.expected != nil && *b.expected != b.current {
+		if b.written != nil && b.expected != assistantwire.LabUnset && (b.expected == assistantwire.LabOn) != b.current {
 			return fmt.Errorf("%w: %s setting changed", ErrLabsConflict, b.name)
 		}
 	}

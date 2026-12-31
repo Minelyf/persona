@@ -82,5 +82,5 @@ type inboxNeedsYouCounter struct {
 
 func (c inboxNeedsYouCounter) Tell() {
 	n, unread, handoffs := c.b.NeedsYouCounts()
-	_ = c.hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n, Unread: &unread, HasOpenHandoffs: &handoffs}) // an error: not connected, told at the handshake
+	_ = c.hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n, Unread: &unread, HasOpenHandoffs: assistantwire.LabChoiceOf(&handoffs)}) // an error: not connected, told at the handshake
 }

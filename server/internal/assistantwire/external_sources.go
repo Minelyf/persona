@@ -4,6 +4,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -374,16 +376,16 @@ type ExternalInboxDelivery struct {
 }
 
 // ExternalInboxPlan is the resumable routing decision kept in Postgres.
-// PendingWatches uses a tri-state pointer: nil means a pre-upgrade plan written
+// PendingWatches uses a tri-state OptionalBool: BoolUnset means a pre-upgrade plan written
 // before pending-watch tracking existed (treated conservatively as potentially
-// pending on non-FYI resume), while explicit false/true records whether delayed
+// pending on non-FYI resume), while explicit BoolFalse/BoolTrue records whether delayed
 // or failed watches still need to run.
 type ExternalInboxPlan struct {
 	Owner          *ExternalInboxDelivery  `json:"owner,omitempty"`
 	FYI            []ExternalInboxDelivery `json:"fyi,omitempty"`
 	Ask            bool                    `json:"ask,omitempty"`
 	Admitted       bool                    `json:"admitted,omitempty"`
-	PendingWatches *bool                   `json:"pending_watches,omitempty"`
+	PendingWatches proto.OptionalBool      `json:"pending_watches,omitzero"`
 }
 
 // ExternalInboxWork pairs an event with the outbox's clock and resumable decision.

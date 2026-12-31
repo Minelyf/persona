@@ -95,7 +95,7 @@ func TestBoundaryInitialRouteCommitRejectsProfileDriftAndNilDeps(t *testing.T) {
 			if tc.wantAllow {
 				cfg.Routes = map[string][]string{tc.kind: {"seed"}}
 			}
-			q := Initial(Snapshot{Kind: tc.kind, Phase: "initial", Signal: "none"}, cfg, tc.initial, nil)
+			q := Initial(Snapshot{Kind: assistantwire.DispatchTaskKind(tc.kind), Phase: "initial", Signal: "none"}, cfg, tc.initial, nil)
 			p := Proposal{Schema: 1, Key: q.Key, Revision: q.Revision, Policy: "v1", Action: "route", Route: tc.route, Reason: "pick"}
 			called := false
 			commit := InitialRouteCommit(

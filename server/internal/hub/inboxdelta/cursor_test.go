@@ -26,8 +26,8 @@ func TestInboxCursorsRoundTrip(t *testing.T) {
 func TestStampKeepsManagerIdentityAcrossRemovals(t *testing.T) {
 	ids := []string{"a", "b"}
 	heads := []assistantwire.InboxSinceHead{
-		{Cursor: "1", Delta: true, Removed: []json.RawMessage{json.RawMessage(`{"id":"x"}`)}},
-		{Cursor: "2", Delta: true, Removed: []json.RawMessage{json.RawMessage(`{"id":"x","manager":"stale"}`)}},
+		{Cursor: "1", Delta: true, Removed: []assistantwire.RawPayload{assistantwire.RawPayload(`{"id":"x"}`)}},
+		{Cursor: "2", Delta: true, Removed: []assistantwire.RawPayload{assistantwire.RawPayload(`{"id":"x","manager":"stale"}`)}},
 	}
 	top := map[string]json.RawMessage{"items": json.RawMessage("[]")}
 	Stamp(top, ids, heads, true, true)

@@ -85,7 +85,7 @@ func TestDispatchBackgroundLostAcknowledgement(t *testing.T) {
 	if n != 0 || pending != 1 || !hit() {
 		t.Fatal(n, pending)
 	}
-	r, err := st.FindLatestByCondition(ctx, dw.KindBackground, "job")
+	r, err := st.FindLatestByCondition(ctx, string(dw.KindBackground), "job")
 	must(err)
 	var proof string
 	before, found, err := database.SettingWithRevision(ctx, inboxKey(r.Key), &proof)

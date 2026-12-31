@@ -155,7 +155,7 @@ func Initial(q Snapshot, c Config, profile *assistantwire.ModelProfile, err erro
 		q.Locked = true
 		return WithActionKey(q)
 	}
-	role := Role(q.Kind, "", profile.Tiers)
+	role := Role(string(q.Kind), "", profile.Tiers)
 	aliases := map[string][]string{
 		"architecture": {"neon_xhigh", "astra"}, "core": {"seed", "astra"},
 		"dev": {"seed", "astra"}, "review": {"neon_medium", "astra"},
@@ -167,7 +167,7 @@ func Initial(q Snapshot, c Config, profile *assistantwire.ModelProfile, err erro
 			aliases[1] = alias
 		}
 	}
-	configured, restricted := c.Routes[q.Kind]
+	configured, restricted := c.Routes[string(q.Kind)]
 	for i, a := range aliases {
 		if a == "" || i >= len(list) || list[i].Launcher == "" || list[i].Model == "" || restricted && (i >= len(configured) || configured[i] != a) || c.Roles[a] != "" && c.Roles[a] != role {
 			break

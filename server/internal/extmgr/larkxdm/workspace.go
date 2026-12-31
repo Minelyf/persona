@@ -227,7 +227,7 @@ func (s *Service) WorkspaceCall(ctx context.Context, h WorkspaceHost, req assist
 			})
 			return out, ErrWorkspaceUnavailable
 		}
-		q, err := guestworkspace.Parse(req.Tool, req.Args)
+		q, err := guestworkspace.Parse(req.Tool, req.Args.Raw())
 		reason := classifyParseError(err, q, req)
 		if err != nil || q.RequestID != req.RequestID {
 			h.Audit("workspace_read", reason, map[string]any{

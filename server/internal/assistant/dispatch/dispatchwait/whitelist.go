@@ -36,7 +36,7 @@ func (w *Whitelist) Authorize(ctx context.Context, cond Condition) error {
 	if w == nil {
 		return fmt.Errorf("%w: no condition whitelist configured", ErrRejected)
 	}
-	key := cond.Kind + ":" + cond.Reference
+	key := string(cond.Kind) + ":" + cond.Reference
 	if _, ok := w.allowed[key]; ok {
 		return nil
 	}
@@ -51,7 +51,7 @@ func (w *Whitelist) Authorize(ctx context.Context, cond Condition) error {
 }
 
 // AllowBackgroundTask is the whitelist key helper for the background-task completion adapter.
-func AllowBackgroundTask(taskID string) string { return KindBackground + ":" + taskID }
+func AllowBackgroundTask(taskID string) string { return string(KindBackground) + ":" + taskID }
 
 // BackgroundEvent maps one registered background-task completion fact to the wait event. The hub calls this only
 // for tasks it registered through Register with KindBackground. A terminal state (done/failed/cancelled) is the
@@ -63,9 +63,9 @@ func BackgroundEvent(c BackgroundCompletion, now time.Time) Event {
 		SourceEventID: c.SourceEventID,
 		Now:           now,
 		Observation: Observation{
-			Condition: Condition{Kind: KindBackground, Reference: string(c.TaskID), Trigger: TriggerMatch, Target: c.State},
+			Condition: Condition{Kind: KindBackground, Reference: string(c.TaskID), Trigger: TriggerMatch, Target: string(c.State)},
 			Cursor:    c.Cursor,
-			Value:     c.State,
+			Value:     string(c.State),
 			ReadAt:    now,
 		},
 	}

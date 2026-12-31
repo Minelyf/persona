@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -27,7 +26,7 @@ func TestHealthOfflineCacheAtomicDisableAndAdvisoryLock(t *testing.T) {
 			TimeZone:      "UTC",
 			WindowDays:    90,
 			Metrics:       []string{"steps"},
-			RowsJSON:      json.RawMessage(`{"2026-12-24":{"steps":5000}}`),
+			RowsJSON:      assistantwire.RawPayload(`{"2026-12-24":{"steps":5000}}`),
 			PayloadBytes:  42,
 			ContentSHA256: []byte("digest-" + cred),
 			UpdatedAt:     now,
@@ -60,12 +59,12 @@ func TestHealthOfflineCacheAtomicDisableAndAdvisoryLock(t *testing.T) {
 	older := snap("dev_1")
 	older.AsOf = now.Add(-30 * time.Minute)
 	older.ContentSHA256 = []byte("older-different-digest")
-	older.RowsJSON = json.RawMessage(`{"2026-12-24":{"steps":123}}`)
+	older.RowsJSON = assistantwire.RawPayload(`{"2026-12-24":{"steps":123}}`)
 	unchanged, err = d.UpsertHealthOfflineSnapshot(ctx, older)
 	if err != nil || !unchanged {
 		t.Fatalf("older out-of-order upsert = (%v, %v), want (true, nil)", unchanged, err)
 	}
-	selected, unauthorized, hasExpired, err := d.SelectHealthOfflineSummary(ctx, assistantwire.HealthOfflineCacheKindSummary, "dev_1", []string{"dev_1"}, now)
+	selected, unauthorized, hasExpired, err := d.SelectHealthOfflineSummary(ctx, string(assistantwire.HealthOfflineCacheKindSummary), "dev_1", []string{"dev_1"}, now)
 	if err != nil || selected == nil || len(unauthorized) != 0 || hasExpired {
 		t.Fatalf("select after older upsert = (%+v, %v, %v, %v)", selected, unauthorized, hasExpired, err)
 	}

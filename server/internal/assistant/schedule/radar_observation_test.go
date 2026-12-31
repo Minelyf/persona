@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestRadarObservationsCarryOwnerTimeReasonAndLinks(t *testing.T) {
@@ -37,7 +39,7 @@ func TestRadarObservationsCarryOwnerTimeReasonAndLinks(t *testing.T) {
 	followed := at.Add(time.Hour)
 	takenOver := func(id string) (RadarTodo, bool) {
 		view, _ := todo(id)
-		view.FollowedUpAt = &followed
+		view.FollowedUpAt = assistantwire.OptionalTimeOf(followed)
 		return view, true
 	}
 	if got := RadarObservations(failures, takenOver, links); len(got) != 0 {

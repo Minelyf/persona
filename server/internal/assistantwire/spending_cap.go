@@ -73,22 +73,22 @@ type SpendingCapPolicy struct {
 
 // SpendingCapWindowUsage is the current accounting state for one calendar window.
 type SpendingCapWindowUsage struct {
-	Window           string     `json:"window"` // daily | monthly
-	PeriodStart      time.Time  `json:"period_start"`
-	ResetsAt         time.Time  `json:"resets_at"`
-	Calls            int64      `json:"calls"`
-	ModelCalls       int64      `json:"model_calls"`
-	AgentRuns        int64      `json:"agent_runs"`
-	InputTokens      int64      `json:"input_tokens"`
-	OutputTokens     int64      `json:"output_tokens"`
-	CacheReadTokens  int64      `json:"cache_read_tokens"`
-	CacheWriteTokens int64      `json:"cache_write_tokens"`
-	TotalTokens      int64      `json:"total_tokens"`
-	EstimatedCostUSD float64    `json:"estimated_cost_usd"`
-	Breached         bool       `json:"breached"`
-	BreachMetric     string     `json:"breach_metric,omitempty"`
-	OwnerNotified    bool       `json:"owner_notified"`
-	OwnerNotifiedAt  *time.Time `json:"owner_notified_at,omitempty"`
+	Window           string       `json:"window"` // daily | monthly
+	PeriodStart      time.Time    `json:"period_start"`
+	ResetsAt         time.Time    `json:"resets_at"`
+	Calls            int64        `json:"calls"`
+	ModelCalls       int64        `json:"model_calls"`
+	AgentRuns        int64        `json:"agent_runs"`
+	InputTokens      int64        `json:"input_tokens"`
+	OutputTokens     int64        `json:"output_tokens"`
+	CacheReadTokens  int64        `json:"cache_read_tokens"`
+	CacheWriteTokens int64        `json:"cache_write_tokens"`
+	TotalTokens      int64        `json:"total_tokens"`
+	EstimatedCostUSD float64      `json:"estimated_cost_usd"`
+	Breached         bool         `json:"breached"`
+	BreachMetric     string       `json:"breach_metric,omitempty"`
+	OwnerNotified    bool         `json:"owner_notified"`
+	OwnerNotifiedAt  OptionalTime `json:"owner_notified_at,omitzero"`
 }
 
 // SpendingCapSourceUsage aggregates spend for one caller source within the current daily window.

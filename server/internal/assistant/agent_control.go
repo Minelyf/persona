@@ -1053,7 +1053,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 		a.Kind, a.Text = upReportBlocked, supervisequeue.ReadonlyStopText(s.lang(ctx), a.ReadonlyStopDetails)
 	}
-	if err := supervisequeue.ValidateReportKind(a.Kind); err != nil {
+	if err := supervisequeue.ValidateReportKind(string(a.Kind)); err != nil {
 		return "", err
 	}
 	quietNow := now // receipt time, before ReportID replay moves `now` to reported_at
@@ -1111,9 +1111,9 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		if phase != "" || a.PR != "" {
 			return "", errors.New("task runtime fields belong to the task report, outside a handoff receipt")
 		}
-		res, err := s.reportTaskHandoff(ctx, machine, session, *a.Handoff, a.Kind, text, a.Evidence, now)
+		res, err := s.reportTaskHandoff(ctx, machine, session, *a.Handoff, string(a.Kind), text, a.Evidence, now)
 		if err == nil {
-			s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, text, a.Evidence, "", "", nil, now)
+			s.syncSupervisorReportCloseout(ctx, machine, session, string(a.Kind), text, a.Evidence, "", "", nil, now)
 			if a.Kind == upReportDone {
 				s.noteSpawnedDone(machine, session, now)
 			} else {
@@ -1201,7 +1201,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	if s.rolePipelineOn(ctx) && (a.Kind == upReportDone || a.Kind == upReportBlocked) {
 		// A collaboration pipeline's stage receipt (role_pipeline.go). The stage's contract decides whether this
-		out := s.rolePipelineReport(ctx, t, machine, session, a.Kind, a.Head, a.ArtifactRef, a.Verdict, text, a.Evidence, nil, now)
+		out := s.rolePipelineReport(ctx, t, machine, session, string(a.Kind), a.Head, a.ArtifactRef, a.Verdict, text, a.Evidence, nil, now)
 		if out.Handled {
 			if out.Refused || out.FollowUpFailed {
 				return out.Note, nil
@@ -1211,14 +1211,14 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 				text = clip(fullReport, 2000)
 			}
 			if out.WaitReview {
-				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, a.Evidence, a.PR, phase, a.Wait, now)
+				s.syncSupervisorReportCloseout(ctx, machine, session, string(a.Kind), fullReport, a.Evidence, a.PR, phase, a.Wait, now)
 				return out.Note, nil
 			}
 			if out.Intermediate {
 				if err := s.recordRoleStageProgress(ctx, t, machine, session, out.Note, now); err != nil {
 					return "", err
 				}
-				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, a.Evidence, a.PR, phase, a.Wait, now)
+				s.syncSupervisorReportCloseout(ctx, machine, session, string(a.Kind), fullReport, a.Evidence, a.PR, phase, a.Wait, now)
 				return out.Note + " Continue with the next stage when its prompt arrives; stop if you cannot go on.", nil
 			}
 			if out.NeedsUser {
@@ -1318,7 +1318,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		// Keep the reporter/deadline for progress waits too. The report remains
 		block, _ = todobook.NewTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
 	}
-	if err := s.recordTaskRuntimeReport(ctx, t, machine, session, a.Kind, phase, a.Wait, a.PR, block, now); err != nil {
+	if err := s.recordTaskRuntimeReport(ctx, t, machine, session, string(a.Kind), phase, a.Wait, a.PR, block, now); err != nil {
 		if a.PR != "" {
 			if st := s.store(); rejectionKey != "" && st != nil {
 				// Claim the notice under the receipt lock before raising it. The report itself can still succeed
@@ -1381,29 +1381,29 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		step = min(step, steps)
 	}
 	// A task leader's worker has no owner briefing to wait for: its report goes to the leader at once, urgent or not.
-	saidLater := a.Urgent != nil && !*a.Urgent
-	byMode := a.Urgent == nil && a.Kind == upReportQuestion && s.attentionDefersQuestion(ctx, t, machine, session)
+	saidLater := a.Urgent == proto.BoolFalse
+	byMode := a.Urgent == proto.BoolUnset && a.Kind == upReportQuestion && s.attentionDefersQuestion(ctx, t, machine, session)
 	notUrgent := (saidLater || byMode) && !s.agentSupervised(t)
 	if notUrgent && a.Kind == upReportQuestion {
 		answer, queued := s.reportLater(ctx, t, machine, session, text, evidence, byMode, now)
 		if queued {
 			s.clearSpawnedDone(machine, session)
 			if !strings.HasPrefix(answer, "Nobody receives this:") && phase == assistantwire.TaskPhaseWaiting && a.Wait != nil {
-				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
+				s.syncSupervisorReportCloseout(ctx, machine, session, string(a.Kind), fullReport, evidence, a.PR, phase, a.Wait, now)
 			}
 			return answer + receipt, nil
 		}
 		prefix := answer // it goes as an urgent one: the answer says so first
-		res, err := s.reportNowSignal(ctx, t, machine, session, a.Kind, text, signalText, evidence, step, steps, now, false)
+		res, err := s.reportNowSignal(ctx, t, machine, session, string(a.Kind), text, signalText, evidence, step, steps, now, false)
 		if err == nil {
 			s.clearSpawnedDone(machine, session)
-			s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
+			s.syncSupervisorReportCloseout(ctx, machine, session, string(a.Kind), fullReport, evidence, a.PR, phase, a.Wait, now)
 		}
 		return prefix + res + receipt, err
 	}
-	res, err := s.reportNowSignal(ctx, t, machine, session, a.Kind, text, signalText, evidence, step, steps, now, immediate)
+	res, err := s.reportNowSignal(ctx, t, machine, session, string(a.Kind), text, signalText, evidence, step, steps, now, immediate)
 	if err == nil {
-		s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
+		s.syncSupervisorReportCloseout(ctx, machine, session, string(a.Kind), fullReport, evidence, a.PR, phase, a.Wait, now)
 		if a.Kind == upReportDone {
 			s.noteSpawnedDone(machine, session, now)
 		} else {
@@ -1564,7 +1564,7 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 	}
 	// What it asks, what blocks it and its finish show in the supervisor's conversation too, so the user can follow
 	if effectiveKind != upReportProgress {
-		body := reportBody{Kind: effectiveKind, Text: text, Evidence: evidence, Step: step, Steps: steps}
+		body := reportBody{Kind: assistantwire.WorkerReportKind(effectiveKind), Text: text, Evidence: evidence, Step: step, Steps: steps}
 		if err := s.appendReportFeed(db.WithDispatchWriter(ctx, t.ID, s.canonical(machine), session), t.Supervision.Supervisor, t.ID, body); err != nil {
 			if errors.Is(err, db.ErrTodoRunChanged) {
 				return "", err

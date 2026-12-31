@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/spaceanchor/anchorwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -36,7 +37,7 @@ func CardFromRow(row db.SpaceAnchor) (Card, error) {
 		return Card{}, fmt.Errorf("%w: payload is not a JSON object", ErrDirty)
 	}
 	return Card{
-		SpaceSlug: row.SpaceSlug, ID: row.ID, Title: row.Title, Active: row.Active, Goal: row.Goal,
+		SpaceSlug: row.SpaceSlug, ID: anchorwire.CardID(row.ID), Title: row.Title, Active: row.Active, Goal: row.Goal,
 		Payload: p, Revision: row.Revision, UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339),
 		UpdatedBy: row.UpdatedBy,
 	}, nil
@@ -59,7 +60,7 @@ func rowFromCard(c Card, spaceSlug string) (db.SpaceAnchor, error) {
 	if err != nil {
 		return db.SpaceAnchor{}, err
 	}
-	return db.SpaceAnchor{SpaceSlug: spaceSlug, ID: c.ID, Title: c.Title, Active: c.Active, Goal: c.Goal,
+	return db.SpaceAnchor{SpaceSlug: spaceSlug, ID: string(c.ID), Title: c.Title, Active: c.Active, Goal: c.Goal,
 		Payload: payload, UpdatedBy: c.UpdatedBy}, nil
 }
 

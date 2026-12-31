@@ -615,7 +615,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	changed := e.Depth != nil
 	for _, f := range []struct {
 		name string
-		raw  json.RawMessage
+		raw  assistantwire.TodoUpdatePatch
 		set  func(string) error
 	}{
 		{"title", a.Title, func(v string) error {
@@ -656,7 +656,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 			return err
 		}},
 	} {
-		v, set, err := tododir.OptionalText(f.raw, f.name)
+		v, set, err := tododir.OptionalText(f.raw.Raw(), f.name)
 		if err == nil && set {
 			err = f.set(v)
 		}
@@ -665,7 +665,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 		}
 		changed = changed || set
 	}
-	pieces, err := pieceArgs(a.PartOf, a.After)
+	pieces, err := pieceArgs(a.PartOf.Raw(), a.After.Raw())
 	if err != nil {
 		return "", err
 	}

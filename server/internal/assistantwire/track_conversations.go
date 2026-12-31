@@ -75,12 +75,32 @@ type TrackLauncher struct {
 	Models       []string `json:"models,omitempty"`
 }
 
+// TrackLauncherAuthStatus classifies why an unavailable launcher cannot start a space conversation.
+type TrackLauncherAuthStatus string
+
+const (
+	TrackLauncherAuthNotLoggedIn TrackLauncherAuthStatus = "not_logged_in"
+	TrackLauncherAuthFailed      TrackLauncherAuthStatus = "auth_failed"
+	TrackLauncherAuthOnboarding  TrackLauncherAuthStatus = "onboarding"
+	TrackLauncherAuthUnavailable TrackLauncherAuthStatus = "unavailable"
+)
+
+// Valid reports whether s is a known track launcher auth status.
+func (s TrackLauncherAuthStatus) Valid() bool {
+	switch s {
+	case "", TrackLauncherAuthNotLoggedIn, TrackLauncherAuthFailed, TrackLauncherAuthOnboarding, TrackLauncherAuthUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // TrackUnavailableLauncher is one launcher on the assistant's machine that cannot start a space conversation now,
 // such as a native launcher whose local sign-in is missing. Older callers ignore this field.
 type TrackUnavailableLauncher struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name,omitempty"`
-	Agent       string `json:"agent,omitempty"`
-	AuthStatus  string `json:"auth_status,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	Name        string                  `json:"name"`
+	DisplayName string                  `json:"display_name,omitempty"`
+	Agent       string                  `json:"agent,omitempty"`
+	AuthStatus  TrackLauncherAuthStatus `json:"auth_status,omitempty"`
+	Reason      string                  `json:"reason,omitempty"`
 }

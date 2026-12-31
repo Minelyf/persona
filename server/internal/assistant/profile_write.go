@@ -604,8 +604,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			v := in.WorkspaceCleanupRetention
 			patch.Retention = &v
 		}
-		patch.ReclaimOnPRMerged = in.WorkspaceReclaimOnPRMerged
-		patch.ReclaimOnArchive = in.WorkspaceReclaimOnArchive
+		patch.ReclaimOnPRMerged = assistantwire.LabChoiceOf(in.WorkspaceReclaimOnPRMerged)
+		patch.ReclaimOnArchive = assistantwire.LabChoiceOf(in.WorkspaceReclaimOnArchive)
 		save = s.workspacePolicyWriter(patch, in.TodosV2DigestWindowMinutes != nil)
 	}
 	saved, err := s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {

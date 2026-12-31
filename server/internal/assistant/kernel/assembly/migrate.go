@@ -151,8 +151,9 @@ func (a *migrationAdapter[S]) InspectTarget(ctx context.Context, machine string)
 		LauncherName: a.ports.mainLauncher(ctx), MappingState: "unknown",
 	}
 	if target.Online && a.ports.models != nil {
+		name, launcherState, mappingState, reason := a.ports.models().MigrationLauncher(ctx, machine, a.ports.mainLauncher(ctx))
 		target.LauncherName, target.LauncherState, target.MappingState, target.ReasonCode =
-			a.ports.models().MigrationLauncher(ctx, machine, a.ports.mainLauncher(ctx))
+			name, assistantwire.AssistantMigrationLauncherState(launcherState), assistantwire.AssistantMigrationMappingState(mappingState), reason
 	} else {
 		target.LauncherState, target.MappingState, target.ReasonCode = "unknown", "unknown", "target_offline"
 	}
@@ -362,7 +363,7 @@ func migrationConversationItems(report convswitch.ConversationSwitchReport) []as
 		}
 		items = append(items, assistantwire.AssistantMigrationItem{
 			ID: assistantwire.AssistantMigrationItemID(item.ConversationID), Status: status,
-			ReasonCode: item.Code, Error: item.Reason, OperationID: assistantwire.AssistantMigrationOperationID(item.OperationID),
+			ReasonCode: item.Code, Error: assistantwire.AssistantMigrationErrorText(item.Reason), OperationID: assistantwire.AssistantMigrationOperationID(item.OperationID),
 			BatchID:   assistantwire.AssistantMigrationBatchID(report.BatchID),
 			Retryable: item.Code == "busy" || item.Code == assistantwire.CodeConversationBusy,
 		})

@@ -293,7 +293,7 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 	// Ownership moved to this request: any in-flight ReplyCall for the previous request must not keep the delivery
 	// lock (its deferred clear matches the old RequestID and will not touch this record).
 	rec.Answering = false
-	rec.Review, rec.OnReviewError = turn.Review, turn.OnReviewError
+	rec.Review, rec.OnReviewError = turn.Review, string(turn.OnReviewError)
 	rec.OwnerBoundary = clipRunes(ownerNote, 4000)
 	rec.ReviewPrompt = clipRunes(strings.TrimSpace(turn.ReviewPrompt), 4000)
 	rec.GuestPrompt = clipRunes(strings.TrimSpace(turn.GuestPrompt), 4000)

@@ -1,24 +1,48 @@
 package assistantwire
 
+// DispatchPhase names the lifecycle phase carried on a DispatchSnapshot.
+type DispatchPhase string
+
+const (
+	DispatchPhaseInitial   DispatchPhase = "initial"
+	DispatchPhaseExecution DispatchPhase = "execution"
+)
+
+// Valid reports whether p is a recognized dispatch phase.
+func (p DispatchPhase) Valid() bool {
+	return p == DispatchPhaseInitial || p == DispatchPhaseExecution
+}
+
+// DispatchTaskKind classifies the task kind carried on a DispatchSnapshot.
+type DispatchTaskKind string
+
+const (
+	DispatchTaskKindUnknown  DispatchTaskKind = "unknown"
+	DispatchTaskKindResearch DispatchTaskKind = "research"
+)
+
+// Valid reports whether k is non-empty.
+func (k DispatchTaskKind) Valid() bool { return k != "" }
+
 // DispatchSnapshot carries the snapshot across the hub dispatch boundary.
 type DispatchSnapshot struct {
-	Schema       int      `json:"schema_version"`
-	Todo         string   `json:"todo_id"`
-	Revision     string   `json:"revision"`
-	Attempt      string   `json:"attempt_id"`
-	Requirements string   `json:"requirements_version"`
-	Policy       string   `json:"policy_version"`
-	Key          string   `json:"action_key"`
-	Phase        string   `json:"phase"`
-	Kind         string   `json:"task_type"`
-	Signal       string   `json:"signal"`
-	Routes       []string `json:"allowed_routes"`
-	Current      string   `json:"current_route"`
-	Locked       bool     `json:"locked"`
-	Failures     *int     `json:"quality_failures,omitempty"`
-	Confirmed    bool     `json:"stall_confirmed"`
-	Trigger      string   `json:"trigger_id"`
-	Failure      string   `json:"failure_id"`
+	Schema       int              `json:"schema_version"`
+	Todo         string           `json:"todo_id"`
+	Revision     string           `json:"revision"`
+	Attempt      string           `json:"attempt_id"`
+	Requirements string           `json:"requirements_version"`
+	Policy       string           `json:"policy_version"`
+	Key          string           `json:"action_key"`
+	Phase        DispatchPhase    `json:"phase"`
+	Kind         DispatchTaskKind `json:"task_type"`
+	Signal       string           `json:"signal"`
+	Routes       []string         `json:"allowed_routes"`
+	Current      string           `json:"current_route"`
+	Locked       bool             `json:"locked"`
+	Failures     *int             `json:"quality_failures,omitempty"`
+	Confirmed    bool             `json:"stall_confirmed"`
+	Trigger      string           `json:"trigger_id"`
+	Failure      string           `json:"failure_id"`
 }
 
 // DispatchProposal carries the proposal across the hub dispatch boundary.

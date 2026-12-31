@@ -210,7 +210,7 @@ func (d *DB) SelectHealthOfflineSummary(ctx context.Context, kind, primaryCred s
 		return nil, nil, false, nil
 	}
 	if kind == "" {
-		kind = assistantwire.HealthOfflineCacheKindSummary
+		kind = string(assistantwire.HealthOfflineCacheKindSummary)
 	}
 	now = now.UTC()
 	rows, err := d.pool.Query(ctx, `SELECT credential_id, kind, device_name, client_hint, as_of, expires_at,
@@ -263,7 +263,7 @@ func (d *DB) SelectHealthOfflineSummary(ctx context.Context, kind, primaryCred s
 			if err := json.Unmarshal(metricsRaw, &rec.Metrics); err != nil {
 				continue
 			}
-			rec.RowsJSON = append(json.RawMessage(nil), rowsRaw...)
+			rec.RowsJSON = append(assistantwire.RawPayload(nil), rowsRaw...)
 			copyRec := rec
 			selected = &copyRec
 		}

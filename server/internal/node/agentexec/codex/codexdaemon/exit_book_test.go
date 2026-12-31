@@ -10,6 +10,13 @@ import (
 	"pgregory.net/rapid"
 )
 
+func TestNilExitBookIsExitedReturnsFalse(t *testing.T) {
+	var b *codexdaemon.ExitBook
+	if b.IsExited("01900000-0000-7000-8000-000000000010") {
+		t.Fatal("nil ExitBook reported exited")
+	}
+}
+
 func TestExitBookGraceFlapReleaseTransientAndUnload(t *testing.T) {
 	b := codexdaemon.NewExitBook()
 	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)

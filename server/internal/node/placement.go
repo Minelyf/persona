@@ -730,7 +730,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		n.mu.Lock()
 		hookBefore := maps.Clone(n.codexHookPanes)
 		n.mu.Unlock()
-		paneUpdate, restartedCodex, leftCodex := n.codexPanes.PlanObserve(codex, maps.Collect(view.All()), view.Starting, pidOf, heard, time.Now())
+		paneUpdate, restartedCodex, leftCodex := n.codexPanes.PlanObserve(codex, maps.Collect(view.All()), view.Starting, pidOf, heard, time.Now(), view.IdlePaneAllowed)
 		prevByPane := codexhome.PrevCodexAgentsByPane(view.Agents(), isCodexWaitID)
 		curM := maps.Clone(baseM)
 		var (

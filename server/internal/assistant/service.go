@@ -713,7 +713,7 @@ func newTopicsPorts(s *Service) assembly.TopicsPorts {
 		NoteSpace:           s.conversationTopicNoteSpace,
 		Persistent:          s.conversationTopicBoardPersistent,
 		PhysicalAliases:     s.physicalAliases,
-		PhysicalHistoryCall: s.physicalHistoryCall,
+		PhysicalHistoryCall: s.PhysicalHistoryCall,
 		PhysicalSameMachine: s.physicalSameMachine,
 		RecoverySpace:       s.conversationTopicsRecoverySpace,
 		RequestMachine:      s.conversationTopicRequestMachine,

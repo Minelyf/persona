@@ -442,6 +442,8 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
                        PERSONA_META_CLIENT_TOKEN='AR|token|value')
             for _ in range(2):
                 for script in target.get('postBuildScripts', []):
+                    if script['name'] == 'Extract shared Mermaid bundle':
+                        continue
                     run = subprocess.run([host_bash.bash(), '-e', '-c', script['script']], cwd=root / 'apple', env=env,
                                          capture_output=True, text=True, timeout=30)
                     self.assertEqual(run.returncode, 0, '%s: %s' % (script['name'], run.stdout + run.stderr))

@@ -73,12 +73,35 @@ function registerNativeReplay(node: HvigorNode): void {
   });
 }
 
+function registerSharedRenderAssets(node: HvigorNode): void {
+  const entry = node.getNodeDir().getPath();
+  const root = resolve(entry, '../..');
+  const archive = join(root, 'spec/render/mermaid.min.js.gz');
+  const extractor = join(root, 'scripts/assets/extract_mermaid.py');
+  const output = join(entry, 'src/main/resources/rawfile/render/mermaid.min.js');
+  const postDeps = ['default@PreBuild', 'ohosTest@PreBuild'].filter(name => !!node.getTaskByName(name));
+  node.registerTask({
+    name: 'prepareSharedRenderAssets',
+    postDependencies: postDeps,
+    input(input) {
+      input.files([archive, extractor, join(entry, 'hvigorfile.ts')]);
+    },
+    output(outputFiles) {
+      outputFiles.files([output]);
+    },
+    run() {
+      execFileSync('python3', ['-I', extractor, '--source', archive, '--output', output], { stdio: 'inherit' });
+    },
+  });
+}
+
 const nativeReplay: HvigorPlugin = {
   pluginId: 'persona-native-core-replay',
   apply(node) {
     node.afterNodeEvaluate(target => {
       if (target.getTaskByName('default@PreBuild') || target.getTaskByName('ohosTest@PreBuild')) {
         registerMainCoreWire(target);
+        registerSharedRenderAssets(target);
       }
       if (target.getTaskByName('ohosTest@PreBuild')) registerNativeReplay(target);
     });

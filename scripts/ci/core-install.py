@@ -62,6 +62,25 @@ ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64
 PLAT = f"linux-{ARCH}"
 MIN_SHM_FREE_BYTES = 2 * 1024 * 1024 * 1024
 MIN_STORED_GZIP_FREE_BYTES = 5 * 1024 * 1024 * 1024
+MIN_WARM_GOCACHE_FILES = 1000
+
+
+def _gocache_is_warm(gocache):
+    """Return True when GOCACHE already holds a restored build cache (>= 1,000 entries under two-hex buckets)."""
+    if not gocache or not gocache.is_dir():
+        return False
+    count = 0
+    try:
+        for bucket in gocache.iterdir():
+            if len(bucket.name) != 2 or not bucket.is_dir():
+                continue
+            for _ in bucket.iterdir():
+                count += 1
+                if count >= MIN_WARM_GOCACHE_FILES:
+                    return True
+    except OSError:
+        return False
+    return False
 
 
 def _make_work_dir():
@@ -216,19 +235,23 @@ def build_packages(work, env, update_url):
     full_env = dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH)
     core_env = dict(env, LDFLAGS=ldflags)
 
-    # Warm shared non-module Go package exports in GOCACHE once (`go list -export -deps` compiles only uncached
-    # packages without linking any binary) so the subsequent concurrent full + core builds never duplicate shared
-    # compilation (as happened in run 52925845915) while overlapping the two ~40-60s link phases on multi-core CI.
-    # Each edition then packs as soon as its own binaries finish linking.
+    # Warm only the shared non-module Go packages when GOCACHE is cold (e.g. a brand-new runner with no restored
+    # `core-other` cache) so concurrent full + core builds do not compile ~2,000 shared packages twice. When the
+    # `core-other` GOCACHE is already populated (>= 256 MB, every normal PR/main run), launch full + core builds
+    # immediately in parallel: the 97% shared packages are already cached, so skipping the serial `go list -export`
+    # saves 40-75s of wall-clock latency while both editions compile their few changed packages and link concurrently.
     stage = work / "full/stage"
     stage.mkdir(parents=True)
     gzip_level = _default_gzip_level(work)
 
-    t_warm_start = time.monotonic()
-    must(["go", "list", "-tags", tags, "-trimpath", "-export", "-deps",
-          *(f"./cmd/{program}" for program in PROGRAMS)],
-         900, "warm shared Go package exports", cwd=SERVER, env=full_env)
-    warm_s = time.monotonic() - t_warm_start
+    gocache = Path(env.get("GOCACHE") or "")
+    warm_s = 0.0
+    if not _gocache_is_warm(gocache):
+        t_warm_start = time.monotonic()
+        must(["go", "list", "-tags", tags, "-trimpath", "-export", "-deps",
+              *(f"./cmd/{program}" for program in PROGRAMS)],
+             900, "warm shared Go package exports", cwd=SERVER, env=full_env)
+        warm_s = time.monotonic() - t_warm_start
 
     def build_and_pack_full():
         t0 = time.monotonic()

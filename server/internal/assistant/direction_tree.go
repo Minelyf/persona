@@ -502,6 +502,12 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 		groups = tb.directionLastSessions(s.todos.taskFollowers(s.canonical))
 		tb.result.partial = true
 	}
+	// A filed session may still have a saved title, including in the last good tree.
+	for id, rows := range groups {
+		groups[id] = fleetinventory.VisibleTitles(ctx, s.taskVisibility(), rows, func(r *directionSession) (string, string, *string) {
+			return r.MachineID, r.SessionID, &r.Title
+		})
+	}
 	tb.directionTreeSessionRows(groups, out)
 	for i := range out.Directions {
 		d := &out.Directions[i]
@@ -942,6 +948,7 @@ func newTreeBuild(ctx context.Context, s *Service, main string, leads []string, 
 	for machine, list := range lists {
 		tb.listed[machine] = true
 		for _, c := range list {
+			c = fleetinventory.TaskRow(s.agentDirs, machine, c)
 			c.MachineID = machine
 			tb.sessions[[2]string{machine, c.SessionID}] = c
 			if c.ParentSessionID != "" && !c.Archived && !c.IsDeleted() && !s.agentPrefs().SessionHiddenByHubDeletion(machine, c) && treeGoing(c) {
@@ -959,6 +966,7 @@ func newTreeBuild(ctx context.Context, s *Service, main string, leads []string, 
 	}
 	facts := make([]projection.Facts, len(all))
 	for i := range all {
+		all[i].Agents = s.taskRunLinks(ctx, all[i].Agents)
 		f := projectionFacts(all[i], tb.sessions, loc)
 		f.StartInFlight = all[i].DoneAt == nil && !all[i].Cancelled() && s.taskStartInFlight(all[i].ID)
 		applyTodoProjectionSettings(&f, cfg)

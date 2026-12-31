@@ -737,6 +737,7 @@ func (s *Service) todoFactsWithRuns(ctx context.Context, list []listedTodo, loc 
 	for i := range list {
 		t := &list[i]
 		linked := hasParkInteractionLink(t.Supervision)
+		t.Agents = s.taskRunLinks(ctx, t.Agents)
 		facts[i] = projectionFacts(*t, runs.sessions, loc)
 		facts[i].StartInFlight, facts[i].HasDismissedAgents = inFlight[t.ID], dismissed[i]
 		s.markCloseBlockers(guardCtx, &facts[i], t.Todo, received)
@@ -831,11 +832,17 @@ func (s *Service) todoRunCards(want map[string]map[string]bool) map[[2]string][]
 	return cards
 }
 
-// todoRunSessions are those of machine's sessions whose id is in want, each as the apps get it: the node's rows read
-// as listedSession reads one, and for one the node no longer lists, the archive's row (archivedRow), which reads as
-// offline as in the machine's whole list. Neither the computer's other sessions nor its archive's months of records
-// are copied: a list read is on every GET /api/v1/todos. Without the fleet in this process, from the node's whole list
-// (sessions). An error when the computer is not there or does not answer.
+func (s *Service) taskVisibility() fleetinventory.TaskVisibility {
+	return fleetinventory.NewTaskVisibility(s.agentDirs, &s.agentArchives.snapshot, s.archivedRow)
+}
+
+func (s *Service) taskRunLinks(ctx context.Context, links []TodoAgent) []TodoAgent {
+	return fleetinventory.VisibleTitles(ctx, s.taskVisibility(), links, func(a *TodoAgent) (string, string, *string) {
+		return a.MachineID, a.SessionID, &a.Title
+	})
+}
+
+// todoRunSessions reads only the requested runs, including archive-only ones.
 func (s *Service) todoRunSessions(ctx context.Context, machine string, want map[string]bool) ([]proto.Session, error) {
 	if err := ctx.Err(); err != nil {
 		rejectTodoListCache(ctx)
@@ -843,37 +850,16 @@ func (s *Service) todoRunSessions(ctx context.Context, machine string, want map[
 	}
 	if !s.fleetOn() || machine == DeviceAll {
 		list, err := s.sessions(ctx, machine)
-		if err != nil {
-			return nil, err
-		}
-		kept := make([]proto.Session, 0, len(want))
-		for i := range list {
-			if want[list[i].SessionID] {
-				kept = append(kept, list[i])
-			}
-		}
-		return kept, nil
+		return s.taskVisibility().Select(machine, want, list, err)
 	}
 	m, ok := s.fleetMachineByID(machine, false)
 	if !ok {
-		return nil, ErrNoDevice // as sessions.list says
+		return nil, ErrNoDevice
 	}
 	mark := s.archiveMark()
 	rows, _ := s.nodeSessionsWhere(m.ID, func(c *proto.Session) bool { return want[c.SessionID] })
 	list, err := s.archivedListed(ctx, m.ID, s.decorateInventory(m.ID, rows, false), mark)
-	if err != nil {
-		rejectTodoListCache(ctx)
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			if !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
-				s.logf("load agent archives: %v", err)
-			}
-			return nil, cmp.Or(ctx.Err(), err)
-		}
-		s.logf("load agent archives: %v", err)
-	}
-	list, err = todolist.CollectMissingArchivedRows(ctx, list, want, func(callCtx context.Context, sid string) (proto.Session, bool, error) {
-		return fleetinventory.Unworded(s.agentDirs, m.ID)(s.archivedRow(callCtx, m.ID, sid))
-	}, s.logf)
+	list, err = s.taskVisibility().Complete(ctx, m.ID, want, list, err, s.logf)
 	if err != nil {
 		return nil, err
 	}

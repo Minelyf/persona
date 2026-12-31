@@ -353,7 +353,7 @@ _BASE_FILTERS = {
     "core": ["native/app-core/**", "spec/fixtures/continuity/**", "spec/fixtures/sync-driver/**", "android/core/rustcore/src/main/kotlin/**", "apple/Packages/PersonaCore/**", "harmony/entry/src/main/ets/core/rustcore/**", "harmony/entry/src/main/ets/core/PersonaCore.ts",
                    "harmony/entry/src/main/cpp/types/libpersona_core/**", "harmony/tests/rustcore-*.test.mjs", "harmony/tests/core-host/**",
                    "scripts/ci/core.sh", ".github/workflows/core-test.yml"],
-    "runtimes": ["integrations/**", "sdk/ts/**", "schema/**", "spec/**", "scripts/ci/runtimes.sh", "scripts/ci/opencode-contract.mjs", ".github/workflows/runtimes-test.yml"],
+    "runtimes": ["integrations/**", "sdk/ts/**", "schema/**", "spec/**", "scripts/ci/runtimes.sh", "scripts/ci/opencode-contract.mjs", "scripts/ci/node-test-shard-hook.mjs", ".github/workflows/runtimes-test.yml"],
     # The lane builds and loads the web client, drives the synthetic hub and compiles the shared bridge type. The hub
     # loads every module of mock_domains.DOMAINS as it starts.
     "desktop": ["desktop/**", "web/**", "scripts/mock/mock_hub.py", "scripts/mock/mock_domains.py",
@@ -589,16 +589,54 @@ def _has_alternates():
     return bool(_alternate_object_dirs())
 
 
+def _safe_directory_paths(repo_path):
+    """Return deduplicated path strings for Git `safe.directory` (raw + resolved for symlinks)."""
+    raw = str(repo_path)
+    try:
+        resolved = str(Path(repo_path).resolve())
+    except OSError:
+        resolved = raw
+    return list(dict.fromkeys([resolved, raw]))
+
+
+def _mirror_git_cmd(mirror_repo, *args):
+    """Build a `git -C <mirror_repo>` command that trusts a root-owned runner mirror via `safe.directory`."""
+    cmd = ["git"]
+    for path in _safe_directory_paths(mirror_repo):
+        cmd.extend(["-c", f"safe.directory={path}"])
+    cmd.extend(["-C", str(mirror_repo), *args])
+    return cmd
+
+
+def _env_with_safe_directory(mirror_repo):
+    """Return a subprocess env with `safe.directory` appended via `GIT_CONFIG_*` so child processes
+    spawned by local `git fetch` (notably `git-upload-pack`) also trust a root-owned bare mirror."""
+    env = dict(os.environ)
+    try:
+        count = int(env.get("GIT_CONFIG_COUNT", "0") or "0")
+    except ValueError:
+        count = 0
+    for path in _safe_directory_paths(mirror_repo):
+        env[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
+        env[f"GIT_CONFIG_VALUE_{count}"] = path
+        count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
+    return env
+
+
 def _is_bare_git_repo(path):
     return (path / "HEAD").is_file() and (path / "objects").is_dir()
 
 
 def _is_shallow_repo(repo_path=None):
-    cmd = ["git"]
     if repo_path is not None:
-        cmd.extend(["-C", str(repo_path)])
-    cmd.extend(["rev-parse", "--is-shallow-repository"])
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        cmd = _mirror_git_cmd(repo_path, "rev-parse", "--is-shallow-repository")
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        if result.returncode != 0:
+            # Fail closed on mirror probe error so callers never prune shallow grafts against an unreadable mirror.
+            return True
+        return result.stdout.strip() == "true"
+    result = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, timeout=30)
     return result.returncode == 0 and result.stdout.strip() == "true"
 
 
@@ -623,7 +661,7 @@ def _local_mirror_repo():
 
 def _mirror_has_commit(mirror_repo, oid):
     result = subprocess.run(
-        ["git", "-C", str(mirror_repo), "cat-file", "-e", f"{oid}^{{commit}}"],
+        _mirror_git_cmd(mirror_repo, "cat-file", "-e", f"{oid}^{{commit}}"),
         capture_output=True, timeout=30,
     )
     return result.returncode == 0
@@ -698,12 +736,21 @@ def _try_fetch_from_local_mirror(mirror_repo, *refspecs, unshallow=False):
     """
     if not refspecs:
         return False
-    cmd = ["git", "fetch", "--no-tags"]
+    cmd = ["git"]
+    for path in _safe_directory_paths(mirror_repo):
+        cmd.extend(["-c", f"safe.directory={path}"])
+    cmd.extend(["fetch", "--no-tags"])
     if unshallow and _is_shallow_repo():
         cmd.append("--unshallow")
     cmd.append(str(mirror_repo))
     cmd.extend(refspecs)
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    result = subprocess.run(
+        cmd,
+        env=_env_with_safe_directory(mirror_repo),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     if result.returncode == 0:
         print(f"paths: fetched {', '.join(refspecs)} via local mirror {mirror_repo}", file=sys.stderr)
     return result.returncode == 0

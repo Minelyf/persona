@@ -452,11 +452,21 @@ func TestBookNotesNobodysChats(t *testing.T) {
 	if e := note(false, "", ""); !e.Nobodys {
 		t.Errorf("while the bots are not read: %+v", e)
 	}
-	if e := note(true, "", "Helper"); e.Nobodys {
+	chat.OwnershipChecked = true
+	if e := note(false, "", ""); e.Nobodys || written() {
+		t.Errorf("uncertain after a fresh check: %+v", e)
+	}
+	if e := note(true, "", ""); !e.Nobodys || !written() {
+		t.Errorf("confirmed again: %+v", e)
+	}
+	if e := note(true, "", "Helper"); e.Nobodys || written() {
 		t.Errorf("in a bot's workspace: %+v", e)
 	}
 	if e := note(true, "b1", "Helper"); e.Nobodys {
 		t.Errorf("a bot's: %+v", e)
+	}
+	if e := mustEntry(t, OpenBook(path), "chat"); e.BotID != "b1" || e.Nobodys {
+		t.Errorf("manager read before the new ownership was flushed: %+v", e)
 	}
 	if e := note(true, "", ""); e.Nobodys || e.BotID != "b1" {
 		t.Errorf("once a bot's: %+v", e)

@@ -315,7 +315,8 @@ func (b *Bridge) refresh(ctx context.Context) {
 	if running {
 		b.recheckBots(ctx, chats)
 	}
-	names := chatNames(chats, tabTitles, tabCustomTitles, b.bots.botMeta())
+	meta := b.bots.botMeta()
+	names := chatNames(chats, tabTitles, tabCustomTitles, meta)
 	var st *orcart.Status
 	var agents []string // the agents Orca found installed and runs as chats (bridge_start.go)
 	if running {
@@ -352,6 +353,9 @@ func (b *Bridge) refresh(ctx context.Context) {
 		entry, name := bookEntry(c.orca, c.agent, h.provider, c.tree, c.rev), names[c.orca]
 		entry.Title, entry.Named, entry.BotID, entry.Bot, entry.Home, entry.Untitled = name.title, name.named, name.botID, name.bot, name.home, name.untitled
 		entry.Nobodys = name.nobodys
+		if meta != nil {
+			_, entry.OwnershipChecked = meta.nobodys[c.orca]
+		}
 		entry = b.local.NoteChat(entry, now)
 		persona := entry.Persona
 		nobodys[persona] = entry.Nobodys

@@ -1179,11 +1179,11 @@ func tunnelClientLive(c *Config, t *sshTunnel, pins *livePins) *http.Client {
 	} else {
 		cfg = hubTLSConfigLive(c, pins)
 	}
-	return tlsClient(cfg, func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return c.withAccess(tlsClient(cfg, func(ctx context.Context, _, _ string) (net.Conn, error) {
 		ctx, cancel := t.dialBudget(ctx)
 		defer cancel()
 		return t.dialTCP(ctx)
-	}, t)
+	}, t))
 }
 
 // withSSHTunnel retries a bind collision once and transfers ownership only to a successful control link.

@@ -565,9 +565,9 @@ func hubClient(c *Config, p *url.URL, onConn func(net.Conn)) *http.Client {
 func hubClientLive(c *Config, p *url.URL, onConn func(net.Conn), pins *livePins) *http.Client {
 	cfg := hubTLSConfigLive(c, pins)
 	if p != nil {
-		return tlsClient(cfg, proxyDial(p, onConn), nil)
+		return c.withAccess(tlsClient(cfg, proxyDial(p, onConn), nil))
 	}
-	return tlsClient(cfg, directDial(onConn), nil)
+	return c.withAccess(tlsClient(cfg, directDial(onConn), nil))
 }
 
 // trustOf is Status.Trust for c.

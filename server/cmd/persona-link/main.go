@@ -98,6 +98,8 @@ func main() {
 		err = sshCmd(e, args)
 	case "proxy":
 		err = proxyCmd(e, args)
+	case "access":
+		err = accessCmd(e, args)
 	case "address":
 		err = address(args)
 	case "name":
@@ -165,7 +167,7 @@ var errUsage = errors.New("usage")
 // helpTopics are the subcommands `<sub> -h` answers for (supervise is not for people: its -h shows the whole usage).
 var helpTopics = map[string]bool{"pair": true, "mode": true, "node": true, "discover": true, "install": true,
 	"uninstall": true, "status": true, "reconnect": true, "logs": true, "log": true, "run": true, "supervise": true, "ssh": true,
-	"address": true, "name": true, "plugin": true, "proxy": true, "tray": true, "version": true}
+	"access": true, "address": true, "name": true, "plugin": true, "proxy": true, "tray": true, "version": true}
 
 // wantsHelp says whether args ask for help (-h, -help or --help anywhere).
 func wantsHelp(args []string) bool {

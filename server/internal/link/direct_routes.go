@@ -275,7 +275,6 @@ func measureDirect(ctx context.Context, c *Config, eps []Endpoint, active Endpoi
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 	client := hubClient(c, nil, nil)
-	client.Transport.(*http.Transport).DisableKeepAlives = true
 	defer client.CloseIdleConnections()
 	times := make([]time.Duration, len(eps))
 	current := slices.Index(eps, active)
@@ -311,6 +310,7 @@ func verifiedDirectHealth(ctx context.Context, client *http.Client, hub string, 
 	if err != nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.User != nil {
 		return false
 	}
+	req.Close = true // each measurement includes a fresh TLS handshake
 	resp, err := client.Do(req)
 	if err != nil {
 		return false

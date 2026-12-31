@@ -1,4 +1,4 @@
-package node
+package subagentlife
 
 import (
 	"os"
@@ -8,24 +8,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // goneRig is a node's background watch over a fake process table: the claude of session s1 (pid 100, started an hour
 // ago) and the task shells under it, each with the stdout a fake fd lookup reports.
 type goneRig struct {
-	w       *bgWatch
+	w       *Watch
 	shells  map[int]string // shell pid → its stdout; "" when it is no file (a pipe); absent from reads when unreadable
 	hidden  map[int]bool   // shells whose stdout cannot be read at all
 	reads   int            // shells the fd lookup was asked about
-	claudes []claudeProc
+	claudes []Claude
 }
 
 func newGoneRig(shells map[int]string) *goneRig {
-	r := &goneRig{w: &bgWatch{}, shells: shells, hidden: map[int]bool{}, claudes: []claudeProc{{pid: 100, SessionID: "s1"}}}
-	r.w.ps = func() map[int]psRow {
-		m := map[int]psRow{100: {ppid: 1, age: time.Hour, args: "/usr/local/bin/claude --resume"}}
+	r := &goneRig{w: &Watch{}, shells: shells, hidden: map[int]bool{}, claudes: []Claude{{pid: 100, sessionID: "s1"}}}
+	r.w.ps = func() map[int]ProcessRow {
+		m := map[int]ProcessRow{100: {ppid: 1, age: time.Hour, args: "/usr/local/bin/claude --resume"}}
 		for pid := range r.shells {
 			m[pid] = row(100, 30*time.Minute, 0, taskShellArgs)
 			m[pid+1000] = row(pid, 30*time.Minute, 0, "sleep 900")
@@ -49,7 +48,7 @@ func newGoneRig(shells map[int]string) *goneRig {
 func (r *goneRig) settle(status string, tasks ...proto.BackgroundTask) proto.Session {
 	s := proto.Session{SessionID: "s1", Status: status, Background: append([]proto.BackgroundTask(nil), tasks...)}
 	r.w.at = r.w.at.Add(-bgWaitEvery)
-	r.w.settle(&s, func() []claudeProc { return r.claudes })
+	r.w.Settle(&s, func() []Claude { return r.claudes })
 	return s
 }
 
@@ -254,10 +253,10 @@ func TestGoneCommandsNeedOneClaude(t *testing.T) {
 	out := quietOutput(t)
 	old := shellTask("b0", time.Now().Add(-5*time.Hour), out)
 	gone := shellTask("b2", time.Now().Add(-10*time.Minute), out)
-	for name, claudes := range map[string][]claudeProc{
+	for name, claudes := range map[string][]Claude{
 		"none":       nil,
-		"another's":  {{pid: 100, SessionID: "s2"}},
-		"two claude": {{pid: 101, SessionID: "s1"}, {pid: 100, SessionID: "s1"}},
+		"another's":  {{pid: 100, sessionID: "s2"}},
+		"two claude": {{pid: 101, sessionID: "s1"}, {pid: 100, sessionID: "s1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newGoneRig(nil)
@@ -280,7 +279,7 @@ func TestEndGoneKeepsEndedOrder(t *testing.T) {
 	s := proto.Session{Background: []proto.BackgroundTask{{ID: "x", Kind: proto.BackgroundTaskKindShell}, {ID: "y", Kind: proto.BackgroundTaskKindShell},
 		{ID: "old", Kind: proto.BackgroundTaskKindShell}}}
 	s.SetBackgroundEnded(ended)
-	endGone(&s, map[proto.BackgroundTaskID]time.Time{"x": at(58).Add(30 * time.Second), "old": *at(3 * 24 * 60)})
+	EndGone(&s, map[proto.BackgroundTaskID]time.Time{"x": at(58).Add(30 * time.Second), "old": *at(3 * 24 * 60)})
 	wantIDs(t, "running", s.Background, "y")
 	got := s.BackgroundEnded()
 	if len(got) != bgEndedKept || got[0].ID != "b" || got[2].ID != "x" || got[len(got)-1].ID != "h" {
@@ -321,7 +320,7 @@ func TestShellStdoutReadsTaskOutput(t *testing.T) {
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	got := shellStdout([]int{cmd.Process.Pid, 1 << 30})
-	if name := claude.TaskOutputName(got[cmd.Process.Pid]); name != "bq7.output" {
+	if name := taskOutputName(got[cmd.Process.Pid]); name != "bq7.output" {
 		t.Fatalf("stdout %q (%v)", got[cmd.Process.Pid], got)
 	}
 }

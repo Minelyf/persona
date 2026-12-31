@@ -539,7 +539,7 @@ func (c agyCLI) runtimeRow(s *proto.Session, rows []proto.Session, remote, assis
 		if ok {
 			n.agyRuntimeTaskLogs(s, conversation, facts)
 			if u, readable := n.agyTranscriptMetaForList(conversation, facts); readable {
-				if u.Turn().Activity() != "" && !n.live.agyOff.Load() {
+				if u.Turn().Activity() != "" && !n.liveBook.AgyOff() {
 					n.applyAgyActivity(s, u.Turn())
 				}
 				if len(s.Subagents) == 0 && len(u.subagents.Subagents()) > 0 {

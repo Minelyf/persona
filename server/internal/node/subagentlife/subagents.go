@@ -1,9 +1,8 @@
-package node
+package subagentlife
 
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"hash/maphash"
 	"io"
 	"os"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -26,39 +27,17 @@ import (
 
 const subagentSep = "@"
 
-func splitSubagent(id string) (parent, agent string, ok bool) {
+// SplitID splits a session id of the form <parent>@<agent> into its parts.
+func SplitID(id string) (parent, agent string, ok bool) {
 	parent, agent, ok = strings.Cut(id, subagentSep)
-	return parent, agent, ok && validID(parent) && agent != "" && !strings.ContainsAny(agent, "/.\\")
+	return parent, agent, ok && nodeclient.ValidSessionID(parent) && agent != "" && !strings.ContainsAny(agent, "/.\\")
 }
 
-func (n *Node) subagentDir(parent string) string {
-	return subagentDirectory(n.transcriptPath(parent))
-}
-
-func subagentDirectory(p string) string {
+func Directory(p string) string {
 	if p == "" {
 		return ""
 	}
 	return filepath.Join(strings.TrimSuffix(p, ".jsonl"), "subagents")
-}
-
-// subagentFile opens "<parent>@<agent>" as a transcript.
-func (n *Node) subagentFile(id string) (*transcript.File, error) {
-	parent, agent, ok := splitSubagent(id)
-	if !ok {
-		return nil, fmt.Errorf("bad subagent id %q", id)
-	}
-	dir := n.subagentDir(parent)
-	if dir == "" {
-		return nil, noTranscript{parent}
-	}
-	p := filepath.Join(dir, "agent-"+agent+".jsonl")
-	if _, err := os.Stat(p); err != nil {
-		if p = workflowAgentFile(dir, agent); p == "" { // one of a workflow run's agents (workflows.go)
-			return nil, fmt.Errorf("subagent %s not found", agent)
-		}
-	}
-	return transcript.NewSubagentFile(p), nil
 }
 
 type subagentMeta struct {
@@ -73,26 +52,27 @@ type subagentMeta struct {
 	TaskKind     string `json:"taskKind"`      // "in_process_teammate": a team's worker (agent_usage.go)
 }
 
-// subagents lists a session's subagents, newest first; finished ones older than a day are left out (each on its own:
-// a nested one stays listed when its parent is left out).
-func (n *Node) subagents(parent string) []proto.Subagent {
-	return n.subagentsInPass(parent, nil)
+// Meta is an agent-*.meta.json file's parsed contents with private fields.
+type Meta struct {
+	raw subagentMeta
 }
 
-func (n *Node) subagentsInPass(parent string, pass *listFS) []proto.Subagent {
-	path := n.transcriptPath(parent)
-	return subagentsInPass(parent, subagentDirectory(path), pass, n.backgroundScan(path))
-}
+// TaskKind is the meta file's task kind (for example "in_process_teammate").
+func (m Meta) TaskKind() string { return m.raw.TaskKind }
 
-func subagentMetaPaths(dir string, pass *listFS) []string {
+// ParentID is the parent subagent id recorded in the meta file.
+func (m Meta) ParentID() string { return m.raw.ParentID }
+
+// MetaPaths lists the agent meta files in a directory as the pass sees them.
+func MetaPaths(dir string, listDir func(string) ([]string, error)) []string {
 	const pattern = "agent-*.meta.json"
-	// Glob cleans the joined pattern and interprets metacharacters in the parent path too.
-	if filepath.Clean(dir) != dir || strings.ContainsAny(dir, "*?[") ||
+	// Without a list pass the directory is read with Glob, which also handles metacharacters in the parent path.
+	if listDir == nil || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "*?[") ||
 		(filepath.Separator != '\\' && strings.ContainsRune(dir, '\\')) {
 		metas, _ := filepath.Glob(filepath.Join(dir, pattern))
 		return metas
 	}
-	names, _ := pass.dirNames(dir) // Like Glob, use the names read before any directory error.
+	names, _ := listDir(dir) // Like Glob, use the names read before any directory error.
 	var metas []string
 	for _, name := range names {
 		if match, _ := filepath.Match(pattern, name); match {
@@ -102,12 +82,13 @@ func subagentMetaPaths(dir string, pass *listFS) []string {
 	return metas
 }
 
-func subagentsInPass(parent, dir string, pass *listFS, sc *bgScan) []proto.Subagent {
+// List reads the subagents of one session's directory (or a workflow run's) as one list pass sees them.
+func List(parent, dir string, listDir func(string) ([]string, error), isRunning func(id, toolUseID string) (bool, bool)) []proto.Subagent {
 	if dir == "" {
 		return nil
 	}
 	var out []proto.Subagent
-	for _, mp := range subagentMetaPaths(dir, pass) {
+	for _, mp := range MetaPaths(dir, listDir) {
 		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(mp), "agent-"), ".meta.json")
 		jp := filepath.Join(dir, "agent-"+id+".jsonl")
 		st, err := os.Stat(jp)
@@ -119,16 +100,16 @@ func subagentsInPass(parent, dir string, pass *listFS, sc *bgScan) []proto.Subag
 		if time.Since(st.ModTime()) > 24*time.Hour {
 			continue
 		}
-		m, ok := subagentMetaCached(mp)
+		m, ok := ReadMeta(mp)
 		if !ok {
 			continue
 		}
 		// A subagent whose file has not moved for 20 minutes is not running any more (its claude went away).
-		running := !m.Finished && time.Since(st.ModTime()) < 20*time.Minute
-		if running && sc != nil {
-			sc.mu.Lock()
-			running = sc.pending || !sc.meta.SubagentEnded(id, m.ToolUseID)
-			sc.mu.Unlock()
+		running := !m.raw.Finished && time.Since(st.ModTime()) < 20*time.Minute
+		if running && isRunning != nil {
+			if scanRunning, known := isRunning(id, m.raw.ToolUseID); known {
+				running = scanRunning
+			}
 		}
 		edges := subagentEdgesCached(jp, st, false)
 		updated := edges.lastAt
@@ -136,8 +117,8 @@ func subagentsInPass(parent, dir string, pass *listFS, sc *bgScan) []proto.Subag
 			updated = st.ModTime()
 		}
 		out = append(out, proto.Subagent{
-			ID: id, SessionID: parent + subagentSep + id, Type: m.AgentType, Description: m.Description,
-			ToolUseID: m.ToolUseID, ParentID: m.ParentID, Fork: m.Fork, Running: running, Background: m.RequestShape == "background",
+			ID: id, SessionID: parent + subagentSep + id, Type: m.raw.AgentType, Description: m.raw.Description,
+			ToolUseID: m.raw.ToolUseID, ParentID: m.raw.ParentID, Fork: m.raw.Fork, Running: running, Background: m.raw.RequestShape == "background",
 			StartedAt: edges.started, UpdatedAt: updated, LastText: edges.last, Steps: edges.calls, LastTool: edges.latestTool,
 			Model: edges.model, Tokens: edges.tokens,
 		})
@@ -164,14 +145,15 @@ const metaCacheMax = 4096
 type metaMemo struct {
 	size  int64
 	mtime time.Time
-	meta  subagentMeta
+	meta  Meta
 	ok    bool // false: the file did not parse
 }
 
-func subagentMetaCached(path string) (subagentMeta, bool) {
+// ReadMeta reads a cached agent meta file.
+func ReadMeta(path string) (Meta, bool) {
 	st, err := os.Stat(path)
 	if err != nil {
-		return subagentMeta{}, false
+		return Meta{}, false
 	}
 	metaCache.Lock()
 	e, hit := metaCache.m.get(path)
@@ -181,10 +163,11 @@ func subagentMetaCached(path string) (subagentMeta, bool) {
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return subagentMeta{}, false
+		return Meta{}, false
 	}
-	var m subagentMeta
-	ok := json.Unmarshal(b, &m) == nil
+	var raw subagentMeta
+	ok := json.Unmarshal(b, &raw) == nil
+	m := Meta{raw: raw}
 	metaCache.Lock()
 	metaCache.m.put(path, metaMemo{size: st.Size(), mtime: st.ModTime(), meta: m, ok: ok})
 	metaCache.Unlock()
@@ -217,12 +200,12 @@ type edgeMemo struct {
 	off    int64               // where the complete lines read so far end
 	head   []byte              // detects a rewrite even if the new file is larger
 	tools  map[uint64]struct{} // the tool_use ids counted, hashed (toolSeed)
-	edges  subagentEdge
+	edges  Edge
 }
 
-// subagentEdge is what the lists show of a subagent transcript, a subagent's (subagents: its steps are calls, its
+// Edge is what the lists show of a subagent transcript, a subagent's (subagents: its steps are calls, its
 // updated_at lastAt, its last tool latestTool, #5602; its model and tokens, #5030) and a workflow agent's alike.
-type subagentEdge struct {
+type Edge struct {
 	started, lastAt time.Time
 	last, model     string
 	latestTool      *proto.WorkflowTool // never written to once set: snapshots share it
@@ -235,7 +218,7 @@ var toolSeed = maphash.MakeSeed()
 // subagentEdgesCached is path's metadata, a subagent's and a workflow agent's alike; they differ only in pacing. A
 // growing subagent's is re-read at most every metaMinInterval; with everyChange (a workflow agent's) whenever it changed
 // (the workflow cache paces those, workflowReadInterval). Either way only the lines gained since the last read are read.
-func subagentEdgesCached(path string, st os.FileInfo, everyChange bool) subagentEdge {
+func subagentEdgesCached(path string, st os.FileInfo, everyChange bool) Edge {
 	edgeCache.Lock()
 	ent, ok := edgeCache.m.get(path)
 	if !ok {
@@ -277,7 +260,7 @@ func subagentEdgesCached(path string, st os.FileInfo, everyChange bool) subagent
 // current says whether e is what a request for the file as st has it gets: the file is as e read it, or, for a
 // paced request (not everyChange), e was read less than metaMinInterval ago.
 func (e *edgeMemo) current(st os.FileInfo, everyChange bool) bool {
-	return e.info != nil && (e.size == st.Size() && e.mtime.Equal(st.ModTime()) || !everyChange && time.Since(e.readAt) < metaMinInterval)
+	return e.info != nil && (e.size == st.Size() && e.mtime.Equal(st.ModTime()) || !everyChange && time.Since(e.readAt) < edgeReadInterval)
 }
 
 // read reads the complete lines the file gained past e.off, up to size, forward: all of them the first time, as tool
@@ -323,7 +306,7 @@ func (e *edgeMemo) read(f *os.File, size int64) {
 		var gotTokens, gotModel bool
 		codexlivetools.BackwardLines(f, lo, hi, usageledger.MaxLine, func(line []byte) bool {
 			var row edgeRow
-			if lineKind(line) != 'a' || json.Unmarshal(line, &row) != nil || row.Type != "assistant" || row.Message == nil {
+			if LineKind(line) != 'a' || json.Unmarshal(line, &row) != nil || row.Type != "assistant" || row.Message == nil {
 				return true
 			}
 			if t, ok := row.tokens(); ok && !gotTokens {
@@ -357,17 +340,18 @@ var (
 	toolUseMark    = []byte(`tool_use"`) // "tool_use" and "server_tool_use" blocks (and a reply's stop_reason)
 )
 
-// lineHead, lineTail: how far from its start and its end lineKind first looks for a line's type. Measured on a real
+// lineHead, lineTail: how far from its start and its end LineKind first looks for a line's type. Measured on a real
 // workflow's 170k lines: a user line's is at 152 bytes, an assistant line's within 1.5 KB of its end.
 const lineHead, lineTail = 512, 2048
 
-// lineKind tells a transcript line's own type without parsing it: 'a' an assistant line, 'u' a user line, 0 another.
+// LineKind tells a transcript line's own type without parsing it: 'a' an assistant line, 'u' a user line, 0 another.
 // It looks where Claude Code puts the type first (a user line's near its start; an assistant line's at its end, after
 // the message; an API request or an attachment says what it is at its start), then through the whole line. It never
 // takes an assistant line for another (its tool calls would go uncounted): what it finds near the start counts only at
 // the line's top level, not in a tool call's input. It may take another line holding a nested message for an assistant
 // line: callers parse those.
-func lineKind(line []byte) byte {
+// LineKind classifies a transcript line's own type: 'a' assistant, 'u' user, 0 other.
+func LineKind(line []byte) byte {
 	head := line[:min(len(line), lineHead)]
 	switch {
 	case topLevelMark(line, head, userMark):
@@ -415,7 +399,7 @@ func (e *edgeMemo) scanLine(line []byte, at lineRef, refs *edgeRefs) {
 	if e.edges.started.IsZero() {
 		e.edges.started = rowTime(line)
 	}
-	switch lineKind(line) {
+	switch LineKind(line) {
 	case 'u':
 		refs.exchange = at
 		return
@@ -467,7 +451,7 @@ func (e *edgeMemo) scanLine(line []byte, at lineRef, refs *edgeRefs) {
 
 // lastText takes an assistant line's last words (transcript.Meta.LastText), true when it has them.
 func (e *edgeMemo) lastText(line []byte) bool {
-	if lineKind(line) != 'a' {
+	if LineKind(line) != 'a' {
 		return false
 	}
 	meta := transcript.Meta{Sidechain: true}
@@ -475,13 +459,13 @@ func (e *edgeMemo) lastText(line []byte) bool {
 	if meta.LastText == "" {
 		return false
 	}
-	e.edges.last = snippet(meta.LastText)
+	e.edges.last = hooks.Snippet(meta.LastText, 200)
 	return true
 }
 
 // exchangeTime takes a user or assistant line's time, true when it is one with a time.
 func (e *edgeMemo) exchangeTime(line []byte) bool {
-	if lineKind(line) == 0 {
+	if LineKind(line) == 0 {
 		return false
 	}
 	var row struct {
@@ -552,4 +536,70 @@ func (r *edgeRow) tokens() (int, bool) {
 		return 0, false
 	}
 	return context + u.Output, true
+}
+
+// edgeReadInterval paces re-reading a growing subagent transcript.
+const edgeReadInterval = 3 * time.Second
+
+// EdgesCached is the cached edge read for a transcript path.
+func EdgesCached(path string, st os.FileInfo, everyChange bool) Edge {
+	return subagentEdgesCached(path, st, everyChange)
+}
+
+// Started is the transcript's first line time.
+func (e Edge) Started() time.Time { return e.started }
+
+// LastAt is the latest exchange line time.
+func (e Edge) LastAt() time.Time { return e.lastAt }
+
+// Last is the latest agent text.
+func (e Edge) Last() string { return e.last }
+
+// Model is the latest usage model.
+func (e Edge) Model() string { return e.model }
+
+// LatestTool is the latest tool call.
+func (e Edge) LatestTool() *proto.WorkflowTool { return e.latestTool }
+
+// Tokens is the summed input/output tokens.
+func (e Edge) Tokens() int { return e.tokens }
+
+// Calls is the number of tool calls.
+func (e Edge) Calls() int { return e.calls }
+
+// MetaCachedStateForTest reports whether a meta file is cached and whether it parsed.
+func MetaCachedStateForTest(path string) (cached, ok bool) {
+	metaCache.Lock()
+	e, found := metaCache.m.get(path)
+	metaCache.Unlock()
+	if !found {
+		return false, false
+	}
+	return true, e.ok
+}
+
+// ExpireEdgeReadForTest forces the next EdgesCached call to re-read, as if the cache were older than the interval.
+func ExpireEdgeReadForTest(path string) {
+	edgeCache.Lock()
+	ent, ok := edgeCache.m.peek(path)
+	edgeCache.Unlock()
+	if !ok {
+		return
+	}
+	ent.mu.Lock()
+	ent.readAt = time.Time{}
+	ent.mu.Unlock()
+}
+
+// EdgeLast is the latest text of a transcript edge read.
+func EdgeLast(path string, st os.FileInfo, everyChange bool) string {
+	return subagentEdgesCached(path, st, everyChange).last
+}
+
+// MetaCachedForTest reports whether a meta file is cached.
+func MetaCachedForTest(path string) bool {
+	metaCache.Lock()
+	_, ok := metaCache.m.get(path)
+	metaCache.Unlock()
+	return ok
 }

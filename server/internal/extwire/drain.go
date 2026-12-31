@@ -13,11 +13,14 @@ type ExtensionDrainRequest struct {
 	Reason       string                `json:"reason,omitempty"`
 }
 
+// DrainErrorMessage is the error text returned when draining an extension process fails.
+type DrainErrorMessage string
+
 type ExtensionDrainItem struct {
 	ID        wireids.ExtensionID `json:"id"`
 	Supported bool                `json:"supported"`
 	Result    wire.DrainResult    `json:"result"`
-	Error     string              `json:"error,omitempty"`
+	Error     DrainErrorMessage   `json:"error,omitempty"`
 	TimedOut  bool                `json:"timed_out,omitempty"`
 }
 

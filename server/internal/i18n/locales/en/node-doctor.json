@@ -92,6 +92,8 @@
   "launchd_smappservice_stale": "Managed by Persona Link.app (SMAppService, ProcessType=Interactive), but launchd is running it as {spawn}",
   "launchd_stale_load": "The LaunchAgent sets ProcessType=Interactive, but launchd still runs Persona's background service with its old loaded settings (spawn type = {spawn})",
   "launchd_unreadable": "Cannot read the LaunchAgent for Persona's background service ({error})",
+  "legacy_service_names_warn": "Unmigrated legacy service definitions found ({count}): {items}",
+  "legacy_service_names_hint": "Re-run the upgrade/install command (hub-systemd.sh, node-launchd.sh install, personad hub setup, or persona-link install) to migrate them to canonical persona service names",
   "list_separator": ", ",
   "node_socket_invalid": "The response is not JSON",
   "node_socket_invalid_hint": "This socket does not belong to Persona; restart Persona on this computer",

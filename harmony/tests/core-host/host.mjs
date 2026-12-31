@@ -26,10 +26,14 @@ export const wire = await import(wireUrl.href);
 
 // The helper's frames: a u32 little-endian length, a tag byte, then the fields.
 const MAX_FRAME = 16 * 1024 * 1024;
-export const Command = {config: 1, create: 2, dispatch: 3, flush: 4, drain: 5, close: 6, reencode: 7, samples: 8, transport: 9, sort: 10, state: 11, projection: 12};
+export const Command = {config: 1, create: 2, dispatch: 3, flush: 4, drain: 5, close: 6, reencode: 7, samples: 8, transport: 9, sort: 10, state: 11, projection: 12, sync: 13};
 export const Record = {ok: 1, error: 2, changed: 3, effect: 4, sample: 5, end: 6};
 export const PayloadKind = {latest: 1, newer: 2, reloaded: 3, older: 4, range: 5, frame: 6};
-const WireType = {Action: 1, ChatEvent: 2, ChatPatch: 3, ChatSnapshot: 4, Config: 5, Effect: 6, ListOp: 7, Request: 8, WireBatch: 9, Payload: 10};
+export const WireType = {
+  Action: 1, ChatEvent: 2, ChatPatch: 3, ChatSnapshot: 4, Config: 5, Effect: 6, ListOp: 7, Request: 8, WireBatch: 9, Payload: 10,
+  SyncCommand: 11, SyncConfig: 12, SyncCursor: 13, SyncDrop: 14, SyncEffect: 15, SyncFrameKind: 16, SyncFrameMeta: 17,
+  SyncInput: 18, SyncMessage: 19, SyncPhase: 20, SyncReply: 21, SyncSocket: 22, SyncState: 23, SyncTimer: 24, SyncTimerKind: 25,
+};
 
 export function frame(tag, ...fields) {
   const body = Buffer.concat([Buffer.of(tag), ...fields]);
@@ -244,6 +248,10 @@ class HostCore {
     return handle;
   }
   async coreDispatch(handle, action) { return this.#flag(await this.#call(Command.dispatch, handleField(handle), action)); }
+  async coreSync(handle, bytes) { return this.#call(Command.sync, handleField(handle), bytes); }
+  async sync(handle, command) {
+    return wire.decodeSyncReply(await this.coreSync(handle, wire.encodeSyncCommand(command)));
+  }
   async coreFlush(handle, timeoutMillis) {
     const timeout = Buffer.alloc(4);
     timeout.writeUInt32LE(timeoutMillis);

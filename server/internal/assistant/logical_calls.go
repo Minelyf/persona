@@ -878,7 +878,7 @@ func (s *Service) segmentEngine(ctx context.Context, machine string) func(string
 // followsDefault is whether conversation session on machine follows its model purpose's default, and that purpose.
 func (s *Service) followsDefault(ctx context.Context, machine, session string) (follows bool, purpose string) {
 	cfg, purposeMachine := s.settings(ctx), machine
-	main := cfg.Main != "" && session == cfg.Main && s.sameConversationMachine(session, cfg.mainRouteMachine(), machine)
+	main := cfg.Main != "" && session == cfg.Main && s.logicalHistory().SameConversationMachine(session, cfg.mainRouteMachine(), machine)
 	if main {
 		purposeMachine = cfg.mainRouteMachine()
 	}
@@ -1235,7 +1235,7 @@ func (w historyWire) PhysicalSameMachine(a, b string) bool { return w.physicalSa
 func (w historyWire) PhysicalAliases(machine string) []string { return w.physicalAliases(machine) }
 
 func (w historyWire) PhysicalLogicalIndex(index map[[2]string]*db.LogicalConversation, machine, session string) (*db.LogicalConversation, error) {
-	return w.physicalLogicalIndex(index, machine, session)
+	return w.logicalHistory().PhysicalLogicalIndex(index, machine, session)
 }
 
 func (w historyWire) LogicalCall(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, bool, error) {
@@ -1445,7 +1445,7 @@ func (w historyWire) RootMachine(machine, session string) string {
 	return w.rootMachine(machine, session)
 }
 func (w historyWire) SameConversationMachine(session, a, b string) bool {
-	return w.sameConversationMachine(session, a, b)
+	return w.logicalHistory().SameConversationMachine(session, a, b)
 }
 func (w historyWire) IsConfirmedVisitor(ctx context.Context, machine, id string) bool {
 	return w.isConfirmedVisitor(ctx, machine, id)

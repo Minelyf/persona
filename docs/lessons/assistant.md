@@ -2309,3 +2309,20 @@ ended the chain. The next connection could start an attempt of the same chain in
   done. A newer message that came in between has already cancelled whatever it found, and does not look again.
 - To hold such a gap open in a test, keep a lock the second step needs, or act from the line it logs. No seam in the product
   is needed.
+
+## A retained input has a public conversation and a physical owner (#51723)
+
+A logical conversation's root `(machine, session)` never changes, but its active segment does. Three stores keep
+different keys: manager-kept records live in one session-keyed book and carry the machine that refused them, Agent-held
+rows live under the physical machine and native session, and logical queue rows are keyed by the public root. After a
+move, looking up either of the first two by the root id can miss the record; copying its stale machine into the
+`SessionView` also makes fleet decoration discard an otherwise correct bubble.
+
+- Resolve retained records through the logical segment index before merging them into a root, and keep the root's
+  `MachineID` on that view. If an old record names the public session but a machine no longer present in the segment
+  list, bind it only when that session id identifies exactly one live root; never guess between same-named roots.
+- Owner actions must update the book key that actually holds the message. A Retry sends to the currently `Active()`
+  physical segment, while Delete removes the stored copy and publishes so the derived `input_delivery_failed` block
+  clears after the last failure.
+- Merging segment copies is not permission to discard `waiting` records. Only a terminal failure with no logical
+  `reason` produces `input_delivery_failed`; ordinary `receipt_expired` queue rows keep their existing semantics.

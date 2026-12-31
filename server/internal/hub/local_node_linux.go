@@ -36,7 +36,7 @@ func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder,
 	var first error
 	for _, scope := range services.Scopes() {
 		units := scope.Units()
-		for _, name := range []string{"personad-node.service", "persona-node.service", compat.HubService + "-node.service"} {
+		for _, name := range []string{"persona-node.service", "personad-node.service", compat.HubService + "-node.service"} {
 			unit, ok := units[name]
 			if !ok {
 				continue

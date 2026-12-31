@@ -576,7 +576,7 @@ func resolveDeployTarget(bin string) string {
 // Must remain a single line because deployScript wraps it with anyShellQuote
 // and csh/tcsh reject newlines inside quotes.
 const reloadLegacyResident = `if [ -d /proc ] && command -v systemctl >/dev/null; then ` +
-	`for unit in personad-node.service persona-node.service ` + compat.HubService + `-node.service; do ` +
+	`for unit in persona-node.service personad-node.service ` + compat.HubService + `-node.service; do ` +
 	`pid=$(systemctl --user show --property=MainPID --value "$unit" 2>/dev/null) || continue; ` +
 	`case "$pid" in ''|*[!0-9]*) continue;; esac; ` +
 	`[ "$pid" -gt 1 ] || continue; ` +

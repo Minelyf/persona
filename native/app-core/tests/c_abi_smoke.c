@@ -4,13 +4,14 @@
 // sort's three iOS-derived held cases (#9033), answer + display_answer (15 + 9 cases), stream_chunks (21), turns (57 static cases with the checked-in current-iOS
 // overlay applied here, never in the core), task_index (5 complete expected objects plus the background receipt), and
 // viewed_images (ordinary post-overlay plus source-derived folded expected objects), and recents (all 11 conversation
-// plus 10 setup complete expected objects, #9654).
+// plus 10 setup complete expected objects, #9654). The sync-driver replay independently encodes bincode requests
+// and complete expected replies from the JSON inputs and expectations; no Rust test helper supplies either side.
 // The stream_repair replay (22 fence + 19 marker/boundary + 39 table/boundary complete objects) mirrors the Apple
 // Swift assertions and existing JNI-derived boundaries. The separate plain_open_fence replay (#9563) uses #9515's
 // five explicit Apple assertions and 31 source-derived controls. Expectations are independently transcribed from Apple
 // tests/source and that replay, never derived from the Rust output. Every object compares both `repaired` and `end`.
-// Expected objects are compared completely: both sides are parsed and re-serialized canonically (sorted object keys,
-// compact separators), so object key order is insignificant while every value, array order and Unicode string is exact.
+// JSON projections compare whole objects after canonical serialization (sorted keys, compact separators). The sync
+// replay checks exact bytes, including every state field, ordered ticket, query pair and action.
 // Malformed inputs must return an empty buffer and a deliberately wrong expectation must be detected, per domain.
 //
 // This is Linux host C ABI evidence only, not Swift importer, Apple ABI, NAPI, device or performance evidence.
@@ -1834,6 +1835,236 @@ static void check_recents(const char *fixtures) {
     puts("c-abi: recents 11 conversation + 10 setup complete expected objects; negatives rejected");
 }
 
+/* ---------- sync driver: independent fixed-width bincode for commands AND expected replies ---------- */
+
+static void sync_bits(Buffer *b, uint64_t n, unsigned width) {
+    for (unsigned i = 0; i < width; i++, n >>= 8) buf_char(b, (char)(n & 255));
+}
+
+static void sync_int(Buffer *b, const JValue *v, unsigned width) {
+    long n;
+    if (!jint(v, &n) || (width == 2 && (n < 0 || n > UINT16_MAX)) ||
+        (width == 4 && (n < 0 || (uint64_t)n > UINT32_MAX))) { b->failed = 1; return; }
+    sync_bits(b, (uint64_t)n, width);
+}
+
+static void sync_string(Buffer *b, const JValue *v) {
+    if (!jstr(v)) { b->failed = 1; return; }
+    sync_bits(b, v->u.string.length, 8);
+    buf_put(b, v->u.string.text, v->u.string.length);
+}
+
+static void sync_bool(Buffer *b, const JValue *v) {
+    int flag;
+    if (!jbool(v, &flag)) { b->failed = 1; return; }
+    buf_char(b, (char)flag);
+}
+
+static int sync_some(Buffer *b, const JValue *v) {
+    int present = v && v->kind != J_NULL;
+    buf_char(b, (char)present);
+    return present;
+}
+
+static int sync_tag(Buffer *b, const JValue *v, const char *const names[]) {
+    for (int i = 0; names[i]; i++) {
+        if (jstr(v) && strcmp(jstr(v), names[i]) == 0) { sync_bits(b, (uint64_t)i, 4); return i; }
+    }
+    b->failed = 1;
+    return -1;
+}
+
+static void sync_config(Buffer *b, const JValue *v) {
+    sync_int(b, jget(v, "hub"), 8);
+    sync_int(b, jget(v, "credential"), 8);
+}
+
+static void sync_timer(Buffer *b, const JValue *v) {
+    static const char *const kinds[] = {"reconnect", "grace", "phase", "suspend", NULL};
+    sync_tag(b, jget(v, "kind"), kinds);
+    sync_int(b, jget(v, "id"), 8);
+    sync_int(b, jget(v, "at"), 8);
+}
+
+static void sync_step(Buffer *b, const JValue *v) {
+    static const char *const kinds[] = {"connect", "renew_credential", "foreground", "background", "wake_push",
+        "ensure_connected", "reconnect_now", "network_path", "frame", "socket_health", "socket_failed", "tick", NULL};
+    static const char *const frames[] = {"hello", "broadcast", "restarting", "private_extension", NULL};
+    sync_bits(b, 1, 4); /* Step */
+    sync_int(b, jget(v, "now"), 8);
+    int kind = sync_tag(b, jget(v, "kind"), kinds);
+    if (kind >= 8 && kind <= 10) sync_int(b, jget(v, "generation"), 8);
+    switch (kind) {
+        case 0: sync_config(b, jget(v, "config")); break;
+        case 1: sync_int(b, jget(v, "old"), 8); sync_int(b, jget(v, "new"), 8); break;
+        case 7: sync_bool(b, jget(v, "up")); break;
+        case 8: {
+            const JValue *meta = jget(v, "meta");
+            sync_tag(b, jget(meta, "kind"), frames);
+            if (sync_some(b, jget(meta, "stream"))) sync_string(b, jget(meta, "stream"));
+            if (sync_some(b, jget(meta, "seq"))) sync_int(b, jget(meta, "seq"), 8);
+            if (jget(meta, "resumed")) sync_bool(b, jget(meta, "resumed")); else buf_char(b, 0);
+            break;
+        }
+        case 9: sync_bool(b, jget(v, "stalled")); break;
+        case 10: {
+            if (sync_some(b, jget(v, "close_code"))) sync_int(b, jget(v, "close_code"), 2);
+            if (sync_some(b, jget(v, "http_status"))) sync_int(b, jget(v, "http_status"), 2);
+            if (jget(v, "closed_quiet")) sync_bool(b, jget(v, "closed_quiet")); else buf_char(b, 0);
+            const JValue *jitter = jget(v, "jitter");
+            if (!jitter || jitter->kind != J_NUMBER) { b->failed = 1; return; }
+            double value = strtod(jitter->u.number.text, NULL);
+            uint64_t bits;
+            _Static_assert(sizeof(value) == sizeof(bits), "sync jitter needs binary64");
+            memcpy(&bits, &value, sizeof(bits));
+            sync_bits(b, bits, 8);
+            break;
+        }
+        case 11: sync_timer(b, jget(v, "timer")); break;
+    }
+    buf_char(b, 1); /* inspect */
+}
+
+static const char *const sync_phases[] = {"online", "waiting", "connecting", "rejected", NULL};
+
+static void sync_state(Buffer *b, const JValue *v) {
+    static const char *const sockets[] = {"idle", "connecting", "connected", "failed", NULL};
+    const JValue *cursor = jget(v, "cursor"), *drop = jget(v, "drop"), *timers = jget(v, "timers");
+    if (jcount(v) != 16 || !cursor || !drop || !jget(v, "config") || !timers || timers->kind != J_ARRAY) b->failed = 1;
+    buf_char(b, 1); /* Some(state) */
+    if (sync_some(b, jget(v, "config"))) sync_config(b, jget(v, "config"));
+    sync_tag(b, jget(v, "socket"), sockets);
+    sync_int(b, jget(v, "generation"), 8);
+    if (sync_some(b, cursor)) { sync_string(b, jget(cursor, "stream")); sync_int(b, jget(cursor, "seq"), 8); }
+    sync_bool(b, jget(v, "resumed"));
+    sync_bool(b, jget(v, "stalled"));
+    sync_bool(b, jget(v, "rejected"));
+    sync_bool(b, jget(v, "restart_notice"));
+    sync_int(b, jget(v, "backoff_ms"), 8);
+    if (sync_some(b, drop)) {
+        sync_int(b, jget(drop, "origin"), 8);
+        sync_int(b, jget(drop, "since"), 8);
+        sync_bool(b, jget(drop, "restart"));
+        sync_int(b, jget(drop, "fast_tries"), 4);
+        sync_int(b, jget(drop, "tries"), 4);
+        sync_bool(b, jget(drop, "grace_over"));
+    }
+    sync_bool(b, jget(v, "background"));
+    sync_bool(b, jget(v, "suspended"));
+    sync_bool(b, jget(v, "network_up"));
+    sync_tag(b, jget(v, "shown"), sync_phases);
+    sync_int(b, jget(v, "timer_serial"), 8);
+    sync_bits(b, jcount(timers), 8);
+    for (size_t i = 0; i < jcount(timers); i++) sync_timer(b, jat(timers, i));
+}
+
+static void sync_actions(Buffer *b, const JValue *actions) {
+    static const char *const names[] = {"open_socket", "close_socket", "send_ws", "did_connect", "ping", "schedule",
+        "cancel_timer", "show_phase", NULL};
+    static const char *const messages[] = {"client_hello", NULL};
+    if (!actions || actions->kind != J_ARRAY) { b->failed = 1; return; }
+    sync_bits(b, jcount(actions), 8);
+    for (size_t i = 0; i < jcount(actions); i++) {
+        const JValue *a = jat(actions, i);
+        int tag = sync_tag(b, jget(a, "kind"), names);
+        if (tag < 5) sync_int(b, jget(a, "generation"), 8);
+        switch (tag) {
+            case 0: {
+                sync_config(b, jget(a, "config"));
+                const JValue *query = jget(a, "query");
+                if (!query || query->kind != J_ARRAY) b->failed = 1;
+                sync_bits(b, jcount(query), 8);
+                for (size_t j = 0; j < jcount(query); j++) {
+                    const JValue *pair = jat(query, j);
+                    if (jcount(pair) != 2) b->failed = 1;
+                    sync_string(b, jat(pair, 0));
+                    sync_string(b, jat(pair, 1));
+                }
+                break;
+            }
+            case 1: sync_int(b, jget(a, "code"), 2); break;
+            case 2: sync_tag(b, jget(a, "message"), messages); break;
+            case 3: sync_bool(b, jget(a, "refetch")); break;
+            case 5: case 6: sync_timer(b, jget(a, "timer")); break;
+            case 7: sync_tag(b, jget(a, "phase"), sync_phases); break;
+        }
+    }
+}
+
+static int sync_matches(PersonaCoreBytes result, const Buffer *expected) {
+    return !expected->failed && expected->length > 0 && result.data && result.length == expected->length &&
+        memcmp(result.data, expected->data, result.length) == 0;
+}
+
+static void check_sync(const char *fixtures) {
+    static const struct { const char *file; size_t count; } topics[] = {
+        {"event_cursor", 4}, {"lifecycle", 3}, {"reconnect_backoff", 4},
+    };
+    static const struct { const char *name; size_t steps; } manifest[] = {
+        {"resumed_stream_and_replay", 11}, {"new_stream_full_and_unnumbered", 10}, {"config_and_credential", 11},
+        {"empty_stream_hello_never_resumes", 4}, {"two_background_wakes", 11}, {"foreground_at_wake_deadline", 9},
+        {"path_change_and_stalled_socket", 17}, {"ordinary_and_rejected", 17}, {"ordinary_drop", 13},
+        {"restart_fast_window", 12}, {"restart_extends_an_existing_drop", 9},
+    };
+    size_t index = 0, steps = 0;
+    for (size_t t = 0; t < sizeof(topics) / sizeof(*topics); t++) {
+        char path[4096];
+        snprintf(path, sizeof(path), "%s/sync-driver/%s.json", fixtures, topics[t].file);
+        JValue *doc = load_json(path);
+        const JValue *cases = jget(doc, "cases");
+        long version;
+        if (!jint(jget(doc, "version"), &version) || version != 1 || jcount(cases) != topics[t].count) {
+            fail("sync", topics[t].file, "wrong version or case count"); jfree(doc); return;
+        }
+        for (size_t i = 0; i < jcount(cases); i++, index++) {
+            const JValue *c = jat(cases, i), *input = jget(c, "input"), *events = jget(input, "events");
+            const JValue *expected = jget(c, "expected");
+            const char *name = jstr(jget(c, "name"));
+            if (!name || index >= sizeof(manifest) / sizeof(*manifest) || strcmp(name, manifest[index].name) ||
+                jcount(events) != manifest[index].steps || jcount(events) != jcount(expected)) {
+                fail("sync", topics[t].file, "case or step manifest changed"); jfree(doc); return;
+            }
+            PersonaCore *core = persona_core_new((PersonaCoreHost){0}, NULL, 0);
+            if (!core) { fail("sync", name, "create failed"); jfree(doc); return; }
+            for (size_t j = 0; j <= jcount(events); j++) {
+                Buffer command = {0}, want = {0};
+                if (!j) {
+                    sync_bits(&command, 0, 4); /* Start */
+                    sync_string(&command, jget(input, "features"));
+                    sync_state(&want, jget(input, "initial"));
+                    sync_bits(&want, 0, 8);
+                } else {
+                    sync_step(&command, jat(events, j - 1));
+                    sync_state(&want, jget(jat(expected, j - 1), "state"));
+                    sync_actions(&want, jget(jat(expected, j - 1), "actions"));
+                    steps++;
+                }
+                if (!command.failed && command.length) {
+                    const uint8_t *bytes = (const uint8_t *)command.data;
+                    PersonaCoreBytes bad = persona_core_sync(core, bytes, command.length - 1);
+                    if (bad.data || bad.length || bad.capacity) fail("sync", name, "accepted truncated command");
+                    persona_core_bytes_free(bad);
+                    PersonaCoreBytes reply = persona_core_sync(core, bytes, command.length);
+                    if (!sync_matches(reply, &want)) {
+                        fprintf(stderr, "sync checkpoint %zu: ", j);
+                        fail("sync", name, "complete reply bytes differ");
+                    } else {
+                        want.data[want.length - 1] ^= 1;
+                        if (sync_matches(reply, &want)) fail("sync", name, "wrong expectation matched");
+                    }
+                    persona_core_bytes_free(reply);
+                } else fail("sync", name, "invalid fixture command");
+                buf_free(&command);
+                buf_free(&want);
+            }
+            persona_core_free(core);
+        }
+        jfree(doc);
+    }
+    if (index != 11 || steps != 124) fail("sync", "manifest", "incomplete replay");
+    if (!failures) printf("c-abi: sync driver %zu cases, %zu complete checkpoints; negatives rejected\n", index, steps);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: c_abi_smoke <spec/fixtures directory>\n");
@@ -1846,6 +2077,7 @@ int main(int argc, char **argv) {
         "lines/queued.json", "lines/rebuild.json", "lines/structure.json", "lines/tasks.json",
         "lines/wakes.json", "lines/work.json", "wire-envelope/frames.json",
         "recents/recent_conversations.json", "recents/recent_setups.json",
+        "sync-driver/event_cursor.json", "sync-driver/lifecycle.json", "sync-driver/reconnect_backoff.json",
     };
     for (size_t i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
         char path[4096];
@@ -1870,6 +2102,7 @@ int main(int argc, char **argv) {
     check_transport_envelope(argv[1]);
     check_viewed_images(argv[1]);
     check_recents(argv[1]);
+    check_sync(argv[1]);
     if (failures) {
         fprintf(stderr, "c-abi-smoke: FAIL %d check(s)\n", failures);
         return 1;

@@ -969,7 +969,10 @@ install_node() {
 
 # node_runs_persona_node: this computer's node service (the systemd unit or launchd agent, whoever set it up) runs persona-node.
 node_runs_persona_node() {
-	for f in "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/personad-node.service" "$HOME/Library/LaunchAgents/com.persona.node.plist"; do
+	for f in \
+		"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/persona-node.service" \
+		"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/personad-node.service" \
+		"$HOME/Library/LaunchAgents/com.persona.node.plist"; do
 		if [ -f "$f" ] && grep -q '/persona-node[" <]' "$f"; then return 0; fi
 	done
 	return 1

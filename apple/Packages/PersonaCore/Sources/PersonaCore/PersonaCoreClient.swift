@@ -110,6 +110,18 @@ public final class PersonaCoreClient: @unchecked Sendable {
         }
     }
 
+    /// Start one sync group, then step it in order. This waits for the worker; use a serial background
+    /// executor, never the main actor or a callback. Closing the client discards the driver.
+    public func sync(_ command: SyncCommand) throws -> SyncReply {
+        let input = try command.bincodeSerialize()
+        // Don't hold the client lock while waiting: an earlier worker callback can use this client.
+        let handle = try withHandle { $0 }
+        let bytes = input.withUnsafeBufferPointer { persona_core_sync(handle, $0.baseAddress, $0.count) }
+        defer { persona_core_bytes_free(bytes) }
+        guard let data = bytes.data else { throw PersonaCoreError.dispatchFailed }
+        return try SyncReply.bincodeDeserialize(input: Array(UnsafeBufferPointer(start: data, count: bytes.length)))
+    }
+
     public func drain(chat: String) throws -> ChatPatch {
         let chat = Array(chat.utf8)
         return try withHandle { handle in

@@ -12,9 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"pgregory.net/rapid"
 )
 
 // carried records what went to a runtime, before it answers as says has it.
@@ -209,4 +212,128 @@ func TestAnUnconfirmedStartGetsNothing(t *testing.T) {
 	if len(pipe.lines) != 2 || !strings.Contains(pipe.lines[0], `"uuid":"held-1"`) || strings.Contains(pipe.lines[1], "held-1") {
 		t.Fatalf("wrote %q", pipe.lines)
 	}
+}
+
+func TestColdAgyInputRequiresDirectRecoverableDeviceSend(t *testing.T) {
+	const id = "agy-session"
+	row := proto.Session{SessionID: id, Status: proto.StatusDone}
+	ctx := runtimeextras.WithClientMsgID(t.Context(), "msg")
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	migration := runtimeextras.WithAgyMigrateAuthMode(ctx, json.RawMessage(`{"migrate_auth_mode":"invalid"}`))
+	for _, tc := range []struct {
+		name                string
+		ctx                 context.Context
+		direct, recoverable bool
+		active              *bool
+		want                bool
+	}{
+		{"cold", ctx, true, true, proto.Bool(false), true},
+		{"warm", ctx, true, true, proto.Bool(true), false},
+		{"unknown", ctx, true, true, nil, false},
+		{"no id", t.Context(), true, true, proto.Bool(false), false},
+		{"kept", ctx, false, true, proto.Bool(false), false},
+		{"not recoverable", ctx, true, false, proto.Bool(false), false},
+		{"canceled", canceled, true, true, proto.Bool(false), false},
+		{"auth migration", migration, true, true, proto.Bool(false), false},
+	} {
+		var active map[string]bool
+		if tc.active != nil {
+			active = map[string]bool{id: *tc.active}
+		}
+		if got := DeferColdAgyInput(tc.ctx, tc.direct, tc.recoverable, row, active); got != tc.want {
+			t.Errorf("%s: deferred = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Start with a valid follow-up so each blocker must suffice on its own. Also
+// combine blockers in random order and check that a kept replay never defers.
+func TestColdAgyInputEligibilityRapid(t *testing.T) {
+	type input struct {
+		ctx                                context.Context
+		local, noOwnerData, public, router bool
+		inbox, readOnly, first             bool
+		row                                proto.Session
+		text                               string
+		images, skills                     int
+		owns, turnActive                   bool
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		const id = "agy-session"
+		cold := map[string]bool{id: false}
+		base := input{
+			ctx:   runtimeextras.WithClientMsgID(t.Context(), "msg"),
+			local: true,
+			row: proto.Session{
+				SessionID: id,
+				Status:    rapid.SampledFrom([]string{proto.StatusIdle, proto.StatusDone}).Draw(rt, "status"),
+				State:     rapid.SampledFrom([]string{"", proto.StateIdle, proto.StateUnread}).Draw(rt, "state"),
+			},
+			text: "follow up", images: rapid.IntRange(0, 3).Draw(rt, "images"), owns: true,
+		}
+		if rapid.Bool().Draw(rt, "explicit send") {
+			base.row.Capabilities = &proto.SessionCapabilities{Send: true}
+		}
+		deferInput := func(in input, direct bool) bool {
+			scope := NewAgyInputScope(in.local, in.noOwnerData, in.public, in.router, in.inbox, in.readOnly, in.first)
+			return scope.CanDefer(in.ctx, in.text, in.images, in.skills,
+				func() bool { return in.owns }, func() bool { return in.turnActive }) &&
+				DeferColdAgyInput(in.ctx, direct, true, in.row, cold)
+		}
+		if !deferInput(base, true) || deferInput(base, false) {
+			rt.Fatal("only the initial device send may yield to durable intake")
+		}
+		count := rapid.IntRange(1, 8).Draw(rt, "count")
+		blockers := []struct {
+			name  string
+			apply func(*input)
+		}{
+			{"remote", func(i *input) { i.local = false }},
+			{"guest or visitor", func(i *input) { i.noOwnerData = true }},
+			{"public", func(i *input) { i.public = true }},
+			{"router", func(i *input) { i.router = true }},
+			{"inbox", func(i *input) { i.inbox = true }},
+			{"read only", func(i *input) { i.readOnly = true }},
+			{"first input", func(i *input) { i.first = true }},
+			{"interjection", func(i *input) { i.ctx = sessionassistant.WithInterject(i.ctx, true) }},
+			{"selected skills", func(i *input) { i.skills = count }},
+			{"command", func(i *input) { i.text, i.images = "/compact", 0 }},
+			{"lost ownership", func(i *input) { i.owns = false }},
+			{"active turn", func(i *input) { i.turnActive = true }},
+			{"archived", func(i *input) { i.row.Archived = true }},
+			{"subagent", func(i *input) { i.row.IsSubagent = true }},
+			{"starting", func(i *input) { i.row.Starting = true }},
+			{"start error", func(i *input) { i.row.StartError = "failed" }},
+			{"unreported session", func(i *input) { i.row.SessionID = "other-session" }},
+			{"unknown status", func(i *input) { i.row.Status = "" }},
+			{"offline", func(i *input) { i.row.Status = proto.StatusOffline }},
+			{"working", func(i *input) { i.row.Status = proto.StatusWorking }},
+			{"blocked", func(i *input) { i.row.Status = proto.StatusBlocked }},
+			{"working state", func(i *input) { i.row.State = proto.StateWorking }},
+			{"needs input", func(i *input) { i.row.State = proto.StateNeedsYou }},
+			{"pending interaction", func(i *input) { i.row.PendingInteractions = count }},
+			{"queued", func(i *input) { i.row.Queued = []string{"earlier"} }},
+			{"background working", func(i *input) { i.row.BackgroundWorking = true }},
+			{"background waiting", func(i *input) { i.row.BackgroundWaiting = true }},
+			{"background task", func(i *input) { i.row.Background = []proto.BackgroundTask{{}} }},
+			{"task wake", func(i *input) { i.row.WokeByTask = true }},
+			{"loop", func(i *input) { i.row.Loop = &proto.LoopInfo{} }},
+			{"running subagent", func(i *input) { i.row.Subagents = []proto.Subagent{{Running: true}} }},
+			{"running workflow", func(i *input) { i.row.Workflows = []proto.Workflow{{Running: true}} }},
+			{"awaiting first message", func(i *input) { i.row.AwaitingFirstMessage = true }},
+			{"launcher switch", func(i *input) { i.row.SetPendingChanges(&proto.PendingSwitch{}, nil) }},
+			{"compacting", func(i *input) { i.row.Compaction = &proto.Compaction{State: proto.CompactionRunning} }},
+			{"send denied", func(i *input) { i.row.Capabilities = &proto.SessionCapabilities{Send: false} }},
+		}
+		combined := base
+		for _, b := range rapid.Permutation(blockers).Draw(rt, "order") {
+			single := base
+			b.apply(&single)
+			b.apply(&combined)
+			if deferInput(single, true) || deferInput(combined, true) {
+				rt.Fatalf("deferred after %s", b.name)
+			}
+		}
+	})
 }

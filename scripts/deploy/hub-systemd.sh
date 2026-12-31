@@ -70,8 +70,15 @@ if [ -z "${_PERSONA_HUB_UNIT:-}" ]; then
   eval "$_env"; unset _env
 fi
 ROOT="$_PERSONA_STATE_DIR"
-BIN="$_PERSONA_HUB_BIN"
-UNIT="$_PERSONA_HUB_UNIT"
+BIN="${_PERSONA_HUB_CANONICAL_BIN:-$_PERSONA_HUB_BIN}"
+if [ ! -x "$BIN" ] && [ -x "$_PERSONA_HUB_BIN" ]; then
+  BIN="$_PERSONA_HUB_BIN"
+fi
+UNIT="${_PERSONA_HUB_CANONICAL_UNIT:-$_PERSONA_HUB_UNIT}"
+LEGACY_UNIT="${_PERSONA_HUB_LEGACY_UNIT:-}"
+if [ -z "$LEGACY_UNIT" ] && [ "$_PERSONA_HUB_UNIT" != "$UNIT" ]; then
+  LEGACY_UNIT="$_PERSONA_HUB_UNIT"
+fi
 SPLIT_HUB="$ROOT/bin/persona-hub"
 # The programs a deploy replaces besides personad: a hub run as persona-hub goes back on all of them (switch_or_restart).
 SPLIT_PROGRAMS=(persona-hub persona-manager)
@@ -154,7 +161,8 @@ switch_or_restart() {
 if [ "$(uname -s)" = Darwin ] && ! command -v systemctl >/dev/null 2>&1; then
   # A Mac hub runs under a launchd agent the user set up (no systemd): restart the one whose program is this root's
   # personad with "hub", or its persona-hub (through ~/.persona or another path to it, whichever the agent names).
-  # Nothing is installed here.
+  # A former hub launchd label is smoothly migrated to com.persona.hub while preserving its program path (for macOS TCC)
+  # and custom EnvironmentVariables.
   found=$(python3 - <<'PY'
 import glob, os, plistlib
 bin_dir = os.path.join(os.environ['PERSONA_HOME'], 'bin')
@@ -170,20 +178,59 @@ for path in sorted(glob.glob(os.path.expanduser('~/Library/LaunchAgents/*.plist'
     run = job.get('Program') or (argv[0] if argv else '')
     program, args = (os.path.realpath(os.path.expanduser(run)) if run else ''), argv[1:]
     if program == personad and args[:1] == ['hub']:
-        print('personad\t' + job.get('Label', ''))
+        print('personad\t' + job.get('Label', '') + '\t' + path)
         break
     # persona-hub runs the hub with no arguments, "run", or personad's "hub [run]".
     if program == split and args in ([], ['run'], ['hub'], ['hub', 'run']):
-        print('persona-hub\t' + job.get('Label', ''))
+        print('persona-hub\t' + job.get('Label', '') + '\t' + path)
         break
 PY
 )
-  label=${found#*$'\t'}
+  kind=${found%%$'\t'*}
+  rest=${found#*$'\t'}
+  label=${rest%%$'\t'*}
+  plist_path=${rest#*$'\t'}
   if [ -z "$found" ] || [ -z "$label" ]; then
     echo "hub: no launchd agent in ~/Library/LaunchAgents runs $ROOT/bin/personad hub or $SPLIT_HUB; restart the hub yourself" >&2
     exit 1
   fi
-  [ "${found%%$'\t'*}" != persona-hub ] || use_split_hub
+  [ "$kind" != persona-hub ] || use_split_hub
+  CANONICAL_LABEL="${_PERSONA_HUB_CANONICAL_LABEL:-com.persona.hub}"
+  LEGACY_LABEL="${_PERSONA_HUB_LEGACY_LABEL:-}"
+  if [ -n "$LEGACY_LABEL" ] && [ "$label" = "$LEGACY_LABEL" ]; then
+    CANONICAL_PLIST="$HOME/Library/LaunchAgents/$CANONICAL_LABEL.plist"
+    if [ -e "$CANONICAL_PLIST" ] || [ -L "$CANONICAL_PLIST" ]; then
+      echo "hub: both launchd agents exist ($CANONICAL_LABEL and $LEGACY_LABEL); remove the inactive duplicate explicitly" >&2
+      exit 1
+    fi
+    DOMAIN="gui/$(id -u)"
+    python3 - "$plist_path" "$CANONICAL_PLIST" "$CANONICAL_LABEL" "$ROOT" "${_PERSONA_LEGACY_HOME_KEY:-}" <<'PY'
+import os, plistlib, sys
+src, dst, canonical_label, root, legacy_home = sys.argv[1:6]
+with open(src, 'rb') as f:
+    job = plistlib.load(f)
+job['Label'] = canonical_label
+env = dict(job.get('EnvironmentVariables') or {})
+env['PERSONA_HOME'] = root
+if legacy_home and legacy_home in env:
+    del env[legacy_home]
+job['EnvironmentVariables'] = env
+tmp = dst + '.migrate-new'
+with open(tmp, 'wb') as f:
+    plistlib.dump(job, f)
+os.replace(tmp, dst)
+PY
+    launchctl bootout "$DOMAIN/$LEGACY_LABEL" 2>/dev/null || true
+    if ! launchctl bootstrap "$DOMAIN" "$CANONICAL_PLIST"; then
+      rm -f "$CANONICAL_PLIST"
+      launchctl bootstrap "$DOMAIN" "$plist_path" 2>/dev/null || true
+      echo "hub: failed to migrate launchd agent $LEGACY_LABEL to $CANONICAL_LABEL; restored $LEGACY_LABEL" >&2
+      exit 1
+    fi
+    rm -f "$plist_path"
+    echo "hub: migrated launchd agent $LEGACY_LABEL -> $CANONICAL_LABEL"
+    exit 0
+  fi
   switch_or_restart && exit 0
   launchctl kickstart -k "gui/$(id -u)/$label"
   echo "hub: restarted launchd agent $label"
@@ -195,26 +242,31 @@ fi
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SOCKET_FILE="$UNIT_DIR/$UNIT.socket"
 SERVICE_FILE="$UNIT_DIR/$UNIT.service"
+SOURCE_SERVICE_FILE="$SERVICE_FILE"
+if [ -n "$LEGACY_UNIT" ]; then
+  SOURCE_SERVICE_FILE="$UNIT_DIR/$LEGACY_UNIT.service"
+fi
 socket_before=$(cat "$SOCKET_FILE" 2>/dev/null || true)
 service_before=$(cat "$SERVICE_FILE" "$SERVICE_FILE.d/90-persona-compat.conf" 2>/dev/null || true)
 # The program the unit runs now (unit_program): persona-hub stays persona-hub; an ExecStart naming another persona-hub
 # stops the deploy here, before the unit is rewritten.
-runs=$(SPLIT_HUB="$SPLIT_HUB" unit_program "$SERVICE_FILE") || exit 1
+runs=$(SPLIT_HUB="$SPLIT_HUB" unit_program "$SOURCE_SERVICE_FILE") || exit 1
 if [ -n "$runs" ] && [ "$runs" = "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$SPLIT_HUB")" ]; then
   use_split_hub
 fi
-PERSONA_HUB_SOCKET="${PERSONA_HUB_SOCKET:-1}" _PERSONA_HUB_RUNS="$BIN" python3 - <<'PY'
-import glob, json, os, re, shlex, subprocess
+PERSONA_HUB_SOCKET="${PERSONA_HUB_SOCKET:-1}" _PERSONA_HUB_RUNS="$BIN" _PERSONA_HUB_TARGET_UNIT="$UNIT" _PERSONA_HUB_MIGRATE_FROM="$LEGACY_UNIT" python3 - <<'PY'
+import glob, json, os, re, shlex, shutil, subprocess
 from pathlib import Path
 root = os.environ['PERSONA_HOME']
-unit_name = os.environ['_PERSONA_HUB_UNIT']
+unit_name = os.environ['_PERSONA_HUB_TARGET_UNIT']
+legacy_unit = os.environ.get('_PERSONA_HUB_MIGRATE_FROM', '')
 binary = os.environ['_PERSONA_HUB_RUNS']
 # personad runs the hub as `personad hub`, persona-hub (the hub's own program) as `persona-hub run`.
 split = os.path.basename(binary) == 'persona-hub'
 command = ' run' if split else ' hub'
 description = 'Persona hub (persona-hub)' if split else 'Persona hub (personad)'
-legacy_home = os.environ['_PERSONA_LEGACY_HOME_KEY']
-legacy_edge = os.environ['_PERSONA_LEGACY_EDGE_KEY']
+legacy_home = os.environ.get('_PERSONA_LEGACY_HOME_KEY', '')
+legacy_edge = os.environ.get('_PERSONA_LEGACY_EDGE_KEY', '')
 def systemd_major():
     try:
         out = subprocess.check_output(['systemctl', '--version'], text=True, stderr=subprocess.DEVNULL, timeout=2)
@@ -234,6 +286,12 @@ def quote(value):
 def stream(addr):
     # hub.json's Go address as a ListenStream: ":18660" (every address) is just the port for systemd.
     return addr[1:] if addr.startswith(':') else addr
+def rewrite_unit_refs(text, old_base, new_base):
+    if not old_base or old_base == new_base:
+        return text
+    text = text.replace(old_base + '.socket', new_base + '.socket')
+    text = text.replace(old_base + '.service', new_base + '.service')
+    return text
 try:
     cfg = json.loads((Path(root) / 'hub.json').read_text())
 except (OSError, ValueError):
@@ -247,8 +305,9 @@ unit_dir = Path(os.environ.get('XDG_CONFIG_HOME') or str(Path.home() / '.config'
 # across deploys until it is given again (PERSONA_HUB_EDGE=1 goes back to the edge).
 edge = os.environ.get('PERSONA_HUB_EDGE')
 if edge is None:
-    service_path = unit_dir / (unit_name + '.service')
-    edge_keys = ('PERSONA_HUB_EDGE', legacy_edge)
+    read_unit = legacy_unit or unit_name
+    service_path = unit_dir / (read_unit + '.service')
+    edge_keys = tuple(k for k in ('PERSONA_HUB_EDGE', legacy_edge) if k)
     values, unset = {}, []
     for path in [str(service_path)] + sorted(glob.glob(glob.escape(str(service_path)) + '.d/*.conf')):
         try:
@@ -307,13 +366,40 @@ unit += [
     'Restart=always', 'RestartSec=3', 'TimeoutStopSec=20',
     *protect,
     'Environment=' + quote('PERSONA_HOME=' + root),
-    'Environment=' + quote(legacy_home + '=' + root),
     'Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin',
-    *(['Environment=' + quote(key + '=' + edge) for key in ('PERSONA_HUB_EDGE', legacy_edge)] if edge else []), '',
+    *(['Environment=' + quote('PERSONA_HUB_EDGE=' + edge)] if edge else []), '',
     '[Install]', 'WantedBy=default.target', '',
 ]
 service = unit_dir / (unit_name + '.service')
-if service.exists() and service.read_text() != '\n'.join(unit):
+if legacy_unit:
+    old_service = unit_dir / (legacy_unit + '.service')
+    old_dropin_dir = unit_dir / (legacy_unit + '.service.d')
+    new_dropin_dir = unit_dir / (unit_name + '.service.d')
+    if old_dropin_dir.is_dir():
+        new_dropin_dir.mkdir(parents=True, exist_ok=True)
+        for conf in sorted(old_dropin_dir.glob('*.conf')):
+            target_conf = new_dropin_dir / conf.name
+            if conf.name == '90-persona-compat.conf':
+                continue
+            if not target_conf.exists():
+                target_conf.write_text(rewrite_unit_refs(conf.read_text(), legacy_unit, unit_name))
+    if old_service.exists():
+        # Preserve operator custom lines (EnvironmentFile, credentials, extra settings) from the legacy unit while
+        # rewriting legacy unit references and applying canonical ExecStart/Environment via 90-persona-compat.conf.
+        old_text = rewrite_unit_refs(old_service.read_text(), legacy_unit, unit_name)
+        service.write_text(old_text)
+        dropin = new_dropin_dir / '90-persona-compat.conf'
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text('\n'.join([
+            '[Service]', 'ExecStart=',
+            'ExecStart=' + quote(binary).replace('$', '$$') + command,
+            *protect,
+            'Environment=' + quote('PERSONA_HOME=' + root),
+            *(['Environment=' + quote('PERSONA_HUB_EDGE=' + edge)] if edge else []), '',
+        ]))
+    else:
+        service.write_text('\n'.join(unit))
+elif service.exists() and service.read_text() != '\n'.join(unit):
     # Preserve operator EnvironmentFile, drop-ins, credentials and other service settings.
     dropin = service.with_name(service.name + '.d') / '90-persona-compat.conf'
     dropin.parent.mkdir(parents=True, exist_ok=True)
@@ -321,8 +407,8 @@ if service.exists() and service.read_text() != '\n'.join(unit):
         '[Service]', 'ExecStart=',
         'ExecStart=' + quote(binary).replace('$', '$$') + command,
         *protect,
-        *['Environment=' + quote(key + '=' + root) for key in ('PERSONA_HOME', legacy_home)],
-        *(['Environment=' + quote(key + '=' + edge) for key in ('PERSONA_HUB_EDGE', legacy_edge)] if edge else []), '',
+        'Environment=' + quote('PERSONA_HOME=' + root),
+        *(['Environment=' + quote('PERSONA_HUB_EDGE=' + edge)] if edge else []), '',
     ]))
 else:
     service.write_text('\n'.join(unit))
@@ -342,6 +428,49 @@ elif socket.exists():
 PY
 socket_after=$(cat "$SOCKET_FILE" 2>/dev/null || true)
 service_after=$(cat "$SERVICE_FILE" "$SERVICE_FILE.d/90-persona-compat.conf" 2>/dev/null || true)
+if [ -n "$LEGACY_UNIT" ]; then
+  # Legacy hub unit migration: stop and disable the old socket+service first so the listening port is released cleanly,
+  # then start the canonical unit. On failure, roll back to the preserved legacy unit files and restart them.
+  old_socket_was_active=0
+  if systemctl --user is-active --quiet "$LEGACY_UNIT.socket" 2>/dev/null; then
+    old_socket_was_active=1
+  fi
+  # Remove any stale alias symlinks before daemon-reload; real legacy unit files stay on disk until rollback is no longer needed.
+  rollback_legacy_hub() {
+    systemctl --user disable --now "$UNIT.socket" "$UNIT.service" >/dev/null 2>&1 || true
+    rm -f "$SERVICE_FILE" "$SOCKET_FILE"
+    rm -rf "$SERVICE_FILE.d"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user enable "$LEGACY_UNIT.service" >/dev/null 2>&1 || true
+    if [ "$old_socket_was_active" = 1 ] && [ -f "$UNIT_DIR/$LEGACY_UNIT.socket" ]; then
+      systemctl --user enable "$LEGACY_UNIT.socket" >/dev/null 2>&1 || true
+      systemctl --user start "$LEGACY_UNIT.socket" >/dev/null 2>&1 || true
+    fi
+    systemctl --user start "$LEGACY_UNIT.service" >/dev/null 2>&1 || true
+    echo "hub: failed to migrate $LEGACY_UNIT -> $UNIT; rolled back to $LEGACY_UNIT" >&2
+    exit 1
+  }
+  systemctl --user disable --now "$LEGACY_UNIT.socket" "$LEGACY_UNIT.service" >/dev/null 2>&1 || \
+    systemctl --user stop "$LEGACY_UNIT.socket" "$LEGACY_UNIT.service" >/dev/null 2>&1 || true
+  systemctl --user daemon-reload || rollback_legacy_hub
+  systemctl --user enable "$UNIT.service" >/dev/null 2>&1 || rollback_legacy_hub
+  if [ -n "$socket_after" ]; then
+    systemctl --user enable "$UNIT.socket" >/dev/null 2>&1 || rollback_legacy_hub
+    systemctl --user start "$UNIT.socket" || rollback_legacy_hub
+  fi
+  systemctl --user start "$UNIT.service" || rollback_legacy_hub
+  systemctl --user is-active "$UNIT.service" || rollback_legacy_hub
+  rm -f "$UNIT_DIR/$LEGACY_UNIT.service" "$UNIT_DIR/$LEGACY_UNIT.socket"
+  rm -rf "$UNIT_DIR/$LEGACY_UNIT.service.d"
+  # Keep a compatibility alias symlink so third-party user units with After=<legacy>.service keep ordering cleanly.
+  ln -s "$UNIT.service" "$UNIT_DIR/$LEGACY_UNIT.service"
+  if [ -n "$socket_after" ]; then
+    ln -s "$UNIT.socket" "$UNIT_DIR/$LEGACY_UNIT.socket"
+  fi
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  echo "hub: migrated systemd service $LEGACY_UNIT.service -> $UNIT.service"
+  exit 0
+fi
 systemctl --user daemon-reload
 systemctl --user enable "$UNIT" >/dev/null 2>&1
 # The units as they were and the hub running: switch to the new binary instead of restarting.

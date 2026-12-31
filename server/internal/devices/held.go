@@ -60,6 +60,13 @@ type heldStore interface {
 	DeleteUnsureHeld(ctx context.Context, kind, machine, session, opID string) (bool, error)
 }
 
+// heldLogicalStore resolves a public conversation root to its physical segments. db.DB implements it; stores without
+// logical conversations keep the exact machine/session lookup.
+type heldLogicalStore interface {
+	LogicalConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error)
+	LogicalConversationsForSession(ctx context.Context, session string) ([]db.LogicalConversation, error)
+}
+
 // Vars so tests change them.
 var (
 	heldExpiry      = 24 * time.Hour   // how long a message waits for its computer
@@ -524,6 +531,22 @@ func (d *Devices) heldComputer(machine string) string {
 		return m.name()
 	}
 	return machine
+}
+
+// HeldMachines lists the computers with at least one held row, for projection merges that must not scan every
+// logical segment. Empty before the held book's first load; loading publishes the rows it finds.
+func (d *Devices) HeldMachines() []string {
+	h := &d.held
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.rows))
+	for machine, rows := range h.rows {
+		if len(rows) > 0 {
+			out = append(out, machine)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // HeldMessages is assistant.Devices': the messages held for machine's Agents, by session, oldest first, each with the
@@ -1381,6 +1404,45 @@ func (h *heldBook) heldFind(machine, sid, msg string, deleting bool) (*heldRow, 
 	return nil, nil
 }
 
+// heldFindForOwner finds a held row named by the public logical conversation, including one still stored under a
+// retired segment's machine or native session. Only an unambiguous root mapping is followed.
+func (d *Devices) heldFindForOwner(ctx context.Context, machine, sid, msg string, deleting bool) (*heldRow, error) {
+	h := &d.held
+	r, err := h.heldFind(machine, sid, msg, deleting)
+	if r != nil || err != nil {
+		return r, err
+	}
+	r, err = h.heldFind("", sid, msg, deleting) // the root id on another segment machine
+	if r != nil || err != nil {
+		return r, err
+	}
+	store, ok := d.opts.Store.(heldLogicalStore)
+	if !ok {
+		return nil, nil
+	}
+	conv, err := store.LogicalConversation(ctx, machine, sid)
+	if err != nil || conv == nil {
+		convs, listErr := store.LogicalConversationsForSession(ctx, sid)
+		if listErr != nil || len(convs) != 1 {
+			return nil, nil
+		}
+		conv = &convs[0]
+	}
+	if conv == nil || conv.Deleted {
+		return nil, nil
+	}
+	for _, seg := range conv.Segments {
+		if seg.SessionID == "" || seg.SessionID == sid {
+			continue
+		}
+		r, err = h.heldFind("", seg.SessionID, msg, deleting)
+		if r != nil || err != nil {
+			return r, err
+		}
+	}
+	return nil, nil
+}
+
 // heldRetry is the owner's Retry: a message that failed waits again, a new day from now, and goes at once when its
 // computer is there (one that may have arrived too: the owner checked). found false: no such held message.
 func (d *Devices) heldRetry(ctx context.Context, machine, sid, msg string) (bool, error) {
@@ -1388,7 +1450,7 @@ func (d *Devices) heldRetry(ctx context.Context, machine, sid, msg string) (bool
 		return false, nil
 	}
 	h := &d.held
-	r, err := h.heldFind(machine, sid, msg, false)
+	r, err := d.heldFindForOwner(ctx, machine, sid, msg, false)
 	if r == nil {
 		return err != nil, err
 	}
@@ -1486,7 +1548,7 @@ func (d *Devices) heldDelete(ctx context.Context, machine, sid, msg string) (boo
 		return false, nil
 	}
 	h := &d.held
-	r, err := h.heldFind(machine, sid, msg, true)
+	r, err := d.heldFindForOwner(ctx, machine, sid, msg, true)
 	if r == nil {
 		return err != nil, err
 	}

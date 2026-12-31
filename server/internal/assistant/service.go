@@ -1904,13 +1904,14 @@ func (s *Service) snapshotWith(ctx context.Context, pre settings.ProfileSnapshot
 	for id, q := range queued {
 		hosted(id).Queued = q
 	}
-	kept, ok := s.keptMessages().Views(ctx)
-	snap.Partial = snap.Partial || !ok
-	for id, q := range kept {
-		for _, k := range q {
-			v := view(id, k.Machine)
-			v.Undelivered = append(v.Undelivered, k.Shown()) // the owner's messages that could not go in (assistant/undelivered)
+	retained, logicalKeys, keptOK := s.keptMessages().RetainedViews(ctx, s.logicalHistory().RetainedInputRoot)
+	snap.Partial = snap.Partial || !keptOK
+	for key, q := range retained {
+		v := view(key[1], key[0])
+		if logicalKeys[key] {
+			v.MachineID = key[0]
 		}
+		v.Undelivered = append(v.Undelivered, q...) // kept and held owner input, rebound to its logical root
 	}
 	logicalKept, ok := s.logicalHistory().LogicalUndeliveredViews(ctx)
 	snap.Partial = snap.Partial || !ok

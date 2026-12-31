@@ -147,7 +147,7 @@ func (h *Manager) buildHealthClaimView(ctx context.Context, id string, includePr
 	if err != nil {
 		return view, err
 	}
-	view.State, view.Epoch = ownership.State, ownership.Epoch
+	view.State, view.Epoch = string(ownership.State), ownership.Epoch
 	if ownership.Target.Extension != "" {
 		view.Target = &healthClaimTargetView{
 			Extension: string(ownership.Target.Extension), StorageKey: ownership.Target.StorageKey,
@@ -185,7 +185,7 @@ func (h *Manager) buildHealthClaimView(ctx context.Context, id string, includePr
 	if h.opts.ClaimMigration != nil {
 		if run, runErr := h.opts.ClaimMigration.CurrentRun(ctx); runErr == nil && run != nil {
 			view.Run = healthClaimRunFromDB(run)
-			if view.State == modapi.ModuleOwnershipFrozen || view.Run.Phase != "" {
+			if view.State == string(modapi.ModuleOwnershipFrozen) || view.Run.Phase != "" {
 				if recovery, recErr := h.recoveryForRun(ctx, run.MigrationID); recErr == nil {
 					view.Recovery = &recovery
 					view.Guidance = healthclaim.RecoveryGuidance(recovery)

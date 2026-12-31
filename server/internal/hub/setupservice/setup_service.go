@@ -89,6 +89,9 @@ type compatibleHubUnits struct {
 	legacy          bool
 }
 
+// Legacy reports whether the detected unit family uses the pre-rename legacy unit names.
+func (u compatibleHubUnits) Legacy() bool { return u.legacy }
+
 // hubLaunchdLabel is the launchd agent label of the hub (like com.persona.node).
 const hubLaunchdLabel = "com.persona.hub"
 
@@ -540,12 +543,11 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return s.Fail("service", i18n.T(s.Lang, "hub-setup.mkdir_failed", i18n.Args{"path": dir, "error": err.Error()}), i18n.T(s.Lang, "hub-setup.check_permissions"))
 	}
-	socketChoice, explicitSocket := identity.LookupEnv("PERSONA_HUB_SOCKET")
-	useSocket := socketChoice != "0"
-	if units.legacy && !explicitSocket {
-		_, err := os.Stat(filepath.Join(dir, units.socket))
-		useSocket = err == nil
+	if units.legacy {
+		return s.migrateLegacySystemdHub(ctx, dir, units, bin)
 	}
+	socketChoice, _ := identity.LookupEnv("PERSONA_HUB_SOCKET")
+	useSocket := socketChoice != "0"
 	listens := []string{s.cfg.Listen}
 	if s.cfg.TLSListen != "" {
 		listens = append(listens, s.cfg.TLSListen)
@@ -553,11 +555,7 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	servicePath, socketPath := filepath.Join(dir, units.service+".service"), filepath.Join(dir, units.socket)
 	serviceBefore, _ := os.ReadFile(servicePath)
 	socketBefore, _ := os.ReadFile(socketPath)
-	// A unit under the former name keeps its text, and so the program it runs.
-	split, splitNote := "", ""
-	if !units.legacy {
-		split, splitNote = s.splitHub(ctx)
-	}
+	split, splitNote := s.splitHub(ctx)
 	wantProgram := filepath.Join(s.Root, "bin", "personad")
 	if split != "" {
 		wantProgram = split
@@ -571,16 +569,10 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	if out, err := s.Run(ctx, nil, "systemctl", "--version"); err == nil {
 		sdVer = memguard.ParseSystemdVersion(string(out))
 	}
-	service := CompatibleUnitText(HubServiceUnitForSystemd(s.Root, split != "", useSocket, s.splitOff(), sdVer), units)
-	if units.legacy && len(serviceBefore) > 0 {
-		service = string(serviceBefore)
-	}
+	service := HubServiceUnitForSystemd(s.Root, split != "", useSocket, s.splitOff(), sdVer)
 	socket := ""
 	if useSocket {
-		socket = CompatibleUnitText(HubSocketUnit(listens), units)
-		if units.legacy && SameSocketAddresses(string(socketBefore), listens) {
-			socket = string(socketBefore)
-		}
+		socket = HubSocketUnit(listens)
 	}
 	if err := os.WriteFile(servicePath, []byte(service), 0o644); err != nil {
 		return s.Fail("service", s.WriteFailed(servicePath, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
@@ -593,14 +585,12 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 		_ = os.Remove(socketPath)
 	}
 	changed := string(serviceBefore) != service
-	if !units.legacy {
-		dropin := filepath.Join(servicePath+".d", CompatDropin)
-		dropinChanged, err := syncDropin(dropin, hubExecStart(s.Root, split != ""))
-		if err != nil {
-			return s.Fail("service", s.WriteFailed(dropin, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
-		}
-		changed = changed || dropinChanged
+	dropin := filepath.Join(servicePath+".d", CompatDropin)
+	dropinChanged, err := syncDropin(dropin, hubExecStart(s.Root, split != ""))
+	if err != nil {
+		return s.Fail("service", s.WriteFailed(dropin, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
 	}
+	changed = changed || dropinChanged
 	sum, binChanged := BinaryChanged(bin)
 	socketChanged := string(socketBefore) != socket
 	programAfter := s.unitProgram(units.service + ".service")
@@ -620,7 +610,7 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	runsOther := running != "" && s.ownProgram(programAfter) && updateprogram.ResolvePath(running) != updateprogram.ResolvePath(programAfter)
 	steps := [][]string{{"daemon-reload"}, {"enable", "personad"}}
 	serviceActive := s.systemctl(ctx, "is-active", "--quiet", "personad") == nil
-	socketActive := s.systemctl(ctx, "is-active", "--quiet", s.compatibleHubName("personad.socket")) == nil
+	socketActive := s.systemctl(ctx, "is-active", "--quiet", "personad.socket") == nil
 	if serviceActive && s.ownProgram(programAfter) && runningOK {
 		liveStale, liveCurrent := update.LinuxExecutableState(running, runningDeleted, runningInfo, targetBin, true)
 		switch {
@@ -687,7 +677,7 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	if next != "" {
 		detail += s.Sep() + i18n.T(s.Lang, "hub-setup.no_linger")
 	}
-	if !units.legacy && programAfter != "" && updateprogram.ResolvePath(programAfter) != updateprogram.ResolvePath(wantProgram) {
+	if programAfter != "" && updateprogram.ResolvePath(programAfter) != updateprogram.ResolvePath(wantProgram) {
 		// Another drop-in (the owner's) sets ExecStart: the service runs what it says, which setup leaves alone.
 		detail += s.Sep() + i18n.T(s.Lang, "hub-setup.dropin_program", i18n.Args{"program": programAfter})
 		fix := i18n.T(s.Lang, "hub-setup.dropin_fix", i18n.Args{"program": wantProgram})
@@ -696,6 +686,152 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 		} else {
 			next += s.Sep() + fix
 		}
+	}
+	s.Report("service", true, detail, next)
+	return nil
+}
+
+// migrateLegacySystemdHub smoothly renames a legacy hub systemd installation (the former service and socket units)
+// to the canonical personad.service + personad.socket, migrating user drop-ins, releasing listening ports cleanly,
+// rolling back on activation failure, and leaving compatibility alias symlinks for external unit ordering.
+func (s *setupService) migrateLegacySystemdHub(ctx context.Context, dir string, legacy compatibleHubUnits, bin string) error {
+	socketChoice, explicitSocket := identity.LookupEnv("PERSONA_HUB_SOCKET")
+	useSocket := socketChoice != "0"
+	oldServicePath := filepath.Join(dir, legacy.service+".service")
+	oldSocketPath := filepath.Join(dir, legacy.socket)
+	if !explicitSocket {
+		_, err := os.Stat(oldSocketPath)
+		useSocket = err == nil
+	}
+	listens := []string{s.cfg.Listen}
+	if s.cfg.TLSListen != "" {
+		listens = append(listens, s.cfg.TLSListen)
+	}
+	newServicePath := filepath.Join(dir, "personad.service")
+	newSocketPath := filepath.Join(dir, "personad.socket")
+	oldDropinDir := oldServicePath + ".d"
+	newDropinDir := newServicePath + ".d"
+
+	rewrite := func(text string) string {
+		return strings.NewReplacer(
+			legacy.socket, "personad.socket",
+			legacy.service+".service", "personad.service",
+		).Replace(text)
+	}
+
+	sdVer := 0
+	if out, err := s.Run(ctx, nil, "systemctl", "--version"); err == nil {
+		sdVer = memguard.ParseSystemdVersion(string(out))
+	}
+	oldServiceBytes, oldServiceErr := os.ReadFile(oldServicePath)
+	oldProgram := s.unitProgram(legacy.service + ".service")
+	split := oldProgram != "" && updateprogram.ResolvePath(oldProgram) == updateprogram.ResolvePath(filepath.Join(s.Root, "bin", "persona-hub"))
+
+	if entries, err := os.ReadDir(oldDropinDir); err == nil {
+		if err := os.MkdirAll(newDropinDir, 0o755); err != nil {
+			return s.Fail("service", s.WriteFailed(newDropinDir, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") || entry.Name() == CompatDropin {
+				continue
+			}
+			data, rerr := os.ReadFile(filepath.Join(oldDropinDir, entry.Name()))
+			if rerr != nil {
+				return s.Fail("service", s.WriteFailed(filepath.Join(newDropinDir, entry.Name()), rerr), i18n.T(s.Lang, "hub-setup.check_permissions"))
+			}
+			if werr := os.WriteFile(filepath.Join(newDropinDir, entry.Name()), []byte(rewrite(string(data))), 0o644); werr != nil {
+				return s.Fail("service", s.WriteFailed(filepath.Join(newDropinDir, entry.Name()), werr), i18n.T(s.Lang, "hub-setup.check_permissions"))
+			}
+		}
+	}
+
+	if oldServiceErr == nil && len(oldServiceBytes) > 0 {
+		if err := os.WriteFile(newServicePath, []byte(rewrite(string(oldServiceBytes))), 0o644); err != nil {
+			return s.Fail("service", s.WriteFailed(newServicePath, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+		}
+		if err := os.MkdirAll(newDropinDir, 0o755); err != nil {
+			return s.Fail("service", s.WriteFailed(newDropinDir, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+		}
+		dropinLines := []string{"[Service]", "ExecStart=", hubExecStart(s.Root, split)}
+		dropinLines = append(dropinLines, memguard.ControlPlaneUnitLines(memguard.HubMemoryLow, sdVer)...)
+		dropinLines = append(dropinLines, "Environment="+systemdQuoteValue("PERSONA_HOME="+s.Root), "")
+		if err := os.WriteFile(filepath.Join(newDropinDir, CompatDropin), []byte(strings.Join(dropinLines, "\n")), 0o644); err != nil {
+			return s.Fail("service", s.WriteFailed(filepath.Join(newDropinDir, CompatDropin), err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+		}
+	} else {
+		service := HubServiceUnitForSystemd(s.Root, split, useSocket, s.splitOff(), sdVer)
+		if err := os.WriteFile(newServicePath, []byte(service), 0o644); err != nil {
+			return s.Fail("service", s.WriteFailed(newServicePath, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+		}
+	}
+
+	if useSocket {
+		if err := os.WriteFile(newSocketPath, []byte(HubSocketUnit(listens)), 0o644); err != nil {
+			return s.Fail("service", s.WriteFailed(newSocketPath, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+		}
+	}
+
+	runRaw := func(args ...string) error {
+		out, err := s.Run(ctx, nil, "systemctl", append([]string{"--user"}, args...)...)
+		if err != nil {
+			if line := pgdocker.FirstLine(string(out)); line != "" {
+				return errors.New(line)
+			}
+		}
+		return err
+	}
+
+	oldSocketWasActive := runRaw("is-active", "--quiet", legacy.socket) == nil
+	rollback := func(step []string, cause error) error {
+		_ = runRaw("disable", "--now", "personad.socket", "personad.service")
+		_ = os.Remove(newServicePath)
+		_ = os.Remove(newSocketPath)
+		_ = os.RemoveAll(newDropinDir)
+		_ = runRaw("daemon-reload")
+		_ = runRaw("enable", legacy.service+".service")
+		if oldSocketWasActive {
+			_ = runRaw("enable", legacy.socket)
+			_ = runRaw("start", legacy.socket)
+		}
+		_ = runRaw("start", legacy.service+".service")
+		return s.Fail("service", i18n.T(s.Lang, "hub-setup.systemctl_failed", i18n.Args{"args": strings.Join(step, " "), "error": cause.Error()}),
+			i18n.T(s.Lang, "hub-setup.journal_next"))
+	}
+
+	if err := runRaw("disable", "--now", legacy.socket, legacy.service+".service"); err != nil {
+		_ = runRaw("stop", legacy.socket, legacy.service+".service")
+	}
+	steps := [][]string{{"daemon-reload"}, {"enable", "personad.service"}}
+	if useSocket {
+		steps = append(steps, []string{"enable", "personad.socket"}, []string{"start", "personad.socket"})
+	}
+	steps = append(steps, []string{"start", "personad.service"})
+	for _, step := range steps {
+		if err := runRaw(step...); err != nil {
+			return rollback(step, err)
+		}
+	}
+
+	_ = os.Remove(oldServicePath)
+	_ = os.Remove(oldSocketPath)
+	_ = os.RemoveAll(oldDropinDir)
+	_ = os.Symlink("personad.service", oldServicePath)
+	if useSocket {
+		_ = os.Symlink("personad.socket", oldSocketPath)
+	}
+	_ = runRaw("daemon-reload")
+
+	sum, _ := BinaryChanged(bin)
+	NoteBinary(bin, sum)
+	s.SetHubRestart(func(ctx context.Context) error { return runRaw("restart", "personad") })
+	what := i18n.T(s.Lang, "hub-setup.systemd_installed_socket")
+	if !useSocket {
+		what = i18n.T(s.Lang, "hub-setup.systemd_installed")
+	}
+	what += s.Sep() + fmt.Sprintf("migrated %s.service -> personad.service", legacy.service)
+	detail, next := what, s.linger(ctx)
+	if next != "" {
+		detail += s.Sep() + i18n.T(s.Lang, "hub-setup.no_linger")
 	}
 	s.Report("service", true, detail, next)
 	return nil
@@ -881,6 +1017,9 @@ func (s *setupService) launchdBinaryChanged(ctx context.Context, printOut, bin, 
 func (s *setupService) launchdService(ctx context.Context, bin string) error {
 	domain := "gui/" + strconv.Itoa(s.UID)
 	if label := s.otherHubAgent(bin); label != "" {
+		if label == compat.HubLabel {
+			return s.migrateLegacyLaunchdHub(ctx, domain, label, bin)
+		}
 		targetBin := bin
 		if job, ok := updateprogram.ReadLaunchdJob(s.agentPlist(label)); ok && len(job.Args()) > 0 {
 			targetBin = updateprogram.HomePath(job.Args()[0], s.Home)
@@ -981,6 +1120,62 @@ func (s *setupService) launchdService(ctx context.Context, bin string) error {
 	}
 	s.Report("service", true, detail+macNote, "")
 	return nil
+}
+
+// migrateLegacyLaunchdHub smoothly renames the former hub launchd label to com.persona.hub while preserving its
+// program path (so macOS Full Disk Access / TCC permissions remain intact) and custom EnvironmentVariables.
+func (s *setupService) migrateLegacyLaunchdHub(ctx context.Context, domain, legacyLabel, bin string) error {
+	oldFile := s.agentPlist(legacyLabel)
+	newFile := s.plistPath()
+	if _, err := os.Lstat(newFile); err == nil {
+		return errors.New(s.ErrText(i18n.Err("hub-compatibility.service_conflict")))
+	}
+	raw, err := os.ReadFile(oldFile)
+	if err != nil {
+		return s.Fail("service", s.WriteFailed(oldFile, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+	}
+	targetBin := bin
+	if job, ok := updateprogram.ReadLaunchdJob(oldFile); ok && len(job.Args()) > 0 {
+		targetBin = updateprogram.HomePath(job.Args()[0], s.Home)
+	}
+	migrated := rewriteLegacyHubPlist(string(raw), legacyLabel, hubLaunchdLabel, s.Root)
+	if err := os.MkdirAll(filepath.Dir(newFile), 0o755); err != nil {
+		return s.Fail("service", i18n.T(s.Lang, "hub-setup.mkdir_failed", i18n.Args{"path": filepath.Dir(newFile), "error": err.Error()}), i18n.T(s.Lang, "hub-setup.check_permissions"))
+	}
+	if err := os.WriteFile(newFile, []byte(migrated), 0o644); err != nil {
+		return s.Fail("service", s.WriteFailed(newFile, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
+	}
+	_, _ = s.Run(ctx, nil, "launchctl", "bootout", domain+"/"+legacyLabel)
+	if out, err := s.Run(ctx, nil, "launchctl", "bootstrap", domain, newFile); err != nil {
+		_ = os.Remove(newFile)
+		_, _ = s.Run(ctx, nil, "launchctl", "bootstrap", domain, oldFile)
+		return s.Fail("service", i18n.T(s.Lang, "hub-setup.launchd_bootstrap_failed", i18n.Args{"error": pgdocker.FirstLine(string(out))}),
+			i18n.T(s.Lang, "hub-setup.launchctl_print_next", i18n.Args{"target": domain + "/" + hubLaunchdLabel}))
+	}
+	_ = os.Remove(oldFile)
+	sum, targetSum, _ := s.launchdBinaryChanged(ctx, "", bin, targetBin)
+	NoteBinary(bin, sum)
+	if targetSum != "" {
+		update.WriteBinaryStamp(binaryStampFor(targetBin), targetSum)
+	}
+	s.SetHubRestart(s.relaunch(domain + "/" + hubLaunchdLabel))
+	detail := i18n.T(s.Lang, "hub-setup.launchd_installed", i18n.Args{"label": hubLaunchdLabel, "path": filepath.Join(s.Root, "hub.log")}) +
+		s.Sep() + fmt.Sprintf("migrated %s -> %s", legacyLabel, hubLaunchdLabel)
+	s.Report("service", true, detail, "")
+	return nil
+}
+
+func rewriteLegacyHubPlist(text, oldLabel, newLabel, root string) string {
+	text = strings.Replace(text, "<string>"+oldLabel+"</string>", "<string>"+newLabel+"</string>", 1)
+	_, legacyHome := compat.EnvNames("PERSONA_HOME")
+	if !strings.Contains(text, "<key>PERSONA_HOME</key>") {
+		if strings.Contains(text, "<key>"+legacyHome+"</key>") {
+			text = strings.Replace(text, "<key>"+legacyHome+"</key>", "<key>PERSONA_HOME</key>", 1)
+		} else if strings.Contains(text, "<key>EnvironmentVariables</key>") {
+			text = strings.Replace(text, "<key>EnvironmentVariables</key>\n  <dict>", "<key>EnvironmentVariables</key>\n  <dict>\n    <key>PERSONA_HOME</key><string>"+html.EscapeString(root)+"</string>", 1)
+		}
+	}
+	return text
 }
 
 // --- legacy unit and binary names ---------------------------------------------------------------------------------

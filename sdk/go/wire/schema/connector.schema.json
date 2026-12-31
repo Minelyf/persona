@@ -506,6 +506,11 @@
       "type": "string",
       "x-id": "SyncSubject"
     },
+    "SyncLivelock": {
+      "description": "Whether the stage is making no net forward progress (livelock); absent when not reported.",
+      "type": "boolean",
+      "x-tristate": "SyncLivelock"
+    },
     "SyncHealth": {
       "description": "Latest synchronization outcome for one stage of a source or one of its accounts or bindings.",
       "type": "object",
@@ -513,7 +518,7 @@
         "channel": {"type": "string", "description": "Stable channel slug without account information.", "pattern": "^[a-z0-9_-]{1,64}$"},
         "coverage_14d": {"type": "number", "minimum": 0, "maximum": 1, "x-go-pointer": true, "description": "Fraction covered over the last fourteen days."},
         "pending": {"type": "integer", "minimum": 0, "x-go-pointer": true},
-        "livelock": {"type": "boolean", "x-go-pointer": true},
+        "livelock": {"$ref": "#/$defs/SyncLivelock"},
         "subject": {"$ref": "#/$defs/SyncSubject"},
         "stage": {"$ref": "#/$defs/SyncStage"},
         "state": {"$ref": "#/$defs/SyncState"},

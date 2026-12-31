@@ -25,7 +25,7 @@ import (
 // as it is. What the node does stays in personad.
 
 const (
-	nodeUnitName          = "personad-node.service" // systemd user unit (Linux), as scripts/deploy/node-launchd.sh names it
+	nodeUnitName          = "persona-node.service"  // systemd user unit (Linux), as scripts/deploy/node-launchd.sh names it
 	nodeLabel             = "com.persona.node"      // launchd agent (Mac), likewise
 	smAppServiceNodeLabel = "com.persona.link.node" // bundle-backed SMAppService agent inside Persona Link.app
 )
@@ -33,11 +33,15 @@ const (
 func (e *env) nodeLog() string { return filepath.Join(e.personaDir(), "node-attach.log") }
 
 func (e *env) nodeUnitPath() string {
-	dir := filepath.Dir(e.unitPath())
-	return existingPath(filepath.Join(dir, nodeUnitName), filepath.Join(dir, legacyNodeUnit))
+	dir := e.systemdUserDir()
+	return existingPath(
+		filepath.Join(dir, nodeUnitName),
+		filepath.Join(dir, transitionalNodeUnit),
+		filepath.Join(dir, legacyNodeUnit),
+	)
 }
 func (e *env) nodePlistPath() string {
-	dir := filepath.Join(e.home, "Library", "LaunchAgents")
+	dir := e.launchAgentsDir()
 	return existingPath(filepath.Join(dir, nodeLabel+".plist"), filepath.Join(dir, legacyNodeLabel+".plist"))
 }
 
@@ -123,6 +127,11 @@ func nodeInstall(e *env, from string, fromAny ...bool) error {
 		return link.NewTextError("link-cli.node_service_unsupported", nil, i18n.Args{"goos": e.goos})
 	}
 	if fileExists(file) {
+		if migrated, err := migrateExistingNodeService(e, file); err != nil {
+			return err
+		} else if migrated != "" {
+			file = migrated
+		}
 		fmt.Fprintln(e.stdout, terminalText("link-cli.node_service_existing", i18n.Args{"path": file}))
 		if b, err := os.ReadFile(file); err == nil && e.serviceProgram(string(b)) == e.personadBin() &&
 			e.programOf(e.personaNodeBin()) == programPersonaNode && !e.hostsHubOrManager() {
@@ -352,11 +361,16 @@ func nodeCmd(e *env, args []string) error {
 				if e.systemdMissing() == "" {
 					_, _ = e.systemctl("disable", "--now", e.residentUnitName())
 				}
+				removeAliasSymlinks(filepath.Dir(file), file)
 			case "darwin":
 				_, _ = e.command("launchctl", "bootout", "gui/"+strconv.Itoa(e.uid)+"/"+e.residentLabel())
 			}
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
+			}
+			if e.goos == "linux" {
+				_ = os.Remove(filepath.Join(file+".d", "90-persona-compat.conf"))
+				_ = os.Remove(file + ".d")
 			}
 			// Its socket goes too, as node-launchd.sh uninstall removes it: a node the hub starts over ssh takes a socket
 			// left there for a resident node it has not reached yet, and says nothing needs installing (#24268).
@@ -411,4 +425,102 @@ func copyExecutable(src, dst string) error {
 		os.Remove(tmp)
 	}
 	return err
+}
+
+// migrateExistingNodeService renames an existing legacy or transitional node service (the former node unit,
+// personad-node.service, or the former macOS node label) to the canonical name, preserving custom drop-ins and
+// environment settings and rolling back on activation failure. Returns the canonical file path when migrated.
+func migrateExistingNodeService(e *env, oldFile string) (string, error) {
+	switch e.goos {
+	case "linux":
+		canonicalFile := e.canonicalNodeUnitPath()
+		if oldFile == canonicalFile {
+			return "", nil
+		}
+		if why := e.systemdMissing(); why != "" {
+			return "", nil
+		}
+		oldName := filepath.Base(oldFile)
+		raw, err := os.ReadFile(oldFile)
+		if err != nil {
+			return "", err
+		}
+		if err := migrateSystemdDropins(oldFile, canonicalFile, oldName, nodeUnitName); err != nil {
+			return "", err
+		}
+		content := strings.ReplaceAll(string(raw), oldName, nodeUnitName)
+		content = rewriteLegacyNodeUnitExec(e, content)
+		if err := os.WriteFile(canonicalFile, []byte(content), 0o644); err != nil {
+			return "", err
+		}
+		rollback := func(step []string, out string, cause error) error {
+			_, _ = e.systemctl("disable", "--now", nodeUnitName)
+			_ = os.Remove(canonicalFile)
+			_ = os.RemoveAll(canonicalFile + ".d")
+			_, _ = e.systemctl("daemon-reload")
+			_, _ = e.systemctl("enable", "--now", oldName)
+			return link.NewTextError("link-cli.systemctl_step_failed", nil, i18n.Args{"step": strings.Join(step, " "), "error": orErr(out, cause)})
+		}
+		_, _ = e.systemctl("disable", "--now", oldName)
+		for _, step := range [][]string{{"daemon-reload"}, {"enable", "--now", nodeUnitName}} {
+			if out, err := e.systemctl(step...); err != nil {
+				return "", rollback(step, out, err)
+			}
+		}
+		_ = os.Remove(oldFile)
+		_ = os.RemoveAll(oldFile + ".d")
+		_ = os.Symlink(nodeUnitName, oldFile)
+		_, _ = e.systemctl("daemon-reload")
+		fmt.Fprintf(e.stdout, "Migrated node service %s -> %s.\n", oldName, nodeUnitName)
+		return canonicalFile, nil
+	case "darwin":
+		canonicalFile := e.canonicalNodePlistPath()
+		if oldFile == canonicalFile {
+			return "", nil
+		}
+		oldLabel := strings.TrimSuffix(filepath.Base(oldFile), ".plist")
+		raw, err := os.ReadFile(oldFile)
+		if err != nil {
+			return "", err
+		}
+		content := rewriteLegacyNodePlist(e, string(raw), oldLabel, nodeLabel)
+		if err := os.WriteFile(canonicalFile, []byte(content), 0o644); err != nil {
+			return "", err
+		}
+		domain := "gui/" + strconv.Itoa(e.uid)
+		_, _ = e.command("launchctl", "bootout", domain+"/"+oldLabel)
+		if out, err := e.bootstrapLaunchd(domain, canonicalFile); err != nil {
+			_ = os.Remove(canonicalFile)
+			_, _ = e.bootstrapLaunchd(domain, oldFile)
+			return "", link.NewTextError("link-cli.launchctl_bootstrap_failed", nil, i18n.Args{"error": orErr(out, err)})
+		}
+		_ = os.Remove(oldFile)
+		fmt.Fprintf(e.stdout, "Migrated node service %s -> %s.\n", oldLabel, nodeLabel)
+		return canonicalFile, nil
+	default:
+		return "", nil
+	}
+}
+
+func rewriteLegacyNodeUnitExec(e *env, content string) string {
+	legacyBin := filepath.Join(e.personaDir(), "bin", e.exeName(legacyNodeBinary))
+	canonicalBin := e.canonicalPersonadBin()
+	if fileExists(canonicalBin) {
+		if updated, ok := e.retarget(content, legacyBin, canonicalBin); ok {
+			content = updated
+		}
+	}
+	return content
+}
+
+func rewriteLegacyNodePlist(e *env, content, oldLabel, newLabel string) string {
+	content = strings.Replace(content, "<string>"+oldLabel+"</string>", "<string>"+newLabel+"</string>", 1)
+	legacyBin := filepath.Join(e.personaDir(), "bin", e.exeName(legacyNodeBinary))
+	canonicalBin := e.canonicalPersonadBin()
+	if fileExists(canonicalBin) {
+		if updated, ok := e.retarget(content, legacyBin, canonicalBin); ok {
+			content = updated
+		}
+	}
+	return content
 }

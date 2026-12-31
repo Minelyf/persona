@@ -47,7 +47,7 @@ class PersonaServiceEnvironmentTests(unittest.TestCase):
                         with open(home / 'Library/LaunchAgents/com.persona.node.plist', 'rb') as file:
                             configuration = plistlib.load(file)
                         self.assertEqual(configuration['ProgramArguments'][0], str(binary))
-                        self.assertEqual(configuration['EnvironmentVariables'], {'PERSONA_HOME': str(state), FORMER_PREFIX + 'HOME': str(state)})
+                        self.assertEqual(configuration['EnvironmentVariables'], {'PERSONA_HOME': str(state)})
                         self.assertEqual(configuration['StandardErrorPath'], str(state / 'node-attach.log'))
                         # Not throttled like a background job (#5944).
                         self.assertEqual(configuration['ProcessType'], 'Interactive')
@@ -60,9 +60,9 @@ class PersonaServiceEnvironmentTests(unittest.TestCase):
                             with plist.open('rb') as file:
                                 self.assertEqual(plistlib.load(file)['EnvironmentVariables'][setting], expected)
                     else:
-                        configuration = (home / '.config/systemd/user/personad-node.service').read_text()
+                        configuration = (home / '.config/systemd/user/persona-node.service').read_text()
                         self.assertIn('Environment="PERSONA_HOME=' + str(state).replace('%', '%%') + '"', configuration)
-                        self.assertIn('Environment="' + FORMER_PREFIX + 'HOME=' + str(state).replace('%', '%%') + '"', configuration)
+                        self.assertNotIn(FORMER_PREFIX + 'HOME=', configuration)
                         self.assertIn('ExecStart="' + str(binary).replace('$', '$$').replace('%', '%%') + '" node --attach', configuration)
                     self.assertFalse((home / 'ignored-former-profile').exists())
                     self.assertFalse((home / '.config/systemd/user' / (FORMER_NAME + 'd-node.service')).exists())
@@ -95,7 +95,7 @@ class PersonaServiceEnvironmentTests(unittest.TestCase):
             result = subprocess.run([host_bash.bash(), str(SCRIPT), 'restart-idle'], env=env, capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('restarts once no conversation is busy', result.stdout)
-            self.assertIn('--user kill -s HUP --kill-who=main personad-node.service', calls.read_text().splitlines())
+            self.assertIn('--user kill -s HUP --kill-who=main persona-node.service', calls.read_text().splitlines())
 
 
 if __name__ == '__main__':

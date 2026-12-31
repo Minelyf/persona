@@ -127,8 +127,9 @@ func CheckSendOwnerChange(t *testing.T, store clientop.SendClaimer, open func(*r
 	move()
 	close(resume)
 	w := <-done
+	const barrierMethod = "barrier"
 	// A reply on the same pipe follows all earlier events.
-	if err := b.Call(t.Context(), "barrier", nil, nil); err != nil {
+	if err := b.Call(t.Context(), barrierMethod, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var body map[string]any
@@ -218,7 +219,8 @@ func CheckRestartReplay(t *testing.T, restart func(*rpc.Peer, func(context.Conte
 		if w := restart(peer, func(context.Context) error { sent.Add(1); return nil }, identityMessage); w.Code != http.StatusOK {
 			t.Fatalf("send: %d %s", w.Code, w.Body)
 		}
-		if err := peer.Call(t.Context(), "barrier", nil, nil); err != nil {
+		const barrierMethod = "barrier"
+		if err := peer.Call(t.Context(), barrierMethod, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

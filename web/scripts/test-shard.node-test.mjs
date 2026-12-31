@@ -39,7 +39,13 @@ test("shard bounds must be safe integers before comparison and formatting", () =
   }
 });
 
-test("PERSONA_WEB_VITEST_MAX_WORKERS passes --maxWorkers unless explicitly overridden", () => {
+test("PERSONA_WEB_VITEST_MAX_WORKERS passes --maxWorkers unless explicitly overridden", (t) => {
+  const previous = process.env.PERSONA_WEB_VITEST_MAX_WORKERS;
+  delete process.env.PERSONA_WEB_VITEST_MAX_WORKERS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PERSONA_WEB_VITEST_MAX_WORKERS;
+    else process.env.PERSONA_WEB_VITEST_MAX_WORKERS = previous;
+  });
   assert.deepEqual(vitestWorkerArgs(undefined, []), []);
   assert.deepEqual(vitestWorkerArgs("", []), []);
   assert.deepEqual(vitestWorkerArgs("6", []), ["--maxWorkers=6"]);

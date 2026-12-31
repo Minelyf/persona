@@ -117,7 +117,7 @@ func (s *Service) memoryDreams() *memorydream.Component {
 		OriginSpace:          s.memoryDreamOriginSpace,
 		OriginPolicy:         s.memoryDreamOriginPolicy,
 		OwnerStyle:           s.ownerstyle,
-		PhysicalLogicalIndex: s.physicalLogicalIndex,
+		PhysicalLogicalIndex: s.logicalHistory().PhysicalLogicalIndex,
 		ReadNotedSpaces:      s.readNotedSpaces,
 	})
 	if s.backgroundComponents.memoryDream.CompareAndSwap(nil, c) {

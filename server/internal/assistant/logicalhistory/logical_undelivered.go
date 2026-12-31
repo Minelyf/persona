@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"time"
+
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
@@ -12,8 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
-	"net/http"
-	"time"
 )
 
 // A logical conversation's input queue, as its owner sees it (docs/operations/logical-input-reconciliation.md
@@ -46,6 +48,63 @@ type logicalInputDeadlineStore interface {
 	ConversationUndeliveredInputs(context.Context, int) ([]db.ConversationUndeliveredInput, error)
 	ConversationInputOwners(context.Context, string, string) ([]string, error)
 	ResolveExpiredConversationInput(context.Context, string, string, string, string, bool) (bool, error)
+}
+
+type logicalInputOwnerLookup interface {
+	LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error)
+	LogicalConversationsForSession(context.Context, string) ([]db.LogicalConversation, error)
+}
+
+// canonicalInputOwner resolves the public root behind an owner action. Clients may name the machine they currently
+// use for the conversation (an active segment) or a retired physical session; conversation_inputs are always keyed
+// by the durable logical machine and session. Ambiguous same-named roots stay unresolved.
+func (c *Component) canonicalInputOwner(ctx context.Context, store logicalInputDeadlineStore, requestMachine, session string) (*db.LogicalConversation, error) {
+	lookup, ok := store.(logicalInputOwnerLookup)
+	if !ok || session == "" {
+		return nil, nil
+	}
+	if requestMachine != "" {
+		if conv, err := lookup.LogicalConversation(ctx, requestMachine, session); err != nil {
+			return nil, err
+		} else if conv != nil && !conv.Deleted {
+			return conv, nil
+		}
+	}
+	convs, err := lookup.LogicalConversationsForSession(ctx, session)
+	if err != nil || len(convs) == 0 {
+		return nil, err
+	}
+	if len(convs) == 1 {
+		// The public session id is unique here; a stale or unrelated machine query must not hide its owner action.
+		return &convs[0], nil
+	}
+	sameMachine := func(a, b string) bool {
+		if c.devices == nil {
+			return a == b
+		}
+		return conversationhistory.SamePhysicalMachine(c.PhysicalDevices(), a, b)
+	}
+	var found *db.LogicalConversation
+	for i := range convs {
+		conv := &convs[i]
+		if conv.Deleted {
+			continue
+		}
+		if requestMachine != "" {
+			matches := sameMachine(requestMachine, conv.MachineID)
+			for _, seg := range conv.Segments {
+				matches = matches || sameMachine(requestMachine, seg.MachineID)
+			}
+			if !matches {
+				continue
+			}
+		}
+		if found != nil && found.MachineID != conv.MachineID {
+			return nil, nil
+		}
+		found = conv
+	}
+	return found, nil
 }
 
 // expireLogicalInput settles input, still unconfirmed for reason, once its deadline passed, and lets the queue behind
@@ -132,11 +191,23 @@ func (c *Component) LogicalOwnerAction(w http.ResponseWriter, r *http.Request, s
 	if !ok {
 		return false
 	}
-	machines, err := store.ConversationInputOwners(r.Context(), session, msg)
+	requestMachine := r.URL.Query().Get("machine_id")
+	conv, convErr := c.canonicalInputOwner(r.Context(), store, requestMachine, session)
+	if convErr != nil {
+		c.host.Logf("assistant: resolve logical owner of input %s in %s: %v", textfmt.Short(msg), textfmt.Short(session), convErr)
+		apierr.Write(w, http.StatusInternalServerError, errors.New(i18n.T(c.host.Lang(r.Context()), "assistant-undelivered.not_saved")))
+		return true
+	}
+	logicalSession := session
+	machine := requestMachine
+	if conv != nil {
+		logicalSession = conv.SessionID
+		machine = conv.MachineID
+	}
+	machines, err := store.ConversationInputOwners(r.Context(), logicalSession, msg)
 	if err != nil || len(machines) == 0 {
 		return false
 	}
-	machine := r.URL.Query().Get("machine_id")
 	if machine == "" && len(machines) == 1 {
 		machine = machines[0]
 	}
@@ -144,7 +215,13 @@ func (c *Component) LogicalOwnerAction(w http.ResponseWriter, r *http.Request, s
 	for _, m := range machines {
 		owned = owned || m == machine
 	}
-	if !owned || !c.models.Models().KeepsPickOn(r.Context(), session, machine) {
+	keepsPick := owned && c.models.Models().KeepsPickOn(r.Context(), logicalSession, machine)
+	if !keepsPick && owned && conv != nil {
+		if active, ok := conv.Active(); ok {
+			keepsPick = c.models.Models().KeepsPickOn(r.Context(), active.SessionID, active.MachineID)
+		}
+	}
+	if !owned || !keepsPick {
 		apierr.Write(w, http.StatusNotFound, errors.New("no such message"))
 		return true
 	}
@@ -153,7 +230,7 @@ func (c *Component) LogicalOwnerAction(w http.ResponseWriter, r *http.Request, s
 		action = "retry"
 	}
 	actor, _ := json.Marshal(models.RequestActor(r))
-	changed, err := store.ResolveExpiredConversationInput(r.Context(), machine, session, msg, string(actor), retry)
+	changed, err := store.ResolveExpiredConversationInput(r.Context(), machine, logicalSession, msg, string(actor), retry)
 	switch {
 	case errors.Is(err, db.ErrConversationEpoch):
 		apierr.Write(w, http.StatusConflict, errors.New(i18n.T(c.host.Lang(r.Context()), "assistant-undelivered.not_expired")))

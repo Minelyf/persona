@@ -43,12 +43,13 @@ var lsStagedAll = `"$B"/` + shellQuote(lsStagePrefix) + `*`
 
 // The names under the data directory and the user's systemd units, current and older.
 var (
-	lsLinkBin        = "persona-link"
-	lsLinkUnit       = "persona-link.service"
-	lsNodeUnit       = nodeproto.ProgramPersonad + "-node.service"
-	lsLegacyLinkBin  = compat.ConnectorBinary
-	lsLegacyLinkUnit = compat.ConnectorBinary + ".service"
-	lsLegacyNodeUnit = compat.DaemonBinary + "-node.service"
+	lsLinkBin              = "persona-link"
+	lsLinkUnit             = "persona-link.service"
+	lsNodeUnit             = "persona-node.service"
+	lsTransitionalNodeUnit = nodeproto.ProgramPersonad + "-node.service"
+	lsLegacyLinkBin        = compat.ConnectorBinary
+	lsLegacyLinkUnit       = compat.ConnectorBinary + ".service"
+	lsLegacyNodeUnit       = compat.DaemonBinary + "-node.service"
 )
 
 // lsPaths are where a switch looks on the computer: the systemd user manager's run directory and the logins that keep
@@ -83,8 +84,8 @@ func lsLinkPaths() string {
 		lsIn("U", lsLinkUnit), lsIn("U", lsLegacyLinkUnit)}, " ")
 }
 
-// lsNodeThere sets n=1 when the computer has a node service (either name), or one persona-link may put back.
-var lsNodeThere = `n=0; for p in ` + lsIn("U", lsNodeUnit) + ` ` + lsIn("U", lsLegacyNodeUnit) + ` ` + lsIn("D", lsNodeBackup) +
+// lsNodeThere sets n=1 when the computer has a node service (canonical, transitional, or legacy name), or one persona-link may put back.
+var lsNodeThere = `n=0; for p in ` + lsIn("U", lsNodeUnit) + ` ` + lsIn("U", lsTransitionalNodeUnit) + ` ` + lsIn("U", lsLegacyNodeUnit) + ` ` + lsIn("D", lsNodeBackup) +
 	`; do if e "$p"; then n=1; fi; done`
 
 // lsUnsafeDirs sets w=1 when the home folder, ~/.persona or its bin (followed through links) is not the user's own,

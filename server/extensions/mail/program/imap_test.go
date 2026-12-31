@@ -562,8 +562,7 @@ func TestSetFlags(t *testing.T) {
 
 	uid := srv.appendMessage(t, "INBOX", rawMessage("Flags", "a@example.com", "hi"))
 
-	yes, no := true, false
-	if err := s.SetFlags(ctx, "acc_test", uint32(uid), SetFlagsRequest{Seen: &yes, Flagged: &yes}); err != nil {
+	if err := s.SetFlags(ctx, "acc_test", uint32(uid), SetFlagsRequest{Seen: FlagSet, Flagged: FlagSet}); err != nil {
 		t.Fatalf("SetFlags seen+flagged: %v", err)
 	}
 	msg, err := s.GetMessage(ctx, "acc_test", uint32(uid), "INBOX")
@@ -574,7 +573,7 @@ func TestSetFlags(t *testing.T) {
 		t.Fatalf("flags not set: seen=%v flagged=%v", msg.Seen, msg.Flagged)
 	}
 
-	if err := s.SetFlags(ctx, "acc_test", uint32(uid), SetFlagsRequest{Flagged: &no}); err != nil {
+	if err := s.SetFlags(ctx, "acc_test", uint32(uid), SetFlagsRequest{Flagged: FlagClear}); err != nil {
 		t.Fatalf("SetFlags unflag: %v", err)
 	}
 	msg, err = s.GetMessage(ctx, "acc_test", uint32(uid), "INBOX")

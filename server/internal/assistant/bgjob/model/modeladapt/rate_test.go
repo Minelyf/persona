@@ -19,16 +19,16 @@ func TestThroughputDegradationOpensAndKeepsOneStalledEpisode(t *testing.T) {
 	j := rateJob(now)
 	opened := ObserveWithRate(j, w.JobSnapshot{State: w.StateRunning, Cursor: "c1"}, true, false, false)
 	if opened.AlertState != "stalled" || opened.ReasonCode != "throughput_degraded" ||
-		opened.LatestReasonCode != "throughput_degraded" || opened.IncidentSeq != 1 || opened.IncidentOpenedAt == nil {
+		opened.LatestReasonCode != "throughput_degraded" || opened.IncidentSeq != 1 || !opened.IncidentOpenedAt.IsSet() {
 		t.Fatalf("throughput incident did not open: %+v", opened)
 	}
-	seq, key, started := opened.IncidentSeq, opened.IncidentKey, *opened.IncidentOpenedAt
+	seq, key, started := opened.IncidentSeq, opened.IncidentKey, opened.IncidentOpenedAt.Time()
 
 	opened.UpdatedAt = now.Add(time.Minute)
 	ongoing := ObserveWithRate(opened, w.JobSnapshot{State: w.StateRunning, Cursor: "c2"}, true, false, false)
 	if ongoing.AlertState != "stalled" || ongoing.ReasonCode != "throughput_degraded" ||
 		ongoing.LatestReasonCode != "throughput_degraded" || ongoing.IncidentSeq != seq ||
-		ongoing.IncidentKey != key || ongoing.IncidentOpenedAt == nil || !ongoing.IncidentOpenedAt.Equal(started) {
+		ongoing.IncidentKey != key || !ongoing.IncidentOpenedAt.Equal(started) {
 		t.Fatalf("ongoing degradation changed the episode: %+v", ongoing)
 	}
 
@@ -40,7 +40,7 @@ func TestThroughputDegradationOpensAndKeepsOneStalledEpisode(t *testing.T) {
 
 	held.UpdatedAt = now.Add(3 * time.Minute)
 	recovered := ObserveWithRate(held, w.JobSnapshot{State: w.StateRunning, Cursor: "c4"}, false, false, true)
-	if recovered.AlertState != "healthy" || recovered.IncidentOpenedAt != nil || recovered.IncidentSeq != seq ||
+	if recovered.AlertState != "healthy" || recovered.IncidentOpenedAt.IsSet() || recovered.IncidentSeq != seq ||
 		recovered.LatestReasonCode != "" {
 		t.Fatalf("healthy throughput did not recover cleanly: %+v", recovered)
 	}

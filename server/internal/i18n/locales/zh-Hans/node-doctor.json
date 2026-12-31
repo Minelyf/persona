@@ -92,6 +92,8 @@
   "launchd_smappservice_stale": "由 Persona Link.app 托管（SMAppService，ProcessType=Interactive），但 launchd 现在按 {spawn} 运行",
   "launchd_stale_load": "LaunchAgent 写了 ProcessType=Interactive，但 launchd 还按加载时的旧设置运行 Persona 后台服务（spawn type = {spawn}）",
   "launchd_unreadable": "读不了 Persona 后台服务的 LaunchAgent（{error}）",
+  "legacy_service_names_warn": "发现 {count} 个尚未迁移的旧服务定义：{items}",
+  "legacy_service_names_hint": "重新运行升级/安装命令（hub-systemd.sh、node-launchd.sh install、personad hub setup 或 persona-link install）即可自动平滑迁移为规范的 persona 服务名",
   "list_separator": "、",
   "node_socket_invalid": "应答不是 JSON",
   "node_socket_invalid_hint": "这个 socket 不是 Persona 的；重启这台电脑上的 Persona",

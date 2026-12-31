@@ -200,7 +200,7 @@ func TestSupervisedJobsIncidentDelivery(t *testing.T) {
 	}
 	f.snapshots[0].State = w.StateRunning
 	tick(151)
-	if f.j.IncidentKey != "" || f.j.EscalatedAt != nil || f.j.NotifyCount != 0 {
+	if f.j.IncidentKey != "" || f.j.EscalatedAt.IsSet() || f.j.NotifyCount != 0 {
 		t.Fatal("still escalating")
 	}
 	if _, ok, retry := DigestEntry(t.Context(), f, f.wakes[0], Alert, "lead", ""); ok || retry {
@@ -220,7 +220,7 @@ func TestSupervisedJobsIncidentDelivery(t *testing.T) {
 	f.snapshots[0].State = w.StateCompleted
 	tick(168)
 	tick(169)
-	if f.j.CompletedNotifiedAt == nil || len(f.wakes) != 6 || f.kinds[5] != Completed {
+	if !f.j.CompletedNotifiedAt.IsSet() || len(f.wakes) != 6 || f.kinds[5] != Completed {
 		t.Fatal(f.wakes)
 	}
 }
@@ -313,7 +313,7 @@ func TestSupervisedJobsSnoozeAndReadback(t *testing.T) {
 	if err := m.poll(ctx, f, f.j, f, stale, now.Add(time.Hour), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.wakes) != 1 || f.j.IncidentOpenedAt != nil || f.j.AckUntil != nil {
+	if len(f.wakes) != 1 || f.j.IncidentOpenedAt.IsSet() || f.j.AckUntil.IsSet() {
 		t.Fatal("escalated stale incident")
 	}
 }

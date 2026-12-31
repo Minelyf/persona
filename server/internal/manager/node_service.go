@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	builtinNodeUnit      = "personad-node.service"
+	builtinNodeUnit      = "persona-node.service"
 	builtinNodeLabel     = "com.persona.node"
 	personaLinkNodeLabel = "com.persona.link.node"
 	builtinNodeDropin    = "90-persona-compat.conf"
@@ -82,7 +82,7 @@ func (e *env) nodeServiceFile(service string) string {
 }
 
 func (e *env) builtinNode() nodeTarget {
-	services := []string{builtinNodeUnit, "persona-node.service", compat.HubService + "-node.service"}
+	services := []string{builtinNodeUnit, "personad-node.service", compat.HubService + "-node.service"}
 	if e.goos == "darwin" {
 		services = []string{builtinNodeLabel, compat.NodeLabel}
 	}

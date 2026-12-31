@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,6 +237,117 @@ func TestGroupGuestGetsNoSnapshotAndAllowsLegacyWorkMachine(t *testing.T) {
 	}
 	if len(ft.f.sends) != 2 {
 		t.Fatalf("the guest did not start on the legacy work machine: %d starts", len(ft.f.sends))
+	}
+}
+
+// Inspect what the node receives, including the separate context read it can make on each turn.
+// Neither guest has been granted knowledge access. Omit the guest hint so the server must know the session.
+func TestGuestTurnsExcludeOwnerContext(t *testing.T) {
+	needsLarkLayer(t)
+	ctx := t.Context()
+	ft := newFleetTest(t)
+	ft.f.hello.Assistant = assistantwire.Placement{MachineID: "mac", Machines: []string{"mac"}}
+	ft.f.sessions["mac"] = nil
+	ft.f.answerApp(AppFeishu, assistantwire.FeishuGroupKBScopeGet, func(json.RawMessage) (any, error) {
+		return assistantwire.FeishuGroupKBScope{}, nil
+	})
+	s := ft.s
+	setSettings(t, s, func(cfg *Settings) { cfg.Main = "owner" })
+	const task = "private-owner-errand"
+	now := time.Now()
+	putTodo(s, Todo{ID: "todo_private", Title: task, CreatedAt: now, UpdatedAt: now})
+	s.memoryExtension = &memExtensionSource{batch: memoryExtensionBatch{Tagged: true, Entries: qaSourceEntries(extQAMain)}}
+
+	contextFor := func(session, query string) any {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"session_id": session, "query": query})
+		out, handled, err := s.NodeAnswer(ctx, "mac", "assistant.context", raw)
+		if err != nil || !handled {
+			t.Fatalf("assistant.context handled=%v err=%v", handled, err)
+		}
+		return out
+	}
+	checkTurn := func(method, session, question string, request map[string]any) {
+		t.Helper()
+		text, _ := request["text"].(string)
+		if session == "" || !strings.Contains(text, question) {
+			t.Fatalf("%s missing session or guest question", method)
+		}
+		if out, ok := contextFor(session, text).(map[string]any); !ok || len(out) != 0 {
+			t.Errorf("%s guest received nonempty assistant.context", method)
+		}
+	}
+
+	reads := []string{"kb_search", "kb_list", "kb_get"}
+	const question = "Look up the private project"
+	machine, group, err := s.StartGroupGuest(ctx, "oc_a/om_1", question, "", reads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine != "mac" || len(ft.f.sends) != 1 || ft.f.sends[0]["new_session_id"] != group || ft.f.sends[0]["guest"] == nil {
+		t.Fatal("expected a group guest start on the owner's machine")
+	}
+	checkTurn("assistant.send", group, question, ft.f.sends[0])
+	const next = "Search unrelated direct messages"
+	if err := s.SendGroupGuest(ctx, machine, group, "bg_2", next); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.f.sentOnce) != 1 || ft.f.sentOnce[0]["session_id"] != group {
+		t.Fatal("expected a follow-up to the same group guest")
+	}
+	checkTurn("session.send_once", group, next, ft.f.sentOnce[0])
+
+	if err := larkxComponent(s).Start(ctx, assistantwire.LarkxDMGuestTurn{
+		RequestID: "om_dm", ChatID: "oc_dm", SenderID: "visitor", Question: question,
+		Mode: "auto", Review: "rules", MaxAnswer: 1000, ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.f.sends) != 2 || ft.f.sends[1]["guest"] == nil {
+		t.Fatal("expected a separate DM guest start")
+	}
+	dm, _ := ft.f.sends[1]["new_session_id"].(string)
+	if dm == group {
+		t.Fatal("DM reused the group session")
+	}
+	checkTurn("DM assistant.send", dm, question, ft.f.sends[1])
+	if len(ft.f.guestPrepared) != 2 || len(ft.f.prepared) != 0 {
+		t.Fatal("expected only guest instructions for both starts")
+	}
+	for method, requests := range map[string][]map[string]any{
+		"assistant.guest_prepare": ft.f.guestPrepared, "assistant.send": ft.f.sends, "session.send_once": ft.f.sentOnce,
+	} {
+		raw, err := json.Marshal(requests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(task)) || bytes.Contains(raw, []byte(extQAMain.Text)) {
+			t.Errorf("%s included private owner data", method)
+		}
+	}
+
+	owner, ok := contextFor("owner", question).(ContextResult)
+	if !ok || !strings.Contains(owner.Text, task) || !strings.Contains(owner.Text, extQAMain.Text) {
+		t.Fatal("owner context must include both the private task and standing memory")
+	}
+	ownerTools := sessionToolNames(t, s, machine, "owner")
+	if !slices.Equal(sessionToolNames(t, s, machine, group), []string{botGroupReplyTool}) ||
+		!slices.Equal(sessionToolNames(t, s, machine, dm), []string{assistantwire.LarkxDMReplyTool}) {
+		t.Error("expected reply-only tools for unscoped guests")
+	}
+	for _, name := range reads {
+		if !slices.Contains(ownerTools, name) {
+			t.Errorf("owner lost %s", name)
+		}
+		for _, session := range []string{group, dm} {
+			result := privacyRequest(t, s, machine, "mcp.call", map[string]any{
+				"session_id": session, "assistant": true, "name": name,
+				"args": map[string]string{"query": "private", "kind": "projects", "id": "private"},
+			}).(proto.ToolResult)
+			if !result.IsError || len(result.Content) != 1 || result.Content[0].Text != "unknown tool "+name {
+				t.Errorf("guest did not receive a server refusal for %s", name)
+			}
+		}
 	}
 }
 

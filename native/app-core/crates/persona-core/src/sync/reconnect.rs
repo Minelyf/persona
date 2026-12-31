@@ -1,6 +1,6 @@
 //! Swift's LinkDrop and EventCursor, after the native transport has classified a frame or failure.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Cursor, FrameKind, FrameMeta, Jitter, State};
 
@@ -10,7 +10,8 @@ pub(super) const REJECTED_RETRY: u64 = 60_000;
 const RESTART_WINDOW: u64 = 30_000;
 const DROP_GRACE: u64 = 8000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "SyncDrop")]
 pub struct LinkDrop {
     pub origin: u64,
     pub since: u64,

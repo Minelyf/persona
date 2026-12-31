@@ -154,8 +154,8 @@ func TestReconcileTransfersOwnerWithoutResettingIncident(t *testing.T) {
 		ID: "job-1", SupervisorID: "bg", ManagementMode: "managed", Enabled: true,
 		ProbeKind: "builtin", ProbeTarget: "kb_history", ProbeSpec: w.ProbeSpec{Source: "source-a"},
 		ObservedState: w.StateFailed, AlertState: "failed", IncidentSeq: 4,
-		IncidentKey: "same-episode", IncidentOpenedAt: &opened, AckedAt: &acked, AckUntil: &until,
-		AckNote: "looking", EscalatedAt: &escalated, NotifyCount: 3, Revision: 1,
+		IncidentKey: "same-episode", IncidentOpenedAt: w.TimeAt(opened), AckedAt: w.TimeAt(acked), AckUntil: w.TimeAt(until),
+		AckNote: "looking", EscalatedAt: w.TimeAt(escalated), NotifyCount: 3, Revision: 1,
 		CreatedAt: now.Add(-day), UpdatedAt: now.Add(-time.Minute),
 	}
 	f := newReconcileFixture(w.JobSnapshot{JobKey: "source-a", State: w.StateFailed})
@@ -168,12 +168,12 @@ func TestReconcileTransfersOwnerWithoutResettingIncident(t *testing.T) {
 		t.Fatalf("owner = %q, want main", got.SupervisorID)
 	}
 	if got.IncidentKey != j.IncidentKey || got.IncidentSeq != j.IncidentSeq ||
-		!equalTime(got.IncidentOpenedAt, &opened) || !equalTime(got.AckedAt, &acked) ||
-		!equalTime(got.AckUntil, &until) || got.AckNote != j.AckNote ||
-		!equalTime(got.EscalatedAt, &escalated) {
+		!got.IncidentOpenedAt.Equal(opened) || !got.AckedAt.Equal(acked) ||
+		!got.AckUntil.Equal(until) || got.AckNote != j.AckNote ||
+		!got.EscalatedAt.Equal(escalated) {
 		t.Fatalf("incident state changed: %+v", got)
 	}
-	if got.NotifyCount != 0 || got.LastNotifiedAt != nil {
+	if got.NotifyCount != 0 || got.LastNotifiedAt.IsSet() {
 		t.Fatalf("current episode was not made due once to the new owner: %+v", got)
 	}
 }
@@ -311,7 +311,7 @@ func TestHistoryCoverageStatusReportsGapsWithoutProbePayloads(t *testing.T) {
 func TestJobUpdateOwnsEnabledAndResetsChangedOwnerReminder(t *testing.T) {
 	now := time.Date(2026, 12, 18, 6, 0, 0, 0, time.UTC)
 	j := w.Job{Title: "Synthetic", Enabled: false, ReconcileSuspended: true, SupervisorID: "old",
-		IncidentOpenedAt: &now, NotifyCount: 3, LastNotifiedAt: &now, PollIntervalSec: 60,
+		IncidentOpenedAt: w.TimeAt(now), NotifyCount: 3, LastNotifiedAt: w.TimeAt(now), PollIntervalSec: 60,
 		StepTimeoutSec: 900, MaxRestSec: 86400, EscalateAfterSec: 1800}
 	disabled := false
 	if err := (options{Enabled: &disabled}).apply(&j); err != nil {
@@ -324,10 +324,10 @@ func TestJobUpdateOwnsEnabledAndResetsChangedOwnerReminder(t *testing.T) {
 	if err := (options{SupervisorID: &owner}).apply(&j); err != nil {
 		t.Fatal(err)
 	}
-	if j.OwnerBinding != "new" || j.SupervisorID != "new" || j.NotifyCount != 0 || j.LastNotifiedAt != nil {
+	if j.OwnerBinding != "new" || j.SupervisorID != "new" || j.NotifyCount != 0 || j.LastNotifiedAt.IsSet() {
 		t.Fatalf("owner change did not reset only the reminder backoff: %+v", j)
 	}
-	if j.IncidentOpenedAt != &now || j.IncidentSeq != 0 {
+	if !j.IncidentOpenedAt.Equal(now) || j.IncidentSeq != 0 {
 		t.Fatal("owner edit must preserve the incident")
 	}
 }

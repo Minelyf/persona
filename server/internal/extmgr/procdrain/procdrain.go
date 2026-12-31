@@ -39,7 +39,7 @@ func Run(ctx context.Context, p Program, req extwire.ExtensionDrainRequest, item
 		result, supported, err := p.Drain(ctx, params)
 		if err != nil {
 			item.Supported = supported
-			item.Error = err.Error()
+			item.Error = extwire.DrainErrorMessage(err.Error())
 			item.TimedOut = errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 			return
 		}
@@ -56,7 +56,7 @@ func Run(ctx context.Context, p Program, req extwire.ExtensionDrainRequest, item
 		params.Action = extension.DrainActionStatus
 		select {
 		case <-ctx.Done():
-			item.Error = ctx.Err().Error()
+			item.Error = extwire.DrainErrorMessage(ctx.Err().Error())
 			item.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 			return
 		case <-time.After(250 * time.Millisecond):
@@ -79,7 +79,7 @@ func BeforeRestart(ctx context.Context, p Program, started, now *extension.Exten
 	defer cancel()
 	var item extwire.ExtensionDrainItem
 	Run(ctx, p, extwire.ExtensionDrainRequest{Action: extension.DrainActionDrain, Reason: RestartReason}, &item)
-	return item.Error
+	return string(item.Error)
 }
 
 // mayFinish says whether the running program keeps what it was given while it finishes: only one that declares that it

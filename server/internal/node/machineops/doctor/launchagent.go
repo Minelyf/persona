@@ -145,9 +145,12 @@ func pickNodeLaunchdLabel(ctx context.Context, home, domain, self string,
 	return NodeLaunchdLabel
 }
 
-// UseLaunchd points opts at the resident node's LaunchAgent and the obsolete standalone Antigravity ones in home. Only
-// a Mac has them.
+// UseLaunchd points opts at the resident node's LaunchAgent and the obsolete standalone Antigravity ones in home (on
+// macOS), and wires the read-only legacy-service-names check for home on Linux and macOS.
 func UseLaunchd(opts *Options, home string) {
+	if home != "" {
+		opts.LegacyServiceNames = CheckLegacyServiceNames(home)
+	}
 	if runtime.GOOS != "darwin" {
 		return
 	}

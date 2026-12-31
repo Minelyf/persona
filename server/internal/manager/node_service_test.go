@@ -217,7 +217,7 @@ func TestNodeServiceFiles(t *testing.T) {
 }
 
 func TestNodeInstallBuiltin(t *testing.T) {
-	for goos, file := range map[string]string{"linux": ".config/systemd/user/personad-node.service", "darwin": "Library/LaunchAgents/com.persona.node.plist"} {
+	for goos, file := range map[string]string{"linux": ".config/systemd/user/persona-node.service", "darwin": "Library/LaunchAgents/com.persona.node.plist"} {
 		t.Run(goos, func(t *testing.T) {
 			r := newNodeRig(t, goos)
 			if _, err := r.node("install", "--builtin"); err == nil || !strings.Contains(err.Error(), filepath.Join(".persona", "bin", "personad")) {
@@ -229,7 +229,7 @@ func TestNodeInstallBuiltin(t *testing.T) {
 			if residentNodeHome(text) != filepath.Join(r.home, ".persona") || serviceProgram(text) != program || readTestFile(t, program) != "hub program" {
 				t.Fatalf("service file:\n%s", text)
 			}
-			started := "systemctl --user enable --now personad-node.service"
+			started := "systemctl --user enable --now persona-node.service"
 			if goos == "darwin" {
 				started = "launchctl bootstrap gui/501 "
 			}

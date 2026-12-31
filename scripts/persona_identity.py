@@ -15,7 +15,7 @@ LEGACY_PREFIX = "JARVIS_"
 HOME_KEYS = ("PERSONA_HOME", LEGACY_PREFIX + "HOME")
 SERVICE_NAMES = {
     "hub": ("personad", "jarvisd"),
-    "node": ("personad-node", "jarvisd-node"),
+    "node": ("persona-node", "personad-node", "jarvisd-node"),
     "link": ("persona-link", "jarvis-link"),
 }
 LAUNCH_LABELS = {
@@ -347,18 +347,44 @@ def service_environment(home=None, environment=None, role="auto"):
     return environment
 
 
+def _same_path(first, second):
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
+def _distinct_installed(directory, names, suffix, check_dropins=False):
+    installed = []
+    for name in names:
+        path = directory / (name + suffix)
+        dropin = directory / (name + suffix + ".d")
+        exists = os.path.lexists(path)
+        has_dropin = check_dropins and dropin.is_dir()
+        if not exists and not has_dropin:
+            continue
+        if exists and any(os.path.lexists(directory / (prev + suffix)) and _same_path(directory / (prev + suffix), path)
+                          for prev in installed):
+            continue
+        installed.append(name)
+    return installed
+
+
 def service_name(role, home=None, environment=None, launchd=False):
-    """Keep an installed service identity; never start both spellings of one role."""
+    """Return the installed service identity (canonical first); refuse independent duplicates."""
     environment = os.environ if environment is None else environment
     home = pathlib.Path(os.path.expanduser("~") if home is None else home)
     names = LAUNCH_LABELS[role] if launchd else SERVICE_NAMES[role]
     directory = home / "Library/LaunchAgents" if launchd else pathlib.Path(environment.get("XDG_CONFIG_HOME") or home / ".config") / "systemd/user"
     suffix = ".plist" if launchd else ".service"
-    installed = [name for name in names if os.path.lexists(directory / (name + suffix)) or
-                 (not launchd and (directory / (name + suffix + ".d")).is_dir())]
+    installed = _distinct_installed(directory, names, suffix, check_dropins=not launchd)
     if len(installed) > 1:
         raise OSError("both service identities are installed; remove the inactive duplicate explicitly")
     return installed[0] if installed else names[0]
+
+
+def canonical_service_name(role, launchd=False):
+    return (LAUNCH_LABELS[role] if launchd else SERVICE_NAMES[role])[0]
 
 
 def binary_path(root, role):
@@ -377,9 +403,18 @@ def shell_environment(role="auto", prepare=False):
               "PERSONA_DB_CONTAINER": DATABASE_NAMES[0], "PERSONA_DB_LEGACY_CONTAINER": DATABASE_NAMES[1],
               "PERSONA_DB_VOLUME": DATABASE_VOLUMES[0], "PERSONA_DB_LEGACY_VOLUME": DATABASE_VOLUMES[1]}
     for item in ("hub", "node", "link") if role == "auto" else (role,):
-        values["_PERSONA_" + item.upper() + "_UNIT"] = service_name(item)
-        values["_PERSONA_" + item.upper() + "_LABEL"] = service_name(item, launchd=True)
+        unit = service_name(item)
+        label = service_name(item, launchd=True)
+        canonical_unit = canonical_service_name(item)
+        canonical_label = canonical_service_name(item, launchd=True)
+        values["_PERSONA_" + item.upper() + "_UNIT"] = unit
+        values["_PERSONA_" + item.upper() + "_CANONICAL_UNIT"] = canonical_unit
+        values["_PERSONA_" + item.upper() + "_LEGACY_UNIT"] = "" if unit == canonical_unit else unit
+        values["_PERSONA_" + item.upper() + "_LABEL"] = label
+        values["_PERSONA_" + item.upper() + "_CANONICAL_LABEL"] = canonical_label
+        values["_PERSONA_" + item.upper() + "_LEGACY_LABEL"] = "" if label == canonical_label else label
         values["_PERSONA_" + item.upper() + "_BIN"] = binary_path(root, item)
+        values["_PERSONA_" + item.upper() + "_CANONICAL_BIN"] = os.path.join(root, "bin", BINARY_NAMES[item][0])
     if role == "hub" and "PERSONA_HUB_EDGE" not in environment and LEGACY_PREFIX + "HUB_EDGE" not in environment:
         unit_dir = pathlib.Path(environment.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "systemd/user"
         edge_keys = ("PERSONA_HUB_EDGE", LEGACY_PREFIX + "HUB_EDGE")

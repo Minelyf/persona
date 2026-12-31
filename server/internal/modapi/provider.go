@@ -32,12 +32,20 @@ type InstallationProvider struct {
 	Identity               InstallationIdentity
 }
 
+// ModuleOwnershipState is the generic migration state of a module whose durable records outlive its package.
+type ModuleOwnershipState string
+
 // Module ownership states are the generic migration states of a module whose durable records outlive its package.
 const (
-	ModuleOwnershipLegacy  = "LEGACY"
-	ModuleOwnershipFrozen  = "FROZEN"
-	ModuleOwnershipClaimed = "CLAIMED"
+	ModuleOwnershipLegacy  ModuleOwnershipState = "LEGACY"
+	ModuleOwnershipFrozen  ModuleOwnershipState = "FROZEN"
+	ModuleOwnershipClaimed ModuleOwnershipState = "CLAIMED"
 )
+
+// Valid reports whether s is a known ModuleOwnershipState.
+func (s ModuleOwnershipState) Valid() bool {
+	return s == ModuleOwnershipLegacy || s == ModuleOwnershipFrozen || s == ModuleOwnershipClaimed
+}
 
 // ClaimedInstallationTarget identifies the exact installation generation and stable storage space approved at claim.
 type ClaimedInstallationTarget struct {
@@ -55,7 +63,7 @@ type PackageEvidence struct {
 
 // ModuleOwnership is the durable ownership snapshot supplied by the module's host adapter.
 type ModuleOwnership struct {
-	State    string
+	State    ModuleOwnershipState
 	Epoch    int64
 	Target   ClaimedInstallationTarget
 	Evidence PackageEvidence
@@ -97,7 +105,7 @@ type InstallationProviderStatus struct {
 
 // Writes reports whether this exact active target may admit ordinary business work.
 func (s InstallationProviderStatus) Writes() bool {
-	return s.Authority == ModuleOwnershipClaimed && s.Matched && s.Enabled && s.Active
+	return s.Authority == string(ModuleOwnershipClaimed) && s.Matched && s.Enabled && s.Active
 }
 
 // ModuleProjection is the Manager's visibility and old-module admission decision for one authority-owned module.

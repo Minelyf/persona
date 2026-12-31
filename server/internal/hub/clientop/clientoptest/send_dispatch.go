@@ -104,12 +104,13 @@ func CheckSendOnceNodeRestarting(t *testing.T, makeSend func(*testing.T, rpc.Han
 func CheckSendOnceRPCLimitsEnforce(t *testing.T, makeSend func(*testing.T, rpc.Limits, rpc.Handler) (*rpc.Peer, func(map[string]any) error)) {
 	t.Helper()
 	t.Run("inbound concurrency limit releases key for retry", func(t *testing.T) {
+		const holdMethod = "hold"
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
 		var sends atomic.Int32
 		client, send := makeSend(t, rpc.Limits{ConcurrentRequests: 1, ControlReserve: 1, Mode: rpc.LimitsEnforce},
 			func(_ context.Context, method string, _ json.RawMessage) (any, error) {
-				if method == "hold" {
+				if method == holdMethod {
 					entered <- struct{}{}
 					<-release
 					return map[string]bool{"ok": true}, nil
@@ -118,7 +119,7 @@ func CheckSendOnceRPCLimitsEnforce(t *testing.T, makeSend func(*testing.T, rpc.L
 				return map[string]bool{"ok": true}, nil
 			})
 		holdDone := make(chan error, 1)
-		go func() { holdDone <- client.Call(t.Context(), "hold", nil, nil) }()
+		go func() { holdDone <- client.Call(t.Context(), holdMethod, nil, nil) }()
 		<-entered
 
 		params := map[string]any{"session_id": "s1", "client_msg_id": "rpc-conc-1", "text": "nudge"}

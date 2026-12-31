@@ -52,7 +52,7 @@ func (h *Manager) KBSyncIncidents(ctx context.Context) ([]connectorwire.SyncInci
 		}
 		// A quiet observation must not reserve the key ahead of a warning.
 		if health.State == connectorwire.SyncDisabled || health.State == connectorwire.SyncHealthy &&
-			(health.Pending == nil || *health.Pending == 0) && (health.Livelock == nil || !*health.Livelock) &&
+			(health.Pending == nil || *health.Pending == 0) && !health.Livelock.Or(false) &&
 			(health.Coverage14d == nil || *health.Coverage14d >= 1) {
 			return
 		}

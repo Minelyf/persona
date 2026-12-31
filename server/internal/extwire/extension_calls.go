@@ -50,6 +50,11 @@ const (
 	MethodUpgradePrepare       = "upgrade.prepare"
 	MethodUpgradeHealth        = "upgrade.health"
 
+	MethodInitialize             = "initialize"
+	MethodHealthMigrationConvert = "health_migration.convert"
+	MethodOutboundPrepare        = "outbound.prepare"
+	MethodOutboundObserve        = "outbound.observe"
+
 	// Cross-extension authenticated JSON-RPC methods (docs/extensions/hostmodule/xcall.md).
 	MethodXCallInvoke   = "xcall.invoke"
 	MethodXCallDispatch = "xcall.dispatch"
@@ -120,6 +125,9 @@ var (
 
 	XCallInvokeMethod   = buswire.Method[XCallInvokeParams, XCallInvokeResult]{Name: MethodXCallInvoke}
 	XCallDispatchMethod = buswire.Method[XCallDispatchParams, XCallDispatchResult]{Name: MethodXCallDispatch}
+
+	OutboundPrepareRawMethod = buswire.Method[wire.OutboundPrepareParams, json.RawMessage]{Name: MethodOutboundPrepare}
+	OutboundObserveRawMethod = buswire.Method[wire.OutboundObserveParams, json.RawMessage]{Name: MethodOutboundObserve}
 )
 
 // UIPageSessionParams identifies the mounted page to suspend or dispose.

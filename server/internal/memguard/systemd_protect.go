@@ -703,11 +703,13 @@ func fileHasLine(readFile func(string) ([]byte, error), path, prefix string) boo
 }
 
 // discoverControlUnits returns the Persona control-plane systemd user units installed on this machine,
-// including legacy unit names for rolling-upgrade compatibility.
+// including legacy unit names for rolling-upgrade compatibility. Alias symlinks pointing to a canonical
+// unit already discovered are skipped so one service is never protected twice.
 func discoverControlUnits(e hostEnv) []string {
 	candidates := []string{
 		"personad.service",
 		compat.HubService + ".service",
+		"persona-node.service",
 		"personad-node.service",
 		compat.HubService + "-node.service",
 		managerconf.BuiltinService + ".service",
@@ -720,10 +722,24 @@ func discoverControlUnits(e hostEnv) []string {
 		if seen[u] {
 			continue
 		}
-		if _, err := e.stat(filepath.Join(dir, u)); err == nil {
-			seen[u] = true
-			found = append(found, u)
+		p := filepath.Join(dir, u)
+		if _, err := e.stat(p); err != nil {
+			continue
 		}
+		canonical := u
+		if e.evalSymlinks != nil {
+			if resolved, err := e.evalSymlinks(p); err == nil {
+				if base := filepath.Base(resolved); strings.HasSuffix(base, ".service") {
+					canonical = base
+				}
+			}
+		}
+		if seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
+		seen[u] = true
+		found = append(found, canonical)
 	}
 	return found
 }
@@ -941,7 +957,7 @@ func buildProtectPlanWith(ctx context.Context, e hostEnv, undo bool) (protectPla
 	// so drop-ins take effect as soon as services are installed or started.
 	targetUnits := plan.controlUnits
 	if len(targetUnits) == 0 {
-		targetUnits = []string{"personad.service", "personad-node.service", managerconf.BuiltinService + ".service"}
+		targetUnits = []string{"personad.service", "persona-node.service", managerconf.BuiltinService + ".service"}
 	}
 
 	userSlice := fmt.Sprintf("user-%d.slice", e.uid)

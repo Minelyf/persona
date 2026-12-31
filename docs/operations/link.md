@@ -22,7 +22,7 @@ A computer you only chat from, or use another computer's Agents from, needs no L
 | --- | --- | --- | --- |
 | Install | `scripts/app/mac-link.sh install` builds the App with its helpers and registers both services | `persona-link install` or the release install command | `persona-link install --personad <personad.exe>` |
 | Connector | launchd `com.persona.link`, running `~/.persona/bin/persona-link` | systemd user `persona-link.service` | Scheduled task `Persona Link` and its supervisor |
-| Resident node | launchd `com.persona.node`, a separate service | systemd user `personad-node` | The same scheduled task |
+| Resident node | launchd `com.persona.node`, a separate service | systemd user `persona-node` | The same scheduled task |
 | Management | The menu bar App "Persona Link", or the CLI | The CLI | The tray icon, or the CLI |
 
 The connector always reads `PERSONA_HOME` in its service environment, otherwise its default data directory. Quitting the menu bar App or the tray does not stop the connector: the service keeps the computer reachable either way.

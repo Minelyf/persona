@@ -92,6 +92,8 @@
   "launchd_smappservice_stale": "Persona Link.app が管理中（SMAppService、ProcessType=Interactive）ですが、launchd は {spawn} として実行しています",
   "launchd_stale_load": "LaunchAgentにはProcessType=Interactiveがありますが、launchdは読み込み時の古い設定のまま Persona のバックグラウンドサービスを実行しています（spawn type = {spawn}）",
   "launchd_unreadable": "Persona のバックグラウンドサービスのLaunchAgentを読み取れません（{error}）",
+  "legacy_service_names_warn": "未移行の旧サービス定義が {count} 件見つかりました：{items}",
+  "legacy_service_names_hint": "アップグレード／インストールコマンド（hub-systemd.sh、node-launchd.sh install、personad hub setup、または persona-link install）を再実行すると正規の persona サービス名へ自動移行されます",
   "list_separator": "、",
   "node_socket_invalid": "応答がJSONではありません",
   "node_socket_invalid_hint": "このsocketは Persona のものではありません。このコンピューターの Persona を再起動してください",

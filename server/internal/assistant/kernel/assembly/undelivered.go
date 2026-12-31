@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/undelivered"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -29,6 +30,7 @@ type undeliveredPorts struct {
 	ForgetOwnerRelayLater       func(ctx context.Context, sid string, clientMsgID string)
 	Hub                         func() ports.Hub
 	LogicalOwnerAction          func(w http.ResponseWriter, r *http.Request, sid string, mid string, retry bool) bool
+	LogicalInputConversation    func(ctx context.Context, machine, session string) (*db.LogicalConversation, error)
 	LogicalSwitchUnderWay       func(ctx context.Context, machine string, id string) bool
 	MarkSupervisorSettleKept    func(r assistantwire.SessionRef, clientMsgID string, keepBy time.Time)
 	MessageParams               func(ctx context.Context, p assistantwire.SendParams, owner bool) (map[string]any, error)
@@ -97,6 +99,13 @@ func (h undeliveredHost) Hub() ports.Hub { return h.undeliveredPorts.Hub() }
 
 func (h undeliveredHost) LogicalOwnerAction(w http.ResponseWriter, r *http.Request, sid string, mid string, retry bool) bool {
 	return h.undeliveredPorts.LogicalOwnerAction(w, r, sid, mid, retry)
+}
+
+func (h undeliveredHost) LogicalInputConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error) {
+	if h.undeliveredPorts.LogicalInputConversation == nil {
+		return nil, nil
+	}
+	return h.undeliveredPorts.LogicalInputConversation(ctx, machine, session)
 }
 
 func (h undeliveredHost) LogicalSwitchUnderWay(ctx context.Context, machine string, id string) bool {

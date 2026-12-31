@@ -661,6 +661,930 @@ indirect public enum Request: Hashable, Sendable {
     }
 }
 
+indirect public enum SyncCommand: Hashable, Sendable {
+    case start(features: String)
+    case step(now: UInt64, input: PersonaCoreWire.SyncInput, inspect: Bool)
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .start(let features):
+            try serializer.serialize_variant_index(value: 0)
+            try serializer.serialize_str(value: features)
+        case .step(let now, let input, let inspect):
+            try serializer.serialize_variant_index(value: 1)
+            try serializer.serialize_u64(value: now)
+            try input.serialize(serializer: serializer)
+            try serializer.serialize_bool(value: inspect)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncCommand {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            let features = try deserializer.deserialize_str()
+            try deserializer.decrease_container_depth()
+            return .start(features: features)
+        case 1:
+            let now = try deserializer.deserialize_u64()
+            let input = try PersonaCoreWire.SyncInput.deserialize(deserializer: deserializer)
+            let inspect = try deserializer.deserialize_bool()
+            try deserializer.decrease_container_depth()
+            return .step(now: now, input: input, inspect: inspect)
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncCommand: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncCommand {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncConfig: Hashable, Sendable {
+    @Indirect public var hub: UInt64
+    @Indirect public var credential: UInt64
+
+    public init(hub: UInt64, credential: UInt64) {
+        self.hub = hub
+        self.credential = credential
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serializer.serialize_u64(value: self.hub)
+        try serializer.serialize_u64(value: self.credential)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncConfig {
+        try deserializer.increase_container_depth()
+        let hub = try deserializer.deserialize_u64()
+        let credential = try deserializer.deserialize_u64()
+        try deserializer.decrease_container_depth()
+        return SyncConfig.init(hub: hub, credential: credential)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncConfig {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncCursor: Hashable, Sendable {
+    @Indirect public var stream: String
+    @Indirect public var seq: Int64
+
+    public init(stream: String, seq: Int64) {
+        self.stream = stream
+        self.seq = seq
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serializer.serialize_str(value: self.stream)
+        try serializer.serialize_i64(value: self.seq)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncCursor {
+        try deserializer.increase_container_depth()
+        let stream = try deserializer.deserialize_str()
+        let seq = try deserializer.deserialize_i64()
+        try deserializer.decrease_container_depth()
+        return SyncCursor.init(stream: stream, seq: seq)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncCursor {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncDrop: Hashable, Sendable {
+    @Indirect public var origin: UInt64
+    @Indirect public var since: UInt64
+    @Indirect public var restart: Bool
+    @Indirect public var fastTries: UInt32
+    @Indirect public var tries: UInt32
+    @Indirect public var graceOver: Bool
+
+    public init(origin: UInt64, since: UInt64, restart: Bool, fastTries: UInt32, tries: UInt32, graceOver: Bool) {
+        self.origin = origin
+        self.since = since
+        self.restart = restart
+        self.fastTries = fastTries
+        self.tries = tries
+        self.graceOver = graceOver
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serializer.serialize_u64(value: self.origin)
+        try serializer.serialize_u64(value: self.since)
+        try serializer.serialize_bool(value: self.restart)
+        try serializer.serialize_u32(value: self.fastTries)
+        try serializer.serialize_u32(value: self.tries)
+        try serializer.serialize_bool(value: self.graceOver)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncDrop {
+        try deserializer.increase_container_depth()
+        let origin = try deserializer.deserialize_u64()
+        let since = try deserializer.deserialize_u64()
+        let restart = try deserializer.deserialize_bool()
+        let fastTries = try deserializer.deserialize_u32()
+        let tries = try deserializer.deserialize_u32()
+        let graceOver = try deserializer.deserialize_bool()
+        try deserializer.decrease_container_depth()
+        return SyncDrop.init(origin: origin, since: since, restart: restart, fastTries: fastTries, tries: tries, graceOver: graceOver)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncDrop {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncEffect: Hashable, Sendable {
+    case openSocket(generation: UInt64, config: PersonaCoreWire.SyncConfig, query: [[String]])
+    case closeSocket(generation: UInt64, code: UInt16)
+    case sendWs(generation: UInt64, message: PersonaCoreWire.SyncMessage)
+    case didConnect(generation: UInt64, refetch: Bool)
+    case ping(generation: UInt64)
+    case schedule(timer: PersonaCoreWire.SyncTimer)
+    case cancelTimer(timer: PersonaCoreWire.SyncTimer)
+    case showPhase(phase: PersonaCoreWire.SyncPhase)
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .openSocket(let generation, let config, let query):
+            try serializer.serialize_variant_index(value: 0)
+            try serializer.serialize_u64(value: generation)
+            try config.serialize(serializer: serializer)
+            try serialize_vector_array2_str_array(value: query, serializer: serializer)
+        case .closeSocket(let generation, let code):
+            try serializer.serialize_variant_index(value: 1)
+            try serializer.serialize_u64(value: generation)
+            try serializer.serialize_u16(value: code)
+        case .sendWs(let generation, let message):
+            try serializer.serialize_variant_index(value: 2)
+            try serializer.serialize_u64(value: generation)
+            try message.serialize(serializer: serializer)
+        case .didConnect(let generation, let refetch):
+            try serializer.serialize_variant_index(value: 3)
+            try serializer.serialize_u64(value: generation)
+            try serializer.serialize_bool(value: refetch)
+        case .ping(let generation):
+            try serializer.serialize_variant_index(value: 4)
+            try serializer.serialize_u64(value: generation)
+        case .schedule(let timer):
+            try serializer.serialize_variant_index(value: 5)
+            try timer.serialize(serializer: serializer)
+        case .cancelTimer(let timer):
+            try serializer.serialize_variant_index(value: 6)
+            try timer.serialize(serializer: serializer)
+        case .showPhase(let phase):
+            try serializer.serialize_variant_index(value: 7)
+            try phase.serialize(serializer: serializer)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncEffect {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            let generation = try deserializer.deserialize_u64()
+            let config = try PersonaCoreWire.SyncConfig.deserialize(deserializer: deserializer)
+            let query = try deserialize_vector_array2_str_array(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .openSocket(generation: generation, config: config, query: query)
+        case 1:
+            let generation = try deserializer.deserialize_u64()
+            let code = try deserializer.deserialize_u16()
+            try deserializer.decrease_container_depth()
+            return .closeSocket(generation: generation, code: code)
+        case 2:
+            let generation = try deserializer.deserialize_u64()
+            let message = try PersonaCoreWire.SyncMessage.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .sendWs(generation: generation, message: message)
+        case 3:
+            let generation = try deserializer.deserialize_u64()
+            let refetch = try deserializer.deserialize_bool()
+            try deserializer.decrease_container_depth()
+            return .didConnect(generation: generation, refetch: refetch)
+        case 4:
+            let generation = try deserializer.deserialize_u64()
+            try deserializer.decrease_container_depth()
+            return .ping(generation: generation)
+        case 5:
+            let timer = try PersonaCoreWire.SyncTimer.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .schedule(timer: timer)
+        case 6:
+            let timer = try PersonaCoreWire.SyncTimer.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .cancelTimer(timer: timer)
+        case 7:
+            let phase = try PersonaCoreWire.SyncPhase.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .showPhase(phase: phase)
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncEffect: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncEffect {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncFrameKind: Hashable, Sendable {
+    case hello
+    case broadcast
+    case restarting
+    case privateExtension
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .hello:
+            try serializer.serialize_variant_index(value: 0)
+        case .broadcast:
+            try serializer.serialize_variant_index(value: 1)
+        case .restarting:
+            try serializer.serialize_variant_index(value: 2)
+        case .privateExtension:
+            try serializer.serialize_variant_index(value: 3)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncFrameKind {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            try deserializer.decrease_container_depth()
+            return .hello
+        case 1:
+            try deserializer.decrease_container_depth()
+            return .broadcast
+        case 2:
+            try deserializer.decrease_container_depth()
+            return .restarting
+        case 3:
+            try deserializer.decrease_container_depth()
+            return .privateExtension
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncFrameKind: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncFrameKind {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncFrameMeta: Hashable, Sendable {
+    @Indirect public var kind: PersonaCoreWire.SyncFrameKind
+    @Indirect public var stream: String?
+    @Indirect public var seq: Int64?
+    @Indirect public var resumed: Bool
+
+    public init(kind: PersonaCoreWire.SyncFrameKind, stream: String?, seq: Int64?, resumed: Bool) {
+        self.kind = kind
+        self.stream = stream
+        self.seq = seq
+        self.resumed = resumed
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try self.kind.serialize(serializer: serializer)
+        try serialize_option_str(value: self.stream, serializer: serializer)
+        try serialize_option_i64(value: self.seq, serializer: serializer)
+        try serializer.serialize_bool(value: self.resumed)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncFrameMeta {
+        try deserializer.increase_container_depth()
+        let kind = try PersonaCoreWire.SyncFrameKind.deserialize(deserializer: deserializer)
+        let stream = try deserialize_option_str(deserializer: deserializer)
+        let seq = try deserialize_option_i64(deserializer: deserializer)
+        let resumed = try deserializer.deserialize_bool()
+        try deserializer.decrease_container_depth()
+        return SyncFrameMeta.init(kind: kind, stream: stream, seq: seq, resumed: resumed)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncFrameMeta {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncInput: Hashable, Sendable {
+    case connect(config: PersonaCoreWire.SyncConfig)
+    case renewCredential(old: UInt64, new: UInt64)
+    case foreground
+    case background
+    case wakePush
+    case ensureConnected
+    case reconnectNow
+    case networkPath(up: Bool)
+    case frame(generation: UInt64, meta: PersonaCoreWire.SyncFrameMeta)
+    case socketHealth(generation: UInt64, stalled: Bool)
+    case socketFailed(generation: UInt64, close_code: UInt16?, http_status: UInt16?, closed_quiet: Bool, jitter: Double)
+    case tick(timer: PersonaCoreWire.SyncTimer)
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .connect(let config):
+            try serializer.serialize_variant_index(value: 0)
+            try config.serialize(serializer: serializer)
+        case .renewCredential(let old, let new):
+            try serializer.serialize_variant_index(value: 1)
+            try serializer.serialize_u64(value: old)
+            try serializer.serialize_u64(value: new)
+        case .foreground:
+            try serializer.serialize_variant_index(value: 2)
+        case .background:
+            try serializer.serialize_variant_index(value: 3)
+        case .wakePush:
+            try serializer.serialize_variant_index(value: 4)
+        case .ensureConnected:
+            try serializer.serialize_variant_index(value: 5)
+        case .reconnectNow:
+            try serializer.serialize_variant_index(value: 6)
+        case .networkPath(let up):
+            try serializer.serialize_variant_index(value: 7)
+            try serializer.serialize_bool(value: up)
+        case .frame(let generation, let meta):
+            try serializer.serialize_variant_index(value: 8)
+            try serializer.serialize_u64(value: generation)
+            try meta.serialize(serializer: serializer)
+        case .socketHealth(let generation, let stalled):
+            try serializer.serialize_variant_index(value: 9)
+            try serializer.serialize_u64(value: generation)
+            try serializer.serialize_bool(value: stalled)
+        case .socketFailed(let generation, let close_code, let http_status, let closed_quiet, let jitter):
+            try serializer.serialize_variant_index(value: 10)
+            try serializer.serialize_u64(value: generation)
+            try serialize_option_u16(value: close_code, serializer: serializer)
+            try serialize_option_u16(value: http_status, serializer: serializer)
+            try serializer.serialize_bool(value: closed_quiet)
+            try serializer.serialize_f64(value: jitter)
+        case .tick(let timer):
+            try serializer.serialize_variant_index(value: 11)
+            try timer.serialize(serializer: serializer)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncInput {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            let config = try PersonaCoreWire.SyncConfig.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .connect(config: config)
+        case 1:
+            let old = try deserializer.deserialize_u64()
+            let new = try deserializer.deserialize_u64()
+            try deserializer.decrease_container_depth()
+            return .renewCredential(old: old, new: new)
+        case 2:
+            try deserializer.decrease_container_depth()
+            return .foreground
+        case 3:
+            try deserializer.decrease_container_depth()
+            return .background
+        case 4:
+            try deserializer.decrease_container_depth()
+            return .wakePush
+        case 5:
+            try deserializer.decrease_container_depth()
+            return .ensureConnected
+        case 6:
+            try deserializer.decrease_container_depth()
+            return .reconnectNow
+        case 7:
+            let up = try deserializer.deserialize_bool()
+            try deserializer.decrease_container_depth()
+            return .networkPath(up: up)
+        case 8:
+            let generation = try deserializer.deserialize_u64()
+            let meta = try PersonaCoreWire.SyncFrameMeta.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .frame(generation: generation, meta: meta)
+        case 9:
+            let generation = try deserializer.deserialize_u64()
+            let stalled = try deserializer.deserialize_bool()
+            try deserializer.decrease_container_depth()
+            return .socketHealth(generation: generation, stalled: stalled)
+        case 10:
+            let generation = try deserializer.deserialize_u64()
+            let close_code = try deserialize_option_u16(deserializer: deserializer)
+            let http_status = try deserialize_option_u16(deserializer: deserializer)
+            let closed_quiet = try deserializer.deserialize_bool()
+            let jitter = try deserializer.deserialize_f64()
+            try deserializer.decrease_container_depth()
+            return .socketFailed(generation: generation, close_code: close_code, http_status: http_status, closed_quiet: closed_quiet, jitter: jitter)
+        case 11:
+            let timer = try PersonaCoreWire.SyncTimer.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .tick(timer: timer)
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncInput: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncInput {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncMessage: Hashable, Sendable {
+    case clientHello
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .clientHello:
+            try serializer.serialize_variant_index(value: 0)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncMessage {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            try deserializer.decrease_container_depth()
+            return .clientHello
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncMessage: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncMessage {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncPhase: Hashable, Sendable {
+    case online
+    case waiting
+    case connecting
+    case rejected
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .online:
+            try serializer.serialize_variant_index(value: 0)
+        case .waiting:
+            try serializer.serialize_variant_index(value: 1)
+        case .connecting:
+            try serializer.serialize_variant_index(value: 2)
+        case .rejected:
+            try serializer.serialize_variant_index(value: 3)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncPhase {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            try deserializer.decrease_container_depth()
+            return .online
+        case 1:
+            try deserializer.decrease_container_depth()
+            return .waiting
+        case 2:
+            try deserializer.decrease_container_depth()
+            return .connecting
+        case 3:
+            try deserializer.decrease_container_depth()
+            return .rejected
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncPhase: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncPhase {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncReply: Hashable, Sendable {
+    @Indirect public var state: PersonaCoreWire.SyncState?
+    @Indirect public var actions: [PersonaCoreWire.SyncEffect]
+
+    public init(state: PersonaCoreWire.SyncState?, actions: [PersonaCoreWire.SyncEffect]) {
+        self.state = state
+        self.actions = actions
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serialize_option_SyncState(value: self.state, serializer: serializer)
+        try serialize_vector_SyncEffect(value: self.actions, serializer: serializer)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncReply {
+        try deserializer.increase_container_depth()
+        let state = try deserialize_option_SyncState(deserializer: deserializer)
+        let actions = try deserialize_vector_SyncEffect(deserializer: deserializer)
+        try deserializer.decrease_container_depth()
+        return SyncReply.init(state: state, actions: actions)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncReply {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncSocket: Hashable, Sendable {
+    case idle
+    case connecting
+    case connected
+    case failed
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .idle:
+            try serializer.serialize_variant_index(value: 0)
+        case .connecting:
+            try serializer.serialize_variant_index(value: 1)
+        case .connected:
+            try serializer.serialize_variant_index(value: 2)
+        case .failed:
+            try serializer.serialize_variant_index(value: 3)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncSocket {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            try deserializer.decrease_container_depth()
+            return .idle
+        case 1:
+            try deserializer.decrease_container_depth()
+            return .connecting
+        case 2:
+            try deserializer.decrease_container_depth()
+            return .connected
+        case 3:
+            try deserializer.decrease_container_depth()
+            return .failed
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncSocket: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncSocket {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncState: Hashable, Sendable {
+    @Indirect public var config: PersonaCoreWire.SyncConfig?
+    @Indirect public var socket: PersonaCoreWire.SyncSocket
+    @Indirect public var generation: UInt64
+    @Indirect public var cursor: PersonaCoreWire.SyncCursor?
+    @Indirect public var resumed: Bool
+    @Indirect public var stalled: Bool
+    @Indirect public var rejected: Bool
+    @Indirect public var restartNotice: Bool
+    @Indirect public var backoffMs: UInt64
+    @Indirect public var drop: PersonaCoreWire.SyncDrop?
+    @Indirect public var background: Bool
+    @Indirect public var suspended: Bool
+    @Indirect public var networkUp: Bool
+    @Indirect public var shown: PersonaCoreWire.SyncPhase
+    @Indirect public var timerSerial: UInt64
+    @Indirect public var timers: [PersonaCoreWire.SyncTimer]
+
+    public init(config: PersonaCoreWire.SyncConfig?, socket: PersonaCoreWire.SyncSocket, generation: UInt64, cursor: PersonaCoreWire.SyncCursor?, resumed: Bool, stalled: Bool, rejected: Bool, restartNotice: Bool, backoffMs: UInt64, drop: PersonaCoreWire.SyncDrop?, background: Bool, suspended: Bool, networkUp: Bool, shown: PersonaCoreWire.SyncPhase, timerSerial: UInt64, timers: [PersonaCoreWire.SyncTimer]) {
+        self.config = config
+        self.socket = socket
+        self.generation = generation
+        self.cursor = cursor
+        self.resumed = resumed
+        self.stalled = stalled
+        self.rejected = rejected
+        self.restartNotice = restartNotice
+        self.backoffMs = backoffMs
+        self.drop = drop
+        self.background = background
+        self.suspended = suspended
+        self.networkUp = networkUp
+        self.shown = shown
+        self.timerSerial = timerSerial
+        self.timers = timers
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serialize_option_SyncConfig(value: self.config, serializer: serializer)
+        try self.socket.serialize(serializer: serializer)
+        try serializer.serialize_u64(value: self.generation)
+        try serialize_option_SyncCursor(value: self.cursor, serializer: serializer)
+        try serializer.serialize_bool(value: self.resumed)
+        try serializer.serialize_bool(value: self.stalled)
+        try serializer.serialize_bool(value: self.rejected)
+        try serializer.serialize_bool(value: self.restartNotice)
+        try serializer.serialize_u64(value: self.backoffMs)
+        try serialize_option_SyncDrop(value: self.drop, serializer: serializer)
+        try serializer.serialize_bool(value: self.background)
+        try serializer.serialize_bool(value: self.suspended)
+        try serializer.serialize_bool(value: self.networkUp)
+        try self.shown.serialize(serializer: serializer)
+        try serializer.serialize_u64(value: self.timerSerial)
+        try serialize_vector_SyncTimer(value: self.timers, serializer: serializer)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncState {
+        try deserializer.increase_container_depth()
+        let config = try deserialize_option_SyncConfig(deserializer: deserializer)
+        let socket = try PersonaCoreWire.SyncSocket.deserialize(deserializer: deserializer)
+        let generation = try deserializer.deserialize_u64()
+        let cursor = try deserialize_option_SyncCursor(deserializer: deserializer)
+        let resumed = try deserializer.deserialize_bool()
+        let stalled = try deserializer.deserialize_bool()
+        let rejected = try deserializer.deserialize_bool()
+        let restartNotice = try deserializer.deserialize_bool()
+        let backoffMs = try deserializer.deserialize_u64()
+        let drop = try deserialize_option_SyncDrop(deserializer: deserializer)
+        let background = try deserializer.deserialize_bool()
+        let suspended = try deserializer.deserialize_bool()
+        let networkUp = try deserializer.deserialize_bool()
+        let shown = try PersonaCoreWire.SyncPhase.deserialize(deserializer: deserializer)
+        let timerSerial = try deserializer.deserialize_u64()
+        let timers = try deserialize_vector_SyncTimer(deserializer: deserializer)
+        try deserializer.decrease_container_depth()
+        return SyncState.init(config: config, socket: socket, generation: generation, cursor: cursor, resumed: resumed, stalled: stalled, rejected: rejected, restartNotice: restartNotice, backoffMs: backoffMs, drop: drop, background: background, suspended: suspended, networkUp: networkUp, shown: shown, timerSerial: timerSerial, timers: timers)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncState {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct SyncTimer: Hashable, Sendable {
+    @Indirect public var kind: PersonaCoreWire.SyncTimerKind
+    @Indirect public var id: UInt64
+    @Indirect public var at: UInt64
+
+    public init(kind: PersonaCoreWire.SyncTimerKind, id: UInt64, at: UInt64) {
+        self.kind = kind
+        self.id = id
+        self.at = at
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try self.kind.serialize(serializer: serializer)
+        try serializer.serialize_u64(value: self.id)
+        try serializer.serialize_u64(value: self.at)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncTimer {
+        try deserializer.increase_container_depth()
+        let kind = try PersonaCoreWire.SyncTimerKind.deserialize(deserializer: deserializer)
+        let id = try deserializer.deserialize_u64()
+        let at = try deserializer.deserialize_u64()
+        try deserializer.decrease_container_depth()
+        return SyncTimer.init(kind: kind, id: id, at: at)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncTimer {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+indirect public enum SyncTimerKind: Hashable, Sendable {
+    case reconnect
+    case grace
+    case phase
+    case suspend
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        switch self {
+        case .reconnect:
+            try serializer.serialize_variant_index(value: 0)
+        case .grace:
+            try serializer.serialize_variant_index(value: 1)
+        case .phase:
+            try serializer.serialize_variant_index(value: 2)
+        case .suspend:
+            try serializer.serialize_variant_index(value: 3)
+        }
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> SyncTimerKind {
+        let index = try deserializer.deserialize_variant_index()
+        try deserializer.increase_container_depth()
+        switch index {
+        case 0:
+            try deserializer.decrease_container_depth()
+            return .reconnect
+        case 1:
+            try deserializer.decrease_container_depth()
+            return .grace
+        case 2:
+            try deserializer.decrease_container_depth()
+            return .phase
+        case 3:
+            try deserializer.decrease_container_depth()
+            return .suspend
+        default: throw DeserializationError.invalidInput(issue: "Unknown variant index for SyncTimerKind: \(index)")
+        }
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> SyncTimerKind {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
 public struct WireBatch: Hashable, Sendable {
     @Indirect public var itemsJson: String
     @Indirect public var history: String?
@@ -725,6 +1649,93 @@ public struct WireBatch: Hashable, Sendable {
     }
 }
 
+func serialize_array2_str_array<S: Serializer>(value: [String], serializer: S) throws {
+    guard value.count == 2 else { throw SerializationError.invalidValue(issue: "Expected a string pair") }
+    for item in value {
+        try serializer.serialize_str(value: item)
+    }
+}
+
+func deserialize_array2_str_array<D: Deserializer>(deserializer: D) throws -> [String] {
+    var obj : [String] = []
+    for _ in 0..<2 {
+        obj.append(try deserializer.deserialize_str())
+    }
+    return obj
+}
+
+func serialize_option_SyncConfig<S: Serializer>(value: PersonaCoreWire.SyncConfig?, serializer: S) throws {
+    if let value = value {
+        try serializer.serialize_option_tag(value: true)
+        try value.serialize(serializer: serializer)
+    } else {
+        try serializer.serialize_option_tag(value: false)
+    }
+}
+
+func deserialize_option_SyncConfig<D: Deserializer>(deserializer: D) throws -> PersonaCoreWire.SyncConfig? {
+    let tag = try deserializer.deserialize_option_tag()
+    if tag {
+        return try PersonaCoreWire.SyncConfig.deserialize(deserializer: deserializer)
+    } else {
+        return nil
+    }
+}
+
+func serialize_option_SyncCursor<S: Serializer>(value: PersonaCoreWire.SyncCursor?, serializer: S) throws {
+    if let value = value {
+        try serializer.serialize_option_tag(value: true)
+        try value.serialize(serializer: serializer)
+    } else {
+        try serializer.serialize_option_tag(value: false)
+    }
+}
+
+func deserialize_option_SyncCursor<D: Deserializer>(deserializer: D) throws -> PersonaCoreWire.SyncCursor? {
+    let tag = try deserializer.deserialize_option_tag()
+    if tag {
+        return try PersonaCoreWire.SyncCursor.deserialize(deserializer: deserializer)
+    } else {
+        return nil
+    }
+}
+
+func serialize_option_SyncDrop<S: Serializer>(value: PersonaCoreWire.SyncDrop?, serializer: S) throws {
+    if let value = value {
+        try serializer.serialize_option_tag(value: true)
+        try value.serialize(serializer: serializer)
+    } else {
+        try serializer.serialize_option_tag(value: false)
+    }
+}
+
+func deserialize_option_SyncDrop<D: Deserializer>(deserializer: D) throws -> PersonaCoreWire.SyncDrop? {
+    let tag = try deserializer.deserialize_option_tag()
+    if tag {
+        return try PersonaCoreWire.SyncDrop.deserialize(deserializer: deserializer)
+    } else {
+        return nil
+    }
+}
+
+func serialize_option_SyncState<S: Serializer>(value: PersonaCoreWire.SyncState?, serializer: S) throws {
+    if let value = value {
+        try serializer.serialize_option_tag(value: true)
+        try value.serialize(serializer: serializer)
+    } else {
+        try serializer.serialize_option_tag(value: false)
+    }
+}
+
+func deserialize_option_SyncState<D: Deserializer>(deserializer: D) throws -> PersonaCoreWire.SyncState? {
+    let tag = try deserializer.deserialize_option_tag()
+    if tag {
+        return try PersonaCoreWire.SyncState.deserialize(deserializer: deserializer)
+    } else {
+        return nil
+    }
+}
+
 func serialize_option_bool<S: Serializer>(value: Bool?, serializer: S) throws {
     if let value = value {
         try serializer.serialize_option_tag(value: true)
@@ -779,6 +1790,24 @@ func deserialize_option_str<D: Deserializer>(deserializer: D) throws -> String? 
     }
 }
 
+func serialize_option_u16<S: Serializer>(value: UInt16?, serializer: S) throws {
+    if let value = value {
+        try serializer.serialize_option_tag(value: true)
+        try serializer.serialize_u16(value: value)
+    } else {
+        try serializer.serialize_option_tag(value: false)
+    }
+}
+
+func deserialize_option_u16<D: Deserializer>(deserializer: D) throws -> UInt16? {
+    let tag = try deserializer.deserialize_option_tag()
+    if tag {
+        return try deserializer.deserialize_u16()
+    } else {
+        return nil
+    }
+}
+
 func serialize_option_u64<S: Serializer>(value: UInt64?, serializer: S) throws {
     if let value = value {
         try serializer.serialize_option_tag(value: true)
@@ -809,6 +1838,54 @@ func deserialize_vector_ListOp<D: Deserializer>(deserializer: D) throws -> [Pers
     var obj : [PersonaCoreWire.ListOp] = []
     for _ in 0..<length {
         obj.append(try PersonaCoreWire.ListOp.deserialize(deserializer: deserializer))
+    }
+    return obj
+}
+
+func serialize_vector_SyncEffect<S: Serializer>(value: [PersonaCoreWire.SyncEffect], serializer: S) throws {
+    try serializer.serialize_len(value: value.count)
+    for item in value {
+        try item.serialize(serializer: serializer)
+    }
+}
+
+func deserialize_vector_SyncEffect<D: Deserializer>(deserializer: D) throws -> [PersonaCoreWire.SyncEffect] {
+    let length = try deserializer.deserialize_len()
+    var obj : [PersonaCoreWire.SyncEffect] = []
+    for _ in 0..<length {
+        obj.append(try PersonaCoreWire.SyncEffect.deserialize(deserializer: deserializer))
+    }
+    return obj
+}
+
+func serialize_vector_SyncTimer<S: Serializer>(value: [PersonaCoreWire.SyncTimer], serializer: S) throws {
+    try serializer.serialize_len(value: value.count)
+    for item in value {
+        try item.serialize(serializer: serializer)
+    }
+}
+
+func deserialize_vector_SyncTimer<D: Deserializer>(deserializer: D) throws -> [PersonaCoreWire.SyncTimer] {
+    let length = try deserializer.deserialize_len()
+    var obj : [PersonaCoreWire.SyncTimer] = []
+    for _ in 0..<length {
+        obj.append(try PersonaCoreWire.SyncTimer.deserialize(deserializer: deserializer))
+    }
+    return obj
+}
+
+func serialize_vector_array2_str_array<S: Serializer>(value: [[String]], serializer: S) throws {
+    try serializer.serialize_len(value: value.count)
+    for item in value {
+        try serialize_array2_str_array(value: item, serializer: serializer)
+    }
+}
+
+func deserialize_vector_array2_str_array<D: Deserializer>(deserializer: D) throws -> [[String]] {
+    let length = try deserializer.deserialize_len()
+    var obj : [[String]] = []
+    for _ in 0..<length {
+        obj.append(try deserialize_array2_str_array(deserializer: deserializer))
     }
     return obj
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
@@ -22,7 +23,12 @@ const (
 )
 
 func (e *env) linkPlistPath() string {
-	return filepath.Join(e.home, "Library", "LaunchAgents", linkLabel+".plist")
+	dir := e.launchAgentsDir()
+	return existingPath(filepath.Join(dir, linkLabel+".plist"), filepath.Join(dir, legacyLinkLabel+".plist"))
+}
+
+func (e *env) linkAgentLabel() string {
+	return strings.TrimSuffix(filepath.Base(e.linkPlistPath()), ".plist")
 }
 
 func (e *env) linkLaunchdDomain() string {
@@ -92,7 +98,9 @@ func installMac(e *env, withNode bool, personad string, nodeBinAny bool, invite 
 	if copied {
 		fmt.Fprintln(e.stdout, text("link-service.binary_installed", i18n.Args{"path": bin}))
 	}
-	file := e.linkPlistPath()
+	existingFile := e.linkPlistPath()
+	file := e.canonicalLinkPlistPath()
+	migrating := existingFile != file && fileExists(existingFile)
 	prev, prevErr := os.ReadFile(file)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
@@ -101,6 +109,10 @@ func installMac(e *env, withNode bool, personad string, nodeBinAny bool, invite 
 		return err
 	}
 	domain := e.linkLaunchdDomain()
+	if migrating {
+		oldLabel := strings.TrimSuffix(filepath.Base(existingFile), ".plist")
+		_, _ = e.command("launchctl", "bootout", domain+"/"+oldLabel)
+	}
 	_, _ = e.command("launchctl", "bootout", domain+"/"+linkLabel)
 	started := e.now()
 	if out, err := e.bootstrapLaunchd(domain, file); err != nil {
@@ -109,7 +121,15 @@ func installMac(e *env, withNode bool, personad string, nodeBinAny bool, invite 
 		} else if prevErr == nil {
 			_ = os.WriteFile(file, prev, 0o644)
 		}
+		if migrating {
+			_, _ = e.bootstrapLaunchd(domain, existingFile)
+		}
 		return fmt.Errorf("%s", text("link-service.bootstrap_failed", i18n.Args{"detail": orErr(out, err)}))
+	}
+	if migrating {
+		oldLabel := strings.TrimSuffix(filepath.Base(existingFile), ".plist")
+		_ = os.Remove(existingFile)
+		fmt.Fprintf(e.stdout, "Migrated link service %s -> %s.\n", oldLabel, linkLabel)
 	}
 	fmt.Fprintln(e.stdout, text("link-service.installed", i18n.Args{"label": linkLabel, "path": file}))
 	return waitStarted(e, started, oldPID, invite)
@@ -120,19 +140,20 @@ func uninstallMac(e *env) error {
 		return i18n.T(i18n.Terminal(), key, args...)
 	}
 	file := e.linkPlistPath()
+	label := e.linkAgentLabel()
 	if !fileExists(file) {
 		if e.smAppServiceLoaded(smAppServiceLinkLabel) {
 			fmt.Fprintln(e.stdout, text("link-service.smappservice_uninstall_hint", i18n.Args{"label": smAppServiceLinkLabel}))
 			return nil
 		}
-		fmt.Fprintln(e.stdout, text("link-service.not_installed", i18n.Args{"label": linkLabel}))
+		fmt.Fprintln(e.stdout, text("link-service.not_installed", i18n.Args{"label": label}))
 		return nil
 	}
-	_, _ = e.command("launchctl", "bootout", e.linkLaunchdDomain()+"/"+linkLabel)
+	_, _ = e.command("launchctl", "bootout", e.linkLaunchdDomain()+"/"+label)
 	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	fmt.Fprintln(e.stdout, text("link-service.uninstalled", i18n.Args{"label": linkLabel}))
+	fmt.Fprintln(e.stdout, text("link-service.uninstalled", i18n.Args{"label": label}))
 	return nil
 }
 
@@ -140,9 +161,10 @@ func (e *env) macServiceState() *serviceState {
 	if !fileExists(e.linkPlistPath()) && e.smAppServiceLoaded(smAppServiceLinkLabel) {
 		return &serviceState{Manager: "launchd", Unit: smAppServiceLinkLabel, File: smAppServiceLinkLabel, Installed: true, Active: "loaded"}
 	}
-	s := &serviceState{Manager: "launchd", Unit: linkLabel, File: e.linkPlistPath(), Installed: fileExists(e.linkPlistPath())}
+	label := e.linkAgentLabel()
+	s := &serviceState{Manager: "launchd", Unit: label, File: e.linkPlistPath(), Installed: fileExists(e.linkPlistPath())}
 	if s.Installed {
-		if _, err := e.command("launchctl", "print", e.linkLaunchdDomain()+"/"+linkLabel); err == nil {
+		if _, err := e.command("launchctl", "print", e.linkLaunchdDomain()+"/"+label); err == nil {
 			s.Active = "loaded"
 		}
 	}

@@ -31,7 +31,7 @@ emulator results never fill the physical-device column.
 
 | Domain | cargo test | Host JNI | C ABI | SwiftPM | ArkTS host | Real NAPI | Production iOS / Android / HarmonyOS | Device |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sync` | [10 iOS-derived cases / 120 steps](../../spec/fixtures/sync-driver/README.md): single-group reconnect backoff, event cursor and lifecycle (#9783) | | | | | | Native on every client | **blocked: no physical device** |
+| `sync` | [11 iOS-derived cases / 124 steps](../../spec/fixtures/sync-driver/README.md): pure driver, worker and Rust C caller (#9783, #40949, #51758) | All 124 steps through generated Kotlin and JNI | All 124 through an independent Linux C11 client | Swift codec and wrapper only; no Swift replay | All 124 through generated ArkTS and the NAPI registry | `coreSync` declared and cross-checked; module not loaded | Native on every client | **blocked: no physical device** |
 | `continuity` | 38 cases / 94 steps, including #8227 duplicate-key snapshot restoration | Full runtime corpus | Generic runtime C ABI is linked and exported; fixture replay is through SwiftPM | Full corpus through the real C XCFramework on macOS (#7160, #8972); native Store replay also exists | Full generated-codec / registry replay | Not measured; OHOS feature compiles, no loaded NAPI module | Native / native + DEBUG shadow (#7448) / native; iOS production shadow is unmerged #8970 | Android x86_64 packaged emulator replay passed; contributor-reported arm64 / 4 KiB benchmark exists, not independently rerun; physical 16 KiB acceptance blocked |
 | `transport` / `wire_envelope` | 17 wire cases plus the 64 source-derived Envelope cases and nested-scalar regressions (#8955, #8995, #9082, #9187) | Full wire runtime plus diagnostic Envelope replay | Partial: `persona_core_transport_frame` covers the shared-scalar gate and Other routing, not the complete wire corpus | No raw-transport Swift binding/replay implemented; generic action codecs are not a full wire replay | Full wire decoder plus selected production Envelope refusals | Generic runtime NAPI unexecuted; separate wire/Envelope NAPI projection not implemented | Native everywhere; no production client sends `WirePayload` | No domain-specific physical run; acceptance blocked |
 | `sort` / `state` / `recents` | 60 sort, 13 state and 21 recents cases; 23 `agent-view` cases through the old-hub AgentView fallback (`state::legacy_views`) and the sort's five-phase mode (`settings.agent_view`, #15397 P5d) | Sort 60 + state 13 (#9110); recents not implemented | Sort smoke; recents 11 conversation + 10 setup (#9654); state not implemented | Sort 60 on macOS (#9110); state/recents not implemented | Sort 60 + state 13 + agent-view 23; recents 11 conversation + 10 setup (#9584) | Sort/recents/`coreProjectAgentViews` exports committed, actual NAPI not measured | Native / native + DEBUG sort shadow (#8954) / **core Agents-list sort in production** (#8957, #8966, #9066), five-phase mode and AgentView fallback (P5d); no recents migration | No domain-specific physical run; acceptance blocked |
@@ -58,6 +58,29 @@ real-NAPI or production-adapter coverage. Rendering, timing/coalescing and produ
 closed. It does not close
 the separate Android performance follow-up: #9048's lock-free dispatch and owned-JNI-byte hand-off have overlapping
 host A/B distributions, and the original emulator / device go/no-go evidence remains unresolved as recorded in the plan.
+
+## Single-group sync driver
+
+Mobile adapters can drive one group per runtime without changing the chat `Action` or `Effect` enums. Use
+`PersonaCoreClient.sync` (C `persona_core_sync`), `RustCore.sync` (JNI `NativeBridge.sync`) or NAPI `coreSync`.
+These calls wait for the existing worker: serialize them on a background executor, **never on the UI thread or in
+callbacks**. A reply belongs to its command, not to a chat wake, `drain` or `flush`.
+
+- `SyncCommand.Start(features)` creates the group once. `SyncReply` contains the fresh state and no actions.
+- `Step(now, input, inspect)` takes nondecreasing host milliseconds and one `SyncInput`. The host supplies decoded
+  frame metadata, opaque configuration and credential handles, and retry jitter in `[0, 1)`. Report socket results
+  with their generation and return complete timer tickets. The core never reads time or runs the returned actions.
+- Consume `actions` in order. An empty list is a successful no-op. `state` is absent unless `inspect` is set; the
+  worker then encodes the borrowed post-step state, including timers, without cloning it. A compact no-op reply is
+  nine bytes (absent state and an empty vector). ArkTS callers must use safe integer inputs and deadlines.
+- A bad command, step before start, repeated start or backward timestamp fails without advancing the driver. C returns
+  an empty buffer, JNI returns null and NAPI throws. Free all C replies with `persona_core_bytes_free`. Closing the
+  runtime drops the group; a closed handle cannot be reused. The host still owns all actual sockets and timers.
+
+`sync_through_runtime`, `sync_boundary`, `tests/c_abi_smoke.c`, `SyncDriverBindingTest` and `sync-driver.test.mjs`
+compare the same initial states and each full `(state, actions)` pair, with malformed-input and wrong-expectation
+controls. JSON `kind` tags remain fixture notation; bincode uses variant indices from the same Rust declarations.
+Neither device integration nor production transport is exercised by these tests.
 
 ## Build and test
 

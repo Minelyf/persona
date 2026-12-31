@@ -145,7 +145,7 @@ func TestNodeSwitch(t *testing.T) {
 			if fileExists(f.switchBackup()) {
 				t.Error("the backup stayed")
 			}
-			restarts := strings.Count(strings.Join(f.calls, "\n"), "systemctl --user restart personad-node.service")
+			restarts := strings.Count(strings.Join(f.calls, "\n"), "systemctl --user restart persona-node.service")
 			if tc.ok {
 				if err != nil || !strings.Contains(unit, `ExecStart="`+f.personaNodeBin()+`" node --attach`) || !strings.Contains(unit, "Nice=5") ||
 					restarts != 1 || strings.Join(*asked, ",") != "persona-node" {
@@ -248,7 +248,7 @@ func TestNodeSwitchRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if mustRead(t, f.nodeUnitPath()) != old || fileExists(f.switchBackup()) ||
-		!strings.Contains(strings.Join(f.calls, "\n"), "systemctl --user restart personad-node.service") ||
+		!strings.Contains(strings.Join(f.calls, "\n"), "systemctl --user restart persona-node.service") ||
 		!strings.Contains(f.out.String(), "did not finish") {
 		t.Fatalf("calls %q\n%s", f.calls, f.out)
 	}

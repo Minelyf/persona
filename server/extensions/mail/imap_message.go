@@ -787,13 +787,13 @@ func (s *IMAP) SetFlags(ctx context.Context, accountID string, uid uint32, req S
 			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: req.UIDValidity, Actual: sel.UIDValidity})
 		}
 		set := imap.UIDSetNum(imap.UID(uid))
-		if req.Seen != nil {
-			if err := storeFlag(c, set, imap.FlagSeen, *req.Seen); err != nil {
+		if on, ok := req.Seen.Value(); ok {
+			if err := storeFlag(c, set, imap.FlagSeen, on); err != nil {
 				return err
 			}
 		}
-		if req.Flagged != nil {
-			if err := storeFlag(c, set, imap.FlagFlagged, *req.Flagged); err != nil {
+		if on, ok := req.Flagged.Value(); ok {
+			if err := storeFlag(c, set, imap.FlagFlagged, on); err != nil {
 				return err
 			}
 		}

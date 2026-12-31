@@ -45,6 +45,7 @@ SIGNATURES = {
     "coreFlush": [("handle", "number"), ("timeoutMillis", "number")],
     "coreClose": [("handle", "number")],
     "coreConfig": [],
+    "coreSync": [("handle", "number"), ("command", "Uint8Array")],
     "coreProjectSort": [("input", "string")],
     "coreProjectAgentViews": [("input", "string")],
     "coreProjectAnswer": [("input", "string")],
@@ -167,7 +168,7 @@ def generate(records):
         if arguments != SIGNATURES[name]:
             raise DefinitionError(f"{name} has an incomplete or changed positional parameter contract")
         if return_type != ("void" if name == "coreClose" else "string" if name.startswith(("coreProject", "coreDisplay"))
-                           else "Uint8Array" if name in ("coreDrain", "coreConfig")
+                           else "Uint8Array" if name in ("coreDrain", "coreConfig", "coreSync")
                            else "number" if name.startswith("coreCreate") else "boolean"):
             raise DefinitionError(f"{name} has the wrong return type")
         lines.append(f"  {name}({', '.join(parameter + ': ' + kind for parameter, kind in arguments)}): {ts_type(return_type)};")

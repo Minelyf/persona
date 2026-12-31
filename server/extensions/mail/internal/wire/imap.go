@@ -1,6 +1,8 @@
 package wire
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -93,13 +95,75 @@ func (*UIDValidityError) Code() string { return "mail_uid_validity_changed" }
 
 func (*UIDValidityError) HTTPStatus() int { return http.StatusConflict }
 
+// FlagChange is an optional boolean flag update in SetFlagsRequest.
+// Its zero value (FlagUnchanged) leaves the flag as is and is omitted on the wire.
+type FlagChange uint8
+
+const (
+	FlagUnchanged FlagChange = iota
+	FlagSet
+	FlagClear
+)
+
+// Valid reports whether f is one of the defined FlagChange states.
+func (f FlagChange) Valid() bool {
+	return f == FlagUnchanged || f == FlagSet || f == FlagClear
+}
+
+// IsZero reports whether f is FlagUnchanged, which omitzero leaves out of the JSON.
+func (f FlagChange) IsZero() bool { return f == FlagUnchanged }
+
+// Value returns the target boolean and true when f requests a change.
+func (f FlagChange) Value() (bool, bool) {
+	switch f {
+	case FlagSet:
+		return true, true
+	case FlagClear:
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// MarshalJSON encodes FlagSet/FlagClear as JSON true/false and FlagUnchanged as null.
+func (f FlagChange) MarshalJSON() ([]byte, error) {
+	switch f {
+	case FlagUnchanged:
+		return []byte("null"), nil
+	case FlagSet:
+		return []byte("true"), nil
+	case FlagClear:
+		return []byte("false"), nil
+	default:
+		return nil, fmt.Errorf("mail: invalid FlagChange %d", f)
+	}
+}
+
+// UnmarshalJSON decodes JSON true/false or null into FlagChange.
+func (f *FlagChange) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		*f = FlagUnchanged
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	if b {
+		*f = FlagSet
+	} else {
+		*f = FlagClear
+	}
+	return nil
+}
+
 // SetFlagsRequest updates the seen/flagged flags of one message, optionally
 // pinning the mailbox generation with UIDValidity.
 type SetFlagsRequest struct {
-	Mailbox     string `json:"mailbox"`
-	Seen        *bool  `json:"seen,omitempty"`
-	Flagged     *bool  `json:"flagged,omitempty"`
-	UIDValidity uint32 `json:"uid_validity,omitempty"`
+	Mailbox     string     `json:"mailbox"`
+	Seen        FlagChange `json:"seen,omitzero"`
+	Flagged     FlagChange `json:"flagged,omitzero"`
+	UIDValidity uint32     `json:"uid_validity,omitempty"`
 }
 
 // MessageTooLargeError describes a message rejected for exceeding a byte limit.

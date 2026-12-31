@@ -202,8 +202,7 @@ func TestUIDValidityMismatchAndCompatibilityAcrossSurfaces(t *testing.T) {
 		if code != http.StatusBadRequest || !strings.Contains(string(body["error"]), "body and query disagree") {
 			t.Fatalf("POST flags disagreeing query/body uid_validity = %d %v, want 400 body and query disagree", code, body)
 		}
-		yes := true
-		if err := s.SetFlags(ctx, "acc_test", uid, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: staleValidity, Seen: &yes}); !errors.Is(err, ErrUIDValidityChanged) {
+		if err := s.SetFlags(ctx, "acc_test", uid, SetFlagsRequest{Mailbox: "INBOX", UIDValidity: staleValidity, Seen: FlagSet}); !errors.Is(err, ErrUIDValidityChanged) {
 			t.Fatalf("Service.SetFlags stale = %v, want ErrUIDValidityChanged", err)
 		}
 		afterStale, err := s.GetMessage(ctx, "acc_test", uid, "INBOX")

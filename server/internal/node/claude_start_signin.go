@@ -24,7 +24,7 @@ func (n *Node) claudeStartSignInRefusal(
 		opts.configDir = execution.ConfigDir
 	}
 	status, err := claudeStartAuthOf(n, ctx, launcher, opts)
-	message, names, refused := claude.StartSignInRefusal(status, err, launcher, execution.launcherGuessed, n.claudeLauncherNames)
+	message, names, refused := claude.StartSignInRefusal(status, err, launcher, execution.launcherGuessed, func() []string { return n.launcherConfig().ClaudeNames(n.cachedLaunchers(), shellLauncherNames()) })
 	if !refused {
 		return nil
 	}

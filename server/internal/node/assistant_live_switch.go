@@ -54,7 +54,7 @@ func (n *Node) liveSwitch(ctx context.Context, p *nodeassistant.Process, launche
 				targetModel = l.Model
 			}
 		}
-		wire, err := n.resolveClaudeModelArg(ctx, launcher, targetModel)
+		wire, err := n.launcherConfig().ResolveClaudeModelArg(ctx, launcher, targetModel)
 		if err != nil || wire == "" {
 			n.logf("assistant %s: live switch skipped (wire empty for %q: %v)", short(p.ID()), execution.Model, err)
 			return false // the launcher's default has no name to switch to: a new process starts on it

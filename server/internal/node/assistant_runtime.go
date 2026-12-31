@@ -35,6 +35,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate/runtimebind"
@@ -77,7 +78,7 @@ func (n *Node) assistantRuntime(launcher string) *runtimeConn {
 		return nil
 	}
 	if shellLauncherNames()[launcher] {
-		if hasDiscoveredAgyWrapperEnv(launcher) {
+		if launchers.HasDiscoveredAgyWrapperEnv(launcher) {
 			return n.runtimes.discoveredAgyAssistant()
 		}
 		return nil
@@ -1404,7 +1405,7 @@ func transcriptFileExistsIn(p string, pass *listFS) bool {
 type w123GateDeps struct{ n *Node }
 
 func (d w123GateDeps) BaseEnv() []string {
-	return withoutEnv(os.Environ(), []string{categoriesEnv, categoriesFileEnv})
+	return modelswitch.WithoutEnv(os.Environ(), []string{categoriesEnv, categoriesFileEnv})
 }
 func (d w123GateDeps) PrepareCommand(cmd *exec.Cmd) {
 	killGroupOnCancel(cmd)

@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -103,7 +104,7 @@ func (n *Node) codexFunctionLauncher(ctx context.Context, launcher string, probe
 	}
 	var d proto.LauncherDetail
 	if probe {
-		d, _ = n.launcherProbeCached(ctx, launcher)
+		d, _ = n.launcherConfig().ProbeCached(ctx, launcher, n.keptProbe)
 	} else {
 		if cached, ok := mprobe.DefaultLauncherCache.FreshDetail(launcher, 10*time.Minute); ok {
 			d = cached
@@ -119,7 +120,6 @@ func (n *Node) codexFunctionLauncher(ctx context.Context, launcher string, probe
 }
 
 // A managed launcher's -- can precede every caller argument. Defer injection until Launch has assembled its argv.
-const codexBypassEnv = "PERSONA_CODEX_BYPASS_PERMISSIONS"
 
 // codexBypassArgv is launcher's words argv with the flag that runs Codex without approvals or sandbox, for a start in
 // bypassPermissions: a managed launcher whose own arguments end in "--" gets it through Launch (codexBypassEnv).
@@ -131,7 +131,7 @@ func (n *Node) codexBypassArgv(launcher string, argv []string) []string {
 			return argv
 		}
 		if slices.Contains(managed.Args, "--") {
-			return append([]string{codexBypassEnv + "=1"}, argv...)
+			return append([]string{launchers.CodexBypassEnv + "=1"}, argv...)
 		}
 	}
 	return codexstart.BypassArgs(argv, codexstart.ValueFlags)
@@ -511,13 +511,13 @@ func (n *Node) codexWrapperDoubt(launcher string, argv []string, readOnly bool) 
 	if _, managed := n.managed.Launcher(launcher); managed {
 		return "", ""
 	}
-	return codexwrapper.CodexWrapperDoubt(launcher, argv, n.bin, n.home, scriptMaxSize, readOnly, codexdiscovery.IsCLIExecutable,
-		func(p string) (bool, bool, bool, bool) { return codexScriptStaticAudit(p, n.home) },
+	return codexwrapper.CodexWrapperDoubt(launcher, argv, n.bin, n.home, launchers.ScriptMaxSize, readOnly, codexdiscovery.IsCLIExecutable,
+		func(p string) (bool, bool, bool, bool) { return launchers.CodexScriptStaticAudit(p, n.home) },
 		n.codexScriptProgram, mprobe.DefaultDiscovery.ScriptPath(launcher), n.codexCanonicalBin())
 }
 
 func (n *Node) codexScriptProgram(path string) (string, string, bool) {
-	sp, err := scriptProbeIn(path, n.home, nil)
+	sp, err := launchers.ScriptProbeIn(path, n.home, nil)
 	return sp.Agent, sp.Program, err == nil
 }
 

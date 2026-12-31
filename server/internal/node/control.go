@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -558,7 +559,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	}
 	// A resume can arrive without a launcher in its RPC params. Resolve the provider before writing settings, which
 	// override parts of the environment personad launch will supply.
-	managed, err := n.readyManagedLauncher(ctx, launcher)
+	managed, err := n.managed.Ready(ctx, launcher, n)
 	if err != nil {
 		return nil, err
 	}
@@ -597,15 +598,15 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	modelArg := n.claudeModelArg(launcher, execution.Model)
+	modelArg := n.launcherConfig().ClaudeModelArg(launcher, execution.Model)
 	managed, managedHere := n.managed.Launcher(launcher)
 	// A local launcher's program maps model aliases itself.
-	if resume == "" && !visitor && !managed.Local && (execution.ModelAliases != nil || managedHere && !anthropicEndpoint(managedBaseURL(managed))) {
+	if resume == "" && !visitor && !managed.Local && (execution.ModelAliases != nil || managedHere && !modelswitch.AnthropicEndpoint(modelswitch.ManagedBaseURL(managed))) {
 		var aliases proto.ModelAliases
 		if execution.ModelAliases != nil {
 			aliases = *execution.ModelAliases
 		}
-		settings, modelArg, err = n.claudeModelAliasSettings(ctx, launcher, cwd, settings, aliases, claudeAliasRequest(execution, managed, managedHere))
+		settings, modelArg, err = n.launcherConfig(ctx).ClaudeModelAliasSettings(ctx, launcher, cwd, settings, aliases, launchers.ClaudeAliasRequest(execution.Model, execution.ExplicitModel, managed, managedHere))
 		if err != nil {
 			return nil, err
 		}
@@ -678,7 +679,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	lineSpec.Mode, lineSpec.DispatchReadonly, lineSpec.Visitor, lineSpec.Display, lineSpec.SkipLiveReplies = effectiveMode, enforceReadonly, visitor, spec.Display, skipLive
 	line := n.claudeCommandLine(lineSpec, args+modelpool.ModeFlags(effectiveMode, effort)+secgate.PlanThenFlags(effectiveMode, planThen, proto.PermissionModes), localShellQuote)
 	if execution.SecretTicket != "" {
-		line = req.Handoff.Command(line, n.launcherCommandQ(launcher, localShellQuote), n.bin, localShellQuote)
+		line = req.Handoff.Command(line, n.launcherConfig().LauncherCommandQ(launcher, localShellQuote), n.bin, localShellQuote)
 	}
 	line = termherdr.WithVisitorEnv(termherdr.WithDispatchReadonlyEnv(line, enforceReadonly), visitor)
 	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, line, id)
@@ -722,7 +723,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	probe := n.probeFor(ctx, id, launcher, shells)
 	probe.typed(typed)
 	probe.acceptBypass = acceptBypass
-	probe.declineExternalImports = claude.PluginWorktreeStartCwd(cwd, n.pluginWorktreesDir()) != ""
+	probe.declineExternalImports = claude.PluginWorktreeStartCwd(cwd, n.launcherConfig().PluginWorktreesDir()) != ""
 	a, err := n.waitReady(ctx, pane, probe)
 	if rejected := (*startLineRejected)(nil); errors.As(err, &rejected) {
 		// Nothing of it ran: typed once more as it was, once the shell is at rest again. A second refusal ends the start.
@@ -954,7 +955,7 @@ func (n *Node) checkStart(cwd, launcher, resume, mode, effort, agentType string)
 	if launcher == "" {
 		launcher = "claude"
 	}
-	if !validNodeLauncherName(launcher) && n.runtimeOf(launcher) == nil {
+	if !launchers.ValidName(launcher) && n.runtimeOf(launcher) == nil {
 		return "", "", fmt.Errorf("invalid launcher %q", launcher)
 	}
 	if resume != "" && !validID(resume) {

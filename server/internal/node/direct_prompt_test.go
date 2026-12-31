@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -106,7 +107,7 @@ func TestDirectPromptKeepsBundledSkills(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := readLauncherSettings(path, n.home, n.home)
+		s, err := launchers.ReadSettings(path, n.home, n.home)
 		if err != nil {
 			t.Fatal(err)
 		}

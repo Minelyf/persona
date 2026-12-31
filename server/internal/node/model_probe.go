@@ -2,12 +2,13 @@ package node
 
 import (
 	"context"
-	"fmt"
+
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -60,12 +61,10 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 	if ok && time.Since(cached.at) < 10*time.Minute {
 		return cached.agent, cached.err
 	}
-	probe, err := n.keptProbe(ctx, name, "--model", model) // kept and renewed with the message's other probes (#9097)
-	if err != nil {
-		return "", fmt.Errorf("launcher %q probe did not answer; refusing to start a session: %w", name, err)
+	agent, answered, err := launchers.CheckForwarding(ctx, name, model, n.keptProbe)
+	if !answered {
+		return "", err
 	}
-	agent := probe.Agent
-	err = modelswitch.ForwardedModel(probe.Agent, probe.Args, model)
 	modelProbeCache.Lock()
 	if len(modelProbeCache.results) > 256 {
 		modelProbeCache.results = map[string]modelProbeResult{}
@@ -81,7 +80,7 @@ func (n *Node) launcherOrchestratorCheck(ctx context.Context, name, model, sessi
 	if err := runtimeextras.ValidateRuntimeOrchestratorModel(model, roles, refusal); err != nil {
 		return false, err
 	}
-	if !assistantLauncherPurpose(ctx) {
+	if !launchers.AssistantPurpose(ctx) {
 		return false, nil
 	}
 	h := n.assistantRuntime(name)

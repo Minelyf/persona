@@ -9,6 +9,7 @@ import (
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,19 +46,19 @@ func (n *Node) probeRecoveryModel(ctx context.Context, launcher, model string) b
 
 // launcherGateway resolves base/key/headers with --settings env, user settings then process env; the key is never logged.
 func (n *Node) launcherGateway(ctx context.Context, launcher string) (base, key, headers string) {
-	p, err := n.launcherProbe(ctx, launcher)
+	p, err := n.launcherConfig().Probe(ctx, launcher)
 	if err != nil {
 		return "", "", ""
 	}
 	flag := map[string]string{}
-	if arg := settingsArg(p.Args); arg != "" {
-		if s, err := readLauncherSettings(arg, n.home, n.home); err == nil {
+	if arg := launchers.SettingsArg(p.Args); arg != "" {
+		if s, err := launchers.ReadSettings(arg, n.home, n.home); err == nil {
 			flag = assistantrecovery.SettingsEnv(s)
 		}
 	}
 	dir := nodeassistant.LauncherGatewayConfigDir(p.Env, n.home)
 	user := map[string]string{}
-	if s, err := readLauncherSettings(filepath.Join(dir, "settings.json"), n.home, n.home); err == nil {
+	if s, err := launchers.ReadSettings(filepath.Join(dir, "settings.json"), n.home, n.home); err == nil {
 		user = assistantrecovery.SettingsEnv(s)
 	}
 	return nodeassistant.W122GatewayEnv(p.Env, flag, user)
@@ -86,7 +87,7 @@ var codexDebugModels = func(ctx context.Context, n *Node, launcher string) ([]by
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithTimeout(ctx, launcherModelsTimeout)
+	ctx, cancel := context.WithTimeout(ctx, launchers.ModelsTimeout)
 	defer cancel()
 	script := n.launcherForScript(launcher)
 	_, managed := n.managed.Launcher(launcher)

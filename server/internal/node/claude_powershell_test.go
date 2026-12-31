@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
@@ -51,10 +52,10 @@ func TestClaudePowerShellPreferencesPreserveUserPolicy(t *testing.T) {
 	// A test node has the generated settings a start names, as a running node does (#32725); one that is gone stops it.
 	n, home := testNode(t)
 	ours := filepath.Join(n.dir, "claude-settings.json")
-	if path, err := claudePowerShellSettings(t.Context(), n.dir, ours, home, home); err != nil || readSettings(t, path)["hooks"] == nil || os.Remove(ours) != nil {
+	if path, err := launchers.ClaudePowerShellSettings(t.Context(), n.dir, ours, home, home); err != nil || readSettings(t, path)["hooks"] == nil || os.Remove(ours) != nil {
 		t.Fatal("the generated settings did not reach the policy", err)
 	}
-	if _, err := claudePowerShellSettings(t.Context(), n.dir, ours, home, home); err == nil {
+	if _, err := launchers.ClaudePowerShellSettings(t.Context(), n.dir, ours, home, home); err == nil {
 		t.Fatal("a start without its settings file went on")
 	}
 }
@@ -97,7 +98,7 @@ func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 func TestClaudePowerShellModelSettingsReuseOpenFile(t *testing.T) {
 	dir := t.TempDir()
 	payload := []byte(`{"env":{"FIXTURE":"one"}}`)
-	path, err := writeModelSettings(dir, "policy", payload)
+	path, err := launchers.WriteModelSettings(dir, "policy", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestClaudePowerShellModelSettingsReuseOpenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := writeModelSettings(dir, "policy", payload)
+	again, err := launchers.WriteModelSettings(dir, "policy", payload)
 	if err != nil || again != path {
 		t.Fatalf("same-byte open settings were replaced: %s %v", again, err)
 	}
@@ -122,10 +123,10 @@ func TestClaudePowerShellModelSettingsReuseOpenFile(t *testing.T) {
 	if err != nil || string(got) != string(payload) {
 		t.Fatal("the existing reader lost its data")
 	}
-	if ok, err := reuseModelSettings(path, []byte(`{"env":{"FIXTURE":"two"}}`)); ok || err != nil {
+	if ok, err := launchers.ReuseModelSettings(path, []byte(`{"env":{"FIXTURE":"two"}}`)); ok || err != nil {
 		t.Fatal("different bytes were accepted as committed policy")
 	}
-	if ok, err := reuseModelSettings(filepath.Join(dir, "absent.json"), payload); ok || err != nil {
+	if ok, err := launchers.ReuseModelSettings(filepath.Join(dir, "absent.json"), payload); ok || err != nil {
 		t.Fatal("absent settings were accepted")
 	}
 	if runtime.GOOS != "windows" && after.Mode().Perm() != 0600 {

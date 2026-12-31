@@ -401,7 +401,7 @@ func init() {
 	codexdesktop.ProcessExecPath = processExecPath
 	codexdesktop.PrepareDesktopChild = prepareDesktopChild
 	codexdesktop.KillGroupOnCancel = killGroupOnCancel
-	codexdesktop.AgentExecutableOnDisk = agentExecutableOnDisk
+	codexdesktop.AgentExecutableOnDisk = func(name string) string { return agentPrograms.OnDisk(name) }
 	codexdesktop.DesktopSeedEnv = desktopSeedEnv
 }
 

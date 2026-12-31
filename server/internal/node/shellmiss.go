@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -204,7 +205,7 @@ func (p *startProbe) refusal(code string, m shellMiss) error {
 		return refusal(code, fmt.Sprintf("%s has no command %s: it printed %q, and this computer does not list that launcher either "+
 			"(removed, or renamed?)", tab, m.Word(), m.Line()), map[string]any{"launcher": p.launcher, "missing": m.Word(), "line": m.Line()})
 	}
-	lshell, rc := launcherShell()
+	lshell, rc := launchers.ShellInfo(loginShellProgram(), shellFlag("bash"))
 	var msg string
 	switch {
 	case code == proto.CodeClaudeMissing && p.launcher != "claude":

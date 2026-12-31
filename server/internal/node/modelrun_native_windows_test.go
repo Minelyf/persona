@@ -204,7 +204,7 @@ func TestAgentExecutableWindowsNativeLocations(t *testing.T) {
 		if err := os.WriteFile(tc.path, []byte("fixture"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if got := agentExecutableOnDisk(tc.name); got != tc.path {
+		if got := agentPrograms.OnDisk(tc.name); got != tc.path {
 			t.Fatalf("%s path=%q want=%q", tc.name, got, tc.path)
 		}
 	}

@@ -3,6 +3,8 @@ package node
 import (
 	"path/filepath"
 	"slices"
+
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 )
 
 // What of the user's own Claude Code setup reaches an assistant conversation in a private profile (#7318): one of the
@@ -62,7 +64,7 @@ func (n *Node) userSkillsOff(profile, cwd string) map[string]any {
 	if !n.profiles().Private(profile) {
 		return nil
 	}
-	user, err := readSettingsFile(filepath.Join(n.profiles().UserDir(), "settings.json"))
+	user, err := launchers.ReadSettingsFile(filepath.Join(n.profiles().UserDir(), "settings.json"))
 	if err != nil {
 		return nil
 	}
@@ -73,7 +75,7 @@ func (n *Node) userSkillsOff(profile, cwd string) map[string]any {
 	}
 	set := map[string]bool{}
 	for _, file := range own {
-		if s, err := readSettingsFile(file); err == nil {
+		if s, err := launchers.ReadSettingsFile(file); err == nil {
 			ours, _ := s["skillOverrides"].(map[string]any)
 			for name := range ours {
 				set[name] = true

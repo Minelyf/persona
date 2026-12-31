@@ -19,7 +19,7 @@ import (
 // an empty base_url (and has_key false), which the manager maps to HTTP 200 {unsupported:true} the page renders as a
 // graceful "quota cannot be probed" state instead of a 502.
 func (n *Node) launcherHTTP(ctx context.Context, name string, req *quota.Request) (any, error) {
-	p, err := n.launcherProbe(ctx, name)
+	p, err := n.launcherConfig().Probe(ctx, name)
 	if err != nil {
 		meta, handled, perr := usagequota.ProbeAnswer(err)
 		if handled {

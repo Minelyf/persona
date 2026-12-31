@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -32,7 +33,7 @@ func TestAgyCommandOnPathUsesConnectedAssistantRuntime(t *testing.T) {
 			case "helper":
 				parts[0] = "agy https://gateway.example.com custom-model\n"
 			}
-			ls, _, _, _ := mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
+			ls, _, _, _ := localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
 			withShellLaunchers(t) // owns and restores the global discovery cache
 			tkSetDiscoveryList(ls)
 			n, hub := runtimeNode(t)
@@ -713,11 +714,11 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 	parts := []string{"", aliases, "", "", "", "", "", "/opt/agent/bin/agy", "", bin, ""}
 	shadowed := append([]string(nil), parts...)
 	shadowed[8] = agyAgent
-	_, _, _, _, envs := mergeLaunchersWithAgyEnv(launcherBegin + strings.Join(shadowed, "\x1d") + launcherEnd)
+	_, _, _, _, envs := localShell.MergeWithAgyEnv(launchers.ListBegin + strings.Join(shadowed, "\x1d") + launchers.ListEnd)
 	if _, eligible := envs["agy-acct-b"]; eligible {
 		t.Fatal("alias of a shell override was offered for Assistant")
 	}
-	ls, _, _, _, agyEnvs := mergeLaunchersWithAgyEnv(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
+	ls, _, _, _, agyEnvs := localShell.MergeWithAgyEnv(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
 
 	withShellLaunchers(t)
 	tkSetDiscoveryList(ls)

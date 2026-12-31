@@ -9,15 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // withBundledCodex makes path the ChatGPT app's bundled Codex CLI for the test ("" for none).
 func withBundledCodex(t *testing.T, path string) {
 	t.Helper()
-	old := bundledCodexCLI
-	bundledCodexCLI = func() string { return path }
-	t.Cleanup(func() { bundledCodexCLI = old })
+	old := bundledCodexCLIs
+	bundledCodexCLIs = func() []string { return []string{path} }
+	t.Cleanup(func() { bundledCodexCLIs = old })
 }
 
 // fakeBundledCodex is an executable named codex in a directory of its own, as the app bundles it.
@@ -36,7 +37,7 @@ func fakeBundledCodex(t *testing.T) string {
 // launcherScriptOutput is what launcherScript prints with codexPath where codex is and shellNames the shell's
 // functions and aliases, nothing else on the machine.
 func launcherScriptOutput(aliases, codexPath, shellNames string) string {
-	return launcherBegin + strings.Join([]string{"", aliases, codexPath, "", "", "", "", "", shellNames, ""}, "\x1d") + launcherEnd
+	return launchers.ListBegin + strings.Join([]string{"", aliases, codexPath, "", "", "", "", "", shellNames, ""}, "\x1d") + launchers.ListEnd
 }
 
 // A Mac whose only Codex is the one the ChatGPT app bundles lists plain codex, run by that path (#10437): its base
@@ -44,7 +45,7 @@ func launcherScriptOutput(aliases, codexPath, shellNames string) string {
 func TestBundledCodexIsTheCodexLauncher(t *testing.T) {
 	cli := fakeBundledCodex(t)
 	withBundledCodex(t, cli)
-	list, codex, _, _ := mergeLaunchers(launcherScriptOutput("", "", ""))
+	list, codex, _, _ := localShell.Merge(launcherScriptOutput("", "", ""))
 	i := slices.IndexFunc(list, func(l proto.Launcher) bool { return l.Name == "codex" })
 	if i < 0 || list[i].Agent != "codex" || list[i].Source != "zshrc" || !list[i].PromptOptional || !list[i].RunHere {
 		t.Fatalf("no codex launcher: %+v", list)
@@ -58,19 +59,19 @@ func TestBundledCodexIsTheCodexLauncher(t *testing.T) {
 func TestBundledCodexOnlyWithoutTheShellsCodex(t *testing.T) {
 	cli := fakeBundledCodex(t)
 	withBundledCodex(t, cli)
-	if _, codex, _, _ := mergeLaunchers(launcherScriptOutput("", "/usr/local/bin/codex", "")); !slices.Equal(codex["codex"], []string{"codex"}) {
+	if _, codex, _, _ := localShell.Merge(launcherScriptOutput("", "/usr/local/bin/codex", "")); !slices.Equal(codex["codex"], []string{"codex"}) {
 		t.Fatalf("codex on PATH: words %v", codex["codex"])
 	}
-	if list, codex, _, _ := mergeLaunchers(launcherScriptOutput("", "", "codex\nll")); codex["codex"] != nil ||
+	if list, codex, _, _ := localShell.Merge(launcherScriptOutput("", "", "codex\nll")); codex["codex"] != nil ||
 		slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == "codex" }) {
 		t.Fatalf("a codex function: %+v %v", list, codex)
 	}
 	alias := "codex\x1fcodex\x1f-m\x1fgpt-6\x1f\x1e"
-	if _, codex, _, _ := mergeLaunchers(launcherScriptOutput(alias, "", "codex")); !slices.Equal(codex["codex"], []string{"codex", "-m", "gpt-6"}) {
+	if _, codex, _, _ := localShell.Merge(launcherScriptOutput(alias, "", "codex")); !slices.Equal(codex["codex"], []string{"codex", "-m", "gpt-6"}) {
 		t.Fatalf("a codex alias: words %v", codex["codex"])
 	}
 	withBundledCodex(t, "")
-	if list, codex, _, _ := mergeLaunchers(launcherScriptOutput("", "", "")); codex["codex"] != nil ||
+	if list, codex, _, _ := localShell.Merge(launcherScriptOutput("", "", "")); codex["codex"] != nil ||
 		slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == "codex" }) {
 		t.Fatalf("no codex at all: %+v %v", list, codex)
 	}
@@ -82,14 +83,14 @@ func TestBundledCodexLauncherCommand(t *testing.T) {
 	n := &Node{}
 	cli := filepath.Join(t.TempDir(), "Chat GPT", "codex")
 	withCodexLaunchers(t, map[string][]string{"codex": {cli}})
-	if got := n.launcherCommand("codex"); got != shellQuote(cli) {
+	if got := n.launcherConfig().LauncherCommand("codex"); got != shellQuote(cli) {
 		t.Fatalf("launcherCommand: %q, want %q", got, shellQuote(cli))
 	}
 	if argv, ok := n.codexArgv("codex"); !ok || !slices.Equal(argv, []string{cli}) {
 		t.Fatalf("codexArgv: %v %v", argv, ok)
 	}
 	withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
-	if got := n.launcherCommand("codex"); got != "codex" {
+	if got := n.launcherConfig().LauncherCommand("codex"); got != "codex" {
 		t.Fatalf("codex on PATH: %q", got)
 	}
 }
@@ -100,15 +101,15 @@ func TestAgentExecutableFallsBackToBundledCodex(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	hideMachineAgents(t)
 	withBundledCodex(t, "")
-	if p, err := agentExecutable("codex"); err == nil {
+	if p, err := agentPrograms.Lookup("codex", localShell, bundledCodexCLI); err == nil {
 		t.Fatalf("no codex anywhere, found %q", p)
 	}
 	cli := fakeBundledCodex(t)
 	withBundledCodex(t, cli)
-	if p, err := agentExecutable("codex"); err != nil || p != cli {
+	if p, err := agentPrograms.Lookup("codex", localShell, bundledCodexCLI); err != nil || p != cli {
 		t.Fatalf("got %q %v, want %q", p, err, cli)
 	}
-	if p, err := agentExecutable("claude"); err == nil {
+	if p, err := agentPrograms.Lookup("claude", localShell, bundledCodexCLI); err == nil {
 		t.Fatalf("claude is not the bundled codex: %q", p)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -48,7 +49,7 @@ func (n *Node) recordAssistantExitError(id string, p *nodeassistant.Process, wai
 	case !last.Busy || last.TurnErr.Text != "" || last.Unread == nil && (p.Stopped() || last.StopReason != "" || last.Interrupted):
 		return
 	default:
-		text, kind = nodeassistant.ExitFailure(last.Unread, last.Stderr, waitErr, redactCheck)
+		text, kind = nodeassistant.ExitFailure(last.Unread, last.Stderr, waitErr, launchers.RedactCheck)
 	}
 	n.rememberAssistantExitError(id, text, kind, nil)
 }

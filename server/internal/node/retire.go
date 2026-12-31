@@ -924,7 +924,7 @@ func (n *Node) claudePinsOtherProfile(launcher, profile string) bool {
 	m, hasManaged := n.managed.Launcher(launcher)
 	managedDir, hasDir := "", false
 	if hasManaged {
-		managedDir, hasDir = providerEnv(m, "", "", false)["CLAUDE_CONFIG_DIR"]
+		managedDir, hasDir = modelswitch.ProviderEnv(m, "", "", false)["CLAUDE_CONFIG_DIR"]
 	}
 	return claude.LauncherPinsOtherProfile(launcher, profile, n.home, managedDir, hasManaged, hasDir, n.cachedLaunchers(), nodeassistant.SameScopePath)
 }

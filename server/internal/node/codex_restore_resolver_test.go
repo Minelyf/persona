@@ -96,11 +96,11 @@ exec `+shellQuote(os.Args[0])+" -test.run=^TestCodexStartHelper$ -- \"$@\"\n")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			out, err := scanLaunchers(ctx)
+			out, err := localShell.Scan(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, launchers, _, _ := mergeLaunchers(string(out))
+			_, launchers, _, _ := localShell.Merge(string(out))
 			withCodexLaunchers(t, launchers)
 			for _, tc := range []struct {
 				name string

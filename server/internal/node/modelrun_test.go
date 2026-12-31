@@ -22,10 +22,12 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
+	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
 func checkCodexExecArgs(t *testing.T, args []string) {
@@ -131,7 +133,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"pong","m
 	if read("stdin") != "ping" || read("system") != "be brief" || !strings.Contains(read("settings"), `"disableAllHooks":true`) || !strings.Contains(read("settings"), `"verbose":false`) {
 		t.Errorf("stdin %q, system %q, settings %q", read("stdin"), read("system"), read("settings"))
 	}
-	if cwd := read("cwd"); !strings.Contains(cwd, launcherCheckDir) {
+	if cwd := read("cwd"); !strings.Contains(cwd, launchers.CheckDir) {
 		t.Errorf("ran in %q", cwd)
 	} else if _, err := os.Stat(cwd); !os.IsNotExist(err) {
 		t.Errorf("its directory was left behind: %v", err)
@@ -254,7 +256,7 @@ printf '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_toke
 	if read("stdin") != "ping codex" || read("system.md") != "be brief" {
 		t.Errorf("stdin %q, system %q", read("stdin"), read("system.md"))
 	}
-	if cwd := read("cwd"); !strings.Contains(cwd, launcherCheckDir) {
+	if cwd := read("cwd"); !strings.Contains(cwd, launchers.CheckDir) {
 		t.Errorf("ran in %q", cwd)
 	} else if _, err := os.Stat(cwd); !os.IsNotExist(err) {
 		t.Errorf("its directory was left behind: %v", err)
@@ -641,8 +643,8 @@ printf '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","
 	if !strings.Contains(read("stdin"), `"content":"ping agy"`) {
 		t.Errorf("stdin: %q", read("stdin"))
 	}
-	if isoHome := read("home"); isoHome == home || !strings.Contains(isoHome, launcherCheckDir) {
-		t.Errorf("expected isolated HOME under %s, got %q (real %q)", launcherCheckDir, isoHome, home)
+	if isoHome := read("home"); isoHome == home || !strings.Contains(isoHome, launchers.CheckDir) {
+		t.Errorf("expected isolated HOME under %s, got %q (real %q)", launchers.CheckDir, isoHome, home)
 	}
 	if read("oauth-link") != "linked" {
 		t.Errorf("oauth token was not symlinked into isolated HOME")
@@ -1088,3 +1090,76 @@ const modelRunCodexCatalogFixture = `if [ "$*" = "debug models --bundled" ]; the
   exit 0
 fi
 `
+
+// modelsCommand is what agent's source runs in dir for launcher name's list.
+func modelsCommand(ctx context.Context, n *Node, name, agent, dir string) (*exec.Cmd, error) {
+	source, _ := n.modelCatalog(agent)
+	command, err := source.(interface {
+		Command(ctx context.Context, launcher, dir string) (agentexec.CatalogCommand, error)
+	}).Command(ctx, name, dir)
+	if err != nil {
+		return nil, err
+	}
+	return catalogShell{n}.Command(ctx, command)
+}
+
+// localDefault is what agent's configuration on this computer selects from models.
+func localDefault(n *Node, agent, name string, models []proto.AgentModel) *proto.LocalCLIDefault {
+	return launchers.WithLocalDefault(context.Background(), n.modelAdapterTable(), name, false, proto.LauncherModels{Agent: agent, Models: models}).LocalDefault
+}
+
+// invokeModel runs one request on agent's own invoker.
+func invokeModel(ctx context.Context, n *Node, agent string, p proto.ModelRunParams) (proto.ModelRunAnswer, error) {
+	invoker, err := n.modelInvoker(agent)
+	if err != nil {
+		return proto.ModelRunAnswer{}, err
+	}
+	return invoker.Invoke(ctx, agentexec.ModelInvokeRequest{Params: p, Timeout: context.DeadlineExceeded})
+}
+
+// fakeCLIHome is a home whose ~/.zshrc defines launchers running a fake claude (on PATH) that writes its arguments
+// to args.txt, answers initialize with the model its launcher set and then waits, as a real one waits for a message.
+func fakeCLIHome(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("zsh"); err != nil {
+		t.Skip("no zsh")
+	}
+	home := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claude := `#!/bin/sh
+for a in "$@"; do printf '%s\n' "$a"; done > "$HOME/args.txt"
+for a in "$@"; do case "$a" in /*settings*) cat "$a" > "$HOME/settings.txt" ;; esac; done
+read line
+echo "a line that is no JSON"
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"models":[{"value":"default","resolvedModel":"'"$LAUNCHER_MODEL"'","displayName":"Default"}]}}}'
+sleep 60
+`
+	fakeexe.WriteMode(t, filepath.Join(bin, "claude"), claude, 0700)
+	zshrc := `mine() { LAUNCHER_MODEL=model-of-mine command claude "$@" }
+fixed() { LAUNCHER_MODEL=fixed-model command claude --model fixed-model "$@" }
+`
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(zshrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
+	t.Setenv("ZDOTDIR", home)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	// macOS path_helper can put an installed CLI ahead of the fixtures in a login shell.
+	writeFile(t, filepath.Join(home, ".zprofile"), "export PATH=\"$HOME/bin:$PATH\"\n")
+	// The probe's login shell inherits this process's environment, and a runner started from an agent has the
+	// agent's model and effort there (Claude Code sets ANTHROPIC_MODEL, CLAUDE_CODE_EFFORT_LEVEL, ...): they would
+	// decide the fixture's default model and effort (#9113). t.Setenv restores each one afterwards.
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "ANTHROPIC_") || strings.HasPrefix(name, "CLAUDE_") {
+			t.Setenv(name, "")
+			os.Unsetenv(name)
+		}
+	}
+	shellLaunchersOf(t, proto.Launcher{Name: "mine"}, proto.Launcher{Name: "fixed"})
+	tkSetDiscoverySettings(map[string]string{})
+	return home
+}

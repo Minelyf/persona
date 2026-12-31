@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -315,7 +316,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	capsReadonly, startCapGen := h.hello.Caps.Readonly, h.capGen
 	h.mu.Unlock()
 	startGen := h.currentProfileGen()
-	_, discoveredWrapper := discoveredAgyWrapperEnv(p.Launcher)
+	_, discoveredWrapper := launchers.DiscoveredAgyWrapperEnv(p.Launcher)
 	launcherAgent, launcherKnown := h.launcherIdentity(p.Launcher)
 	if !launcherKnown {
 		if own, ok := h.runs().launcher(n, p.Launcher); ok {

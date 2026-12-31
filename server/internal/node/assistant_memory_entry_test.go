@@ -9,6 +9,7 @@ import (
 
 	assistantmemory "github.com/nwverse/persona/server/internal/node/assistant/memory"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
@@ -194,14 +195,14 @@ func TestOneMemoryLeavesGuestsAndHealthAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s, err := readLauncherSettings(start, n.cwd, n.home); err != nil || s["autoMemoryDirectory"] != nil {
+		if s, err := launchers.ReadSettings(start, n.cwd, n.home); err != nil || s["autoMemoryDirectory"] != nil {
 			t.Errorf("%s: the start's settings name a memory directory: %v %v", id, s["autoMemoryDirectory"], err)
 		}
 		path, err := n.isolatedSettingsFile(id, n.cwd, n.privateProfile, start, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := readLauncherSettings(path, n.cwd, n.home)
+		s, err := launchers.ReadSettings(path, n.cwd, n.home)
 		if err != nil {
 			t.Fatal(err)
 		}

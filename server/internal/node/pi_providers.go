@@ -39,7 +39,7 @@ func (n *Node) piProviders(ctx context.Context) light.ProvidersAnswer {
 	}
 	slices.Sort(names)
 	out := light.PullProviders(ctx, names, light.ProviderPullDeps{
-		EnsureManaged:   n.ensureManaged,
+		EnsureManaged:   func(ctx context.Context, name string) error { return n.managed.Ensure(ctx, name, n) },
 		ManagedLauncher: n.managed.Launcher,
 		AwayError:       machineops.ManagerAwayError,
 		PullTimeout:     piProviderPull,

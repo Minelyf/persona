@@ -23,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agytest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -651,12 +652,12 @@ func TestManagedAgyLauncherPaneStartAndResumeCarryNoSecret(t *testing.T) {
 	n := &Node{bin: "/usr/local/bin/personad"}
 	n.setCatalog([]proto.ManagedLauncher{l})
 
-	env := managedEnv(l)
+	env := launchers.ManagedEnv(l)
 	if !slices.Equal(env, []string{"GOOGLE_GEMINI_BASE_URL=https://gateway.example.com", "GEMINI_API_KEY=" + key}) {
 		t.Fatalf("launcher env = %v", env)
 	}
 
-	start := workAgentCommand(n.launcherCommand("agy-gw"), "agy", "gemini-4-neon-high", "high", proto.ModeBypass)
+	start := workAgentCommand(n.launcherConfig().LauncherCommand("agy-gw"), "agy", "gemini-4-neon-high", "high", proto.ModeBypass)
 	if want := "/usr/local/bin/personad launch agy-gw --model gemini-4-neon-high --effort high --dangerously-skip-permissions"; start != want {
 		t.Fatalf("start command = %q, want %q", start, want)
 	}
@@ -672,7 +673,7 @@ func TestManagedAgyLauncherPaneStartAndResumeCarryNoSecret(t *testing.T) {
 	}
 
 	// What personad launch then execs: agy with the provider setting before the pane's own flags, the key in the env.
-	got := launchArgv(agyAgent, []string{"--model", "gemini-4-neon-high", "--dangerously-skip-permissions"}, nil, "", "", env, "")
+	got := launchers.ManagedLaunchArgv(agyAgent, []string{"--model", "gemini-4-neon-high", "--dangerously-skip-permissions"}, nil, proto.CodexProviderOptions{}, "", env, "")
 	want := []string{"agy", "--settings", `{"modelProvider":"gemini"}`, "--model", "gemini-4-neon-high", "--dangerously-skip-permissions"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("launch argv = %q, want %q", got, want)

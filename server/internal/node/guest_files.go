@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 )
@@ -106,9 +107,9 @@ func (n *Node) deleteRoom(ctx context.Context, params json.RawMessage) (any, err
 }
 
 func (n *Node) isolatedSettingsFile(id, cwd, configDir, settings string, personaHooks, visitor bool) (string, error) {
-	dir, name, data, err := n.guests(nil).Settings(id, cwd, configDir, settings, personaHooks, visitor, personaHooks && visitor && n.isAssistantSession(id), readLauncherSettings)
+	dir, name, data, err := n.guests(nil).Settings(id, cwd, configDir, settings, personaHooks, visitor, personaHooks && visitor && n.isAssistantSession(id), launchers.ReadSettings)
 	if err != nil {
 		return "", err
 	}
-	return writeSettings(dir, name, data)
+	return launchers.WriteSettings(dir, name, data)
 }

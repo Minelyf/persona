@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -22,9 +23,9 @@ import (
 func TestAgyRemoteCLIStartTypesRemoteAgent(t *testing.T) {
 	testkit.Slow(t, "waits out the 1 s abandoned-start wait in each case")
 	for _, tc := range []struct{ launcher, mode, want string }{
-		{agyRemoteCLILauncher, "", "HERDR_AGENT=agy agy --remote-agent --dangerously-skip-permissions"},
-		{agyRemoteCLILauncher, "acceptEdits", "HERDR_AGENT=agy agy --remote-agent --mode accept-edits"},
-		{agyRemoteCLILauncher, "default", "HERDR_AGENT=agy agy --remote-agent"},
+		{launchers.AgyRemoteCLILauncher, "", "HERDR_AGENT=agy agy --remote-agent --dangerously-skip-permissions"},
+		{launchers.AgyRemoteCLILauncher, "acceptEdits", "HERDR_AGENT=agy agy --remote-agent --mode accept-edits"},
+		{launchers.AgyRemoteCLILauncher, "default", "HERDR_AGENT=agy agy --remote-agent"},
 		{agyAgent, "", "HERDR_AGENT=agy agy --dangerously-skip-permissions"},
 		{agyAgent, "acceptEdits", "HERDR_AGENT=agy agy --mode accept-edits"},
 	} {
@@ -59,14 +60,14 @@ func TestAgyRemoteCLIStartTypesRemoteAgent(t *testing.T) {
 func TestAgyRemoteCLIResumeKeepsRemoteAgent(t *testing.T) {
 	n, _ := testNode(t)
 	setLauncherList(t, []proto.Launcher{{Name: agyAgent, Agent: agyAgent, Source: "zshrc"}, builtinAgyRemoteRow()})
-	argv, ok := n.agentResumeArgv(agentLaunch{Agent: agyAgent, Launcher: agyRemoteCLILauncher, Model: "example",
+	argv, ok := n.agentResumeArgv(agentLaunch{Agent: agyAgent, Launcher: launchers.AgyRemoteCLILauncher, Model: "example",
 		Effort: "high", Mode: "acceptEdits", AgyConversation: agyTestID}, "agy-"+agyTestID)
 	want := "agy --remote-agent --model example --effort high --mode accept-edits --conversation " + agyTestID
 	if !ok || len(argv) != 2 || !strings.Contains(argv[1], want) {
 		t.Fatalf("resume = %q, %v; want it to contain %q", argv, ok, want)
 	}
 	argv, ok = n.agentResumeArgv(agentLaunch{Agent: agyAgent, Launcher: agyAgent, Mode: "acceptEdits"}, "agy-"+agyTestID)
-	if !ok || len(argv) != 2 || strings.Contains(argv[1], agyRemoteAgentFlag) || !strings.Contains(argv[1], "agy --mode accept-edits") {
+	if !ok || len(argv) != 2 || strings.Contains(argv[1], launchers.AgyRemoteAgentFlag) || !strings.Contains(argv[1], "agy --mode accept-edits") {
 		t.Fatalf("local resume = %q, %v", argv, ok)
 	}
 }
@@ -75,10 +76,10 @@ func TestAgyRemoteCLIResumeKeepsRemoteAgent(t *testing.T) {
 // RemoteAgent, and never as the companion's fallback. Model lists and sign-in checks run plain agy.
 func TestAgyRemoteCLIListedBesideAgy(t *testing.T) {
 	parts := []string{"", "", "", "", "", "", "", "/usr/local/bin/agy", "", ""}
-	list, _, _, _ := mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
+	list, _, _, _ := localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
 	rows := byName(list)
-	remote := rows[agyRemoteCLILauncher]
-	if !isAgyRemoteCLIRow(remote) || !remote.RunHere || remote.RuntimeFallback || remote.Assistant || remote.BuiltinCompanion {
+	remote := rows[launchers.AgyRemoteCLILauncher]
+	if !launchers.IsAgyRemoteCLIRow(remote) || !remote.RunHere || remote.RuntimeFallback || remote.Assistant || remote.BuiltinCompanion {
 		t.Fatalf("remote row = %+v", remote)
 	}
 	if local := rows[agyAgent]; local.DisplayName != "Antigravity CLI" || !local.RunHere || !local.RuntimeFallback || local.RemoteAgent {
@@ -89,36 +90,36 @@ func TestAgyRemoteCLIListedBesideAgy(t *testing.T) {
 	}
 	// When agy is the user's own alias (here a Codex one), `agy --remote-agent` is not Antigravity's: no remote row.
 	parts[1] = "agy\x1fcodex\x1f--model\x1fm\x1f\x1e"
-	list, _, _, _ = mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
-	if _, ok := byName(list)[agyRemoteCLILauncher]; ok {
+	list, _, _, _ = localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
+	if _, ok := byName(list)[launchers.AgyRemoteCLILauncher]; ok {
 		t.Fatal("remote row listed while agy is the user's own alias")
 	}
 	// Nor when agy is the user's shell function, or an alias of another agent.
 	parts[1], parts[8] = "", agyAgent
-	list, _, _, _ = mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
-	if _, ok := byName(list)[agyRemoteCLILauncher]; ok {
+	list, _, _, _ = localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
+	if _, ok := byName(list)[launchers.AgyRemoteCLILauncher]; ok {
 		t.Fatal("remote row listed while agy is the user's function")
 	}
 	parts[1], parts[8] = "agy\x1fclaude\x1f--model\x1fm\x1f\x1e", ""
-	list, _, _, _ = mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
-	if _, ok := byName(list)[agyRemoteCLILauncher]; ok {
+	list, _, _, _ = localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
+	if _, ok := byName(list)[launchers.AgyRemoteCLILauncher]; ok {
 		t.Fatal("remote row listed while agy is the user's Claude alias")
 	}
 	parts[1], parts[7] = "", ""
-	list, _, _, _ = mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
-	if _, ok := byName(list)[agyRemoteCLILauncher]; ok {
+	list, _, _, _ = localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
+	if _, ok := byName(list)[launchers.AgyRemoteCLILauncher]; ok {
 		t.Fatal("remote row listed without agy on PATH")
 	}
 
 	n, _ := testNode(t)
 	setLauncherList(t, []proto.Launcher{{Name: agyAgent, Agent: agyAgent, Source: "zshrc"}, remote})
-	if got := n.launcherCommand(agyRemoteCLILauncher); got != agyAgent {
-		t.Fatalf("launcherCommand(%s) = %q, want plain agy", agyRemoteCLILauncher, got)
+	if got := n.launcherConfig().LauncherCommand(launchers.AgyRemoteCLILauncher); got != agyAgent {
+		t.Fatalf("launcherCommand(%s) = %q, want plain agy", launchers.AgyRemoteCLILauncher, got)
 	}
-	if got := n.agyPaneLauncherQ(agyRemoteCLILauncher, shellQuote); got != "agy --remote-agent" {
+	if got := n.launcherConfig().AgyPaneCommand(launchers.AgyRemoteCLILauncher, shellQuote); got != "agy --remote-agent" {
 		t.Fatalf("pane line = %q", got)
 	}
-	if got := n.agyPaneLauncherQ(agyAgent, shellQuote); got != agyAgent {
+	if got := n.launcherConfig().AgyPaneCommand(agyAgent, shellQuote); got != agyAgent {
 		t.Fatalf("local pane line changed: %q", got)
 	}
 	// The usage poller never asks the remote row through `acp`.
@@ -145,32 +146,32 @@ _claude_launchers() { printf '%-26s%-40s%s\n' agy-remote-cli https://example.com
 `
 	for shell, run := range map[string]func(*testing.T, string, string) string{"bash": asBash, "zsh": asNode} {
 		t.Run(shell, func(t *testing.T) {
-			list, _, _, _ := mergeLaunchers(run(t, defs, launcherScript))
+			list, _, _, _ := localShell.Merge(run(t, defs, launchers.ListScript))
 			n := 0
 			for _, l := range list {
-				if l.Name == agyRemoteCLILauncher {
+				if l.Name == launchers.AgyRemoteCLILauncher {
 					n++
-					if isAgyRemoteCLIRow(l) || l.RemoteAgent {
+					if launchers.IsAgyRemoteCLIRow(l) || l.RemoteAgent {
 						t.Errorf("the user's function was replaced: %+v", l)
 					}
 				}
 			}
 			if n != 1 {
-				t.Fatalf("%d rows named %s: %+v", n, agyRemoteCLILauncher, list)
+				t.Fatalf("%d rows named %s: %+v", n, launchers.AgyRemoteCLILauncher, list)
 			}
 		})
 	}
 	n, _ := testNode(t)
 	for _, own := range []proto.Launcher{
-		{Name: agyRemoteCLILauncher, Source: "zshrc"},
-		{Name: agyRemoteCLILauncher, Agent: agyAgent, Source: "zshrc", RemoteAgent: true},
-		{Name: agyRemoteCLILauncher, Agent: agyAgent, Source: "path", RemoteAgent: true, DisplayName: agyRemoteCLIDisplayName},
+		{Name: launchers.AgyRemoteCLILauncher, Source: "zshrc"},
+		{Name: launchers.AgyRemoteCLILauncher, Agent: agyAgent, Source: "zshrc", RemoteAgent: true},
+		{Name: launchers.AgyRemoteCLILauncher, Agent: agyAgent, Source: "path", RemoteAgent: true, DisplayName: launchers.AgyRemoteCLIDisplayName},
 	} {
 		setLauncherList(t, []proto.Launcher{own})
-		if got := n.launcherCommand(agyRemoteCLILauncher); got != agyRemoteCLILauncher {
+		if got := n.launcherConfig().LauncherCommand(launchers.AgyRemoteCLILauncher); got != launchers.AgyRemoteCLILauncher {
 			t.Errorf("%+v: launcherCommand = %q, want the user's own name", own, got)
 		}
-		if got := n.agyPaneLauncherQ(agyRemoteCLILauncher, shellQuote); got != agyRemoteCLILauncher {
+		if got := n.launcherConfig().AgyPaneCommand(launchers.AgyRemoteCLILauncher, shellQuote); got != launchers.AgyRemoteCLILauncher {
 			t.Errorf("%+v: pane line = %q, want no flag added", own, got)
 		}
 	}
@@ -184,21 +185,21 @@ _claude_launchers() { printf '%-26s%-40s%s\n' agy-remote-cli https://example.com
 	}{
 		{"user's alias", func(context.Context) ([]byte, error) {
 			parts := []string{"", "agy-remote-cli\x1fagy\x1f--remote-agent\x1f--project\x1fown\x1f\x1e", "", "", "", "", "", "/usr/local/bin/agy", "", ""}
-			return []byte(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd), nil
-		}, agyRemoteCLILauncher},
+			return []byte(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd), nil
+		}, launchers.AgyRemoteCLILauncher},
 		{"built-in", func(context.Context) ([]byte, error) {
 			parts := []string{"", "", "", "", "", "", "", "/usr/local/bin/agy", "", ""}
-			return []byte(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd), nil
+			return []byte(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd), nil
 		}, "agy --remote-agent"},
 		{"unreadable", func(context.Context) ([]byte, error) { return nil, errors.New("no shell") }, "agy --remote-agent"},
 	} {
 		tkSetDiscoveryList(nil)
 		tkSetDiscoveryLoaded(false)
-		scanLaunchersFunc = tc.scan
-		if got := n.launcherCommand(agyRemoteCLILauncher); got != agyRemoteCLILauncher {
+		localShell = launchers.NewShell(func(ctx context.Context, _ string, _ ...string) ([]byte, error) { return tc.scan(ctx) }, launchers.ProbeTimeout)
+		if got := n.launcherConfig().LauncherCommand(launchers.AgyRemoteCLILauncher); got != launchers.AgyRemoteCLILauncher {
 			t.Errorf("%s: cold launcherCommand = %q", tc.name, got)
 		}
-		if got := n.agyPaneLauncherQ(agyRemoteCLILauncher, dquote); got != tc.want {
+		if got := n.launcherConfig().AgyPaneCommand(launchers.AgyRemoteCLILauncher, dquote); got != tc.want {
 			t.Errorf("%s: cold pane line = %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -208,11 +209,11 @@ _claude_launchers() { printf '%-26s%-40s%s\n' agy-remote-cli https://example.com
 func TestAgyRemoteCLIManagedLauncherOfTheName(t *testing.T) {
 	n, _ := testNode(t)
 	setLauncherList(t, []proto.Launcher{builtinAgyRemoteRow()})
-	n.setManaged(append(n.managed.Entries(), proto.ManagedLauncher{Name: agyRemoteCLILauncher, Agent: agyAgent}))
-	if n.isAgyRemoteCLI(agyRemoteCLILauncher, true) || n.launcherRemoteAgent(agyRemoteCLILauncher) {
+	n.setManaged(append(n.managed.Entries(), proto.ManagedLauncher{Name: launchers.AgyRemoteCLILauncher, Agent: agyAgent}))
+	if n.launcherConfig().IsAgyRemoteCLI(launchers.AgyRemoteCLILauncher, true) || n.launcherConfig().LauncherRemoteAgent(launchers.AgyRemoteCLILauncher) {
 		t.Fatal("a managed launcher took the built-in row's remote mark")
 	}
-	if got := n.agyPaneLauncherQ(agyRemoteCLILauncher, shellQuote); strings.Contains(got, agyRemoteAgentFlag) {
+	if got := n.launcherConfig().AgyPaneCommand(launchers.AgyRemoteCLILauncher, shellQuote); strings.Contains(got, launchers.AgyRemoteAgentFlag) {
 		t.Fatalf("managed pane line = %q", got)
 	}
 }
@@ -222,8 +223,8 @@ func TestAgyRemoteCLIManagedLauncherOfTheName(t *testing.T) {
 func TestAgyRemoteLauncherRefusesModelRun(t *testing.T) {
 	n, _ := testNode(t)
 	setLauncherList(t, []proto.Launcher{builtinAgyRemoteRow(), {Name: "agy-research", Agent: agyAgent, Source: "path", RemoteAgent: true}})
-	for _, name := range []string{agyRemoteCLILauncher, "agy-research"} {
-		if plan, err := n.resolveLauncherPlan(t.Context(), proto.Launcher{Name: name}, agentexec.HealthProbe); err != nil || string(plan.Adapter.Family) != agyAgent {
+	for _, name := range []string{launchers.AgyRemoteCLILauncher, "agy-research"} {
+		if plan, err := n.launcherResolver(name).Plan(t.Context(), proto.Launcher{Name: name}, agentexec.HealthProbe); err != nil || string(plan.Adapter.Family) != agyAgent {
 			t.Fatalf("resolveLauncherPlan(%s) = %+v, %v, want agy", name, plan.Adapter, err)
 		}
 		_, err := invokeModel(t.Context(), n, agyAgent, proto.ModelRunParams{Launcher: name})
@@ -233,7 +234,7 @@ func TestAgyRemoteLauncherRefusesModelRun(t *testing.T) {
 	}
 	// The probe (launcher page, model checks) reads the built-in row as agy, never a Claude it cannot find. Last: a probe
 	// may refresh the launcher list.
-	if d, _ := n.launcherProbeCached(t.Context(), agyRemoteCLILauncher); d.Agent != agyAgent {
+	if d, _ := n.launcherConfig().ProbeCached(t.Context(), launchers.AgyRemoteCLILauncher, n.keptProbe); d.Agent != agyAgent {
 		t.Fatalf("probe = %+v, want agy", d)
 	}
 }
@@ -249,15 +250,19 @@ exec agy --remote-agent --project research-1 "$@"
 	writeScript(t, filepath.Join(bin, "agy-bad"), `#!/bin/sh
 exec agy --remote-agent --project "$PROJECT" "$@"
 `, 0o755)
-	writeScript(t, filepath.Join(bin, agyRemoteCLILauncher), `#!/bin/sh
+	writeScript(t, filepath.Join(bin, launchers.AgyRemoteCLILauncher), `#!/bin/sh
 exec agy --remote-agent "$@"
 `, 0o755)
-	scan := scanPath(bin, nil)
-	if got := launcherNames(scan.list); !slices.Equal(got, []string{agyRemoteCLILauncher + ":path", "agy-research:path"}) {
+	pathList, _, _ := launchers.ScanPath(bin, nil)
+	var names []string
+	for _, row := range pathList {
+		names = append(names, row.Name+":"+row.Source)
+	}
+	if got := names; !slices.Equal(got, []string{launchers.AgyRemoteCLILauncher + ":path", "agy-research:path"}) {
 		t.Fatalf("PATH launchers = %v", got)
 	}
-	for _, l := range scan.list {
-		if l.Agent != agyAgent || l.RuntimeFallback || !l.RemoteAgent || isAgyRemoteCLIRow(l) || usagequota.IsAgyWrapperLauncher(l) {
+	for _, l := range pathList {
+		if l.Agent != agyAgent || l.RuntimeFallback || !l.RemoteAgent || launchers.IsAgyRemoteCLIRow(l) || usagequota.IsAgyWrapperLauncher(l) {
 			t.Fatalf("remote wrapper = %+v", l)
 		}
 	}
@@ -269,7 +274,7 @@ alias agy-remote-cli='agy --remote-agent --project other'
 `
 	for shell, run := range map[string]func(*testing.T, string, string) string{"bash": asBash, "zsh": asNode} {
 		t.Run(shell, func(t *testing.T) {
-			list, _, _, _ := mergeLaunchers(run(t, defs, launcherScript))
+			list, _, _, _ := localShell.Merge(run(t, defs, launchers.ListScript))
 			rows := byName(list)
 			if l := rows["agy-prod"]; l.Agent != agyAgent || l.Source != "zshrc" || !l.RemoteAgent {
 				t.Errorf("agy-prod = %+v", l)
@@ -277,7 +282,7 @@ alias agy-remote-cli='agy --remote-agent --project other'
 			if _, ok := rows["agy-local-project"]; ok {
 				t.Error("--project without --remote-agent was listed")
 			}
-			if l := rows[agyRemoteCLILauncher]; l.Agent != agyAgent || !l.RemoteAgent || isAgyRemoteCLIRow(l) {
+			if l := rows[launchers.AgyRemoteCLILauncher]; l.Agent != agyAgent || !l.RemoteAgent || launchers.IsAgyRemoteCLIRow(l) {
 				t.Errorf("the user's alias of the built-in name = %+v", l)
 			}
 		})

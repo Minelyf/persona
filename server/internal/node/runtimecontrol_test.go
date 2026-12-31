@@ -485,7 +485,7 @@ func TestRuntimeLauncherAvailabilityCheck(t *testing.T) {
 		return proto.LauncherCheck{OK: true, Model: "native-model", Answer: "OK"}, nil
 	}
 	host.mu.Unlock()
-	result := n.launcherCheck(context.Background(), "paseo-claude", "opus")
+	result := n.launcherCheckWith(context.Background(), "paseo-claude", launcherCheckOpts{model: "opus"})
 	if !result.OK || result.Model != "native-model" || result.Agent != "claude" || result.Answer != "OK" {
 		t.Fatalf("native check: %+v", result)
 	}
@@ -497,7 +497,7 @@ func TestRuntimeLauncherAvailabilityCheck(t *testing.T) {
 		return nil, errors.New("native authentication unavailable")
 	}
 	host.mu.Unlock()
-	result = n.launcherCheck(context.Background(), "paseo-claude")
+	result = n.launcherCheckWith(context.Background(), "paseo-claude", launcherCheckOpts{})
 	if result.OK || !strings.Contains(result.Error, "native authentication unavailable") {
 		t.Fatalf("native error lost: %+v", result)
 	}
@@ -603,7 +603,7 @@ func TestRuntimeLauncherCheckFailsOnACLIErrorLine(t *testing.T) {
 		return proto.LauncherCheck{OK: true, Model: "native-model", Answer: line}, nil
 	}
 	host.mu.Unlock()
-	result := n.launcherCheck(context.Background(), "paseo-claude")
+	result := n.launcherCheckWith(context.Background(), "paseo-claude", launcherCheckOpts{})
 	if result.OK || result.Error != line || result.Answer != "" || result.Model != "native-model" {
 		t.Fatalf("a quota line passed the check: %+v", result)
 	}
@@ -612,7 +612,7 @@ func TestRuntimeLauncherCheckFailsOnACLIErrorLine(t *testing.T) {
 		return proto.LauncherCheck{OK: true, Model: "native-model", Answer: "OK"}, nil
 	}
 	host.mu.Unlock()
-	if result := n.launcherCheck(context.Background(), "paseo-claude"); !result.OK || result.Answer != "OK" {
+	if result := n.launcherCheckWith(context.Background(), "paseo-claude", launcherCheckOpts{}); !result.OK || result.Answer != "OK" {
 		t.Fatalf("an answer failed the check: %+v", result)
 	}
 }

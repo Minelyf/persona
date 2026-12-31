@@ -1,0 +1,121 @@
+package launchers
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// ageLauncherCache moves the cached read d into the past, as if that much time had gone by since it.
+func ageLauncherCache(d time.Duration) {
+	tkAgeDiscovery(d)
+}
+
+// The login shell is read again only after mprobe.DiscoveryListTTL, or once an edit to a startup file it reads is seen (within
+// mprobe.DiscoveryRCCheck); a failed read keeps the last list for mprobe.DiscoveryRetry (#19132).
+func TestLauncherListKeptUntilTheShellSetupChanges(t *testing.T) {
+	saveAndRestoreNodeLauncherState(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("ZDOTDIR", "")
+	zshrc := filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(zshrc, []byte("alias a=claude\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scans := 0
+	var fail error
+	testShell.output = func(context.Context, string, ...string) ([]byte, error) {
+		scans++
+		if fail != nil {
+			return nil, fail
+		}
+		return fakeLauncherScanOutput("work"), nil
+	}
+	testShell.Invalidate()
+
+	read := func(want int, what string) {
+		t.Helper()
+		if _, err := testShell.List(context.Background()); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if scans != want {
+			t.Fatalf("%s: %d shell reads, want %d", what, scans, want)
+		}
+	}
+
+	read(1, "first ask")
+	read(1, "asked again at once")
+	ageLauncherCache(5 * time.Minute)
+	read(1, "five minutes later, startup files unchanged")
+
+	if err := os.WriteFile(zshrc, []byte("alias a=claude\nalias b=claude --model x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read(1, "the edit is looked for at most once a mprobe.DiscoveryRCCheck")
+	ageLauncherCache(mprobe.DiscoveryRCCheck)
+	read(2, "an edited ~/.zshrc")
+
+	ageLauncherCache(mprobe.DiscoveryListTTL)
+	read(3, "past mprobe.DiscoveryListTTL")
+
+	fail = errors.New("the shell hung")
+	ageLauncherCache(mprobe.DiscoveryListTTL)
+	read(4, "a failing shell")
+	read(4, "the last list is kept after a failure")
+	ageLauncherCache(mprobe.DiscoveryRetry)
+	read(5, "a failed read is tried again after mprobe.DiscoveryRetry")
+}
+
+func TestLauncherListRefreshesAfterPowerShellProfileChanges(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PowerShell profiles are watched on Windows")
+	}
+	for _, name := range []string{"Microsoft.PowerShell_profile.ps1", "profile.ps1"} {
+		t.Run(name, func(t *testing.T) {
+			saveAndRestoreNodeLauncherState(t)
+			home := t.TempDir()
+			t.Setenv("USERPROFILE", home)
+			profile := filepath.Join(home, "Documents", "PowerShell", name)
+			if !slices.Contains(launcherRCFiles(), profile) {
+				t.Fatalf("profile %q is not watched", profile)
+			}
+			if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			scans, launcher := 0, "before-profile"
+			testShell.output = func(context.Context, string, ...string) ([]byte, error) {
+				scans++
+				return fakeLauncherScanOutput(launcher), nil
+			}
+			testShell.Invalidate()
+
+			read := func(want int) {
+				t.Helper()
+				got, err := testShell.List(context.Background())
+				if err != nil || scans != want || !slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == launcher }) {
+					t.Fatalf("launchers = %v, error %v, scans %d; want %q after %d scans", got, err, scans, launcher, want)
+				}
+			}
+			read(1)
+			ageLauncherCache(mprobe.DiscoveryRCCheck)
+			read(1) // An unchanged profile keeps the warm cache.
+			for i, body := range []string{"function work { claude }\n", "function work { claude --model x }\n"} {
+				if err := os.WriteFile(profile, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				launcher = "after-profile"
+				ageLauncherCache(mprobe.DiscoveryRCCheck)
+				read(i + 2) // Creation and editing both refresh before the ten-minute TTL.
+			}
+		})
+	}
+}

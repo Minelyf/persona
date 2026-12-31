@@ -75,6 +75,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/node/machineops/inputhelper"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	archiveops "github.com/nwverse/persona/server/internal/node/machineops/local/archive"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
@@ -2004,7 +2005,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	// A Persona-managed provider whose secrets this computer has not fetched yet: fetched before anything runs it
 	// (managed.go; the manager refuses one out of this computer's scope).
 	if name := nodekit.ManagedUser(method, p.Launcher, p.Name); name != "" {
-		if err := n.ensureManaged(ctx, name); err != nil {
+		if err := n.managed.Ensure(ctx, name, n); err != nil {
 			return nil, err
 		}
 	}
@@ -3575,6 +3576,72 @@ func (n *Node) interruptStopLossMatches() []string {
 		return n.assistantInterruptRuntime(ictx, id, "stop_loss", "stop_loss_sweep")
 	})
 }
+
+// runLoginShellOutput runs a login-shell script and returns its output for the probe owner.
+func runLoginShellOutput(ctx context.Context, script string) (string, error) {
+	out, err := oneShot(loginShell(ctx, script)).Output()
+	return string(out), err
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func indexOf(list []string, want ...string) int {
+	for i, s := range list {
+		for _, w := range want {
+			if s == w {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// killGroupOnCancel is osproc.KillGroupOnCancel; on Windows the child gets no console window either.
+func killGroupOnCancel(cmd *exec.Cmd) {
+	osproc.KillGroupOnCancel(cmd)
+	prepareDesktopChild(cmd)
+}
+
+// oneShot runs a read-only command and leaves nothing it started running (osproc.OneShot, #42682). A launcher that runs
+// a model stays on killGroupOnCancel: it may have started a proxy other sessions share.
+func oneShot(cmd *exec.Cmd) osproc.OneShot {
+	run := osproc.NewOneShot(cmd)
+	prepareDesktopChild(cmd)
+	return run
+}
+
+var localShell = launchers.NewShell(launcherShellOutput, launchers.ProbeTimeout)
+
+func launcherShellOutput(ctx context.Context, script string, env ...string) ([]byte, error) {
+	cmd := loginShell(ctx, script)
+	cmd.Env = append(cmd.Environ(), env...)
+	// A shell's children can hold stdout open after it dies. Bound the group and the pipe wait (#10952).
+	return oneShot(cmd).Output()
+}
+
+// launcherConfig binds the computer's paths and live catalog to the launcher owner.
+func (n *Node) launcherConfig(host ...context.Context) launchers.Config {
+	cfg := launchers.NewConfig(n.home, n.dir, n.bin, n.claudeDirsOwner().DefaultDir(), &n.managed, &n.claudeStartDir, n.logger, localShell)
+	if len(host) != 0 {
+		cfg = cfg.ForNative(nativeHerdrCoreHost(n.startKind(host[0])))
+	}
+	return cfg
+}
+
+// launcherResolver combines the runtime advertisement with the profile cache
+// shared by assistant starts and command checks.
+func (n *Node) launcherResolver(name string) launchers.Resolver {
+	advertised, _ := n.runtimeLauncherModels(name)
+	return n.launcherConfig().Resolver(n.driverRegistry, advertised.Agent, n.keptProbe)
+}
+
 func interactiveShell() (string, error) {
 	return nodekit.InteractiveShell(windowsLoginShell, loginShellProgram)
 }
@@ -3790,7 +3857,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 		netdiag.StopTailcat()
 	}
 	if c.ExtraPath != nil { // before herdr_autostart: a herdr server the node starts next has them too
-		n.setExtraPath(*c.ExtraPath)
+		localShell.SetExtraPath(n.home, *c.ExtraPath)
 	}
 	if c.HubFeatures != nil { // the modules the hub's manager switched off (modules.go); a partial update says nothing of them
 		n.applyHubModules(*c.HubFeatures) // Tern/Rex hosts follow the engines-extra switch at once (engine.go)
@@ -3846,13 +3913,11 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 	if c.BotmuxOwnerUnionID != nil {
 		n.setBotmuxOwner(*c.BotmuxOwnerUnionID)
 	}
-	if c.ClaudeStartDir != nil {
-		d := strings.TrimSpace(*c.ClaudeStartDir)
-		if n.sessionScope != nil {
-			d = n.sessionScope.claude
-		}
-		n.claudeStartDir.Store(&d)
+	var scopedClaudeDir *string
+	if n.sessionScope != nil {
+		scopedClaudeDir = &n.sessionScope.claude
 	}
+	n.launcherConfig().ApplyStartDirectory(c.ClaudeStartDir, scopedClaudeDir)
 	if c.HerdrAutostart != nil {
 		n.hstart.SetAutostart(*c.HerdrAutostart)
 	}

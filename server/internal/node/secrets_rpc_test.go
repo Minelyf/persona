@@ -92,7 +92,7 @@ func TestSecretStartThroughScriptsAndShellLaunchers(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		line := start.Command(n.claudeCommandLine(claudeLaunch{Launcher: name}, "--session-id x", shellQuote), n.launcherCommandQ(name, shellQuote), n.bin, shellQuote)
+		line := start.Command(n.claudeCommandLine(claudeLaunch{Launcher: name}, "--session-id x", shellQuote), n.launcherConfig().LauncherCommandQ(name, shellQuote), n.bin, shellQuote)
 		if !strings.HasPrefix(line, want[0]+ticket+want[1]) {
 			t.Errorf("%s: %s", name, line)
 		}

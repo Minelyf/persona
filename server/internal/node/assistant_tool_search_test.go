@@ -11,8 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
@@ -161,7 +163,7 @@ func toolSearchStartOf(t *testing.T, f *cliFixture, launcher string, execution m
 		env = strings.TrimPrefix(nowOf(p).Cmd.Env[i], toolSearchEnv+"=")
 	}
 	settings := "-"
-	if s, err := readLauncherSettings(settingsArg(nowOf(p).Cmd.Args), p.StartedWith().Cwd, os.Getenv("HOME")); err == nil {
+	if s, err := launchers.ReadSettings(launchers.SettingsArg(nowOf(p).Cmd.Args), p.StartedWith().Cwd, os.Getenv("HOME")); err == nil {
 		if v, ok := assistantrecovery.SettingsEnv(s)[toolSearchEnv]; ok {
 			settings = v
 		}
@@ -526,7 +528,7 @@ func TestManagedAliasModelArg(t *testing.T) {
 			toolSearchStartOf(t, f, tc.launcher, execution)
 			cliWait(t, "claude's arguments", func() bool { return f.file("cli-argv") != "" })
 			argv := f.file("cli-argv")
-			if model := modelArg(strings.Fields(argv)); model != tc.want {
+			if model := modelswitch.ModelArg(strings.Fields(argv)); model != tc.want {
 				t.Fatalf("--model %q, want %q: %s", model, tc.want, argv)
 			}
 		})

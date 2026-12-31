@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -227,7 +228,7 @@ func TestStartProbeRefusalWords(t *testing.T) {
 	if !errors.As(refused, &re) {
 		t.Fatalf("refused %v", refused)
 	}
-	lshell, rc := launcherShell()
+	lshell, rc := launchers.ShellInfo(loginShellProgram(), shellFlag("bash"))
 	for _, want := range []string{"(bash)", `"bash: cc: command not found"`, lshell + " (" + rc + ")", "Define cc"} {
 		if !strings.Contains(re.Message, want) {
 			t.Errorf("message %q lacks %q", re.Message, want)

@@ -82,7 +82,7 @@ func (c codexCLI) rewindAssistant(ctx context.Context, id string, o rewindOpts) 
 			st, _ = n.state.Get(id)
 		}
 		launcher := cmp.Or(st.Launcher(), "codex")
-		if err := n.ensureManaged(rctx, launcher); err != nil {
+		if err := n.managed.Ensure(rctx, launcher, n); err != nil {
 			return nil, rewindError(rewindFailed, "Could not resume the Codex assistant to rewind: %v", err)
 		}
 		execution := modelExecution{

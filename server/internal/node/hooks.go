@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/secrets"
@@ -443,7 +444,7 @@ func (n *Node) dispatchReadonlyClassifier(ctx context.Context, sid string, fallb
 		if !valid {
 			return false, false
 		}
-		return secgate.MatchDispatchReadonlyPolicy(cfg.Policy, cmd, args, localProgram)
+		return secgate.MatchDispatchReadonlyPolicy(cfg.Policy, cmd, args, launchers.LocalProgram)
 	}
 }
 

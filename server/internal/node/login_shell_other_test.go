@@ -4,6 +4,13 @@ package node
 
 import (
 	"context"
+	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
+	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/proto"
+	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"os/user"
@@ -11,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -80,10 +88,10 @@ func TestShellFlagFor(t *testing.T) {
 			t.Errorf("shellFlagFor(%s, %s, login file %v) = %q, want %q", tc.goos, tc.shell, tc.login(), got, tc.want)
 		}
 	}
-	if got := bashRCFile("-lic"); got != "~/.bash_profile" {
+	if got := launchers.BashRCFile("-lic"); got != "~/.bash_profile" {
 		t.Fatalf("login bash reads %q", got)
 	}
-	if got := bashRCFile("-ic"); got != "~/.bashrc" {
+	if got := launchers.BashRCFile("-ic"); got != "~/.bashrc" {
 		t.Fatalf("interactive bash reads %q", got)
 	}
 }
@@ -241,5 +249,52 @@ func TestAgentModelsCommandFindsCLIFromBashProfileOnMac(t *testing.T) {
 			stderr = ee.Stderr
 		}
 		t.Fatalf("claude not found through ~/.bash_profile: %q, %v, %s", out, err, stderr)
+	}
+}
+
+// A startup file can leave a worker running in the shell's own process group (Powerlevel10k's gitstatus does, #42682).
+// Every read-only one-shot command starts in a session of its own, never the node's, and leaves nobody in it.
+func TestLoginShellCommandsLeaveNothingRunning(t *testing.T) {
+	home := zshHome(t)
+	emptyLauncherCache(t)
+	n, _, _ := herdrNode(t)
+	started := filepath.Join(home, "started")
+	leave := "sleep 300 >/dev/null 2>&1 &\necho $! $(cut -d' ' -f5,6 /proc/$$/stat 2>/dev/null || ps -o pgid= -o sess= -p $$) >> " + shellQuote(started) + "\n"
+	writeFile(t, filepath.Join(home, ".zshrc"), leave+"mine() { claude; }\n")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	ownSession, _ := unix.Getsid(0)
+	for name, run := range map[string]func(context.Context){
+		"claude config dir": func(ctx context.Context) { shellClaudeConfigDir(ctx) },
+		"switch config dir": func(ctx context.Context) { loginShellConfigDir(ctx) },
+		"start check":       func(ctx context.Context) { _, _ = n.workSessionOptions(ctx, "claude", "", "", false, false) },
+		"lark login PATH":   func(ctx context.Context) { larkShellOutput(ctx, "true") },
+		"herdr path":        func(ctx context.Context) { herdr.Binary(ctx, "no-such-herdr", herdrBinaryDeps{}) },
+		"codex run probe":   func(ctx context.Context) { _, _ = n.codexRunProbe(ctx, "codex") },
+		"codex path":        func(ctx context.Context) { n.codexStartCLI(ctx, []string{"codex"}, nil, nil, home) },
+		"claude sign-in":    func(ctx context.Context) { _, _ = n.claudeAuthStatusRun(ctx, "claude", "claude", "", false) },
+		"codex sign-in": func(ctx context.Context) {
+			_, _ = codex.LoginStatusDetail(ctx, proto.OwnServiceState{}, runtime.GOOS, runLoginShellScript)
+		},
+		"claude version": func(ctx context.Context) { claudeProbe(ctx) },
+		"shell proxy":    func(ctx context.Context) { readShellProxy(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			_ = os.Remove(started)
+			run(t.Context())
+			b, _ := os.ReadFile(started)
+			for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+				var worker, group, session int
+				if _, err := fmt.Sscan(line, &worker, &group, &session); err != nil {
+					t.Fatalf("started %q: %v", b, err)
+				}
+				if group == syscall.Getpgrp() || (runtime.GOOS == "linux" && session == ownSession) {
+					t.Errorf("ran in the node's own group %d, session %d", group, session)
+				}
+				if osproc.Alive(worker) {
+					_ = osproc.Kill(worker)
+					t.Errorf("left process %d of group %d running", worker, group)
+				}
+			}
+		})
 	}
 }

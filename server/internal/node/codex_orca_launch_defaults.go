@@ -6,6 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/osproc"
 )
 
 // stockOrcaCodexArgv distinguishes the built-in stock launcher from a configured no-op alias
@@ -24,7 +25,7 @@ func codexOrcaLaunchDefaults(ctx context.Context, launch host.Launcher, argv []s
 	if !ok {
 		return argv, nil
 	}
-	return h.CodexLaunchDefaults(ctx, argv, shellWords, launchPreferencesRefusal)
+	return h.CodexLaunchDefaults(ctx, argv, osproc.ShellWords, launchPreferencesRefusal)
 }
 
 // launchPreferencesRefusal refuses a stock Codex start whose Orca launch settings Persona cannot follow, reason saying

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -13,7 +14,7 @@ func (n *Node) terminalModesRow(s *proto.Session, m quickMeta) {
 	s.PermissionMode, s.Effort = n.currentModesWithEffort(s.SessionID, m, confirmed, at)
 }
 func (p terminalEditPort) ModelArg(launcher, model string) string {
-	return p.n.claudeModelArg(launcher, model)
+	return p.n.launcherConfig().ClaudeModelArg(launcher, model)
 }
 func (p terminalEditPort) ManagedLauncher(launcher string) (proto.ManagedLauncher, bool) {
 	return p.n.managed.Launcher(launcher)
@@ -22,7 +23,7 @@ func (p terminalEditPort) CachedModels(launcher string) (proto.LauncherModels, b
 	return p.n.cachedLauncherModels(launcher, "claude")
 }
 func (p terminalEditPort) ProcessEffort(pid int) string {
-	return managedLauncherProcessEnv(pid)[assistantEffortEnv]
+	return launchers.ProcessEnv(pid)[assistantEffortEnv]
 }
 func (p terminalEditPort) CheckEffortPane(ctx context.Context, pane string) error {
 	return p.n.checkPaneFor(ctx, pane, "claude", sendOpts{readBox: true, boxByCaller: true})

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -60,7 +61,7 @@ func TestAgyProfileRuntimeScopeSurvivesUpdatesHistoryAndReconnect(t *testing.T) 
 func TestCodexAliasQuotaScopesUseConfiguredHomes(t *testing.T) {
 	dir := t.TempDir()
 	first, second := filepath.Join(dir, "one"), filepath.Join(dir, "two")
-	aliases, _ := parseCodexAliases("one\x1fCODEX_HOME=" + first + "\x1fcodex\x1f\x1etwo\x1fCODEX_HOME=" + second + "\x1fcodex\x1f")
+	aliases, _ := launchers.ParseCodexAliases("one\x1fCODEX_HOME=" + first + "\x1fcodex\x1f\x1etwo\x1fCODEX_HOME=" + second + "\x1fcodex\x1f")
 	if len(aliases) != 2 || aliases[0].QuotaScope != usagequota.ProfileScopeForDir("codex", first, realPath) ||
 		aliases[1].QuotaScope != usagequota.ProfileScopeForDir("codex", second, realPath) || aliases[0].QuotaScope == aliases[1].QuotaScope {
 		t.Fatalf("Codex accounts: %+v", aliases)

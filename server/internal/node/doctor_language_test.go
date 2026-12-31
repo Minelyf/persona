@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 )
 
 func TestDoctorRPCLocaleIsOptIn(t *testing.T) {
@@ -293,7 +294,7 @@ func TestAgentSandboxInnerReasonsSpeakDoctorLanguage(t *testing.T) {
 				if kind.agent == "claude" {
 					writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"sandbox":{"enabled":true}}`)
 				}
-				_, _, _, started := launchExec(kind.agent, managedLaunchOwnerFor(kind.agent), "/opt/bin/"+kind.agent, []string{kind.agent}, nil)
+				_, _, _, started := launchers.NewCommand(kind.agent).Exec(sandboxLauncher, "/opt/bin/"+kind.agent, []string{kind.agent}, nil)
 				record := readAgentSandboxStatus(dir)[kind.where]
 				if started.State != sandbox.AgentSkipped || record.State != sandbox.AgentSkipped ||
 					record.Reason == nil || record.Reason.Key != kind.key {

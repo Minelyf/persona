@@ -156,7 +156,7 @@ func (n *Node) segmentShellAgent(ctx context.Context, launcher string) string {
 	if argv() {
 		return "codex"
 	}
-	if detail, _ := n.launcherProbeCached(ctx, launcher); detail.Agent != "" {
+	if detail, _ := n.launcherConfig().ProbeCached(ctx, launcher, n.keptProbe); detail.Agent != "" {
 		return detail.Agent
 	}
 	if !n.knownLauncher(ctx, launcher) {
@@ -165,7 +165,7 @@ func (n *Node) segmentShellAgent(ctx context.Context, launcher string) string {
 	if argv() {
 		return "codex"
 	}
-	return n.agentKindOf(launcher, "")
+	return n.launcherConfig().AgentKind(launcher, "")
 }
 
 // segmentRuntime is a CLI behind a runtime that knows more of a conversation than the row it lists.

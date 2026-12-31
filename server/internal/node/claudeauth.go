@@ -50,7 +50,7 @@ func (n *Node) claudeAuthStatusWith(ctx context.Context, name string, o claudeAu
 		name = "claude"
 	}
 	if !o.hasAssistantProfile() {
-		return n.claudeAuthStatusCommand(ctx, name, n.launcherCommand(name), false)
+		return n.claudeAuthStatusCommand(ctx, name, n.launcherConfig().LauncherCommand(name), false)
 	}
 	version, early, err := n.claudeAuthPreflight(ctx, name)
 	if err != nil {
@@ -94,7 +94,7 @@ func (n *Node) claudeAuthPreflight(ctx context.Context, name string) (string, *p
 		if n.runtimes.launcherRuntime(name) != nil {
 			return "", unknown(proto.ClaudeAuthNotClaude), nil
 		}
-		if d, _ := n.launcherProbeCached(ctx, name); d.Agent != "" && d.Agent != "claude" {
+		if d, _ := n.launcherConfig().ProbeCached(ctx, name, n.keptProbe); d.Agent != "" && d.Agent != "claude" {
 			return "", unknown(proto.ClaudeAuthNotClaude), nil // Codex, a compatible CLI: they have no `claude auth`
 		}
 	}
@@ -137,7 +137,7 @@ func (n *Node) claudeAuthStatusRun(ctx context.Context, name, command, version s
 	// and `claude auth status` itself takes no --settings.
 	cctx, cancel := context.WithTimeout(ctx, claudeAuthTimeout)
 	defer cancel()
-	line := claude.AuthStatusCommandLine(command, scriptSettingsFlag(n.claudeSettings(ctx, name, ours, dir, configPath...)), runtime.GOOS == "windows")
+	line := claude.AuthStatusCommandLine(command, scriptSettingsFlag(n.launcherConfig(ctx).ClaudeSettings(ctx, name, ours, dir, configPath...)), runtime.GOOS == "windows")
 	cmd := loginShell(cctx, localDirectoryCommand(dir, line))
 	if assistant {
 		// Match assistant starts and assistant-turn checks: `personad launch` preserves the resolved

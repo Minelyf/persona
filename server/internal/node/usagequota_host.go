@@ -17,9 +17,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/quota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/usagedir"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -74,7 +76,7 @@ func (n *Node) quotaSources() orchestrator.Sources {
 func (n *Node) claudeProbeSettings(dir string) []byte {
 	s := map[string]any{"disableAllHooks": true}
 	if dir != "" {
-		if own, err := readLauncherSettings(filepath.Join(dir, "settings.json"), dir, n.home); err == nil {
+		if own, err := launchers.ReadSettings(filepath.Join(dir, "settings.json"), dir, n.home); err == nil {
 			nodekit.KeepGuestSettings(s, own, sessionassistant.GuestSettingsKeys)
 		}
 	}
@@ -281,7 +283,7 @@ func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
 		}
 	}
 	for _, l := range n.managed.Entries() {
-		for _, kv := range launcherEnvVars(l.Env) {
+		for _, kv := range modelswitch.LauncherEnvVars(l.Env) {
 			if kv[0] == "CLAUDE_CONFIG_DIR" && matchesDefault(kv[1]) {
 				return true
 			}
@@ -437,7 +439,7 @@ func (n *Node) usageRuntimeReport(h *runtimeConn) orchestrator.RuntimeReport {
 
 // SystemCodexUsageCLI prefers the machine's Codex CLI and falls back to the Desktop bundle.
 func SystemCodexUsageCLI() (string, error) {
-	if cli, err := agentExecutable("codex"); err == nil {
+	if cli, err := agentPrograms.Lookup("codex", localShell, bundledCodexCLI); err == nil {
 		return cli, nil
 	}
 	return codexAppCLI()

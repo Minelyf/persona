@@ -56,7 +56,7 @@ func TestCodexDaemonSocketGone(t *testing.T) {
 	codex := filepath.Join(home, ".codex")
 	codexDaemonHome(t, home)
 	writeFile(t, filepath.Join(codex, "app-server-daemon", "daemon.pid"), fmt.Sprintf(`{"pid":%d,"processStartTime":"x"}`, os.Getpid()))
-	if c := n.launcherCheck(context.Background(), "codex"); c.OK || c.Agent != "codex" || !strings.Contains(c.Error, "codex app-server daemon restart") {
+	if c := n.launcherCheckWith(context.Background(), "codex", launcherCheckOpts{}); c.OK || c.Agent != "codex" || !strings.Contains(c.Error, "codex app-server daemon restart") {
 		t.Fatalf("check %+v", c)
 	}
 	if _, err := n.startCodex(context.Background(), nil, home, "codex", []string{"codex"}, modelExecution{}, "hi", "", "", ""); refusalCode(err) != "codex_daemon_socket_gone" {

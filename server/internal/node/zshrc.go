@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
@@ -42,7 +43,7 @@ func (n *Node) zshrcPath() string {
 func (n *Node) aliasFiles(shell string) []aliasFile {
 	zsh := aliasFile{"~/.zshrc", n.zshrcPath()}
 	bash := []aliasFile{{"~/.bashrc", filepath.Join(n.home, ".bashrc")}, {"~/.bash_aliases", filepath.Join(n.home, ".bash_aliases")}}
-	if profile := bashRCFile(shellFlag("bash")); profile == "~/.bash_profile" {
+	if profile := launchers.BashRCFile(shellFlag("bash")); profile == "~/.bash_profile" {
 		bash = append([]aliasFile{{profile, filepath.Join(n.home, ".bash_profile")}}, bash...)
 	}
 	if shell == "zsh" {
@@ -53,7 +54,7 @@ func (n *Node) aliasFiles(shell string) []aliasFile {
 
 // zshrcLaunchers answers launchers.zshrc in the login shell's order.
 func (n *Node) zshrcLaunchers() (map[string]any, error) {
-	shell, _ := launcherShell()
+	shell, _ := launchers.ShellInfo(loginShellProgram(), shellFlag("bash"))
 	aliases, err := n.shellAliases(shell)
 	if err != nil {
 		return nil, err

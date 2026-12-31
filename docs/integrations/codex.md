@@ -373,7 +373,7 @@ the gateway's models from it (`server/internal/node/codex_catalog_shim.go`).
   environment and the provider's: a proxy only the shell sets is not used for it, so such a computer may find no
   catalog its codex could read (it then starts as before); codex reads the catalog from the same gateway it talks to. The user's `~/.codex/config.toml` is never written.
 - **The picker**: the node lists a managed Codex launcher's models by running `personad launch <name> app-server` and
-  asking `model/list` (`node/launcher_models.go`). That is the same codex a start runs, with the same catalog, so the
+  asking `model/list` (`node/machineops/launchers/launcher_models.go`). That is the same codex a start runs, with the same catalog, so the
   picker's models and levels are the ones codex is given. A model whose catalog entry has no levels offers none, and no
   default level when Codex reports that default as `none`. Before #8797 the node ran `personad launch <name>` alone, whose
   codex started its TUI and exited with "stdin is not a terminal", so the picker had no list for these launchers.
@@ -384,9 +384,9 @@ the gateway's models from it (`server/internal/node/codex_catalog_shim.go`).
   every start; #8814: every required field of its kind, a cut-off body, `launcher.env`'s bounded wait for a slow gateway
   or `codex --version`, a `--version` whose child keeps the output open, a shim's upgrade read again in the background,
   a caller giving up, a missing codex, a gateway set in the provider's `env`, a panic in the lookup, the log line),
-  `nodecmd` `TestLaunchWaitsLongerThanTheCatalogLookup`, `node/managed_test.go`
+  `nodecmd` `TestLaunchWaitsLongerThanTheCatalogLookup`, `node/machineops/launchers/managed_test.go`
   `TestLaunchArgsCodexGateway` (the catalog goes in the provider table only; arguments unchanged without it),
-  `node/launcher_models_test.go` `TestManagedCodexModelsAskTheAppServer`, and `cmd/personad`
+  `node/integration/launchers/launcher_models_test.go` `TestManagedCodexModelsAskTheAppServer`, and `cmd/personad`
   `TestLaunchCodexGatewayCatalog` (a fake node and a fake codex: catalog, none, the caller's own provider, another
   codex than the node checked that reads one or is too old).
 

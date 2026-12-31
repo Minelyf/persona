@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -31,7 +32,7 @@ type workStartOptions struct {
 
 func (n *Node) workSessionOptions(ctx context.Context, name, configuredAgent, host string, configured, readCatalog bool) (workStartOptions, error) {
 	opts := workStartOptions{ModelMode: "default"}
-	if !validNodeLauncherName(name) && n.runtimeOf(name) == nil {
+	if !launchers.ValidName(name) && n.runtimeOf(name) == nil {
 		return opts, workStartRefused("work_launcher_unavailable", "Choose an available launcher on this computer.")
 	}
 	ctx = withStartHost(ctx, host)
@@ -134,7 +135,7 @@ func (n *Node) workSessionOptions(ctx context.Context, name, configuredAgent, ho
 		return opts, nil
 	}
 	if !codex && !isManaged {
-		probe, err := n.launcherProbe(ctx, name, "--model", modelCheckProbe)
+		probe, err := n.launcherConfig().Probe(ctx, name, "--model", modelCheckProbe)
 		if err != nil {
 			if !nativeClaudeFile(name, probe.File) {
 				return opts, nil // no positive proof this launcher forwards the flag
@@ -175,7 +176,7 @@ func nativeClaudeFile(name, path string) bool {
 	if name != "claude" || path == "" {
 		return false
 	}
-	head, err := scriptHead(path)
+	head, err := launchers.ScriptHead(path)
 	if err != nil {
 		return err.Error() == "not a script"
 	}

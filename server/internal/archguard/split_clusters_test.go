@@ -286,6 +286,10 @@ var movedClusters = []struct {
 	// Assistant TUI submit (#33116) extracted from the retained assistant_tui_*.go family; W12-1 (#40559, Refs #33387)
 	// folded it into the coarse node/assistant domain as assistant/tuisubmit.
 	{"node", "node/assistant/tuisubmit", nil, nil},
+	// Interactive Claude Code bridge, start-mode/fallback rules and owner input-journal recovery (Refs #33387) moved
+	// from the assistant_tui_*.go family into assistant/tui behind a narrow Host; the root keeps only the assembly and
+	// the two background recovery goroutine entries. The exact moved file names are the prefixes.
+	{"node", "node/assistant/tui", []string{"assistant_tui"}, nil},
 	// Scoped memory selection (#29628) moved into the coarse node/localext domain by W8-1b (#33387); the localext row
 	// above locks its List/File exports out of the root. The visualization guard (#33227) was folded into node/secgate
 	// by W8-1d #33387 (see the node/secgate row above).

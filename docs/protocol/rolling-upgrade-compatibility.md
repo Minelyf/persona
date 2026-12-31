@@ -1414,6 +1414,11 @@ Both the node (`nodeproto.Announced`) and the devices manager (`NodeInfoQuery.Ma
 
 On the independent manager-to-hub hop (#24003), the hub's `manager.hello` answer advertises `sessions_patch: true`. A capable manager sends a whole `fleet.sessions` for each machine after the handshake, then uses `fleet.sessions_patch` for changes against that list. `fleet.sessions_resync` restarts that machine's stream with a whole list. An older hub omits the flag, and an older manager ignores it. Either pair uses whole `fleet.sessions`. `todos_told: true` in the same answer says that the hub reads which to-dos extensions may be told of: to a hub without it the manager sends the lists and patches it sent before, and with an older manager no to-do is named to an extension. The hub takes the rebuilt list through its whole-list path for every client and keeps `fleet.archived` separate.
 
+A positive `sessions_page_bytes` in the hub's answer enables resumable `fleet.sessions_page` calls for oversized
+whole lists (#13466). Older managers ignore it. With an older hub the manager keeps the original event and its
+sender size guard. Reconnecting managers offer the revision again before sending any bytes, so a restart with
+no staged prefix starts at zero. Page support changes neither patch limits nor the separate archived list.
+
 ### The owner's close while an Agent still runs (#25811)
 
 Done or Pass pressed in an app closes the task at once; the manager no longer asks through a permission card in the

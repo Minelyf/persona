@@ -1,4 +1,4 @@
-package node
+package tui
 
 import (
 	"bytes"
@@ -19,7 +19,7 @@ func screenCheck(ansi string) (string, screen.Input) { return screen.CheckClaude
 
 // openTranscript notes where a resumed conversation's new lines start: what is in its transcript already was said
 // before this process.
-func (b *tuiBridge) openTranscript() error {
+func (b *bridge) openTranscript() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rowAt = time.Now()
@@ -35,7 +35,7 @@ func (b *tuiBridge) openTranscript() error {
 }
 
 // readTranscript translates what the transcript gained since the last read.
-func (b *tuiBridge) readTranscript() {
+func (b *bridge) readTranscript() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.path == "" {
@@ -77,12 +77,12 @@ func (b *tuiBridge) readTranscript() {
 	}
 }
 
-// tuiIdleQuiet is how long a turn's transcript must be quiet, its screen showing no turn running, before the bridge
+// idleQuiet is how long a turn's transcript must be quiet, its screen showing no turn running, before the bridge
 // ends the turn without a line that says so (a local command such as /compact writes none).
-var tuiIdleQuiet = 15 * time.Second
+var idleQuiet = 15 * time.Second
 
 // watch follows the transcript and the screen until Claude Code exits; it returns its exit status.
-func (b *tuiBridge) watch(ctx context.Context) int {
+func (b *bridge) watch(ctx context.Context) int {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	for i := 0; ; i++ {
@@ -106,13 +106,13 @@ func (b *tuiBridge) watch(ctx context.Context) int {
 }
 
 // screenState reports background work as it changes, and ends a turn the screen shows over that no line ended.
-func (b *tuiBridge) screenState(plain string) {
+func (b *bridge) screenState(plain string) {
 	b.mu.Lock()
 	tasks, emitTasks := b.taskInventory.Update(plain)
 	// The translator is also touched by readTranscript and the undelivered path, so its idle
 	// predicate and state transition must stay under b.mu; only the emits happen outside it.
 	var idleEvents []map[string]any
-	quiet := b.interruptMark.ScreenQuiet(tuiIdleQuiet, time.Now()) // short window after Esc (#33624 R2-Q3)
+	quiet := b.interruptMark.ScreenQuiet(idleQuiet, time.Now()) // short window after Esc (#33624 R2-Q3)
 	if b.tr.Busy() && time.Since(b.rowAt) > quiet && claude.InputBoxVisible(plain) && !screen.Choosing(plain) && !screen.ClaudeSpinnerRunning.MatchString(plain) {
 		idleEvents = b.tr.Idle()
 		steerrest.BindIdleSettle(idleEvents, &b.interruptMark) // keep the short window when idle() is nil (#33624 R3-P2)

@@ -1150,7 +1150,7 @@ test("a slow local reader with continuous drain completes a flush past the flush
   const manager = new DesktopPortTunnel({
     hub: () => hub,
     token: () => TOKEN,
-    flushTimeoutMs: 50,
+    flushTimeoutMs: 150,
     createServer: () => server as unknown as Server,
     fetch: stubTunnelFetch(),
     webSocket: chunkedWebSocketFactory(chunks),
@@ -1164,12 +1164,12 @@ test("a slow local reader with continuous drain completes a flush past the flush
   t.after(() => socket.destroy());
   server.emit("connection", socket);
   await waitFor(() => socket.written.length === 1);
-  await wait(10);
+  await wait(20);
   assert.equal(socket.destroyed, false);
-  // Each drain arrives 30ms apart, so the total flush (~90ms) exceeds flushTimeoutMs (50ms); every drain progress must
+  // Each drain arrives 65ms apart, so the total flush (~215ms) exceeds flushTimeoutMs (150ms); every drain progress must
   // reset the stall timeout and flush the next queued chunk instead of aborting the connection.
   for (let index = 0; index < 3; index += 1) {
-    await wait(30);
+    await wait(65);
     socket.emit("drain");
   }
   await waitFor(() => socket.ended);

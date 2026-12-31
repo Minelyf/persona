@@ -968,7 +968,7 @@ anthropics/claude-code#97074). Anthropic documents no such weighting, so this is
   kind of use than it is, and an account restriction is possible; another project declined the same backend for that reason
   (yetone/magpie#707). Nothing disguises what runs: no `CLAUDE_CODE_ENTRYPOINT`, no changed headers or config files. The process
   is interactive Claude Code (entrypoint `cli`), started by Persona.
-- **How** (`node/assistant_tui*.go`): the conversation's process is `personad assistant-tui`. Its first stdin line is its spec:
+- **How** (`node/assistant/tui/*.go`): the conversation's process is `personad assistant-tui`. Its first stdin line is its spec:
   the launcher command with the same flags (`--append-system-prompt`, `--settings`, `--plugin-dir`, `--mcp-config`, `--allowedTools`,
   `--tools`, `--model`, `--session-id` / `--resume`), less the print-only ones, plus `--permission-mode` and `--effort`; and the
   print-mode command. It runs the interactive one in a tmux server on a private socket, attached through a pseudo-terminal of its
@@ -1030,13 +1030,16 @@ anthropics/claude-code#97074). Anthropic documents no such weighting, so this is
   setting shows no switch (`AssistantSettings.claude-interactive.test.tsx`). The apps do not show it yet; the assistant's
   `persona_settings` tool changes it from any client.
 - Tests: `TestTUITranslatorReadsATranscriptAsStreamJSON`, `TestTUIArgsDropPrintFlagsAndCarryTheStartModes`,
-  `TestTUIProcessRestartsForModeAndEffort`, `TestInteractiveStartGoesThroughTheBridgeAndItsFallbackIsVisible`,
-  `TestPrintModeStartNeverRunsTheBridge`, `TestBridgeFallsBackToPrintModeVisibly`, `TestUndeliveredMessagesFailTheirTurn`,
-  `TestFallbackForwardsOnlyMessages`, `TestCompactingAStoppedConversationKeepsInteractive`, `TestFallbackThatDiesIsAFailedStart`,
-  `TestFallbackThatCannotRunSaysNothing`, `TestALongInteractiveCommandStartsInTmux`, `TestATmuxThatRefusesToStartSaysWhy`,
-  `TestTUIScriptQuotesEveryArgument`, `TestAMessageWithNoModelPickKeepsInteractive`,
-  `TestInteractiveClaudeCodeDescendsFromTheBridge`, `TestTheInteractivePaneGetsThePrintModePWD`, `TestFallbackGetsThePrintModePWD`
-  `TestInteractiveQueueWithdrawsOneMessageByID` (`node/assistant_tui_test.go`), `TestWithdrawnInputIsNeverTyped`, `TestWithdrawnInputIsNotReplayed`,
+  `TestTUIProcessRestartsForModeAndEffort` (`node/assistant/tui/owner_test.go`),
+  `TestInteractiveStartGoesThroughTheBridgeAndItsFallbackIsVisible`,
+  `TestPrintModeStartNeverRunsTheBridge`, `TestCompactingAStoppedConversationKeepsInteractive`,
+  `TestFallbackThatDiesIsAFailedStart`, `TestAMessageWithNoModelPickKeepsInteractive`,
+  `TestInteractiveClaudeCodeDescendsFromTheBridge`, `TestInteractiveQueueWithdrawsOneMessageByID`
+  (`node/assistant_tui_entry_test.go`), `TestBridgeFallsBackToPrintModeVisibly`, `TestUndeliveredMessagesFailTheirTurn`,
+  `TestFallbackForwardsOnlyMessages`, `TestFallbackThatCannotRunSaysNothing`, `TestALongInteractiveCommandStartsInTmux`,
+  `TestATmuxThatRefusesToStartSaysWhy`, `TestTheInteractivePaneGetsThePrintModePWD`, `TestFallbackGetsThePrintModePWD`
+  (`node/assistant/tui/bridge_test.go`), `TestTUIControlWithdrawsAndRejects` (`node/assistant/tui/control_test.go`),
+  `TestTUIScriptQuotesEveryArgument`, `TestWithdrawnInputIsNeverTyped`, `TestWithdrawnInputIsNotReplayed`,
   `TestInputBeingTypedCannotBeWithdrawn`, `TestWithdrawRacesTyping` (`tuisubmit/input_withdraw_test.go`),
   `TestSendParamsClaudeInteractive`, `TestClaudeInteractiveSetting` (`assistant/claude_interactive_test.go`).
 

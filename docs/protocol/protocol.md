@@ -7859,13 +7859,14 @@ Native Linux and macOS independent managers follow the confirmed build when `aut
 A machine's optional `deploy_source` records `hub_package` or `local_build` once the manager has verified
 the binary used for that deployment. See [Node packages](../operations/node-update.md#node-packages).
 
-The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,assistant:{machine_id,machines,standby?},done_delay_ms,persona_view?,html_views?,models?,notify?,locale?,public_url?,mutes?,legacy_config?,secret_handoff_gate?,archived_apart?,sessions_patch?,incomplete_sessions?,todos_told?,approval_mirrors?,context_view_push?,question_body_push?}`:
+The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,assistant:{machine_id,machines,standby?},done_delay_ms,persona_view?,html_views?,models?,notify?,locale?,public_url?,mutes?,legacy_config?,secret_handoff_gate?,archived_apart?,sessions_patch?,sessions_page_bytes?,incomplete_sessions?,todos_told?,approval_mirrors?,context_view_push?,question_body_push?}`:
 
 - `name`, `role`: the name and role the hub records for this identity (the hub's record wins; the role reported in hello doesn't count);
 - `legacy_config` (in the handshake's answer to a built-in manager whose hello's `deploy` is not `child`, not in `manager.updated`): the hub's `hub.json` sections the answer carried before `config.own`, raw (`assistant.owner` / `notes` / `machine` / `launcher`, `agents`, `kb`, `ai`, `hook_timeout_minutes`, `inbox.triage_ai` / `judge_ai` / `agent.machine`). The manager takes each over into its `manager.json` once, unless it has it already (`docs/assistant/managers.md` ("Configuration")).
 - `managers`: all managers the hub has tokens for; `online` is whether they're connected now;
 - `archived_apart: true`: the hub takes a machine's archived rows apart from its list (`fleet.archived`, "Computer events" below). An older hub never sends it, and a manager then tells them inside `fleet.sessions` as before;
 - `sessions_patch: true` means the hub takes incremental machine lists (`fleet.sessions_patch`, "Computer events" below). An older hub omits it, and the manager sends whole lists.
+- A positive `sessions_page_bytes` advertises `fleet.sessions_page` and gives the maximum encoded RPC line size in bytes. Without it the manager uses the existing whole events and patches.
 - `incomplete_sessions: true`: the hub merges `incomplete: true` machine lists (`fleet.sessions` and `fleet.archived`, "Computer events" below) without evicting previously known sessions or dropping `muted` / `spaces` metadata for retained rows (excluding pinned agents from `spaces` per `spaceorder`). An older hub omits it, and the manager rejects live partial snapshots (both reconnects and same-generation partial updates) and omits `incomplete`.
 - `todos_told: true`: the hub reads `todos_told` of `fleet.sessions` and `fleet.sessions_patch`, and leaves every other to-do out of what an extension reads. An older hub omits it, and the manager then sends none.
 - `approval_mirrors: true`: the hub validates deterministic Assistant approval display copies, normalizes their actions and withdraws them with the authoritative card ("Approval display copies"). An older hub omits it, and the manager sends only authoritative cards;
@@ -8038,6 +8039,20 @@ The `assistant_settings` event carries the authenticated sender's `manager` valu
 ### Computer events (fleet.*, 2026-11-05)
 
 What computers send belongs to the manager ([machines.md](../server/machines.md) ("Who handles computer events")); the messages are in `server/internal/assistantwire/fleet.go`. The manager side is `internal/assistant/fleet*.go`, the hub side `hub/fleet_link.go`.
+
+For a whole list too large for one event, a manager can call
+`fleet.sessions_page {machine_id, revision, attempt, size, offset, data} → {next}` (#13466) when the hub advertises
+`sessions_page_bytes`. The revision is the lowercase SHA-256 hex digest of the exact `fleet.sessions` JSON payload.
+Size and offsets count those bytes before base64 encoding.
+
+1. The manager offers an increasing attempt number with offset zero and empty data. The hub returns the length
+   of its contiguous prefix for the same manager, machine and revision, or zero.
+2. The manager sends one base64 chunk at a time starting at the acknowledged offset. Each request fits the
+   negotiated limit including headers and newline, with a 1 MiB sender ceiling. The hub stages one revision of
+   up to 256 MiB per machine in memory. A new handshake needs a fresh offer. A different revision, owner or
+   intervening whole list supersedes progress.
+3. Stale or out-of-order pages fail without publishing. The final acknowledgment follows digest and machine
+   checks, decoding and application through the whole-list path, including the usual `incomplete` rules.
 
 - Manager → hub (one-way):
   - `fleet.sessions {machine_id, sessions, muted?, spaces?, incomplete?, todos_told?}`: one machine's session list, in the shape the App gets (unified status, number of "Needs you" cards, seen, work state, to-do, channel…); sent only on change, and once per machine after each handshake. When `incomplete: true` (sent only to a hub whose handshake answer says `incomplete_sessions`, and omitted when complete), the machine's live connection has reported a partial list while a source remains unlisted or unavailable; the manager sends whole `fleet.sessions` without establishing a patch base, and the hub merges listed rows into the machine's kept list without evicting previously known sessions while carrying forward `muted` and eligible unpinned `spaces` metadata for retained rows until a complete snapshot arrives and converges the full list and metadata. The hub stores it as the machine's `sessions`, pushes it to the App (`sessions` / `sessions_delta`), and answers `GET /api/v1/sessions` with it. `spaces` (capability `sessions_space_order`, #19150) are the machine's Agents list spaces in the manager's order, `[{group, key}]`: `group` is the rows' group attribute (`""` for no space) and `key` where the space goes among every computer's, compared byte by byte; the hub keeps the machine's last and answers `with_space_order=1` with them ("Space order" above), reading nothing else in a key. The manager leaves the pinned sessions out and tells the lists again when `fleet.pins` changes them. Absent when nothing there runs, and from an older manager. `todos_told` are the ids of the to-dos on the machine's rows and pending cards that extensions may be told of by name ([extensions.md](../extensions/extensions.md) "Never shown to extensions"), sent only to a hub that says `todos_told`: to an extension's token the hub gives the rows and cards without any other to-do. Absent, it names none, as from an older manager; the hub forgets it when the manager's connection ends or another manager takes the machine.

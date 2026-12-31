@@ -1987,5 +1987,11 @@
   "item_tasks_board_mode_desc": "在任务页显示任务工作台视图和切换按钮。",
   "item_web_preview_reload_desc": "在更多菜单中重新加载文档。",
   "item_web_preview_outline_desc": "文档有标题时打开目录。",
-  "item_web_preview_comments_desc": "打开文档评论。"
+  "item_web_preview_comments_desc": "打开文档评论。",
+  "slot_link_routing": "跨机链接路由",
+  "slot_link_routing_desc": "选择网页链接如何在各台电脑的浏览器或应用内远程预览中打开。",
+  "item_link_routing_choose_machine": "选择打开位置弹窗",
+  "item_link_routing_choose_machine_desc": "按住 Option（Alt）点击链接，或右键点击链接可打开弹窗，再选择另一台电脑，并决定在其浏览器还是应用内远程预览中打开。",
+  "item_link_routing_remember_rule": "记住规则复选框",
+  "item_link_routing_remember_rule_desc": "在弹窗中勾选“记住此规则”复选框可保存这次选择，下次同一链接会直接在那台电脑上打开。"
 }

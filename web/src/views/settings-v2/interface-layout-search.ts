@@ -49,6 +49,8 @@ export const WORKBENCH_ENTRY_ALIASES: Readonly<Record<string, string>> = {
   "core/navigation.phone-messages": "手机 底部 标签栏 消息 tab mobile phone messages タブ", // i18n-ignore
   "core/navigation.phone-external-chats": "手机 底部 标签栏 外部会话 群聊 tab mobile phone external タブ", // i18n-ignore
   "core/message.usage": "用量 token tokens 费用 额度 usage cost 使用量 トークン", // i18n-ignore
+  "core/link-routing.choose-machine": "选择电脑 链接 打开位置 跨电脑 option alt 点击 右键 浏览器 应用内 远程预览 choose computer link routing option click alt click right-click browser in-app remote preview コンピューターを選択 リンク 右クリック アプリ内", // i18n-ignore
+  "core/link-routing.remember-rule": "记住规则 记住此规则 链接规则 remember rule checkbox ルールを記憶 チェックボックス", // i18n-ignore
 };
 
 export const WORKBENCH_REGION_ALIASES: Readonly<Record<string, string>> = {
@@ -59,6 +61,7 @@ export const WORKBENCH_REGION_ALIASES: Readonly<Record<string, string>> = {
   "core/navigation.sidebar-hover-card": "悬浮卡片 悬停 侧栏 hover card preview tooltip ホバーカード", // i18n-ignore
   "core/navigation.mobile-tab-bar": "手机 底部 标签栏 mobile phone tab bar タブバー", // i18n-ignore
   "core/message.footer": "消息 底栏 回复 message footer メッセージ", // i18n-ignore
+  "core/link-routing": "链接路由 跨电脑 跨机器 选择电脑 记住规则 link routing cross-machine choose computer remember rule リンクルーティング 別のコンピューター", // i18n-ignore
 };
 
 const ANCHOR_UNSAFE = /[^A-Za-z0-9_-]/g;

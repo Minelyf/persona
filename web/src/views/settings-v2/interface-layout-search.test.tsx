@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerModule, resetModulesForTest } from "../../core/module-host";
 import { forgetModuleSwitches } from "../../core/module-switch";
 import { setModuleSwitchedOff } from "../../core/module-switch-write";
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import * as client from "../../lib/ui-placements-client";
 import {
   uIPlacementID,
@@ -212,5 +212,33 @@ describe("InterfaceLayoutPage deep-link anchor focus", () => {
     setModuleSwitchedOff("voice", true);
     expect(searchV2Settings("module/voice/call").items.map((item) => item.anchor)).not.toContain(voiceCallAnchor);
     expect(searchPaletteSettings("module/voice/call", { features: [], expandAll: true }).rows.map((r) => (r.kind === "setting" ? r.anchor : undefined))).not.toContain(voiceCallAnchor);
+  });
+
+  it("finds core/link-routing and its picker controls in Settings v2 search across languages", async () => {
+    const regionAnchor = interfaceLayoutRegionAnchor("core/link-routing");
+    const chooseAnchor = interfaceLayoutItemAnchor("core/link-routing.choose-machine");
+    const rememberAnchor = interfaceLayoutItemAnchor("core/link-routing.remember-rule");
+    const gestureQueries = { en: "right-click", "zh-Hans": "右键", ja: "右クリック" } as const;
+    try {
+      for (const lang of ["en", "zh-Hans", "ja"] as const) {
+        await initI18n(lang);
+        const search = (query: string) =>
+          searchV2Settings(query, false, false, false, null, true, {
+            limit: Infinity,
+            isEntryAvailable: () => true,
+          }).items.map((item) => item.anchor);
+        expect(search("core/link-routing"), `${lang}: region id`).toContain(regionAnchor);
+        expect(search("core/link-routing.choose-machine"), `${lang}: choose id`).toContain(chooseAnchor);
+        expect(search("core/link-routing.remember-rule"), `${lang}: remember id`).toContain(rememberAnchor);
+        expect(search(t("settings-ui-layout.slot_link_routing")), `${lang}: region title`).toContain(regionAnchor);
+        expect(search(t("settings-ui-layout.item_link_routing_choose_machine")), `${lang}: choose title`).toContain(chooseAnchor);
+        expect(search(t("settings-ui-layout.item_link_routing_remember_rule")), `${lang}: remember title`).toContain(rememberAnchor);
+        expect(search("Option"), `${lang}: option click copy`).toContain(chooseAnchor);
+        expect(search("Alt"), `${lang}: alt click copy`).toContain(chooseAnchor);
+        expect(search(gestureQueries[lang]), `${lang}: right click copy`).toContain(chooseAnchor);
+      }
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 });

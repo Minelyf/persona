@@ -814,3 +814,63 @@ func TestInvestigationHandoffCancelBlockedAndViewSurfacesCloseGuard(t *testing.T
 		}
 	})
 }
+
+func TestPieceFindingAutoBindTargetsRequestRoot(t *testing.T) {
+	s, hub := newReadonlyFollowupService(t)
+	t.Cleanup(s.Close)
+	if _, err := runToolJSON(t, s, "conv1", "todo_create", map[string]any{"title": "Request root"}); err != nil {
+		t.Fatal(err)
+	}
+	root := soleTodoID(t, s)
+	piece, _ := startReadonlyAudit(t, s, hub, "Audit request logs", false)
+	requireCleanupHTTP(t, s, http.MethodPatch, "/api/v1/todos/"+piece, map[string]string{"part_of": root})
+	follow, _ := startReadonlyAudit(t, s, hub, "Check retention settings", false)
+
+	const next = "Inspect missing logs"
+	if _, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
+		"todo_id": piece, "verdict": "findings",
+		"findings_review": map[string]any{
+			"report_channel_unavailable_reason": "The audit worker could not submit its report.",
+			"findings":                          []map[string]string{{"id": "f_piece", "summary": "Log gap", "next": next, "source": "Audit log"}},
+		},
+	}); err != nil {
+		t.Fatalf("report finding: %v", err)
+	}
+
+	read := func(id string) assistant.Todo {
+		t.Helper()
+		return httpJSON[struct {
+			Todo assistant.Todo `json:"todo"`
+		}](t, s, http.MethodGet, "/api/v1/todos/"+id, nil, http.StatusOK).Todo
+	}
+	if before := read(follow); before.PartOf != "" || strings.Contains(before.Notes, next) {
+		t.Fatalf("expected an unbound follow-up, got parent %q and notes %q", before.PartOf, before.Notes)
+	}
+	if _, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
+		"todo_id": piece, "verdict": "findings",
+		"findings_review": map[string]any{
+			"version":      1,
+			"dispositions": []map[string]string{{"id": "f_piece", "follow_up_todo_id": follow}},
+		},
+	}); err != nil {
+		t.Fatalf("review findings: %v", err)
+	}
+	updated := read(follow)
+	if updated.PartOf != root {
+		t.Fatalf("follow-up PartOf = %q, want request root %q", updated.PartOf, root)
+	}
+	if !strings.Contains(updated.Notes, next) {
+		t.Fatalf("follow-up notes = %q, want exact next action %q after binding", updated.Notes, next)
+	}
+
+	if _, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
+		"todo_id": piece, "verdict": "accepted", "note": "Handled by follow-up",
+		"deferred_scope": "Follow-up investigation", "follow_up_todo_id": follow,
+		"checks": []map[string]any{{"criterion": "Audit summary reported", "met": true, "evidence": "Reviewed the log gap report"}},
+	}); err != nil {
+		t.Fatalf("piece closeout after sibling root bind failed: %v", err)
+	}
+	if closed := read(piece); closed.DoneAt == nil || closed.DoneBy != db.DoneByReview {
+		t.Fatalf("expected accepted piece, got done_at %v, done_by %q", closed.DoneAt, closed.DoneBy)
+	}
+}

@@ -2006,5 +2006,11 @@
   "item_tasks_board_mode_desc": "Shows the Task Workspace view and its switch on the Tasks page.",
   "item_web_preview_reload_desc": "Loads the document again from the More menu.",
   "item_web_preview_outline_desc": "Opens the contents of a document that has headings.",
-  "item_web_preview_comments_desc": "Opens the comments of a document."
+  "item_web_preview_comments_desc": "Opens the comments of a document.",
+  "slot_link_routing": "Cross-machine link routing",
+  "slot_link_routing_desc": "Choose how web links open across your computers in the browser or the in-app remote preview.",
+  "item_link_routing_choose_machine": "Where to open picker",
+  "item_link_routing_choose_machine_desc": "Option-click (Alt-click) a link or right-click it to open the picker, then choose another computer and open it in that computer's browser or in the in-app remote preview.",
+  "item_link_routing_remember_rule": "Remember rule checkbox",
+  "item_link_routing_remember_rule_desc": "The Remember this rule checkbox in the picker saves your choice so the same link opens on that computer next time."
 }

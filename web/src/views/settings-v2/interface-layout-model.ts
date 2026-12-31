@@ -332,6 +332,7 @@ const FIXED_PLACE_REGIONS = new Set<string>([
   "core/execution.pool-studio-actions",
   "core/devices.screen-sharing-toolbar",
   "core/shell.desktop-and-spatial-chrome",
+  "core/link-routing",
 ]);
 
 export function supportsWorkbenchReorder(regionId: string): boolean {

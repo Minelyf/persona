@@ -181,8 +181,10 @@ func (b *Book) Note(e Entry, now time.Time) Entry {
 		}
 	}
 	// Whose chat it was stands: that Orca names no bot for it now does not make it nobody's.
-	e.Nobodys = (e.Nobodys || old != nil && old.Nobodys) && e.BotID == "" && e.Bot == ""
-	if e.Nobodys && (old == nil || !old.Nobodys) {
+	wasNobody := old != nil && old.Nobodys
+	e.Nobodys = (e.Nobodys || wasNobody && !e.OwnershipChecked) && e.BotID == "" && e.Bot == ""
+	e.OwnershipChecked = false
+	if e.Nobodys != wasNobody || e.BotID != "" && (old == nil || old.BotID != e.BotID) {
 		b.savedAt = time.Time{} // written with the next Flush: the manager is told then to ask (chatsOfBots)
 	}
 	e.Seen = now.UnixMilli()

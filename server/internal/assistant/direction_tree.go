@@ -706,7 +706,7 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	leads, names := s.currentLeadersNamed(ctx, cfg, projectNames, namesOK)
 	all := s.directionTreeTodos()
 	// Resolve attribution before a hot window drops history needed for umbrella inference.
-	effectiveDirs := s.directionOwners(all).resolveEffectiveDirections(all, s.todoDirectionLabels(ctx, cfg))
+	effectiveDirs := s.directionOwners(all, true).resolveEffectiveDirections(all, s.todoDirectionLabels(ctx, cfg))
 	if cutoff := todolist.FromContext(ctx); !cutoff.IsZero() {
 		all, _, _ = todolist.Select(all, cutoff, func(row listedTodo) todolist.Meta { return hotTodoMeta(&row.Todo) })
 	}
@@ -882,11 +882,15 @@ func hotTodoMeta(t *Todo) todolist.Meta {
 	return m
 }
 
-// directionOwners indexes the to-dos and their task-leader Agents for attribution. It asks no computer.
-func (s *Service) directionOwners(all []listedTodo) *treeBuild {
+// directionOwners indexes to-dos and their task-leader Agents for attribution. When leadersOnly is true,
+// only rows carrying a sourceLeader agent are stored in todos (avoiding copying thousands of non-leader rows).
+func (s *Service) directionOwners(all []listedTodo, leadersOnly ...bool) *treeBuild {
+	sparse := len(leadersOnly) > 0 && leadersOnly[0]
 	tb := &treeBuild{s: s, todos: map[string]listedTodo{}, leaderAgent: map[[2]string][]string{}}
-	for _, t := range all {
-		tb.index(t)
+	for i := range all {
+		if !sparse || slices.ContainsFunc(all[i].Agents, func(a TodoAgent) bool { return a.Source == sourceLeader }) {
+			tb.index(all[i])
+		}
 	}
 	return tb
 }
@@ -986,7 +990,7 @@ func newTreeBuild(ctx context.Context, s *Service, main string, leads []string, 
 		facts[i] = f
 	}
 	// Hydrate role pipelines from the sessions and cards this build already read, rather than reading runs again.
-	pipelineErr := s.projectRolePipelines(ctx, all, facts, todoRunInputs{sessions: tb.sessions, cards: cards}, now)
+	pipelineErr := s.projectRolePipelines(ctx, all, facts, todoRunInputs{sessions: tb.sessions, cards: cards}, nil, now)
 	projection.VisitRows(facts, now, func(i int, v assistantwire.TodoSummary, wait *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
 		tb.views[all[i].ID] = v
 		if wait != nil {

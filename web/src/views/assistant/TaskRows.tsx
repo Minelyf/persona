@@ -359,6 +359,10 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       />
     </Suspense>
   ) : null;
+  const plannedReroute = planned?.reroute ?? planned?.placement?.reroute;
+  const rerouteFrom = plannedReroute?.from_machine?.trim() || "";
+  const rerouteTo = plannedReroute?.to_machine?.trim() || "";
+  const hasReroute = Boolean(rerouteFrom && rerouteTo && rerouteFrom !== rerouteTo);
   const agentMetaNode = showAgentMeta ? (
     <ProgressAgentMetaLine
       binding={identity.binding}
@@ -366,6 +370,8 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       rolesEnabled={rolesOn}
       deviceName={identity.deviceName}
       deviceOffline={identity.deviceOffline}
+      rerouteFrom={hasReroute ? rerouteFrom : undefined}
+      rerouteReason={hasReroute ? (plannedReroute?.reason?.trim() || undefined) : undefined}
       timeText={identity.timeText}
     />
   ) : null;

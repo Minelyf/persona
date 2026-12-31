@@ -2,7 +2,8 @@
 // enabled for Assistant chats with lazy Session Insights popover in #12541): shows context window share when known
 // (or the latest context size, then cumulative tokens from loaded items), and opens the lazy Session Insights popover
 // on click. "Show details in Agent rows" does not gate it. Nothing renders while both window and token usage are unknown.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { countUse } from "../../lib/ui-placement-activation";
 import { contextHint } from "../../lib/context-notes";
@@ -16,7 +17,7 @@ import { Icon } from "../../ui/icons";
 import type { Item, Session } from "../../lib/types";
 import "./ContextMeter.css";
 
-const SessionInsightsPopover = lazy(() => import("./SessionInsightsPopover").then((m) => ({ default: m.SessionInsightsPopover })));
+const SessionInsightsPopover = lazy(() => import("./SessionInsightsPopover").then((m) => m.SessionInsightsPopover), true);
 
 export type ContextMeterVariant = "bar" | "ring" | "percent";
 

@@ -1,5 +1,6 @@
 // Lazy-loaded controller for in-place bubble editing and read-only history branches (#18238).
 // Stays completely off the first screen until the user starts an edit / branch switch or a chat carries branch metadata.
+import { lazyPart } from "../LazyPart";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { useStore } from "../../lib/store";
@@ -10,7 +11,6 @@ import { sendDraft } from "../../lib/drafts";
 import { EDIT_SEND_SETTLE_MS } from "../../lib/edit-last-key";
 import type { FeedItem } from "../../lib/feed";
 import { uuid } from "../../lib/format";
-import { lazyPage } from "../../lib/lazy-page";
 import type { RewindRestore } from "../../lib/rewind";
 import { chooseCheckpointTurn, clearCheckpointSession, clearCheckpointTurn, loadCheckpoints, registerCheckpointSession, setCheckpointItems, watchCheckpointSession } from "../../lib/rewind-checkpoints";
 import {
@@ -36,8 +36,8 @@ import { InPlaceEditBubble } from "./InPlaceEditBubble";
 import type { ChatActions, LiveValue } from "./chat-actions";
 import type { Outgoing } from "../shell/chat/Composer";
 
-const RewindPicker = lazyPage(() => import("../../pages/rewind/RewindPicker").then((m) => m.default));
-const CheckpointRewindDialog = lazyPage(() => import("../../pages/rewind/CheckpointRewindDialog").then((m) => m.default));
+const RewindPicker = lazyPart(() => import("../../pages/rewind/RewindPicker").then((m) => m.default), true);
+const CheckpointRewindDialog = lazyPart(() => import("../../pages/rewind/CheckpointRewindDialog").then((m) => m.default), true);
 
 export type RewindEditIntent =
   | { kind: "edit"; msg: UserMessage; editText?: string }

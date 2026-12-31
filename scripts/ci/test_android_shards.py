@@ -192,6 +192,7 @@ class ShardTests(unittest.TestCase):
         self.assertIn("scripts/ci/android_result.py bind", workflow)
         self.assertIn("cache-disabled: ${{ steps.preinstalled.outputs.remote_gradle_cache == 'true' }}", workflow)
         self.assertIn("cache-read-only: ${{ (github.event_name != 'workflow_dispatch' && github.event_name != 'push') || github.ref != 'refs/heads/main' }}", workflow)
+        self.assertIn("validate-wrappers: ${{ matrix.lane == 'build-guards' }}", workflow)
         self.assertIn("~/.gradle/caches/modules-2/files-2.1", workflow)
         self.assertIn("~/.gradle/caches/modules-2/metadata-*", workflow)
         self.assertIn("~/.gradle/caches/9.8.2/generated-gradle-jars", workflow)

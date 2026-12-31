@@ -48,8 +48,9 @@ var claudeEffortRowRe = lazyre.New(`(?i)^(?:[^:\n]*·\s+/effort|/effort|[^:\n]*\
 
 // ClaudeSpinnerRunning reports a spinner line Claude shows while a turn runs
 // ("· Zesting…", "✻ Zesting… (3s · ↓ 120 tokens)"), not the finished line
-// ("✻ Brewed for 4s · done 2:14 AM").
-var ClaudeSpinnerRunning = lazyre.New(`(?m)^\s*[·✢✳✶✻✽*]\s+\S[^\n]*…`)
+// ("✻ Brewed for 4s · done 2:14 AM"). A model retry line has no ellipsis
+// ("✻ API Error · retrying in 1s · attempt 1/10") and still means the turn waits.
+var ClaudeSpinnerRunning = lazyre.New(`(?m)^\s*[·✢✳✶✻✽*]\s+\S[^\n]*(?:…|·\s*retrying in\s+\d)`)
 
 // maxClaudeBackgroundTasks bounds the task list returned by ClaudeBackgroundTasks so
 // large or overflowing numbers in captured terminal text cannot panic or exhaust memory.

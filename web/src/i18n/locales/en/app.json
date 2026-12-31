@@ -41,6 +41,7 @@
   "hub_updated_refresh": "The Persona server was updated. Refresh the page to continue.",
   "hub_updated_refresh_draft_saved": "The Persona server was updated. Refresh the page to continue. Your unsent draft is saved.",
   "hub_too_old": "This Persona server is too old for this web app. Update the Persona server to continue.",
+  "part_unavailable": "Couldn’t load this right now. Check your connection.",
   "stale_overlay": "Page updated. Reload to open.",
   "title_request": "Request",
   "title_compare_runs": "Compare runs",

@@ -1,7 +1,9 @@
 // One tool call in a work group (cindy's AgentActionRow): [status][verb][what it worked on][+N -N][›]. A command and
 // the like open in place (what went in, what came out, in full); an edit folds its diff under it, closed at first, and
 // a button on the row opens its whole change in the changes side panel (#32362); a read opens the file in the side panel.
-import { Fragment, lazy, memo, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, PartBoundary } from "../LazyPart";
+import { lazyPage } from "../../lib/lazy-page";
+import { Fragment, memo, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useExpanded } from "./expanded";
 import { diffLines, type Op } from "../../lib/diff-lines";
 import { fileName, toolFile } from "../../lib/files";
@@ -32,7 +34,6 @@ import { useChatContext } from "./chat-context";
 import { useFullText } from "./FullText";
 import { hasStepDetail, showsResult } from "./step-detail-kind";
 import { parseEphemeralBorrow, readsBorrow } from "../../lib/ephemeral-borrow";
-import { lazyPage } from "../../lib/lazy-page";
 import { useReveal } from "./search-reveal";
 import { Thumb } from "./Steps";
 import { turnCapsule } from "./TurnStatusCapsule";
@@ -59,7 +60,7 @@ const StepDetail = lazyPage(() => import("./StepDetail").then((m) => m.StepDetai
 const DiffBlocks = lazyPage(() => import("./DiffBlocks").then((m) => m.DiffBlocks));
 const AnsiOutput = lazyPage(() => import("./AnsiOutput").then((m) => m.AnsiOutput));
 // L3 per-step attribution badges load lazily only when a step with telemetry is expanded (#13054).
-const StepTelemetry = lazy(() => import("./StepTelemetry").then((m) => ({ default: m.StepTelemetry })));
+const StepTelemetry = lazy(() => import("./StepTelemetry").then((m) => m.StepTelemetry));
 
 /** The row's chrome, shared with the thought rows (ThinkingRow.tsx) so a mixed list reads as one (cindy's
  *  activityRowChrome): radius, padding, the hover lift. On a touch screen a row is a finger tall (40). */
@@ -669,7 +670,7 @@ function ActionRowView({
           {detail && (
             <div className="font-sans">
               <Suspense fallback={null}>
-                <StepDetail use={use} result={result} />
+                <PartBoundary requested><StepDetail use={use} result={result} /></PartBoundary>
               </Suspense>
             </div>
           )}
@@ -711,7 +712,7 @@ function RowDiff(props: { diffs: Op[][]; omitted?: number }) {
   return (
     <SlotBoundary id="edit-diff" fallback={plain}>
       <Suspense fallback={plain}>
-        <DiffBlocks {...props} />
+        <PartBoundary fallback={plain}><DiffBlocks {...props} /></PartBoundary>
       </Suspense>
     </SlotBoundary>
   );
@@ -728,7 +729,7 @@ function RowOutput({ text }: { text: string }) {
   return (
     <SlotBoundary id="command-output" fallback={plain}>
       <Suspense fallback={plain}>
-        <AnsiOutput text={text} />
+        <PartBoundary fallback={plain}><AnsiOutput text={text} /></PartBoundary>
       </Suspense>
     </SlotBoundary>
   );

@@ -247,14 +247,9 @@ func TestLiveRoundsOverKeptListsFoldChildren(t *testing.T) {
 	s := New(Options{Hub: newFakeHub(), Logf: func(string, ...any) {}, Devices: d})
 	kept := map[string][]proto.Session{}
 	for i := range 2 { // the second round decorates into the array the first one kept
-		s.fleet.foldMu.Lock()
-		s.fleet.folds = nil
-		s.fleet.foldMu.Unlock()
 		agents, ixs, told := s.fleetLive().FleetInputsInto(kept)
 		got := roundOf(t, agents, ixs, told)
-		s.fleet.foldMu.Lock()
-		keptFold := s.fleet.folds["mac"]
-		s.fleet.foldMu.Unlock()
+		keptFold := s.fleet.foldBook.FoldFor("mac")
 		fresh, fixs, ftold := s.fleetLive().FleetInputs()
 		want := roundOf(t, fresh, fixs, ftold)
 		if !reflect.DeepEqual(got, want) {
@@ -263,9 +258,7 @@ func TestLiveRoundsOverKeptListsFoldChildren(t *testing.T) {
 		if kept["mac"][2].FoldedUnder() != rows[0].SessionID || kept["mac"][0].Children().Total != 2 {
 			t.Fatalf("round %d: the kept list is not folded: %+v", i, kept["mac"])
 		}
-		s.fleet.foldMu.Lock()
-		freshFold := s.fleet.folds["mac"]
-		s.fleet.foldMu.Unlock()
+		freshFold := s.fleet.foldBook.FoldFor("mac")
 		if !reflect.DeepEqual(keptFold, freshFold) {
 			t.Fatalf("round %d: the fold kept for the machine\n%+v\nwant\n%+v", i, keptFold, freshFold)
 		}

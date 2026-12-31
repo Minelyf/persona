@@ -1,5 +1,6 @@
+import { lazy } from "../LazyPart";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
-import { lazy, Suspense, useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import { t } from "../../i18n";
 import { assistantEntries } from "../../lib/assistant-entries";
 import { taskInConversation } from "../../lib/task-cards";

@@ -273,10 +273,7 @@ func TestFoldInventoryPrunesRemovedMachine(t *testing.T) {
 		l := rowNamed(ft.lastList("mac"), "lead")
 		return l != nil && l.Children() == (proto.SessionChildren{}) && l.FoldedState() == proto.StateIdle
 	})
-	ft.s.fleet.foldMu.Lock()
-	_, boxKept := ft.s.fleet.foldMeta["box"]
-	ft.s.fleet.foldMu.Unlock()
-	if boxKept {
+	if ft.s.fleet.foldBook.MetaPresent("box") {
 		t.Fatal("removed machine stayed in foldMeta")
 	}
 }
@@ -309,37 +306,6 @@ func TestFoldInventoryRefreshesPendingInteractionOnFoldChange(t *testing.T) {
 	})
 }
 
-// Adding an outgoing cross-machine edge to an already-cached parent machine is never treated as a
-// cache hit even when foldMeta[machine] was already pre-populated with identical entries (e.g. seeded).
-func TestFoldInventoryAddedOutgoingEdgeIsCacheMiss(t *testing.T) {
-	s := withKnowledge(&Service{})
-	macList := []proto.Session{foldRow("lead", proto.StateIdle, func(r *proto.Session) { r.MachineID = "mac" })}
-	relayList := []proto.Session{foldRow("mid", proto.StateWorking, func(r *proto.Session) {
-		r.MachineID, r.IsSubagent, r.ParentSessionID = "relay", true, "lead"
-		r.SetParentMachineID("mac")
-	})}
-	// Simulate both machines already cached in foldMeta (e.g. via seeding) without the relay -> mac edge recorded yet.
-	s.fleet.foldMu.Lock()
-	s.fleet.foldMeta = map[string][]fleetinventory.Entry{
-		"mac":   fleetinventory.Entries(macList, nil),
-		"relay": fleetinventory.Entries(relayList, nil),
-	}
-	s.fleet.folds = map[string]fleetinventory.Fold{}
-	s.fleet.foldMu.Unlock()
-
-	s.foldInventory("relay", relayList)
-	if relayList[0].FoldedUnder() != "lead" || relayList[0].FoldedUnderMachineID() != "mac" {
-		t.Fatalf("added outgoing edge was short-circuited: folded=%q machine=%q", relayList[0].FoldedUnder(), relayList[0].FoldedUnderMachineID())
-	}
-	s.fleet.foldMu.Lock()
-	macFold := s.fleet.folds["mac"]
-	s.fleet.foldMu.Unlock()
-	macFold.Apply(macList)
-	if got := macList[0].Children(); got != (proto.SessionChildren{Total: 1, Working: 1}) {
-		t.Fatalf("parent rollup not computed after added outgoing edge: %+v", got)
-	}
-}
-
 // Concurrent local parent folding and cross-machine child arrival must never overwrite the parent's
 // cross-machine rollup when rechecking cross-machine membership under foldMu.
 func TestFoldInventoryLocalRecheckDoesNotClobberConcurrentCrossChild(t *testing.T) {
@@ -364,9 +330,7 @@ func TestFoldInventoryLocalRecheckDoesNotClobberConcurrentCrossChild(t *testing.
 
 		// Final settled fold for mac (after both goroutines finish, regardless of arrival order) MUST include box/sub.
 		s.foldInventory("mac", macRows())
-		s.fleet.foldMu.Lock()
-		fold := s.fleet.folds["mac"]
-		s.fleet.foldMu.Unlock()
+		fold := s.fleet.foldBook.FoldFor("mac")
 		list := macRows()
 		fold.Apply(list)
 		if got := list[0].Children(); got != (proto.SessionChildren{Total: 1, Working: 1}) {

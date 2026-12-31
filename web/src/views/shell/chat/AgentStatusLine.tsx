@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, useContext, type ReactNode } from "react";
+import { lazy } from "../../LazyPart";
+import { Fragment, Suspense, useContext, type ReactNode } from "react";
 import { t } from "../../../i18n";
 import { countUse } from "../../../lib/ui-placement-activation";
 import { shortPath, sourceSubtitle } from "../../../lib/format";
@@ -21,7 +22,7 @@ import {
 import { ContextMeter, hasSessionTokenUsage } from "../../chat/ContextMeter";
 
 const RefinedAgentStatusLine = lazy(() =>
-  import("./RefinedAgentStatusLine").then((m) => ({ default: m.RefinedAgentStatusLine })),
+  import("./RefinedAgentStatusLine").then((m) => m.RefinedAgentStatusLine),
 );
 
 export interface AgentStatusLineProps {

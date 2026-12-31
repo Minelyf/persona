@@ -949,10 +949,7 @@ func (s *Service) decorateTodos(mid string, list []proto.Session) {
 
 // decorateConversationWork runs after folding, so Hierarchy.Children and Fold.TodoLinked are the single source for child sessions (cross-machine, multi-level and archive/hide filtered).
 func (s *Service) decorateConversationWork(mid string, list []proto.Session) {
-	s.fleet.foldMu.Lock()
-	fold := s.fleet.folds[mid]
-	s.fleet.foldMu.Unlock()
-	s.todos.decorateWork(list, time.Now(), s.briefingHolds, s.tasks.starts.InFlight, fold.TodoLinked())
+	s.todos.decorateWork(list, time.Now(), s.briefingHolds, s.tasks.starts.InFlight, s.fleet.foldBook.TodoLinked(mid))
 }
 
 func (s *Service) supervisedQuietUnreadEnabled() bool {

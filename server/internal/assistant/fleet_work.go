@@ -6,7 +6,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -16,14 +15,16 @@ import (
 
 // decorateWork puts on sess (decorated but for its work) where it stands in its work, and the state that follows.
 // asking is the machine's pending interactions by session (an agent's own before the manager's card); a done turn
-// nobody has seen that ended after finishedSince is Just finished (#9751).
+// nobody has seen that ended after finishedSince is Just finished (#9751). The decision lives in fleetview.WorkOf;
+// the root keeps the report lookup, the unsupported-wait normalization shared with the Agents write path and the
+// state transition that follows it.
 func (s *Service) decorateWork(mid string, sess *proto.Session, asking map[string]proto.Interaction, finishedSince time.Time) {
 	r := &s.fleet.rep
 	r.mu.RLock()
 	on := r.workOn
 	reported, ok := r.work[[2]string{mid, sess.SessionID}]
 	r.mu.RUnlock()
-	if !on && !(ok && transientReported(reported) && sess.Status != proto.StatusWorking && sameTurn(*sess, reported.TurnAt)) {
+	if !on && !(ok && fleetview.TransientReported(reported) && sess.Status != proto.StatusWorking && sameTurn(*sess, reported.TurnAt)) {
 		return // the triage off: only mechanical retry states are reported
 	}
 	var e *proto.WorkState
@@ -33,23 +34,22 @@ func (s *Service) decorateWork(mid string, sess *proto.Session, asking map[strin
 	sess.Work = workOf(s.lang(context.Background()), *sess, e, asking)
 	unread := sess.State == proto.StateUnread
 	sess.State = fleetstate.WorkState(sess.State, sess.Work)
-	if unread && justFinished(*sess, finishedSince) {
+	if unread && fleetview.JustFinished(*sess, finishedSince) {
 		sess.Work.JustFinished = true // workOf's copy: the report keeps none
 	}
 }
 
-// justFinished: the triage found sess's turn done while nobody had seen it (fleetstate.WorkState took it out of Unread), and the
-// turn ended after since. The apps list it as Just finished till the window passes (docs/protocol/agent-states.md
-// "Just finished", #9751). One a /loop wakes again is Waiting instead.
-func justFinished(sess proto.Session, since time.Time) bool {
-	w := sess.Work
-	return sess.State == proto.StateIdle && w != nil && w.Phase == proto.WorkDone && sess.Loop == nil && fleetstate.EndedAt(sess).After(since)
+// workOf is the root reader adapter over fleetview.WorkOf. It first applies the unsupported-user-wait cleanup the
+// Agents write path shares (clearUnsupportedUserWait) to a copy of the report, which is what the list decoration has
+// always shown; frozen task tests and fleet_sessions call this entry.
+func workOf(lang i18n.Lang, sess proto.Session, reported *proto.WorkState, asking map[string]proto.Interaction) *proto.WorkState {
+	if reported != nil {
+		copy := *reported
+		clearUnsupportedUserWait(&copy, lang)
+		reported = &copy
+	}
+	return fleetview.WorkOf(lang, sess, reported, asking)
 }
-
-// endedAt is when the turn sess's work is about ended: the triage's own record of it, else the session's update time
-// (when the turn finished, fleetstate.AgentState).
-
-// finishedDue is when the first of list's Just finished rows runs out of its window, zero when none is.
 
 // noteFinishedDue keeps when machine's list, as decorated to be told, has its first Just finished row run out (zero:
 // none has one).
@@ -85,71 +85,6 @@ func (s *Service) republishFinished(now time.Time) {
 		s.publishSessions(m)
 	}
 }
-
-// workOf is sess's work state for the lists: reported is what the Agents business reported for its latest turn (nil:
-// nothing), asking the pending interactions of its machine, by session.
-func workOf(l i18n.Lang, sess proto.Session, reported *proto.WorkState, asking map[string]proto.Interaction) *proto.WorkState {
-	if sess.Assistant || sess.Status == proto.StatusOffline {
-		return nil
-	}
-	if sess.Status == proto.StatusWorking {
-		return &proto.WorkState{Phase: proto.WorkWorking}
-	}
-	ix, asks := asking[sess.SessionID]
-	if asks && ix.ToolName != assistantwire.WorkCardTool { // the agent asks itself: that is what it waits for
-		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: fleetview.InteractionWorkLine(l, ix)}
-	}
-	if sess.Status == proto.StatusBlocked && !asks {
-		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: i18n.T(l, "hub-agents_link.screen")}
-	}
-	// Unreadable history retains identity, not evidence of a stopped turn.
-	// Replaying cached work here would manufacture a task follow-up.
-	if sess.Status == proto.StatusUnknown && sess.Capabilities != nil && !sess.Capabilities.Read {
-		return nil
-	}
-	if reported == nil || !workShown(reported) || !sameTurn(sess, reported.TurnAt) && !fleetstate.WorkStands(&sess, reported) {
-		return nil
-	}
-	w := *reported
-	if w.InteractionID != "" && (!asks || ix.ID != string(w.InteractionID)) {
-		w.InteractionID = "" // answered, withdrawn, or not shown yet
-	}
-	// Normalize old records too: the guard on opening a card did not run for
-	// read-only sessions, so their unsupported waits could reach storage.
-	clearUnsupportedUserWait(&w, l)
-	if !workShown(&w) {
-		return nil
-	}
-	if !w.WakeAt.IsZero() && time.Since(w.WakeAt) > wakeGrace {
-		w.WakeAt = time.Time{} // long overdue: nobody is waking it, it is no wait that ends by itself
-	}
-	if !w.ResetsAt.IsZero() && w.On == proto.WaitExternal && w.WakeAt.IsZero() && !sess.TurnErrorResumes && w.Wait == "" {
-		// A usage-limit wait nothing ends (no continue set: auto_continue off, or dropped; a CLI that does not go on by
-		// itself): it names what it waits for, so the lists keep it for the user, not as a wait that ends by itself.
-		w.Wait = w.Line
-	}
-	if sess.Status == proto.StatusInterrupted && selfWakes(&w) {
-		// Its process is gone (a node restart is behind it, node/interrupted.go): a wait only that process ends (its
-		// background tasks, a /loop, its CLI going on after a limit) never ends, and the task would read "waiting"
-		// forever instead of stopped (#5124).
-		return nil
-	}
-	return &w
-}
-
-// selfWakes: w is a wait the agent ends by itself, with nothing the manager sends: fleetstate.ManagerWaits without a wake.
-func selfWakes(w *proto.WorkState) bool {
-	return fleetstate.ManagerWaits(w) && w.WakeAt.IsZero()
-}
-
-// transientReported is a pending continuation or a transient failure with a retry budget to report.
-func transientReported(w proto.WorkState) bool {
-	return w.Phase == proto.WorkBlocked && w.On == proto.WaitTransient && !w.Deferred && w.RetiredAt.IsZero() && (!w.WakeAt.IsZero() || w.Max > 0)
-}
-
-// wakeGrace is how late a reported wake may be and still count: the Agents business sends what is due within its
-// tick, and tries again a minute later when the machine was away.
-var wakeGrace = 5 * time.Minute
 
 // decorateAwaits is the root reader adapter for the fleetstate projection of the
 // same name (#5096); the ask-text memo stays root-owned.

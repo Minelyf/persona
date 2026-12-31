@@ -96,3 +96,314 @@ func TestTUIIdleWaitsForMainThreadAPIRequest(t *testing.T) {
 		`{"type":"user","timestamp":"2026-12-15T00:00:05Z","message":{"content":"<command-name>/review</command-name>"}}`)
 	idle(0) // the command's own newer request is not stale
 }
+
+func TestTUIIdleWaitsForRunningTool(t *testing.T) {
+	tr := NewTranslator()
+	feed := func(rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	feed(`{"type":"user","message":{"content":"run it"}}`,
+		`{"type":"api-request","timestamp":"2026-12-15T00:00:01Z","querySource":"repl_main_thread"}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`)
+	if ev := tr.Idle(); ev != nil {
+		t.Fatalf("a running tool was settled as idle: %v", ev)
+	}
+	// The tool result arrives after the quiet window: the turn is still running, not restarted.
+	if out := feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`); len(out) != 0 {
+		t.Fatalf("a tool result inside the turn started a new one: %v", out)
+	}
+	if !tr.Busy() {
+		t.Fatal("the turn ended with a tool result")
+	}
+	out := feed(`{"type":"assistant","timestamp":"2026-12-15T00:00:03Z","message":{"id":"b","content":[{"type":"text","text":"done"}]}}`,
+		`{"type":"system","subtype":"turn_duration"}`)
+	if last := out[len(out)-1]; last["type"] != "result" || last["result"] != "done" {
+		t.Fatalf("the answer did not settle: %v", out)
+	}
+}
+
+func TestTUIIdleWaitsForParallelTools(t *testing.T) {
+	tr := NewTranslator()
+	feed := func(rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	feed(`{"type":"user","message":{"content":"run both"}}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}`)
+	if ev := tr.Idle(); ev != nil {
+		t.Fatalf("two running tools were settled as idle: %v", ev)
+	}
+	// t1 returns first; t2 is still running, so the turn is not over.
+	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`)
+	if ev := tr.Idle(); ev != nil {
+		t.Fatalf("one finished tool settled the turn while its sibling ran: %v", ev)
+	}
+	if !tr.Busy() {
+		t.Fatal("the turn ended after the first of two tool results")
+	}
+	// Both results in one user row.
+	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}`)
+	out := feed(`{"type":"assistant","timestamp":"2026-12-15T00:00:03Z","message":{"id":"b","content":[{"type":"text","text":"done"}]}}`,
+		`{"type":"system","subtype":"turn_duration"}`)
+	if last := out[len(out)-1]; last["type"] != "result" || last["result"] != "done" {
+		t.Fatalf("the answer did not settle: %v", out)
+	}
+}
+
+func TestTUIIdleWaitsForToolsWithResultsInOneRow(t *testing.T) {
+	tr := NewTranslator()
+	feed := func(rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	feed(`{"type":"user","message":{"content":"run both"}}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a"},{"type":"tool_result","tool_use_id":"t2","content":"b"}]}}`)
+	if !tr.Busy() {
+		t.Fatal("the turn ended on a tool result row")
+	}
+	if ev := tr.Idle(); ev != nil {
+		t.Fatalf("the turn settled after one row returned both tools: %v", ev)
+	}
+	out := feed(`{"type":"assistant","timestamp":"2026-12-15T00:00:03Z","message":{"id":"b","content":[{"type":"text","text":"done"}]}}`,
+		`{"type":"system","subtype":"turn_duration"}`)
+	if last := out[len(out)-1]; last["type"] != "result" || last["result"] != "done" {
+		t.Fatalf("the answer did not settle: %v", out)
+	}
+}
+
+func TestTUIIdleWaitsForToolsWithReversedResults(t *testing.T) {
+	tr := NewTranslator()
+	feed := func(rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	feed(`{"type":"user","message":{"content":"run both"}}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}},{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"b"}]}}`)
+	if ev := tr.Idle(); ev != nil {
+		t.Fatalf("t2 returning before t1 settled the turn: %v", ev)
+	}
+	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a"}]}}`)
+	if !tr.Busy() {
+		t.Fatal("the turn ended after the last tool result")
+	}
+	if ev := tr.Idle(); ev != nil {
+		t.Fatalf("the turn settled after both tools returned: %v", ev)
+	}
+}
+
+func TestTUILateRowsDoNotKeepTheSessionBusy(t *testing.T) {
+	feed := func(tr *Translator, rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	t.Run("late tool_result after an interrupt", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"run it"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`,
+			`{"type":"user","message":{"content":"[Request interrupted by user]"}}`)
+		if tr.Busy() {
+			t.Fatal("the interrupted turn stayed busy")
+		}
+		feed(tr, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`)
+		if tr.Busy() {
+			t.Fatal("a late tool_result after the interrupt made the session busy again")
+		}
+		if ev := tr.Idle(); ev != nil {
+			t.Fatalf("the interrupted turn settled twice: %v", ev)
+		}
+	})
+	t.Run("orphan api-request after a normal turn end", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"text","text":"done"}]}}`,
+			`{"type":"system","subtype":"turn_duration"}`)
+		if tr.Busy() {
+			t.Fatal("the turn did not end")
+		}
+		feed(tr, `{"type":"api-request","timestamp":"2026-12-15T00:00:04Z","querySource":"repl_main_thread"}`)
+		if tr.Busy() {
+			t.Fatal("an orphan api-request after the turn end made the session busy again")
+		}
+	})
+}
+
+func TestTUILateRowsRestartAfterAQuietWindowSettle(t *testing.T) {
+	feed := func(tr *Translator, rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	tr := NewTranslator()
+	feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"text","text":"done"}]}}`)
+	if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+		t.Fatalf("the quiet window did not settle: %v", ev)
+	}
+	out := feed(tr, `{"type":"assistant","timestamp":"2026-12-15T00:00:20Z","message":{"id":"b","content":[{"type":"text","text":"late"}]}}`)
+	if len(out) == 0 || out[0]["subtype"] != "init" || !tr.Busy() {
+		t.Fatalf("a late assistant row after the quiet-window settle did not restart the turn: %v busy=%v", out, tr.Busy())
+	}
+}
+
+func TestTUIIdleWaitsWhileWaitingForModel(t *testing.T) {
+	feed := func(tr *Translator, rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	t.Run("last tool returned, no request row yet", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"run it"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`,
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`)
+		if ev := tr.Idle(); ev != nil {
+			t.Fatalf("the turn settled while the model was due: %v", ev)
+		}
+		out := feed(tr, `{"type":"assistant","timestamp":"2026-12-15T00:00:20Z","message":{"id":"b","content":[{"type":"text","text":"done"}]}}`,
+			`{"type":"system","subtype":"turn_duration"}`)
+		if last := out[len(out)-1]; last["type"] != "result" || last["result"] != "done" {
+			t.Fatalf("the answer did not settle: %v", out)
+		}
+	})
+	t.Run("only thinking written so far", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"think"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"thinking","thinking":""}]}}`)
+		if ev := tr.Idle(); ev != nil {
+			t.Fatalf("a thinking-only reply settled as idle: %v", ev)
+		}
+		feed(tr, `{"type":"assistant","timestamp":"2026-12-15T00:00:20Z","message":{"id":"a","content":[{"type":"text","text":"answer"}]}}`)
+		if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+			t.Fatalf("text did not clear the waiting state: %v", ev)
+		}
+	})
+	t.Run("text clears the waiting state", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"text","text":"done"}]}}`)
+		if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+			t.Fatalf("a finished text reply did not settle: %v", ev)
+		}
+	})
+	t.Run("API error clears the waiting state", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"thinking","thinking":""}]}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:03Z","isApiErrorMessage":true,"message":{"id":"b","content":[{"type":"text","text":"API Error: 429"}]}}`)
+		if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+			t.Fatalf("an API error did not clear the waiting state: %v", ev)
+		}
+	})
+	t.Run("interrupt clears the waiting state", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"thinking","thinking":""}]}}`)
+		out := feed(tr, `{"type":"user","message":{"content":"[Request interrupted by user]"}}`)
+		if len(out) == 0 || out[0]["type"] != "result" || tr.Busy() {
+			t.Fatalf("the interrupt did not end the turn: %v busy=%v", out, tr.Busy())
+		}
+	})
+	t.Run("turn_duration clears the waiting state", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"thinking","thinking":""}]}}`)
+		out := feed(tr, `{"type":"system","subtype":"turn_duration"}`)
+		if len(out) == 0 || out[0]["type"] != "result" || tr.Busy() {
+			t.Fatalf("turn_duration did not end the turn: %v busy=%v", out, tr.Busy())
+		}
+	})
+	t.Run("local command still settles by quiet", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"/compact"}}`)
+		if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+			t.Fatalf("a local command did not settle by quiet: %v", ev)
+		}
+	})
+	t.Run("sidechain rows do not count as main-thread output", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"thinking","thinking":""}]}}`,
+			`{"type":"assistant","isSidechain":true,"timestamp":"2026-12-15T00:00:03Z","message":{"id":"s","content":[{"type":"text","text":"sub"}]}}`,
+			`{"type":"assistant","isSidechain":true,"timestamp":"2026-12-15T00:00:03Z","message":{"id":"s2","content":[{"type":"tool_use","id":"st","name":"Bash","input":{}}]}}`)
+		if ev := tr.Idle(); ev != nil {
+			t.Fatalf("a sidechain row cleared the main-thread waiting state: %v", ev)
+		}
+	})
+}
+
+func TestTUIIdleWaitsAfterTextThatAnnouncedAToolUse(t *testing.T) {
+	feed := func(tr *Translator, rows ...string) []map[string]any {
+		var out []map[string]any
+		for _, s := range rows {
+			out = append(out, tr.Row([]byte(s))...)
+		}
+		return out
+	}
+	t.Run("stop_reason tool_use keeps the turn busy", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"go"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","stop_reason":"tool_use","content":[{"type":"text","text":"Let me check."}]}}`)
+		if ev := tr.Idle(); ev != nil {
+			t.Fatalf("text announcing a tool_use settled the turn: %v", ev)
+		}
+		out := feed(tr, `{"type":"assistant","timestamp":"2026-12-15T00:00:20Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`,
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:25Z","message":{"id":"b","content":[{"type":"text","text":"done"}]}}`,
+			`{"type":"system","subtype":"turn_duration"}`)
+		if last := out[len(out)-1]; last["type"] != "result" || last["result"] != "done" {
+			t.Fatalf("the answer did not settle: %v", out)
+		}
+	})
+	for _, tc := range []struct {
+		name, stop string
+	}{
+		{"stop_reason end_turn settles", `"stop_reason":"end_turn",`},
+		{"empty stop_reason settles", ``},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := NewTranslator()
+			feed(tr, `{"type":"user","message":{"content":"hi"}}`,
+				`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a",`+tc.stop+`"content":[{"type":"text","text":"done"}]}}`)
+			if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+				t.Fatalf("a finished reply did not settle: %v", ev)
+			}
+		})
+	}
+}
+
+func TestTUINewPromptClearsStaleToolPending(t *testing.T) {
+	tr := NewTranslator()
+	for _, s := range []string{
+		`{"type":"user","message":{"content":"one"}}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`,
+		`{"type":"user","timestamp":"2026-12-15T00:10:00Z","message":{"content":"two"}}`,
+		`{"type":"assistant","timestamp":"2026-12-15T00:10:05Z","message":{"id":"b","content":[{"type":"text","text":"done"}]}}`,
+	} {
+		tr.Row([]byte(s))
+	}
+	if ev := tr.Idle(); ev == nil {
+		t.Fatal("a new prompt did not clear the previous turn's pending tool")
+	}
+}

@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense } from "react";
 import { countUse } from "../../lib/ui-placement-activation";
 import type { ReplyTranslation } from "../../lib/reply-translation";
 import { cx } from "../../ui/atoms";
@@ -6,7 +7,7 @@ import { Icon } from "../../ui/icons";
 import { loadTranslationView } from "./reply-translation-view";
 
 // How a shown translation draws (Bilingual or Translation only), beside the button while it shows.
-const ModeMenu = lazy(() => loadTranslationView().then((m) => ({ default: m.ReplyTranslationModeMenu })));
+const ModeMenu = lazy(() => loadTranslationView().then((m) => m.ReplyTranslationModeMenu));
 
 export function ReplyTranslationButton({ translation, touch }: { translation: ReplyTranslation; touch?: boolean }) {
   const on = translation.shown;
@@ -23,7 +24,7 @@ export function ReplyTranslationButton({ translation, touch }: { translation: Re
         disabled={translation.pending}
         onClick={() => {
           if (!translation.pending) countUse("core/message.translate");
-          if (!translation.entry) void loadTranslationView();
+          if (!translation.entry) void loadTranslationView().catch(() => {});
           translation.toggle();
         }}
         className={cx("flex size-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover-2 hover:text-ink disabled:opacity-50", touch && "touch-hit", on ? "text-accent" : touch && "text-ink-3")}

@@ -1,6 +1,7 @@
+import { lazyPart, lazy } from "../LazyPart";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // Transcript notices, recaps and model errors. Background continuation belongs to the normal execution summary.
-import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
+import { lazy as reactLazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { lineItemIds } from "../../lib/chat-search";
 import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
@@ -35,11 +36,11 @@ import { summarizeBackgroundRound, supervisionRoundTaskTitle } from "./backgroun
 import { rowLoading } from "../../ui/row-loading";
 
 export const APIErrorDetails = lazyPage(() => import("./APIErrorDetails").then((m) => m.APIErrorDetails));
-export const RefusalNotice = lazyPage(() => import("./RefusalNotice").then((m) => m.RefusalNotice));
-export const RefusalUpdatesPausedLine = lazyPage(() => import("./RefusalUpdatesPausedLine").then((m) => m.RefusalUpdatesPausedLine));
-const RefusedTurnRecovery = lazy(() => import("./RefusalNotice").then((m) => ({ default: m.RefusedTurnRecovery })));
+export const RefusalNotice = lazyPart(() => import("./RefusalNotice").then((m) => m.RefusalNotice));
+export const RefusalUpdatesPausedLine = lazyPart(() => import("./RefusalUpdatesPausedLine").then((m) => m.RefusalUpdatesPausedLine));
+const RefusedTurnRecovery = lazy(() => import("./RefusalNotice").then((m) => m.RefusedTurnRecovery));
 const EmptyResponse = lazy(() => import("./EmptyResponse"));
-const RecapDrawer = lazy(() => import("./RecapDrawer"));
+const RecapDrawer = reactLazy(() => import("./RecapDrawer"));
 const SupervisionTrace = lazy(() => import("./SupervisionTrace"));
 
 export interface LineProps {

@@ -3,6 +3,7 @@
 // first screen and the idle tier: Interactions.tsx loads it (lazyPage) with the first card that is blocked, its strings
 // (`chat-cardblocked`) in the rest of the catalog. Also houses the body and footer of a card to read (#41220) so its
 // strings and layout stay off the first screen too.
+import { lazyPart } from "../LazyPart";
 import { Suspense, useState } from "react";
 import { t } from "../../i18n";
 import { cardToRead } from "../../lib/answer-target";
@@ -11,7 +12,6 @@ import { attachLive } from "../../lib/attach-live";
 import { handledInApp } from "../../lib/bot-rows";
 import { engineName } from "../../lib/engine-names";
 import { sessionCan } from "../../lib/format";
-import { lazyPage } from "../../lib/lazy-page";
 import { getSession, useStore } from "../../lib/store";
 import { supervisorHeld } from "../../lib/supervisor-held";
 import type { Interaction } from "../../lib/types";
@@ -19,7 +19,7 @@ import { Button, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { CardFold, CardText } from "./CardDetails";
 
-const PermissionBody = lazyPage(() => import("./PermissionCard").then((m) => m.PermissionBody));
+const PermissionBody = lazyPart(() => import("./PermissionCard").then((m) => m.PermissionBody));
 
 interface ReadQuestionBlock {
   header?: string;

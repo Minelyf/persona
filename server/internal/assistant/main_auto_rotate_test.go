@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/mainchat"
-	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -128,13 +127,10 @@ func TestMainAutoRotateGates(t *testing.T) {
 		}},
 		{name: "folded approval before node update", turns: 100, setup: func(_ *testing.T, s *Service, row *proto.Session, _ time.Time) {
 			// Pending cards take their folded target from the last complete inventory, not the raw card.
-			s.fleet.foldMu.Lock()
 			child := proto.Session{SessionID: "side", ParentSessionID: row.SessionID}
 			child.SetParentMachineID(row.MachineID)
-			s.fleet.folds = fleetinventory.FoldFleet(map[string][]proto.Session{
-				row.MachineID: {{SessionID: row.SessionID}}, "side-machine": {child},
-			}, nil)
-			s.fleet.foldMu.Unlock()
+			s.foldInventory(row.MachineID, []proto.Session{*row, child})
+			s.foldInventory("side-machine", []proto.Session{child})
 			pendCard(s, cardbooktest.Card{Ix: proto.Interaction{ID: "approval", Kind: proto.IxPermission, MachineID: "side-machine", SessionID: "side"}})
 		}},
 	} {

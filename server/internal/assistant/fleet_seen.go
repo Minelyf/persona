@@ -39,19 +39,29 @@ func (s *Service) retrySeen(ctx context.Context) {
 	}
 }
 
+// seenEffects is the root effect adapter for fleetinventory.MarkSeen.
+type seenEffects struct{ s *Service }
+
+func (e seenEffects) SessionSeen(ctx context.Context, machine, session string, at time.Time) {
+	e.s.SessionSeen(ctx, SessionSeen{MachineID: machine, SessionID: session, At: at})
+}
+
+func (e seenEffects) Publish(machine string) { e.s.publishSessions(machine) }
+
+func (e seenEffects) TellRuntime(_ context.Context, machine, session string, row proto.Session) {
+	e.s.seenToRuntime(machine, session, row)
+}
+
+func (e seenEffects) MarkOwnerCardsSeen(ctx context.Context, machine, session string) {
+	e.s.markSessionOwnerCardsSeen(ctx, machine, session)
+}
+
 func (s *Service) markSeen(ctx context.Context, machine, session string, observedAt ...time.Time) bool {
 	row, ok := s.listedSession(machine, session)
-	obs, stale := s.agentPrefs().StaleSeenReceiptFor(machine, session, observedAt, row.UpdatedAt, ok)
-	if stale {
-		return false
-	}
-	now := s.fleet.list.MarkRead(ctx, activityHost{s}, machine, session, time.Time{})
-	s.agentPrefs().ClearUnreadPromoted(ctx, machine, session, now, obs)
-	s.SessionSeen(ctx, SessionSeen{MachineID: machine, SessionID: session, At: now})
-	s.publishSessions(machine)
-	s.seenToRuntime(machine, session, row)
-	s.markSessionOwnerCardsSeen(ctx, machine, session)
-	return true
+	return fleetinventory.MarkSeen(
+		ctx, &s.fleet.list, activityHost{s}, machine, session, row, ok, observedAt,
+		s.agentPrefs(), seenEffects{s},
+	)
 }
 
 // seenToRuntime tells the node of a runtime's session the user saw, while its node lists it as unread (done), #6299: a

@@ -50,6 +50,15 @@ func TestClaudeSpinnerPattern(t *testing.T) {
 	if !ClaudeSpinnerRunning.MatchString("· Zesting…\n") || ClaudeSpinnerRunning.MatchString("✻ Brewed for 4s · done 2:14 AM\n") {
 		t.Fatal("spinner")
 	}
+	for _, retry := range []string{
+		"✻ API Error · retrying in 1s · attempt 1/10\n",
+		"✻ 429 rate limited · retrying in 4s · attempt 5/10\n",
+		"  ✶ 500 upstream failure · retrying in 30s · attempt 5/10\n",
+	} {
+		if !ClaudeSpinnerRunning.MatchString(retry) {
+			t.Errorf("a model retry line is a running turn: %q", retry)
+		}
+	}
 }
 
 func TestClaudeTaskInventoryRefreshesUnchangedSnapshot(t *testing.T) {

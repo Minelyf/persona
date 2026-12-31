@@ -326,6 +326,25 @@ func TestSessionSendCompactAfterTurnOutcomeEvents(t *testing.T) {
 			}
 			return false
 		})
+		// The manager gives its mark to the turn after this report: held behind a turn, or behind the compaction's own.
+		reported := func(message string) func() bool {
+			return func() bool {
+				return slices.Contains(n.events("session.turn"), `{"session_id":"`+sid+`","client_msg_id":"`+message+`","held":true}`)
+			}
+		}
+		n.until("the held message's report", reported("msg-ok-1"))
+		f, err := os.OpenFile(h.transcriptPath, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString(`{"type":"assistant","uuid":"a9","timestamp":"` + time.Now().UTC().Format(time.RFC3339) + `","message":{"id":"m9","role":"assistant","model":"claude-sonnet-4-6","usage":{"input_tokens":190000},"content":[{"type":"text","text":"done"}]}}` + "\n" +
+			`{"type":"system","subtype":"turn_duration","uuid":"d9","parentUuid":"a9","timestamp":"` + time.Now().UTC().Format(time.RFC3339) + `","durationMs":1000}` + "\n")
+		_ = f.Close()
+		n.untilRow("the full context again", sid, func(s proto.Session) bool { return s.ContextTokens == 190000 })
+		if r := n.ask("session.send", sid, map[string]any{"text": "inline-ok", "compact_if_full": true, "client_msg_id": "msg-inline-1"}); r.result == "" {
+			t.Fatalf("%+v", r)
+		}
+		n.until("the report of the message behind its own compaction", reported("msg-inline-1"))
 	})
 }
 

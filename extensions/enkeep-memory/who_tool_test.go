@@ -93,7 +93,7 @@ func TestMergeRequiresMatchingWhoLimits(t *testing.T) {
 	a, _ := newDispositionApp(t, nil, keep, drop)
 	_, err := callDecide(a, dispositionDecision{Action: "merge", KeepID: keep.ID, DropIDs: []string{drop.ID},
 		ExpectedRevisions: map[string]uint64{keep.ID: 0, drop.ID: 0}})
-	if err == nil || !strings.Contains(err.Error(), "different who limits") {
+	if err == nil || !strings.Contains(err.Error(), "执行范围不同") {
 		t.Fatalf("merge with mismatched who error=%v", err)
 	}
 	if a.ledgerSnapshot().Rules[drop.ID].Status == ledger.StatusRetired {
@@ -118,7 +118,7 @@ func TestMergeResolvesAliasesForWhoComparisonAndDedup(t *testing.T) {
 		err := ls.MergeRules(external.ID, []string{keep.ID, keep.ID}, "", "", "", nil, "2026-12-30")
 		return err == nil, err
 	})
-	if err == nil || !strings.Contains(err.Error(), "different who limits") {
+	if err == nil || !strings.Contains(err.Error(), "执行范围不同") {
 		t.Fatalf("alias merge who error=%v", err)
 	}
 }

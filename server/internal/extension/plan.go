@@ -617,6 +617,9 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		// Overwrite on every install/upgrade, including a return to unsigned code.
 		row.MarketKey = pv.verifiedMarketKey
 		row.PackageDigest = pv.fingerprint
+		// priorConfig is the live predecessor's own configuration before prepareReinstall can replace it with a
+		// retained generation. A stopped built-in shell may have been edited while its successor was uninstalled;
+		// those newer choices win over the retained snapshot.
 		priorConfig := row.Config
 		discard := pv == main && consent.DiscardRetained
 		if discard {
@@ -649,6 +652,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		} else {
 			row.Remote = nil
 		}
+		var migratedConfig json.RawMessage
 		if pv.Upgrade && pv.migrating {
 			sealed, err := r.store.ExtensionSecrets(ctx, old.Record.StorageKey())
 			if err != nil {
@@ -661,7 +665,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			if !declared || !sameJSON(compactConfig(old.Record.Config), pv.migrationBase) || !sameJSON(migrated, pv.config) {
 				return nil, i18n.Err("extension-status.entry_migration_moved")
 			}
-			row.Config = migrated
+			migratedConfig = migrated
 			row.ExpectedConfig = compactConfig(old.Record.Config)
 		}
 		if pv.builtinHandoff && len(row.Config) == 0 {
@@ -677,11 +681,25 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			return nil, err
 		}
 		if !row.ExpectedRetention.IsZero() {
-			if row.BuiltinPredecessor && string(compactConfig(priorConfig)) != "{}" {
-				row.Config = priorConfig
-			} else {
-				row.Config = candidate.Schema.preferences(row.Config)
+			// prepareReinstall replaced row.Config with the retained generation. The live predecessor's own
+			// settings are newer: a shell edited while its successor was uninstalled wins, including entries a
+			// migration synthesized from its fixed fields. Only an untouched empty shell takes the retained
+			// snapshot, filtered to the preferences the candidate still retains.
+			liveConfig := priorConfig
+			liveEmpty := string(compactConfig(priorConfig)) == "{}"
+			if migratedConfig != nil {
+				liveConfig = migratedConfig
+				liveEmpty = liveEmpty && string(compactConfig(migratedConfig)) == "{}"
 			}
+			if liveEmpty {
+				row.Config = candidate.Schema.preferences(row.Config)
+			} else {
+				row.Config = compactConfig(liveConfig)
+			}
+			candidate.Record.Config = row.Config
+		} else if migratedConfig != nil {
+			// Ordinary migration upgrades keep their existing behavior exactly.
+			row.Config = migratedConfig
 			candidate.Record.Config = row.Config
 		}
 		if err = candidate.Schema.CheckSaved(row.Config); err != nil {

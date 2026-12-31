@@ -137,7 +137,7 @@ func TestClaimsProposalHighLeverageUpdatesClaimsAndSeen(t *testing.T) {
 		}
 		c.St.S.Entries[e.ID] = e
 		p := &store.Proposal{ID: "K-" + kind, Kind: kind}
-		if err := c.applyHighLeverage(p, Change{EntryID: e.ID}, "r-prop", false); err != nil {
+		if err := c.applyHighLeverage(p, Change{EntryID: e.ID}, "r-prop", false, nil); err != nil {
 			t.Fatalf("applyHighLeverage(%s): %v", kind, err)
 		}
 		got := c.St.S.Entries[e.ID]
@@ -552,7 +552,7 @@ func TestClaimsSeedUpdateAndProposalOnlyObserveOwnUnit(t *testing.T) {
 		Seed:   &entry.SeedInfo{Source: "persona", ID: "sp-count", Kind: "fact"},
 	}
 	c.St.S.Entries[propHost.ID] = propHost
-	if err := c.applyHighLeverage(&store.Proposal{ID: "K-cnt", Kind: "portrait_fact"}, Change{EntryID: propHost.ID}, "r-prop-cnt", false); err != nil {
+	if err := c.applyHighLeverage(&store.Proposal{ID: "K-cnt", Kind: "portrait_fact"}, Change{EntryID: propHost.ID}, "r-prop-cnt", false, nil); err != nil {
 		t.Fatalf("applyHighLeverage: %v", err)
 	}
 	gotProp := c.St.S.Entries[propHost.ID]
@@ -1121,7 +1121,7 @@ func TestClaimsOutOfDomainLegacyHostPreservesNilOnSeedAndProposal(t *testing.T) 
 		Seed:    &entry.SeedInfo{Source: "persona", ID: "p-bad-date", Kind: "fact"},
 	}
 	c.St.S.Entries[propHost.ID] = propHost
-	if err := c.applyHighLeverage(&store.Proposal{ID: "P-bad", Kind: "portrait_fact"}, Change{EntryID: propHost.ID}, "r-bad", false); err != nil {
+	if err := c.applyHighLeverage(&store.Proposal{ID: "P-bad", Kind: "portrait_fact"}, Change{EntryID: propHost.ID}, "r-bad", false, nil); err != nil {
 		t.Fatalf("applyHighLeverage: %v", err)
 	}
 	if propHost.Claims != nil {

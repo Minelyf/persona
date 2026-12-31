@@ -1,0 +1,42 @@
+# The names server/internal/assistant/service_run.go may have (each goroutine started by Service.Run), frozen: server/internal/archguard/central_lists_test.go
+# fails on any other (docs/server/architecture.md "Registering a domain's entries"). Delete a line
+# once the test's notice names it; add none.
+assembly.RunHistoryLoop
+healthtell.TellToClaim
+inboxrun.NewRunner(inboxRunHost{…}).LoopWithStore
+p.RunPurges
+placementusage.Retain
+s.a2aLoop
+s.acceptLoop
+s.admissionQueueLoop
+s.attentionLoop
+s.autopullIdleDirectionsLoop
+s.captureLoop
+s.channelLoop
+s.clubAgentRunLoop
+s.commandGate.Run
+s.externalInboxLoop
+s.failedStartBatchRecoveryLoop
+s.instructionsLoop
+s.interactiveTurnsLoop
+s.leaderReportsLoop
+s.machineHandoffsLoop
+s.mainConversation().RotateLoop
+s.models().UpkeepLoop
+s.nudgeLoop
+s.placementFallbackLoop
+s.projectReviewLoop
+s.reactions().Run
+s.replyLoop
+s.resourceLoop
+s.runSuperviseLoop
+s.runWorkLoop
+s.schedule().DelayedWaitsRecoveryLoop
+s.schedule().FailureNoticeLoop
+s.schedule().WakeOnLoop
+s.sourceReportLoop
+s.taskCloseLoop
+s.transcriptionReady.Loop
+s.turnResumeComponent().Loop
+s.viewsComp().PagesLoop
+s.viewsComp().ViewActionLoop

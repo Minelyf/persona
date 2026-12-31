@@ -1784,23 +1784,52 @@ func sameExecutorAllowlist(a, b []string) bool {
 	return true
 }
 
-func resolveMergeDrops(s *State, keep *LedgerRule, dropIDs []string, automatic, namedHard bool) []*LedgerRule {
+func resolveMergeDrops(s *State, keep *LedgerRule, dropIDs []string, automatic, namedHard bool) ([]*LedgerRule, string) {
 	seen := map[string]bool{}
 	var out []*LedgerRule
+	var merged, skipped []string
 	for _, did := range dropIDs {
 		d := s.Resolve(did)
-		if d != nil && d.ID != keep.ID && d.Status == StatusHard && !namedHard {
-			logHardPolicyEvent(d, "hard_merge_blocked", "status_hard")
-			continue
+		reason := ""
+		switch {
+		case d == nil:
+			reason = "未找到"
+		case d.ID == keep.ID:
+			reason = "与保留规矩相同"
+		case d.Status == StatusHard && !namedHard:
+			reason = "是硬规矩"
+		case d.Status == StatusRetired:
+			reason = "已退役"
+		case d.UserEdited:
+			reason = "是你改过的"
+		case automatic && isSupervisorOwned(d):
+			reason = "主管已定过"
+		case seen[d.ID]:
+			reason = "重复来源"
 		}
-		if d == nil || d.ID == keep.ID || d.Status == StatusRetired || d.UserEdited ||
-			(automatic && isSupervisorOwned(d)) || seen[d.ID] {
+		if reason != "" {
+			label := ""
+			if d != nil {
+				label = "「" + clipRunes(strings.ReplaceAll(strings.TrimSpace(d.Text), "\n", " "), 20) + "」"
+			}
+			skipped = append(skipped, label+reason+"（"+did+"）")
+			if reason == "是硬规矩" {
+				logHardPolicyEvent(d, "hard_merge_blocked", "status_hard")
+			}
 			continue
 		}
 		seen[d.ID] = true
+		merged = append(merged, "「"+clipRunes(strings.ReplaceAll(strings.TrimSpace(d.Text), "\n", " "), 20)+"」（"+d.ID+"）")
 		out = append(out, d)
 	}
-	return out
+	report := strings.Join(skipped, "；")
+	if len(merged) > 0 {
+		report = "已合并：" + strings.Join(merged, "；")
+		if len(skipped) > 0 {
+			report += "；未合并：" + strings.Join(skipped, "；")
+		}
+	}
+	return out, report
 }
 
 // MergeRules folds dropIDs into keepID, preserving the union of evidence, days, scenes, violations,
@@ -1811,12 +1840,13 @@ func resolveMergeDrops(s *State, keep *LedgerRule, dropIDs []string, automatic, 
 type MergeOptions struct {
 	Actor     string
 	NamedHard bool
+	Report    *string
 }
 
 func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactText, exception string, poles []Pole, asOfDay string, opts ...MergeOptions) error {
 	keep := s.Resolve(keepID)
 	if keep == nil || keep.Status == StatusRetired {
-		return fmt.Errorf("ledger merge: keep rule %q not found", keepID)
+		return fmt.Errorf("保留规矩 %q 不存在或已退役", keepID)
 	}
 	var opt MergeOptions
 	if len(opts) > 0 {
@@ -1829,10 +1859,10 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 	if automatic && isSupervisorOwned(keep) {
 		return nil
 	}
-	drops := resolveMergeDrops(s, keep, dropIDs, automatic, opt.NamedHard)
+	drops, report := resolveMergeDrops(s, keep, dropIDs, automatic, opt.NamedHard)
 	for _, d := range drops {
 		if !sameExecutorAllowlist(keep.Executors, d.Executors) {
-			return fmt.Errorf("merge: rules %s and %s have different who limits; set them to the same value with who first", keep.ID, d.ID)
+			return fmt.Errorf("合并失败：%s 与 %s 的执行范围不同，请先统一 who 设置", keep.ID, d.ID)
 		}
 	}
 	mergedCount := 0
@@ -1910,7 +1940,13 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 		mergedCount++
 	}
 	if mergedCount == 0 {
+		if !automatic && len(dropIDs) > 0 {
+			return fmt.Errorf("一条都没合并：%s", report)
+		}
 		return nil
+	}
+	if opt.Report != nil && len(dropIDs) > len(drops) {
+		*opt.Report = report
 	}
 	if opt.Actor == "user" {
 		keep.SupervisorDecidedAt = ""

@@ -30,11 +30,9 @@ const (
 	clubAgentReadTool  = rolepipeline.ReadTool
 	clubAgentRunSource = "club_agent"
 	// clubAgentNoTodo as todo_id: do not follow this run on any to-do.
-	clubAgentNoTodo = "none"
+	clubAgentNoTodo    = "none"
+	clubAgentPollEvery = 30 * time.Second
 )
-
-// clubAgentPollEvery is how often followed personal Agent sessions are read; tests shorten it.
-var clubAgentPollEvery = 30 * time.Second
 
 func isClubAgentWrite(name string) bool {
 	return name == clubAgentStartTool || name == clubAgentSendTool

@@ -279,7 +279,7 @@ func (h *Manager) catalogCandidate(l i18n.Lang, s *marketState, e *extension.Mar
 				it.Problem = i18n.Localize(d.block, l)
 			}
 		case cur.Record.BuiltinPredecessor:
-			it.Upgradable = it.Upgradable && cur.Record.VerifiedBuiltinPredecessor() && h.builtinMarketUpgrade(s.rec, e)
+			it.Upgradable = it.Upgradable && h.builtinMarketUpgrade(s.rec, e)
 		}
 	}
 	return it, cur

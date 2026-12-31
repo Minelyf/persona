@@ -84,7 +84,8 @@ class FormatTests(unittest.TestCase):
 
     def test_the_committed_lists_read_cleanly(self):
         paths = sorted(LISTS.glob("*.txt"))
-        self.assertEqual([p.name for p in paths], ["assistant_tool_names.txt", "assistantwire_routes.txt",
+        self.assertEqual([p.name for p in paths], ["assistant_new_calls.txt", "assistant_run_loops.txt",
+                                                   "assistant_tool_names.txt", "assistantwire_routes.txt",
                                                    "extwire_route_scopes.txt", "node_handle_method.txt",
                                                    "prompts_assistant.txt", "proto_features.txt"])
         for path in paths:
@@ -93,7 +94,10 @@ class FormatTests(unittest.TestCase):
                 entries, problems = self.format.read(text)
                 self.assertEqual(problems, [])
                 self.assertTrue(text.startswith("# "), "a list starts with what it is")
-                self.assertGreater(len(entries), 50)
+                if path.name == "assistant_run_loops.txt":
+                    self.assertGreater(len(entries), 30)
+                else:
+                    self.assertGreater(len(entries), 50)
 
 
 class OpenPRTests(unittest.TestCase):
@@ -521,6 +525,10 @@ class GoNamesTests(unittest.TestCase):
              "server/internal/archguard/testdata/central_lists/extwire_route_scopes.txt"),
             ("assistant_tool_names", "server/internal/assistant/tools.go",
              "server/internal/archguard/testdata/central_lists/assistant_tool_names.txt"),
+            ("assistant_new_calls", "server/internal/assistant/service.go",
+             "server/internal/archguard/testdata/central_lists/assistant_new_calls.txt"),
+            ("assistant_run_loops", "server/internal/assistant/service_run.go",
+             "server/internal/archguard/testdata/central_lists/assistant_run_loops.txt"),
             ("node_handle_method", "server/internal/node/node.go",
              "server/internal/archguard/testdata/central_lists/node_handle_method.txt"),
             ("proto_features", "server/internal/proto/proto.go",

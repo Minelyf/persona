@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,22 @@ def find_catalog_entry(doc, region_id, entry_id):
                 if entry["id"] == entry_id:
                     return region, entry
     raise KeyError((region_id, entry_id))
+
+
+def pin_sidebar_badge(swift):
+    badge = "core/navigation.conversation-row-direction-badge"
+    enums = parity.blocks(r"\benum\s+\w+[^{]*\{", ratchet.source_without_comments(swift))
+    # Count declarations before swift_cases merges duplicate case names.
+    case = re.compile(r'\bcase\s+\w+\s*=\s*"' + re.escape(badge) + '"')
+    owners = [(match, body) for match, body in enums for _ in case.finditer(body)]
+    if len(owners) != 1:
+        raise ValueError(f"Expected one case for {badge}, found {len(owners)}")
+    match, body = owners[0]
+    default = "var defaultVisibility: UIPlacementVisibility { .hidden }"
+    if body.count(default) != 1:
+        raise ValueError(f"Expected one hidden default for {badge}")
+    start = match.end() + body.index(default)
+    return swift[:start] + default.replace(".hidden", ".pinned") + swift[start + len(default):]
 
 
 class GuardTests(unittest.TestCase):
@@ -801,15 +818,33 @@ class GuardTests(unittest.TestCase):
                 'web("core/navigation.conversation-row-direction-badge", hidden)',
                 'hostedPlacement("core/navigation.conversation-row-direction-badge", hidden, "web", "ios", "macos")')
         self.assertEqual(problems(swift), [])
-        for declaration, before, after, entry in (
-            (override, "pinned", "hidden", "agents.directory-search"),
-            ("public var defaultVisibility: UIPlacementVisibility { .hidden }\n    public var isHostedOnMac: Bool { true }",
-             "hidden", "pinned", "conversation-row-direction-badge"),
+        hidden_override = swift.replace(override, override.replace(".pinned", ".hidden"), 1)
+        for mutated, before, after, entry in (
+            (hidden_override, "pinned", "hidden", "agents.directory-search"),
+            (pin_sidebar_badge(swift), "hidden", "pinned", "conversation-row-direction-badge"),
         ):
             with self.subTest(entry=entry):
-                drift = problems(swift.replace(declaration, declaration.replace(before, after), 1))
+                drift = problems(mutated)
                 message = f"{entry} releases {before} but the client defaults to {after}"
                 self.assertTrue(any("macos:regular" in p and message in p for p in drift), drift)
+
+    def test_sidebar_badge_mutation_requires_one_target(self):
+        badge = '''enum Sidebar: String, SecondaryPlacementAction {
+    case directionBadge = "core/navigation.conversation-row-direction-badge"
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+    public var isHostedOnMac: Bool { true }
+}
+'''
+        earlier = badge.replace("Sidebar", "Earlier").replace("conversation-row-direction-badge", "other")
+        self.assertEqual(pin_sidebar_badge(earlier + badge), earlier + badge.replace(".hidden", ".pinned"))
+        action = '    case directionBadge = "core/navigation.conversation-row-direction-badge"\n'
+        duplicate = badge.replace(action, action * 2)
+        for source in (earlier, badge + badge.replace("Sidebar", "Duplicate"), duplicate,
+                       badge.replace(action, action + action.replace("directionBadge", "copy"))):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "Expected one case"):
+                pin_sidebar_badge(source)
+        with self.assertRaisesRegex(ValueError, "Expected one hidden default"):
+            pin_sidebar_badge(earlier + badge.replace(".hidden", ".more"))
 
     def test_native_secondary_registry_and_web_runtime_bindings_are_checked(self):
         self.replace(parity.APPLE_SECONDARY, 'self == .search || self == .filters', 'self == .search')

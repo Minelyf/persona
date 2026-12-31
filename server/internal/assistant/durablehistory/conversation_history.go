@@ -70,8 +70,15 @@ const (
 	historyRewriteBackoffBase = 15 * time.Second
 	historyRewriteBackoffMax  = 5 * time.Minute
 	historyRewriteWindow      = 2 * time.Minute
-	historyPersistTimeout     = 15 * time.Second
-	historyUpgradeTimeout     = 10 * time.Second
+	// Cooldown bounds when a source page ends in uncommitted live projections (committed_to_seq < to_seq).
+	// Background sweeps and delta workers wait instead of re-polling every second while a turn is active,
+	// releasing immediately when a working session leaves StatusWorking or a settling session advances.
+	historyCommitWaitWorkingBase  = 10 * time.Second
+	historyCommitWaitWorkingMax   = 60 * time.Second
+	historyCommitWaitSettlingBase = 3 * time.Second
+	historyCommitWaitSettlingMax  = 30 * time.Second
+	historyPersistTimeout         = 15 * time.Second
+	historyUpgradeTimeout         = 10 * time.Second
 	// historyStoreWait is how long a source read waits for its page to be stored before it answers anyway. A store is
 	// usually a few milliseconds and the reader then finds the page in the database as before; a slow one (full-text
 	// upgrades read one by one from a busy node) finishes behind the answer.
@@ -110,6 +117,9 @@ type conversationHistoryBook struct {
 	// rewrites tracks recent generation-change rescans (after=0) and ErrConversationHistoryChanged
 	// conflicts per conversation so flapping generations back off exponentially.
 	rewrites map[searchKey]historyRewrite
+	// commitWait paces background sweeps and delta syncs while a conversation's source page still ends
+	// in uncommitted live projections (committed_to_seq < to_seq), avoiding 1s spin-loops across active turns.
+	commitWait map[searchKey]historyCommitWait
 	// sweepCursor remembers where each machine's sweep stopped for round-robin progression when a
 	// sweep hits its periodic-probe cap, source-sync cap, or machine backoff.
 	sweepCursor map[string]int
@@ -204,6 +214,14 @@ type historyRewrite struct {
 	until  time.Time
 	lastAt time.Time
 	count  int
+}
+
+type historyCommitWait struct {
+	until   time.Time
+	working bool
+	streak  int
+	rev     int64
+	change  uint64
 }
 
 type historyBackgroundReadKey struct{}
@@ -792,9 +810,10 @@ func (s *Component) Answer(ctx context.Context, machine, method string, raw json
 					h = res.updated
 					if res.commitPending {
 						// Only the committed prefix landed; the live projection tail is not exported yet. Keep the
-						// change pending (do not noteDeltaSynced), wake the sweep for a later settle, and fall through
-						// to the live source read so the projection tail is displayed immediately at this revision.
-						s.Wake()
+						// change pending (do not noteDeltaSynced), pace background re-polling via commitWait instead
+						// of waking an immediate 1s loop, and fall through to the live source read so the projection
+						// tail is displayed immediately at this revision.
+						s.recordHistoryCommitWait(searchKey{machine, p.SessionID}, c, res.change, true, s.historyNow())
 						s.startDeltaUpgrade(ctx, st, machine, p.SessionID, h, res)
 						break
 					}
@@ -2139,7 +2158,7 @@ func (s *Component) sweepConversationWithBudget(ctx context.Context, st PageStor
 		return "", historySyncOutcome{}, nil
 	}
 	s.historyNoteLook(listed, historyLook{aliases: aliases, source: source}, c)
-	outcome, err := s.syncWithBudget(ctx, st, source, c, allowPeriodic)
+	outcome, err := s.syncWithBudget(ctx, st, source, c, allowPeriodic, true)
 	if IsConversationDeleted(err) {
 		// Deleted for good (the ledger is never undone): the sweep looks again only when told of it, at a new
 		// revision or when a probe falls due, and still finds it deleted before anything is written.
@@ -2209,6 +2228,10 @@ func (s *Component) historyState(k searchKey, c proto.Session, now time.Time) (c
 }
 
 func (s *Component) historyStateDetail(k searchKey, c proto.Session, now time.Time) (change uint64, force, periodicOnly, idle bool) {
+	return s.historyStateDetailFor(k, c, now, true)
+}
+
+func (s *Component) historyStateDetailFor(k searchKey, c proto.Session, now time.Time, applyCommitWait bool) (change uint64, force, periodicOnly, idle bool) {
 	s.history.mu.Lock()
 	change = s.history.changes[k]
 	dirty := change != s.history.checked[k]
@@ -2216,11 +2239,15 @@ func (s *Component) historyStateDetail(k searchKey, c proto.Session, now time.Ti
 	retry := s.history.retry[k]
 	rewrite := s.history.rewrites[k]
 	settled, wasSettled := s.history.settled[k]
+	commitWaiting := applyCommitWait && s.historyCommitWaitingLocked(k, c, change, now)
 	s.history.mu.Unlock()
 	if now.Before(retry.until) && (!retry.releaseOnActivity || (retry.revision == c.Rev && retry.change == change)) {
 		return change, false, false, true
 	}
 	if now.Before(rewrite.until) {
+		return change, false, false, true
+	}
+	if commitWaiting {
 		return change, false, false, true
 	}
 	probeDue := probedAt.IsZero() || now.Sub(probedAt) >= historyProbeEvery(k, c)
@@ -2231,6 +2258,45 @@ func (s *Component) historyStateDetail(k searchKey, c proto.Session, now time.Ti
 	// (the switch, the deletion ledger, the stored history), so they wait for a change or the next probe.
 	idle = !force && settledMatch
 	return change, force, periodicOnly, idle
+}
+
+func (s *Component) recordHistoryCommitWait(k searchKey, c proto.Session, change uint64, progressed bool, now time.Time) {
+	working := c.Status == proto.StatusWorking
+	s.history.mu.Lock()
+	if s.history.commitWait == nil {
+		s.history.commitWait = map[searchKey]historyCommitWait{}
+	}
+	prev := s.history.commitWait[k]
+	streak := 1
+	if !progressed && prev.working == working && prev.streak > 0 {
+		streak = prev.streak + 1
+	}
+	base, capDelay := historyCommitWaitSettlingBase, historyCommitWaitSettlingMax
+	if working {
+		base, capDelay = historyCommitWaitWorkingBase, historyCommitWaitWorkingMax
+	}
+	delay := exponentialDelay(base, capDelay, streak)
+	s.history.commitWait[k] = historyCommitWait{
+		until:   now.Add(delay),
+		working: working,
+		streak:  streak,
+		rev:     c.Rev,
+		change:  change,
+	}
+	s.history.mu.Unlock()
+}
+
+func (s *Component) historyCommitWaitingLocked(k searchKey, c proto.Session, change uint64, now time.Time) bool {
+	w, ok := s.history.commitWait[k]
+	if !ok || !now.Before(w.until) {
+		return false
+	}
+	if w.working {
+		// Release immediately when the active turn ends; while still working, ignore live rev/change churn.
+		return c.Status == proto.StatusWorking
+	}
+	// Settling session: release immediately when a new revision or change arrives (e.g. export flush).
+	return c.Rev == w.rev && change == w.change
 }
 
 // historyLookIsPeriodicProbeOnly reports whether a cached non-deleted look would only wake for a
@@ -2292,15 +2358,15 @@ func (s *Component) historyLookHolds(listed searchKey, aliases string, c proto.S
 
 // Sync stores what is new of machine's conversation c from its source, in bounded pages.
 func (s *Component) Sync(ctx context.Context, st PageStore, machine string, c proto.Session) error {
-	_, err := s.syncWithBudget(ctx, st, machine, c, true)
+	_, err := s.syncWithBudget(ctx, st, machine, c, true, false)
 	return err
 }
 
-func (s *Component) syncWithBudget(ctx context.Context, st PageStore, machine string, c proto.Session, allowPeriodic bool) (historySyncOutcome, error) {
+func (s *Component) syncWithBudget(ctx context.Context, st PageStore, machine string, c proto.Session, allowPeriodic, applyCommitWait bool) (historySyncOutcome, error) {
 	var outcome historySyncOutcome
 	k := searchKey{machine, c.SessionID}
 	machineKey := s.historyMachineKey(machine)
-	change, force, periodicOnly, idle := s.historyStateDetail(k, c, s.historyNow())
+	change, force, periodicOnly, idle := s.historyStateDetailFor(k, c, s.historyNow(), applyCommitWait)
 	if idle {
 		return outcome, nil
 	}
@@ -2430,10 +2496,10 @@ func (s *Component) syncWithBudget(ctx context.Context, st PageStore, machine st
 		if !page.MoreAfter {
 			if page.CommittedToSeq != nil && !fullyCommitted {
 				// The terminal source page still ends in live projections. Remember stored only the committed
-				// prefix; keep the conversation dirty and wake another sync instead of marking it settled or
-				// building the final summary/navigation checkpoint over unexported lines.
+				// prefix; keep the conversation dirty and pace background re-polling via commitWait instead of
+				// waking an immediate 1s loop over unexported lines.
+				s.recordHistoryCommitWait(k, c, change, commitThrough > after, s.historyNow())
 				s.clearHistoryMachineBackoff(machineKey)
-				s.Wake()
 				return outcome, nil
 			}
 			fresh, err := st.ConversationHistory(ctx, machine, c.SessionID)
@@ -2492,6 +2558,7 @@ func (s *Component) noteHistorySyncFinished(machineKey string, k searchKey, rev 
 		s.history.probed = map[searchKey]time.Time{}
 	}
 	s.history.checked[k], s.history.probed[k] = change, probedAt
+	delete(s.history.commitWait, k)
 	delete(s.history.machineBackoff, machineKey)
 	if rw, ok := s.history.rewrites[k]; ok {
 		if !rescanned && probedAt.Sub(rw.lastAt) >= historyRewriteWindow {
@@ -2565,6 +2632,7 @@ func (c *Component) Routes() {
 			c.history.probed = nil
 			c.history.machineBackoff = nil
 			c.history.rewrites = nil
+			c.history.commitWait = nil
 			c.history.settled = nil
 			c.history.looks = nil
 			c.history.mu.Unlock()

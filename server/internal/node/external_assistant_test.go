@@ -553,3 +553,18 @@ func externalAssistantFixture(t *testing.T, warm ...bool) (*cliFixture, string, 
 	}
 	return f, launcher, execution, writeInventory
 }
+
+func isolateManagedClaudeSettings(t *testing.T) {
+	t.Helper()
+	oldFiles := claudeManagedSettingsFiles
+	oldMac, oldMacDirs := claudeManagedSettings, claudeManagedSettingsDirs
+	oldLinux, oldLinuxDirs := claudeLinuxManagedSettings, claudeLinuxManagedSettingsDirs
+	claudeManagedSettingsFiles = func() []string { return nil }
+	claudeManagedSettings, claudeManagedSettingsDirs = nil, nil
+	claudeLinuxManagedSettings, claudeLinuxManagedSettingsDirs = nil, nil
+	t.Cleanup(func() {
+		claudeManagedSettingsFiles = oldFiles
+		claudeManagedSettings, claudeManagedSettingsDirs = oldMac, oldMacDirs
+		claudeLinuxManagedSettings, claudeLinuxManagedSettingsDirs = oldLinux, oldLinuxDirs
+	})
+}

@@ -9,6 +9,32 @@ the runtime. Claude Code uses
 [DSH](../integrations/dsh.md) uses its own integration. See the [earlier capability record](../archive/assistant/assistant-records.md)
 for the state before the October 2026 upgrade.
 
+## Choose who checks a device
+
+“Investigate this on your own” leaves the choice of worker open. Under guided instructions, Assistant can do a
+quick read-only check in the current turn if it already has access from its computer. Connecting a phone locally
+doesn't trigger a handoff. If the investigation needs another computer, different permissions or more than one
+turn, Assistant should send a read-only task to an Agent with the necessary access.
+
+To have one Agent do **every** device check, name the computer and an available model in your first message.
+Replace the placeholders with the names shown in Persona.
+
+> Give only `<model>` on `<computer>` a read-only task to report the connected phone's Android version.
+> Hand it off before the first device read. Don't run any phone commands yourself, even to list devices.
+> If that worker can't run there, stop and tell me. Don't substitute another worker.
+
+For repeated checks, enable [Collaboration roles](model-profiles.md#collaboration-roles) in **Settings › Labs**.
+In **Settings › Models**, describe which device checks the role covers, select the model and choose **Always hand off**.
+Leave out fallback candidates if only that model should run. The default role applies when Assistant dispatches
+without naming a role. These instructions guide Assistant's choice and don't block its own device tools.
+[Read-only mode](todos.md#read-only-planned-tasks) concerns what the worker can do after dispatch.
+
+To verify the handoff, expand the tool calls in the original chat. Check that Assistant made no device calls
+and look for a read-only dispatch (`readonly: true`). An explicit `model` goes in `task_plan`. The compact
+`task_dispatch` can select a role (`tier`) for a single task. Open the task's linked Agent session, confirm
+the actual computer and model, and find the first device command and its result there. A plan or progress
+message alone can't establish who read the phone first.
+
 ## Scoped outward messages (#9762)
 
 Web Settings > Persona > **Outward messages** selects **Bot** or **Me** for Lark.

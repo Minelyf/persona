@@ -228,7 +228,7 @@ func (n *Node) botmuxThreads(agents []host.Agent) map[string]string {
 				ok, absent, failure := n.codexHomeStatusWithFailure(home, deadline)
 				if !ok || absent {
 					if absent {
-						failure.reason = codexhome.ReasonAbsent
+						failure = failure.WithReason(codexhome.ReasonAbsent)
 					}
 					pass.markHomeUnavailable(home, failure)
 					continue

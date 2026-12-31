@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func newListRound() *listRound {
 		evalPath: filepath.EvalSymlinks, statPath: os.Stat,
 	}
 	rollouts := &rolloutRound{fs: fs, unavailableHomes: map[string]string{}, refreshingHomes: map[string]bool{},
-		rolloutSnapshots: map[string]*rolloutSnapshot{}, paginated: map[string]map[string]codexAppThread{},
+		rolloutSnapshots: map[string]*rolloutSnapshot{}, paginated: map[string]map[string]appdb.Thread{},
 		looks: map[string]*missLook{}, titles: map[string]*codexhistory.TitleSnapshot{}}
 	codex := &codexRound{rollouts: rollouts, unavailable: map[string]bool{}, liveRows: map[string]proto.Session{},
 		desktop: map[string]bool{}, desktopQueue: map[string]string{}, desktopRun: map[string]bool{}, apps: map[string]*codexAppState{},

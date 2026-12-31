@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/resident/ownerlines"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -174,7 +175,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	defer kernel.HandoverHold().Close()
 	share := newResidentShare()
 	carry := &connectionCarry{
-		bg:         &bgCarry{},
+		bg:         &transcriptindex.Carry[quickMeta, *bgScan]{},
 		finished:   &finishedCarry{},
 		ownerLines: ownerlines.New(config.DataDir, logf),
 		readonly:   readonlyreport.OpenShared(filepath.Join(config.DataDir, "run", "readonly-report-grants.json"), logf),

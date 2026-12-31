@@ -27,6 +27,35 @@ func layoutWith(panes ...string) Layout {
 	return NewLayout(nil, nil, rows, index, time.Time{})
 }
 
+func TestIdlePaneAllowedDistinguishesEmptyInventory(t *testing.T) {
+	const pane = "orca:tab1:leaf1"
+	for _, tc := range []struct {
+		name   string
+		layout *Layout
+		rows   []host.Agent
+		want   bool
+	}{
+		{name: "no layout inventory keeps legacy behavior", want: true},
+		{name: "terminal still open after codex left", layout: layoutPtr(layoutWith(pane)), want: true},
+		{name: "terminal closed", layout: layoutPtr(layoutWith("orca:tab2:leaf2")), want: true},
+		{name: "empty terminal list with no agents is ambiguous", layout: layoutPtr(layoutWith()), want: false},
+		{name: "agent-only snapshot keeps legacy behavior", layout: layoutPtr(layoutWith()), rows: []host.Agent{agentFor(host.Orca, "tab2:leaf2")}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &state{layouts: map[string]Layout{}, hostRows: map[string][]host.Agent{}}
+			if tc.layout != nil {
+				b.layouts[host.Orca] = *tc.layout
+			}
+			b.hostRows[host.Orca] = tc.rows
+			if got := b.IdlePaneAllowed(pane); got != tc.want {
+				t.Fatalf("IdlePaneAllowed(%q) = %v, want %v", pane, got, tc.want)
+			}
+		})
+	}
+}
+
+func layoutPtr(l Layout) *Layout { return &l }
+
 func TestAcceptAnswerOldSequenceDoesNotOverwrite(t *testing.T) {
 	b := &state{}
 	_, seqs := beginRefresh(b, []string{host.Herdr})

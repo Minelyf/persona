@@ -273,10 +273,14 @@ beside it.
 
 ## KaTeX, Mermaid and Phosphor Icons
 
-The apps draw formulas and diagrams offline with copies of KaTeX 0.16.22 (`katex.min.js`, `katex.min.css`) and Mermaid
-12.3.0 (`mermaid.min.js`) in `apple/Persona/Resources/Render`, `android/core/designsystem/src/main/assets/render`, and
-`harmony/entry/src/main/resources/rawfile/render` (the same files), each with its license beside it (`KaTeX-LICENSE.txt`,
-`mermaid-LICENSE.txt`). The web client takes the npm packages instead (see "Web client").
+The apps draw formulas and diagrams offline with copies of KaTeX 0.16.22 (`katex.min.js`, `katex.min.css`) in
+`apple/Persona/Resources/Render`, `android/core/designsystem/src/main/assets/render`, and
+`harmony/entry/src/main/resources/rawfile/render` (the same files), and one shared compressed copy of Mermaid 12.3.0
+(`spec/render/mermaid.min.js.gz`, with its license in `spec/render/mermaid-LICENSE.txt` and beside each client's render
+assets) that each client build decompresses into its app bundle as `mermaid.min.js` (`scripts/assets/extract_mermaid.py`
+for Apple and HarmonyOS, and Gradle's `extractSharedMermaidAsset` task in `android/core/designsystem/build.gradle.kts`
+for Android). Each directory keeps the license files (`KaTeX-LICENSE.txt`, `mermaid-LICENSE.txt`). The web client takes
+the npm packages instead (see "Web client").
 
 `mermaid.min.js` is Mermaid's own bundle and carries its dependencies, among them DOMPurify, used under Apache-2.0, and
 elkjs, used under EPL-2.0 (source at https://github.com/kieler/elkjs). The web client's generated notices list the same

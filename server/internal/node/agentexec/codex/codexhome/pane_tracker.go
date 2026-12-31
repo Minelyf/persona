@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 )
 
 // IsCodexAgent reports whether a host agent identifier denotes Codex.
@@ -53,6 +54,10 @@ type PaneTracker struct {
 // none was known). When pidOf supplies a real process start time later than the
 // prior scan, appearedAt is tightened to that start time. A transiently missing
 // agent_session on the same confirmed PID/startMark is NOT treated as a restart.
+//
+// The optional idleAllowed reports whether an absent Codex pane is a confirmed
+// exit or closure rather than an empty/incomplete host answer. False does not
+// arm idle restart evidence; omitted, every absence is treated as confirmed.
 func (t *PaneTracker) PlanObserve(
 	codex []host.Agent,
 	allBound map[string]string,
@@ -60,7 +65,11 @@ func (t *PaneTracker) PlanObserve(
 	pidOf func(host.Agent) (int, string, time.Time),
 	heard map[string]bool,
 	now time.Time,
+	idleAllowed ...func(pane string) bool,
 ) (update PaneUpdate, restarted map[string]string, left []string) {
+	allowIdle := func(pane string) bool {
+		return len(idleAllowed) == 0 || idleAllowed[0] == nil || idleAllowed[0](pane)
+	}
 	type sample struct {
 		pane      string
 		pid       int
@@ -69,6 +78,7 @@ func (t *PaneTracker) PlanObserve(
 		reported  string
 		starting  bool
 		bound     string
+		waiting   bool
 	}
 	samples := make([]sample, 0, len(codex))
 	current := make(map[string]bool, len(codex))
@@ -83,14 +93,23 @@ func (t *PaneTracker) PlanObserve(
 			pid, start, startTime = pidOf(a)
 		}
 		isStarting := starting != nil && starting(a.PaneID)
+		reported := a.SessionID()
+		isWaiting := codexask.IsWaitID(allBound[a.PaneID])
+		if isWaiting {
+			// A waiting row never owned a bound thread generation yet: ignore stale
+			// reports and PIDs across first/new/existing scans so attaching its first
+			// real thread cannot look like a restart.
+			reported, pid, start = "", 0, ""
+		}
 		samples = append(samples, sample{
 			pane:      a.PaneID,
 			pid:       pid,
 			pidStart:  start,
 			startTime: startTime,
-			reported:  a.SessionID(),
+			reported:  reported,
 			starting:  isStarting,
 			bound:     allBound[a.PaneID],
+			waiting:   isWaiting,
 		})
 	}
 	idleStarting := make(map[string]bool, len(allBound))
@@ -144,6 +163,9 @@ func (t *PaneTracker) PlanObserve(
 			if heard != nil && !heard[host.ParsePane(pane).Kind] {
 				continue
 			}
+			if !allowIdle(pane) {
+				continue // unconfirmed empty inventory: retain the prior generation
+			}
 			delete(nextPanes, pane)
 			left = append(left, pane)
 		}
@@ -152,7 +174,7 @@ func (t *PaneTracker) PlanObserve(
 			prev, existed := nextPanes[s.pane]
 			if !existed {
 				excluded := ""
-				if !s.starting && s.bound != "" && nextIdle[s.pane] == s.bound {
+				if !s.starting && !s.waiting && s.bound != "" && nextIdle[s.pane] == s.bound {
 					if restarted == nil {
 						restarted = map[string]string{}
 					}
@@ -172,8 +194,12 @@ func (t *PaneTracker) PlanObserve(
 			pidChanged := prev.pid > 0 && s.pid > 0 &&
 				(s.pid != prev.pid || (prev.pidStart != "" && s.pidStart != "" && s.pidStart != prev.pidStart))
 			sameConfirmedProc := prev.pid > 0 && s.pid > 0 && !pidChanged
-			reportedChanged := prev.reported != "" && s.reported != prev.reported && (!sameConfirmedProc || s.reported != "")
-			if (pidChanged || reportedChanged) && !s.starting {
+			// A waiting row has no thread of its own. Neither a stale report heard
+			// there nor the moment it attaches to its first real thread is the
+			// restart of a bound generation: that would drop the row's identity or
+			// exclude the thread it just recognized.
+			reportedChanged := !s.waiting && prev.reported != "" && s.reported != prev.reported && (!sameConfirmedProc || s.reported != "")
+			if !s.waiting && (pidChanged || reportedChanged) && !s.starting {
 				excluded := prev.reported
 				if excluded == "" {
 					excluded = s.bound
@@ -199,7 +225,11 @@ func (t *PaneTracker) PlanObserve(
 					prev.pid, prev.pidStart = s.pid, s.pidStart
 				}
 			}
-			if s.reported != "" {
+			if s.waiting {
+				// No thread generation exists yet: forget any earlier real identity
+				// and PID so attaching the first thread cannot look like a restart.
+				prev.reported, prev.pid, prev.pidStart = "", 0, ""
+			} else if s.reported != "" {
 				prev.reported = s.reported
 			}
 			nextPanes[s.pane] = prev
@@ -212,10 +242,19 @@ func (t *PaneTracker) PlanObserve(
 		}
 	}
 	for pane, bound := range allBound {
-		if bound == "" || current[pane] || idleStarting[pane] {
+		if bound == "" || current[pane] || idleStarting[pane] || codexask.IsWaitID(bound) {
 			continue
 		}
 		if heard != nil && !heard[host.ParsePane(pane).Kind] {
+			continue
+		}
+		// nextIdle means that Codex left a real binding after a confirmed absence,
+		// so a later Codex appearance is a new generation that must not reclaim
+		// the old thread. A completely empty answer is also what a transient empty
+		// terminal inventory looks like; host evidence decides whether the absence
+		// is knowable. Without it, arming here would exclude the pane's own live
+		// thread when the next snapshot lists it again.
+		if !allowIdle(pane) {
 			continue
 		}
 		nextIdle[pane] = bound
@@ -261,8 +300,9 @@ func (t *PaneTracker) Observe(
 	pidOf func(host.Agent) (int, string, time.Time),
 	heard map[string]bool,
 	now time.Time,
+	idleAllowed ...func(pane string) bool,
 ) (restarted map[string]string, left []string) {
-	update, restarted, left := t.PlanObserve(codex, allBound, starting, pidOf, heard, now)
+	update, restarted, left := t.PlanObserve(codex, allBound, starting, pidOf, heard, now, idleAllowed...)
 	t.mu.Lock()
 	guessed := t.guessed
 	unknown := t.unknownIdentity

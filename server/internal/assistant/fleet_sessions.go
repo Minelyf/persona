@@ -788,7 +788,7 @@ func (s *Service) fleetSessionLookup(ctx context.Context, p assistantwire.FleetS
 		return miss, err
 	}
 	mark, cfg := s.archiveMark(), s.settings(ctx)
-	row, ok, err := fleetinventory.LookupRow(ctx, m.ID, sid, s.readNodeSession, s.archivedRow, s.historyLogicalConversation,
+	row, ok, err := fleetinventory.LookupRow(ctx, m.ID, sid, s.readNodeSession, s.archivedRow, s.HistoryLogicalConversation,
 		func() []proto.Session { return s.preserveOfflineConversations(ctx, cfg, m.ID, nil) },
 		func(row proto.Session) (proto.Session, bool, error) {
 			return s.listedRowLedger(ctx, m.ID, row, mark, true)

@@ -48,8 +48,10 @@ struct PersonaKitAppSideTests {
     @Test func mermaidLoadsWithTheFirstDiagramOnly() throws {
         let htmlURL = try #require(Bundle.main.url(forResource: "render", withExtension: "html"))
         let jsURL = try #require(Bundle.main.url(forResource: "render", withExtension: "js"))
+        let mermaidURL = try #require(Bundle.main.url(forResource: "mermaid.min", withExtension: "js"))
         let html = try String(contentsOf: htmlURL, encoding: .utf8)
         let js = try String(contentsOf: jsURL, encoding: .utf8)
+        #expect(FileManager.default.fileExists(atPath: mermaidURL.path))
         #expect(html.range(of: #"<script[^>]*mermaid"#, options: .regularExpression) == nil)
         #expect(js.contains("script.src = \"mermaid.min.js\""))
         #expect(js.range(of: #"renderMermaid = async [^{]*\{\s*await loadMermaid\(\);"#, options: .regularExpression) != nil)

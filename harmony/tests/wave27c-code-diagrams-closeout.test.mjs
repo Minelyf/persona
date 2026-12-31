@@ -162,7 +162,7 @@ test('1. ChatCode token highlighting and MarkdownText unified code card + wrap +
   assert.ok(markdownSrc.includes('this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None'));
 });
 
-test('2. MathMarkdown rewrite, Markdown.ts inline math parsing, and MarkdownRenderCache / ArkWeb sandbox contracts', () => {
+test('2. MathMarkdown rewrite, Markdown.ts inline math parsing, and MarkdownRenderCache / ArkWeb sandbox contracts', async () => {
   const sample = 'Formula $E = mc^2$ and cost is $5 or $10.\n\n$$\n\\sum_{i=1}^{n} w_i = 1\n$$\n\n```ts\nconst price = "$not_math$";\n```\n\n```mermaid\nflowchart TD\n  A --> B\n```';
   const rewritten = rewriteMathMarkdown(sample);
   assert.ok(rewritten.includes(mathUriForTex('E = mc^2')), 'inline math rewritten to persona-math URI');
@@ -216,15 +216,30 @@ test('2. MathMarkdown rewrite, Markdown.ts inline math parsing, and MarkdownRend
   assert.ok(formatMathFallback('\\frac{a}{b} \\le \\infty').includes('≤ ∞'));
   assert.equal(extractMermaidSummary('%% comment\nflowchart TD\n  A --> B'), 'flowchart TD');
 
-  for (const asset of ['KaTeX-LICENSE.txt', 'katex.min.css', 'katex.min.js', 'mermaid-LICENSE.txt', 'mermaid.min.js', 'render.html', 'render.js']) {
+  for (const asset of ['KaTeX-LICENSE.txt', 'katex.min.css', 'katex.min.js', 'mermaid-LICENSE.txt', 'render.html', 'render.js']) {
     assert.ok(existsSync(new URL('../entry/src/main/resources/rawfile/render/' + asset, import.meta.url)), `missing rawfile asset: ${asset}`);
   }
+  const sharedMermaidArchive = new URL('../../spec/render/mermaid.min.js.gz', import.meta.url);
+  assert.ok(existsSync(sharedMermaidArchive), 'missing shared compressed Mermaid archive: spec/render/mermaid.min.js.gz');
+  const { gunzipSync } = await import('node:zlib');
+  const { createHash } = await import('node:crypto');
+  const mermaidBytes = gunzipSync(readFileSync(sharedMermaidArchive));
+  assert.equal(
+    createHash('sha256').update(mermaidBytes).digest('hex'),
+    '336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3',
+    'shared Mermaid archive must decompress to the exact pinned Mermaid 12.3.0 bundle'
+  );
+  const hvigorEntrySrc = readFile('entry/hvigorfile.ts');
+  assert.ok(hvigorEntrySrc.includes('prepareSharedRenderAssets'), 'hvigorfile.ts must materialize shared mermaid.min.js before build');
+  assert.ok(hvigorEntrySrc.includes('spec/render/mermaid.min.js.gz'));
   const renderHtml = readFileSync(new URL('../entry/src/main/resources/rawfile/render/render.html', import.meta.url), 'utf8');
   const renderJs = readFileSync(new URL('../entry/src/main/resources/rawfile/render/render.js', import.meta.url), 'utf8');
   assert.equal(/<script[^>]*mermaid/i.test(renderHtml), false, 'mermaid.min.js must not load eagerly in render.html');
   assert.ok(renderJs.includes('script.src = "mermaid.min.js"'));
   assert.match(renderJs, /renderMermaid\s*=\s*async\s*[^{]*\{\s*await loadMermaid\(\);/);
-  assert.ok(readFileSync(new URL('../../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8').includes('harmony/entry/src/main/resources/rawfile/render'));
+  const notices = readFileSync(new URL('../../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+  assert.ok(notices.includes('harmony/entry/src/main/resources/rawfile/render'));
+  assert.ok(notices.includes('spec/render/mermaid.min.js.gz'));
 
   const hostSrc = readEts('components/MarkdownRenderHost.ets');
   assert.ok(hostSrc.includes('incognitoMode: false'));

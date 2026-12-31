@@ -245,7 +245,7 @@ func (s *Service) archivedTodoRerunPrompt(ctx context.Context, todo Todo) string
 	read, cancel := context.WithTimeout(ctx, todoHandoffTranscriptTimeout)
 	defer cancel()
 	var opening historyPage
-	if err := s.physicalHistoryCall(read, first.MachineID, DeviceSessionItems, map[string]any{
+	if err := s.PhysicalHistoryCall(read, first.MachineID, DeviceSessionItems, map[string]any{
 		"session_id": first.SessionID, "from_seq": 1, "through_seq": 2, "lazy_images": true,
 	}, &opening); err != nil {
 		return ""

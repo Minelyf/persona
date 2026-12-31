@@ -113,6 +113,8 @@ TABLE = (
         (("spec/fixtures/*",), ()),
         # test_gen_tokens.py and test_gen_icon_meanings.py, in the suites below.
         (("spec/tokens/*", "spec/icons/*"), ()),
+        # Shared compressed Mermaid bundle (spec/render/mermaid.min.js.gz), checked by test_extract_mermaid.py below.
+        (("spec/render/*",), ()),
         # test_cross_client_tracking.py, in the suites below.
         (("spec/cross-client-tracking.yaml",), ()),
         (("server/internal/*/*", "server/cmd/*/*", "server/scripts/*/*"), ("go-package",)),
@@ -236,6 +238,12 @@ TABLE = (
           "scripts/diag/stream-scroll/run-ios.sh", "scripts/release/release.sh", "scripts/ci/apple.sh",
           "native/iphone-bridge/build.sh"), ("scripts/test/test_apple_dev_build.py",)),
         (("native/app-core/scripts/build-apple.sh",), ("scripts/test/test_app_core_apple_build.py",)),
+    ),
+    # Shared Mermaid bundle (spec/render/mermaid.min.js.gz): verified by extract_mermaid and bundle privacy tests.
+    (
+        (("spec/render/*", "scripts/assets/extract_mermaid.py", "apple/project.yml",
+          "android/core/designsystem/build.gradle.kts", "harmony/entry/hvigorfile.ts"),
+         ("scripts/assets/test_extract_mermaid.py", "scripts/release/test_check_bundle_privacy.py")),
     ),
     # test_gen_tokens.py checks the token sources against the iOS values and the committed Android Tokens.kt (#4209).
     (

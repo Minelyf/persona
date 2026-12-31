@@ -835,17 +835,17 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 }
 
 // Forwarders for the files that still use logical history's old root names; they are the move's debt, listed in
-// logicalhistory.map's header. visibleSegments and physicalHistoryCall serve files of the to-do, task and supervise
+// logicalhistory.map's header. visibleSegments and PhysicalHistoryCall serve files of the to-do, task and supervise
 // lane (#19908: supervise_owner_result.go, todo_context_snapshot.go) until that lane can name the component, and
 // visibleSegments also conversations_switch_fresh_segment_test.go, whose import of the component would add a root
-// test line. physicalHistoryCall, logicalHistoryPage and logicalFullItem serve the topics component's adapter
+// test line. PhysicalHistoryCall, logicalHistoryPage and logicalFullItem serve the topics component's adapter
 // (kernel/assembly/topics.go), and logicalPageLimit, a one-line copy over histguard's, the root's topics test
 // (conversation_topics_test.go), until those files are next edited.
 func visibleSegments(c *db.LogicalConversation) []logwire.Segment {
 	return logicalhistory.VisibleSegments(c)
 }
 
-func (s *Service) physicalHistoryCall(ctx context.Context, machine, method string, p any, out any) error {
+func (s *Service) PhysicalHistoryCall(ctx context.Context, machine, method string, p any, out any) error {
 	return s.logicalHistory().PhysicalCall(ctx, machine, method, p, out)
 }
 

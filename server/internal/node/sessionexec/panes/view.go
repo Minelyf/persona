@@ -90,6 +90,36 @@ func (s *state) set(pane, session string) {
 // Session is the session bound to pane, "" for none.
 func (s *state) Session(pane string) string { return s.rows[pane].session }
 
+// IdlePaneAllowed reports whether an absent Codex pane is a confirmed exit or
+// closure rather than an empty/incomplete host answer. A pane still listed by
+// the layout proves Codex left its terminal; a non-empty pane list that no
+// longer names it proves the terminal went away. A layout with agent rows but
+// no pane inventory keeps the previous assumption, as does a host with no
+// layout at all. Only an empty layout beside no agent rows is ambiguous: the
+// host may have returned a transient empty terminal list, so it does not
+// confirm an idle exit.
+func (s *state) IdlePaneAllowed(pane string) bool {
+	kind := host.ParsePane(pane).Kind
+	layout, ok := s.layouts[kind]
+	if !ok {
+		return true
+	}
+	for p := range layout.Panes() {
+		if p.PaneID == pane {
+			return true
+		}
+	}
+	if layout.PaneCount() > 0 {
+		return true
+	}
+	for _, a := range s.hostRows[kind] {
+		if a.PaneID != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // PaneOf is the pane bound to session, "" for none. Of several (a scan's rename) it is first if that is one, else the
 // lowest.
 func (s *state) PaneOf(session, first string) (pane string) {

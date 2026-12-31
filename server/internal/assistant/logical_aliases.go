@@ -22,9 +22,9 @@ func (s *Service) physicalLogicalConversation(ctx context.Context, st logicalhis
 	return conversationhistory.PhysicalConversation(ctx, st.LogicalConversation, s.physicalAliases(machine), session)
 }
 
-// historyLogicalConversation is the logical conversation machine's physical session sid belongs to; nil without one
+// HistoryLogicalConversation is the logical conversation machine's physical session sid belongs to; nil without one
 // or without a store that keeps them.
-func (s *Service) historyLogicalConversation(ctx context.Context, machine, sid string) (*db.LogicalConversation, error) {
+func (s *Service) HistoryLogicalConversation(ctx context.Context, machine, sid string) (*db.LogicalConversation, error) {
 	if logical, ok := s.store().(logicalhistory.LogicalConversationStore); ok {
 		return s.physicalLogicalConversation(ctx, logical, machine, sid)
 	}

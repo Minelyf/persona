@@ -4,10 +4,10 @@ package node
 
 import (
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -46,26 +46,8 @@ func TestCodexAssistantWindowsExtendedLengthRolloutPath(t *testing.T) {
 	}
 
 	// Simulate state_5.sqlite reporting \\?\... on a subsequent registerCodexAppThreads pass.
-	codexAppDBs.Lock()
-	prev := codexAppDBs.byHome[home]
-	codexAppDBs.byHome[home] = &codexAppDB{
-		at:       time.Now(),
-		realHome: home,
-		gen:      1,
-		byID: map[string]codexAppThread{
-			threadID: {ID: threadID, RolloutPath: verbatimRollout, Cwd: verbatimCwd, Originator: "persona", Source: "vscode"},
-		},
-	}
-	codexAppDBs.Unlock()
-	t.Cleanup(func() {
-		codexAppDBs.Lock()
-		if prev == nil {
-			delete(codexAppDBs.byHome, home)
-		} else {
-			codexAppDBs.byHome[home] = prev
-		}
-		codexAppDBs.Unlock()
-	})
+	seedCodexAppRows(home, map[string]appdb.Thread{threadID: {ID: threadID, RolloutPath: verbatimRollout, Cwd: verbatimCwd, Originator: "persona", Source: "vscode"}}, nil, nil)
+	t.Cleanup(func() { appdb.StateRows.Invalidate(home) })
 
 	n.registerCodexAppThreads(home, nil)
 	if src, ok := n.codexSource(sid); !ok || src.path != rollout {

@@ -5,6 +5,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"os"
 	"path/filepath"
 	"testing"
@@ -300,7 +301,7 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 			if got := n.resolvedCodexAssistantDir(testThread, cwd, nil); got != "" {
 				t.Fatalf("omitted manager_id accepted stored directory %q", got)
 			}
-			if _, err := request(t, n, "session.send", map[string]any{"session_id": testThread, "text": "continue"}); !errors.Is(err, errAssistantDirectoryUnverified) {
+			if _, err := request(t, n, "session.send", map[string]any{"session_id": testThread, "text": "continue"}); !errors.Is(err, codexhome.ErrAssistantDirectoryUnverified) {
 				t.Fatalf("send returned %v", err)
 			}
 			requireNoOfflineCodexFrames(t, trace)

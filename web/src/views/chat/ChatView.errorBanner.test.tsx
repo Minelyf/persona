@@ -960,6 +960,30 @@ describe("a turn the safeguards refused in a Persona chat", () => {
     expect(button(banner(), "换个模型")).toBeUndefined();
     expect(button(banner(), "重新发送")).toBeUndefined();
   });
+
+  it("keeps the composer stopped-turn banner and both refusal notices without duplicating the timeline error (#51638)", async () => {
+    const ts = "2024-04-15T09:03:00Z";
+    refused({ turn_error_kind: "user", state_since: ts, updated_at: ts });
+    transcript.items = [
+      { ...msg("demo-1#0", 1, "user", "Adjust a button"), ts, turn_id: "same" },
+      { ...msg("demo-2#0", 2, "assistant", REFUSED), is_error: true, ts, turn_id: "same" },
+      { id: "demo-3#0", seq: 3, role: "system", kind: "notice", model_refusal: { subtype: "model_refusal_no_fallback" }, ts: "2024-04-15T09:03:01Z", turn_id: "same" },
+      { id: "demo-4#0", seq: 4, role: "system", kind: "notice", model_refusal: { subtype: "model_refusal_no_fallback" }, ts: "2024-04-15T09:03:02Z", turn_id: "same" },
+    ];
+    await draw(true);
+    await waitFor(() => {
+      expect(banner()).not.toBeNull();
+      expect(host.querySelectorAll('[data-testid="refusal-notice"]')).toHaveLength(2);
+    });
+    expect(inChat()).toBeNull();
+    expect(bodies).toHaveLength(0);
+
+    act(() => banner()!.querySelector<HTMLButtonElement>('[aria-label="关闭错误提示"]')!.click());
+    await waitFor(() => expect(banner()).toBeNull());
+    expect(host.querySelectorAll("[data-chat-content] [data-error-notice]")).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="refusal-notice"]')).toHaveLength(2);
+    expect(bodies).toHaveLength(0);
+  });
 });
 
 it("reads the assistant catalog for an embedded assistant chat's reply aliases", async () => {

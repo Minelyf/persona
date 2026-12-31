@@ -6056,8 +6056,10 @@ function getQueue(pid) {
   checkQueue(toAgyId(pid));
   const queue = queuedTurns.get(pid);
   if (!queue?.length) {
-    // A caller that still shows queued messages read a stale list: publish the empty queue now (#33727).
-    rt.sessionsChanged(0);
+    // A caller that still shows queued messages read a stale list: publish the empty queue now, for Send now and
+    // queue edits alike (#33727). The list is likely the one sent last, which the runtime does not send twice:
+    // pushNow clears that memory so the list goes out again (#51589).
+    void rt.pushNow();
     throw new RpcError("Nothing is queued for the conversation", "nothing_queued");
   }
   return queue;

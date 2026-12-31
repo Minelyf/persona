@@ -1,5 +1,10 @@
 # larkx changelog
 
+## 0.33.2 - 2026-12-31
+
+- Implement the process extension protocol `drain` method (`drain`, `status`, `resume`) so `extmgr` can gracefully drain in-flight `/agent` handovers during upgrades and shutdowns: new `/agent` triggers pause while draining, in-flight `_hand_over` tasks are waited on up to the drain deadline, and `resume` re-enables triggers and replays any deferred pending handovers.
+- Persist pending `/agent` handovers in `larkx.db` (`pending_agent_handovers`) until `channel.receive` succeeds or exhausts retries, and automatically recover still-fresh pending handovers (within the 10-minute freshness window) after restart/sign-in restoration while pruning expired entries and relying on hub-side per-message-ID admission deduplication to avoid duplicate execution.
+
 ## 0.33.1 - 2026-12-31
 
 - Switch the local SQLite cache to WAL mode with `busy_timeout=5000` and `synchronous=NORMAL`, so long-connection reads, history/feed catch-up writes and concurrent inbox queries no longer fail with `database is locked`. `secure_delete=ON` stays enabled; pruning runs `VACUUM` followed by `wal_checkpoint(TRUNCATE)`, and closing checkpoints the WAL, so deleted message plaintext is removed from both the main database and the `-wal` sidecar.

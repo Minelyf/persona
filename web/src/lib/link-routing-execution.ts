@@ -148,6 +148,20 @@ function loopbackTunnelURL(url: string, localPort: number): string | undefined {
 }
 
 /**
+ * Release a listener after a failed browser launch only when this call exclusively created it and the shell offers the
+ * conditional close. An absent `reused` (older shell) or a reused/active listener may be shared with other tabs, so it
+ * is left to idle reclamation instead of being destroyed.
+ */
+async function releaseExclusiveTunnel(
+  tunnel: NonNullable<DesktopBridge["portTunnel"]>,
+  request: { readonly machineId: string; readonly port: number },
+  reused: boolean | undefined,
+): Promise<void> {
+  if (reused !== false || !tunnel.closeIfUnused) return;
+  await tunnel.closeIfUnused(request).catch(() => undefined);
+}
+
+/**
  * Open an in-app routed link with interaction convergence: on the Desktop shell, a URL with a tunnelable port first
  * opens through a 127.0.0.1 loopback tunnel in the local browser; pure Web, older shells without the bridge, and
  * any tunnel refusal or failure fall back to the in-app remote browser preview without losing the link.
@@ -157,11 +171,12 @@ export async function openLinkInAppOrTunnel(args: InAppOpenArgs): Promise<"tunne
   const bridge = desktopTunnelBridge();
   if (port !== undefined && bridge) {
     try {
-      const opened = await bridge.portTunnel.open({ machineId: args.machineId, port });
+      const request = { machineId: args.machineId, port };
+      const opened = await bridge.portTunnel.open(request);
       if (opened.ok) {
         const local = loopbackTunnelURL(args.url, opened.localPort);
         if (local && (await openInLocalBrowser(local)).ok) return "tunnel";
-        await bridge.portTunnel.close({ machineId: args.machineId, port }).catch(() => undefined);
+        await releaseExclusiveTunnel(bridge.portTunnel, request, opened.reused);
       }
     } catch {
       // Fall back to the remote browser preview below; the bridge must never block opening the link.

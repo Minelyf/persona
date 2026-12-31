@@ -296,7 +296,8 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
         {handoff.waitingPrerequisiteLine}
       </span>
     ) : null;
-  } else if (handoff.startingFromQueue && !placement) {
+  // A completed prerequisite stays on the plan after the task has started working.
+  } else if (handoff.startingFromQueue && !placement && !narrowPhase) {
     word = t("assistant-tasks.starting_agent");
     wordState = "starting";
   } else if (queued || placement) {

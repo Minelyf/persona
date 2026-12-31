@@ -107,6 +107,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly portTunnel?: {
     readonly open: (value: unknown) => Promise<DesktopPortTunnelResult>;
     readonly close: (value: unknown) => void;
+    readonly closeIfUnused?: (value: unknown) => void;
     readonly closeAll: () => void;
   };
   /** macOS Cmd+W close-request coordinator for this Hub view. */
@@ -256,7 +257,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   (window as unknown as NodeJS.EventEmitter).on("desktop-background", onBackground);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const handlers = ["desktop:switch-hub", "desktop:hub-sign-in-take", "desktop:hub-sign-in-forget", "desktop:pair-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url", "desktop:port-tunnel-open", "desktop:port-tunnel-close"];
+  const handlers = ["desktop:switch-hub", "desktop:hub-sign-in-take", "desktop:hub-sign-in-forget", "desktop:pair-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url", "desktop:port-tunnel-open", "desktop:port-tunnel-close", "desktop:port-tunnel-close-if-unused"];
   const listeners: Array<[string, Parameters<typeof ipc.on>[1]]> = [];
   const listen = (name: string, handler: Parameters<typeof ipc.on>[1]) => {
     listeners.push([name, handler]);
@@ -313,6 +314,12 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     const parsed = parsePortTunnelRequest(request);
     if (!parsed) return;
     deps.portTunnel.close(parsed);
+  });
+  ipc.handle("desktop:port-tunnel-close-if-unused", (event, request: unknown) => {
+    if (!authorized(event) || !deps.portTunnel?.closeIfUnused) return;
+    const parsed = parsePortTunnelRequest(request);
+    if (!parsed) return;
+    deps.portTunnel.closeIfUnused(parsed);
   });
   listen("desktop:hub-roster", (event, report: unknown) => { if (authorized(event)) deps.setHubRoster?.(report); });
   listen("desktop:hub-rosters", event => { event.returnValue = authorized(event) ? deps.hubRosters?.() ?? [] : []; });

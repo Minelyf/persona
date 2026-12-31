@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS command_threads (
 CREATE TABLE IF NOT EXISTS reactions (
   account TEXT NOT NULL DEFAULT '', id TEXT NOT NULL, mine TEXT NOT NULL DEFAULT '[]',
   checked_at REAL NOT NULL DEFAULT 0, PRIMARY KEY (account, id));
+CREATE TABLE IF NOT EXISTS pending_agent_handovers (
+  id TEXT PRIMARY KEY, account TEXT NOT NULL, chat TEXT NOT NULL, payload TEXT NOT NULL,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS pending_agent_handovers_account ON pending_agent_handovers (account, created_at);
 """
 
 
@@ -755,6 +759,7 @@ class Store:
             self._db.execute("DELETE FROM guest_pace WHERE updated_at < ?", (before_at,))
             self._db.execute("DELETE FROM reaction_triggers WHERE created_at < ?",
                              (min(before_at, time.time() - REACTION_TRIGGER_KEEP_SECONDS),))
+            self._db.execute("DELETE FROM pending_agent_handovers WHERE created_at < ?", (before_at,))
             self._db.execute("DELETE FROM meta WHERE key GLOB 'route:*' AND substr(key, 7) NOT IN (SELECT id FROM messages)")
             self._db.commit()
             if gone > 0:
@@ -1202,6 +1207,61 @@ class Store:
 
     def agent_delivery_mode(self, request_id):
         return self._one("SELECT * FROM agent_delivery_modes WHERE request = ?", str(request_id))
+
+    def save_pending_agent_handover(self, msg_id, account, chat, payload, created_at):
+        """Persist an in-flight /agent handover so an unexpected restart can recover it within the freshness window."""
+        self._do(
+            "INSERT INTO pending_agent_handovers (id, account, chat, payload, created_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET account = excluded.account, chat = excluded.chat,"
+            " payload = excluded.payload, created_at = excluded.created_at",
+            str(msg_id), str(account or ""), str(chat or ""),
+            json.dumps(payload, ensure_ascii=False), float(created_at or 0),
+        )
+
+    def delete_pending_agent_handover(self, msg_id):
+        """Remove a pending /agent handover once channel.receive succeeds or terminates."""
+        self._do("DELETE FROM pending_agent_handovers WHERE id = ?", str(msg_id))
+
+    def pending_agent_handovers(self, account, min_created_at):
+        """Return still-fresh pending /agent handovers for account, oldest first."""
+        acct = str(account or "")
+        if not acct:
+            return []
+        rows = self._all(
+            "SELECT id, account, chat, payload, created_at FROM pending_agent_handovers"
+            " WHERE account = ? AND created_at >= ? ORDER BY created_at ASC, id ASC",
+            acct, float(min_created_at or 0),
+        )
+        out = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except (TypeError, ValueError):
+                self.delete_pending_agent_handover(row["id"])
+                continue
+            if not isinstance(payload, dict):
+                self.delete_pending_agent_handover(row["id"])
+                continue
+            out.append({
+                "id": row["id"],
+                "account": row["account"],
+                "chat": row["chat"],
+                "payload": payload,
+                "created_at": row["created_at"],
+            })
+        return out
+
+    def prune_pending_agent_handovers(self, before_at):
+        """Drop expired pending /agent handover records older than before_at."""
+        return self._do("DELETE FROM pending_agent_handovers WHERE created_at < ?", float(before_at or 0))
+
+    def clear_pending_agent_handovers(self, account=None):
+        """Clear pending /agent handovers for one account (or all when account is None)."""
+        if account is None:
+            self._do("DELETE FROM pending_agent_handovers")
+        else:
+            self._do("DELETE FROM pending_agent_handovers WHERE account = ?", str(account))
 
     def finish_send(self, key, result, *, owner=None):
         self._do("UPDATE sends SET result = ? WHERE key = ? AND owner IS ? AND result IS NULL"

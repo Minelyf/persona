@@ -215,6 +215,9 @@ const portTunnel = Object.freeze({
   close(request: DesktopPortTunnelRequest): Promise<void> {
     return ipcRenderer.invoke("desktop:port-tunnel-close", request).catch(() => undefined) as Promise<void>;
   },
+  closeIfUnused(request: DesktopPortTunnelRequest): Promise<void> {
+    return ipcRenderer.invoke("desktop:port-tunnel-close-if-unused", request).catch(() => undefined) as Promise<void>;
+  },
 }) satisfies DesktopPortTunnel;
 const terminalLocal = Object.freeze({
   prepare(target) {

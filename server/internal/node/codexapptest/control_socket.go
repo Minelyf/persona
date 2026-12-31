@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testhome"
 )
@@ -38,7 +39,7 @@ type SocketRegistry struct {
 
 func listen(t *testing.T, socket string) net.Listener {
 	t.Helper()
-	ln, err := net.Listen("unix", socket)
+	ln, err := osproc.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}

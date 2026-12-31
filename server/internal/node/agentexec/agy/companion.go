@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -346,4 +347,45 @@ func FillFromCompanion(s, row *proto.Session) {
 			s.SetContextBreakdown(bd)
 		}
 	}
+}
+
+// MergeNewerBackground supplements a companion-merged pane row with running background tasks
+// already recorded in the local transcript after the companion's last snapshot. A companion
+// snapshot at or after a task's start (or without a timestamp, as after a native rewind cut)
+// stays authoritative so abandoned pre-rewind tasks never reappear.
+func MergeNewerBackground(s *proto.Session, companionUpdatedAt, transcriptModTime time.Time, tasks BackgroundTasks) bool {
+	if s == nil || BackgroundStopped(s.Status) || companionUpdatedAt.IsZero() || !transcriptModTime.After(companionUpdatedAt) {
+		return false
+	}
+	running := tasks.Running()
+	if len(running) == 0 || len(s.Background) >= BackgroundMaxRunning {
+		return false
+	}
+	seen := make(map[proto.BackgroundTaskID]bool, len(s.Background))
+	for _, existing := range s.Background {
+		if existing.ID != "" {
+			seen[existing.ID] = true
+		}
+	}
+	added := false
+	for _, task := range running {
+		if len(s.Background) >= BackgroundMaxRunning {
+			break
+		}
+		if task.StartedAt.IsZero() || !task.StartedAt.After(companionUpdatedAt) {
+			continue
+		}
+		if task.ID != "" && seen[task.ID] {
+			continue
+		}
+		if !added {
+			s.Background = slices.Clip(s.Background)
+		}
+		s.Background = append(s.Background, task)
+		if task.ID != "" {
+			seen[task.ID] = true
+		}
+		added = true
+	}
+	return added
 }

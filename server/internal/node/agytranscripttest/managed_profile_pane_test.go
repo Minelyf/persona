@@ -294,3 +294,155 @@ func TestManagedAgyProfileIdleCompactPaneMergeAndOrcaSubagent(t *testing.T) {
 		t.Fatalf("remote subagent unexpectedly treated as local Orca worker: (AgentIntroduced=%v, IsSubagent=%v)", remSub.AgentIntroduced(), remSub.IsSubagent)
 	}
 }
+
+func TestLiveAgyPaneMergesNewerLocalBackgroundBeforeCompanionRefresh(t *testing.T) {
+	home := newAgyFixtureHome(t, ".gemini/antigravity-cli")
+	dir := home.dir
+	agyDir := filepath.Join(dir, ".gemini", "antigravity-cli")
+
+	const (
+		paneID   = "%agy-lagging-bg-pane"
+		paneConv = "11111111-2222-4333-8444-555555555599"
+		compSID  = "agy-" + paneConv
+	)
+
+	at := time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC)
+	compUpdated := at
+	taskStarted := at.Add(10 * time.Second)
+	transcriptMod := at.Add(12 * time.Second)
+
+	logsDir := filepath.Join(agyDir, "brain", paneConv, ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcriptPath := filepath.Join(logsDir, "transcript_full.jsonl")
+	transcriptBody := "" +
+		`{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + taskStarted.Format(time.RFC3339) + `","tool_calls":[{"name":"run_command","args":{"CommandLine":"pnpm test"}}]}` + "\n" +
+		`{"step_index":1,"type":"GENERIC","status":"RUNNING","created_at":"` + taskStarted.Format(time.RFC3339) + `","content":"Tool is running as a background task with task id: ` + paneConv + `/task-1\nTask Description: Run tests"}` + "\n"
+	if err := os.WriteFile(transcriptPath, []byte(transcriptBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(transcriptPath, transcriptMod, transcriptMod); err != nil {
+		t.Fatal(err)
+	}
+
+	sock := filepath.Join(dir, "herdr.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := map[string]any{
+		"snapshot": map[string]any{
+			"workspaces": []any{},
+			"tabs":       []any{},
+			"panes":      []any{},
+			"agents": []any{map[string]any{
+				"agent":                   "agy",
+				"agent_status":            proto.StatusDone,
+				"pane_id":                 paneID,
+				"tab_id":                  "w1:t1",
+				"workspace_id":            "w1",
+				"cwd":                     dir,
+				"terminal_title_stripped": "agy",
+				"terminal_title":          "agy",
+				"agent_session": map[string]any{
+					"kind":   "id",
+					"value":  paneConv,
+					"source": "herdr:antigravity_cli",
+					"agent":  "agy",
+				},
+			}},
+		},
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				line, err := bufio.NewReader(conn).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID     any    `json:"id"`
+					Method string `json:"method"`
+				}
+				if json.Unmarshal(line, &req) != nil {
+					return
+				}
+				var result any = map[string]any{}
+				if req.Method == "session.snapshot" {
+					result = snapshot
+				}
+				b, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
+				_, _ = conn.Write(append(b, '\n'))
+			}(c)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+
+	cfg := node.LocalConfig{
+		DataDir:     dir,
+		AttachPath:  filepath.Join(dir, "attach.sock"),
+		HookPath:    filepath.Join(dir, "node.sock"),
+		RuntimePath: filepath.Join(dir, "runtime.sock"),
+	}
+	f := startNodeRPC(t, nodeRPCOptions{
+		peerName:    "lagging-bg-pane-manager",
+		callTimeout: 15 * time.Second,
+		serve: func(ctx context.Context, host *node.Node, device net.Conn) error {
+			return node.ServeStandalone(ctx, host, cfg, device, device)
+		},
+	})
+
+	// Companion still holds a pre-command snapshot without agy_pane_background.
+	dialFakeRuntime(t, cfg.RuntimePath, "default-agy",
+		map[string]any{
+			"runtime":  "agy",
+			"agent":    "agy",
+			"data_dir": agyDir,
+			"caps":     map[string]any{"send": true},
+		},
+		[]any{
+			map[string]any{
+				"session_id":         compSID,
+				"agent":              "agy",
+				"source_instance_id": "agy",
+				"cwd":                dir,
+				"status":             "done",
+				"updated_at":         compUpdated.Format(time.RFC3339),
+			},
+		},
+		nil,
+	)
+
+	var out struct {
+		Sessions []proto.Session `json:"sessions"`
+	}
+	if err := f.call("sessions.list", struct{}{}, &out); err != nil {
+		t.Fatalf("sessions.list: %v", err)
+	}
+	var pane proto.Session
+	var found bool
+	for _, s := range out.Sessions {
+		if s.PaneID == paneID {
+			pane, found = s, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("live pane %q missing from sessions.list: %+v", paneID, out.Sessions)
+	}
+	if len(pane.Background) != 1 || pane.Background[0].ID != paneConv+"/task-1" || pane.Background[0].Kind != proto.BackgroundTaskKindShell {
+		t.Fatalf("pane.Background = %+v, want 1 merged shell task from newer local transcript", pane.Background)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 )
 
@@ -199,5 +200,41 @@ func TestRuntimePipeHandoverFileLifecycle(t *testing.T) {
 	ClearRuntimePipeHandover(dir)
 	if afterClear, err := TakeRuntimePipeHandover(dir); err != nil || afterClear != "" {
 		t.Fatalf("after clear = (%q, %v), want empty", afterClear, err)
+	}
+}
+
+func TestMergeNewerBackgroundSupplementsLaggingCompanion(t *testing.T) {
+	base := time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC)
+	older := proto.BackgroundTask{ID: "conv/task-1", Kind: proto.BackgroundTaskKindShell, Command: "old", StartedAt: base.Add(-10 * time.Second)}
+	newer := proto.BackgroundTask{ID: "conv/task-2", Kind: proto.BackgroundTaskKindShell, Command: "pnpm test", StartedAt: base.Add(5 * time.Second)}
+	tasks := NewBackgroundTasks([]proto.BackgroundTask{older, newer}, nil)
+
+	// Lagging companion snapshot before the newer run_command started: only the newer task is merged.
+	s := proto.Session{Status: proto.StatusDone}
+	if !MergeNewerBackground(&s, base, base.Add(6*time.Second), tasks) {
+		t.Fatal("expected lagging companion row to merge newer local background task")
+	}
+	if len(s.Background) != 1 || s.Background[0].ID != newer.ID {
+		t.Fatalf("Background = %+v, want only %q", s.Background, newer.ID)
+	}
+	// Idempotent on second call (no duplicate entry).
+	if MergeNewerBackground(&s, base, base.Add(6*time.Second), tasks) {
+		t.Fatal("expected duplicate task not to be added again")
+	}
+
+	// Zero companion timestamp (e.g. full rewind cut) or up-to-date companion must not resurrect tasks.
+	rewound := proto.Session{Status: proto.StatusDone}
+	if MergeNewerBackground(&rewound, time.Time{}, base.Add(6*time.Second), tasks) || len(rewound.Background) != 0 {
+		t.Fatalf("zero companion timestamp resurrected tasks: %+v", rewound.Background)
+	}
+	fresh := proto.Session{Status: proto.StatusDone}
+	if MergeNewerBackground(&fresh, base.Add(10*time.Second), base.Add(10*time.Second), tasks) || len(fresh.Background) != 0 {
+		t.Fatalf("up-to-date companion resurrected tasks: %+v", fresh.Background)
+	}
+
+	// Stopped pane status never merges running background tasks.
+	stopped := proto.Session{Status: proto.StatusOffline}
+	if MergeNewerBackground(&stopped, base, base.Add(6*time.Second), tasks) || len(stopped.Background) != 0 {
+		t.Fatalf("stopped pane merged running tasks: %+v", stopped.Background)
 	}
 }

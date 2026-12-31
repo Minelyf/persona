@@ -1279,6 +1279,48 @@ func TestAutomaticReworkKeepsProducerCheckout(t *testing.T) {
 	}
 }
 
+func TestReworkRequiresLatestWriterCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		linked    bool
+		latestCwd string
+	}{
+		{"linked reviewer, missing checkout", true, ""},
+		{"released reviewer, missing checkout", false, ""},
+		{"linked reviewer, latest checkout", true, "/latest"},
+		{"released reviewer, latest checkout", false, "/latest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testPipeline(t, 2)
+			p.Current, p.State = 1, assistantwire.RolePipelineStateRework
+			p.Stages[1].Worktree = true
+			p.StageSessions = []assistantwire.RolePipelineStageSession{
+				{StageIndex: 1, MachineID: "box", SessionID: "old", Cwd: "/old"},
+				{StageIndex: 1, MachineID: "box", SessionID: "writer", Cwd: tc.latestCwd, Worktree: true},
+				{StageIndex: 2, MachineID: "box", SessionID: "review", Cwd: "/review", ReadOnly: true},
+			}
+			rig := newRestartHandoffRig(t, p)
+			rig.active, rig.activeSession, rig.activeCwd = tc.linked, "review", "/test/.persona/assistant"
+			plan, err := PlanStageDispatch(t.Context(), rig.managerHost(), "t1", p, p.Current, time.Now())
+			if tc.latestCwd == "" {
+				if !errors.Is(err, ErrConflict) || plan != nil {
+					t.Fatalf("missing latest writer checkout: got plan %+v, error %v, want nil and ErrConflict", plan, err)
+				}
+				return
+			}
+			if err != nil || plan == nil {
+				t.Fatalf("expected a rework plan, got %+v, %v", plan, err)
+			}
+			if plan.Prev.Cwd != tc.latestCwd || !plan.Prev.Worktree {
+				t.Fatalf("expected the latest writer's worktree at %q, got %+v", tc.latestCwd, plan.Prev)
+			}
+			if plan.Target.Cwd != tc.latestCwd || !plan.Target.Worktree || plan.Resolved.Workdir != tc.latestCwd {
+				t.Fatalf("expected dispatch in %q, got target %+v, workdir %q", tc.latestCwd, plan.Target, plan.Resolved.Workdir)
+			}
+		})
+	}
+}
+
 func TestReworkDoesNotBorrowAnotherMachinesCheckout(t *testing.T) {
 	p := testPipeline(t, 2)
 	p.Current, p.State = 1, assistantwire.RolePipelineStateRework

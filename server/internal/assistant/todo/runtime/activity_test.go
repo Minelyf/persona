@@ -165,3 +165,47 @@ func TestAgyTerminalReadLabelsRequireNativeEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyTerminalLiveBackgroundIsWorkingNotUnknown(t *testing.T) {
+	names := map[string]string{proto.StateWorking: "working", proto.StateUnread: "unread", proto.StateUnknown: "unknown"}
+	shell := proto.BackgroundTask{ID: "conv/task-1", Kind: proto.BackgroundTaskKindShell, Command: "vitest"}
+
+	active := proto.Session{
+		Agent:             "agy",
+		PaneID:            "w1:p1",
+		Status:            proto.StatusDone,
+		State:             proto.StateWorking,
+		BackgroundWorking: true,
+		Background:        []proto.BackgroundTask{shell},
+	}
+	if todoruntime.UnverifiedAgyTurn(active) {
+		t.Fatal("active non-stalled background shell must not be masked as unverified")
+	}
+	if got := todoruntime.AgentsListState(active); got != proto.StateWorking {
+		t.Fatalf("AgentsListState(active bg) = %q, want %q", got, proto.StateWorking)
+	}
+	if got := todoruntime.AgentsListLabel(active, false, names); got != "working" {
+		t.Fatalf("AgentsListLabel(active bg) = %q, want working", got)
+	}
+
+	waiting := active
+	waiting.BackgroundWaiting = true
+	if !todoruntime.LiveBackgroundWork(waiting) || todoruntime.UnverifiedAgyTurn(waiting) {
+		t.Fatal("waiting non-stalled background shell must remain live and working")
+	}
+
+	stalled := proto.Session{
+		Agent:                  "agy",
+		PaneID:                 "w1:p1",
+		Status:                 proto.StatusDone,
+		State:                  proto.StateUnread,
+		Background:             []proto.BackgroundTask{shell},
+		BackgroundStalledSince: proto.UnixTime32Of(time.Now().Add(-5 * time.Minute)),
+	}
+	if todoruntime.LiveBackgroundWork(stalled) {
+		t.Fatal("stalled shell must not count as live background work")
+	}
+	if !todoruntime.UnverifiedAgyTurn(stalled) {
+		t.Fatal("unverified unread row with only a stalled shell must remain unverified")
+	}
+}

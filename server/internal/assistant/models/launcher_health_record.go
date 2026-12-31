@@ -1038,11 +1038,11 @@ func (c *Component) LauncherLimitTurnSettled(ctx context.Context, machine, sid s
 	if !ok || sess.Launcher == "" {
 		return
 	}
-	if (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) && strings.TrimSpace(sess.LastText) != "" {
-		if text, kind := c.host.LatestTurnError(sess); text == "" && kind == "" {
-			// A delayed settlement can reread an old reply after a metadata update; the durable review baseline
-			// distinguishes it from a different clean reply without an adjacent fleet snapshot.
-			c.recoverTerminalReviews(ctx, machine, []proto.Session{sess}, nil, true)
+	errText, errKind := c.host.LatestTurnError(sess)
+	if (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) && errText == "" && errKind == "" {
+		// An empty stop can establish a baseline for a newly reported start. Only a non-empty reply can recover.
+		c.recoverTerminalReviews(ctx, machine, []proto.Session{sess}, nil, true)
+		if strings.TrimSpace(sess.LastText) != "" {
 			agy := sess.Model != "" && (sess.Agent == "agy" || proto.IsAgyAccountLauncher(sess.Launcher))
 			var h LauncherHealth
 			if agy {
@@ -1063,7 +1063,6 @@ func (c *Component) LauncherLimitTurnSettled(ctx context.Context, machine, sid s
 			return
 		}
 	}
-	errText, _ := c.host.LatestTurnError(sess)
 	if observedModel := sessionObservedModel(&sess); observedModel != "" {
 		if kind, detail, ok := shortCooldownSessionFailure(sess, errText); ok {
 			c.recordModelCapacityCooldownAtWithKind(ctx, machine, sess.Launcher, sess.QuotaScope(), observedModel, sess.SessionID, kind, detail, sess.UpdatedAt, c.purposeHealth.clock())

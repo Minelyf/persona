@@ -457,7 +457,8 @@ describe("the main chat's opt-in disclosure", () => {
     expect(direction("main")).toBeNull();
     const compact = host.querySelector("[data-compact-main-chat]");
     expect(compact?.querySelector("[data-main-compact-badge]")?.textContent).toBe("2");
-    expect(compact?.querySelector('[data-main-compact-status] [data-state="working"]')).not.toBeNull();
+    // one mark on the small icon: the waiting count stands for it while something waits
+    expect(compact?.querySelector("[data-main-compact-status]")).toBeNull();
     act(() => { writeSidebarConversationTreeEnabled(false); });
     expect(compact?.querySelector("[data-main-compact-badge]")).toBeNull();
     expect(compact?.querySelector("[data-main-compact-status]")).toBeNull();

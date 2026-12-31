@@ -239,8 +239,9 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
       </div>
     );
   }
-  const compactMark = treeEnabled && busy ? "working" : pending === 0 ? ownMark : undefined;
-  const both = pending > 0 && Boolean(compactMark);
+  // One mark on the 28 px icon: the waiting count when something waits (the work it is doing is in its name and
+  // tooltip), else the working or own state mark. Two marks on one small icon overlapped.
+  const compactMark = pending > 0 ? undefined : treeEnabled && busy ? "working" : ownMark;
   return (
     <a
       data-compact-main-chat
@@ -259,10 +260,11 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
       <Icon name="home" size={16} stroke={1.8} />
       {result && <span className="absolute -bottom-1 -left-1 flex rounded-full bg-canvas"><UnseenResultMark small /></span>}
       {pending > 0 && (
-        <span data-main-compact-badge aria-hidden className={cx("absolute -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-surface px-1 text-[10.5px] font-semibold text-status-needs-ink tabular-nums shadow-hairline", both ? "end-0" : "-end-1")}>{pending}</span>
+        // just outside the icon's corner, cut out of the rail by a ring in its color
+        <span data-main-compact-badge aria-hidden className="absolute -top-1.5 -end-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-surface px-1 text-submeta leading-none font-semibold text-status-needs-ink tabular-nums ring-2 ring-canvas">{pending}</span>
       )}
       {compactMark && (
-        <span data-main-compact-status className={cx("absolute flex", both ? "bottom-0.5 end-0.5" : "-top-0.5 -end-0.5")}><StatusMark state={compactMark} waiting={waits} label={Boolean(waits)} title={waitTitle || undefined} /></span>
+        <span data-main-compact-status className="absolute -top-0.5 -end-0.5 flex"><StatusMark state={compactMark} waiting={waits} label={Boolean(waits)} title={waitTitle || undefined} /></span>
       )}
     </a>
   );

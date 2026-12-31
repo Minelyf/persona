@@ -33,6 +33,7 @@ interface FakeHubOptions {
   readonly closeAfterFirstEcho?: boolean;
   readonly greeting?: Buffer;
   readonly closeAfterGreeting?: boolean;
+  readonly requireGrant?: boolean;
 }
 
 interface FakeHub {
@@ -41,6 +42,9 @@ interface FakeHub {
   readonly upgrades: string[];
   readonly frames: Buffer[];
   readonly sockets: Set<Socket>;
+  clearGrants(): void;
+  setOpenStatus(status: number | undefined): void;
+  setDelayMs(ms: number | undefined): void;
   close(): Promise<void>;
 }
 
@@ -65,6 +69,10 @@ function frame(opcode: number, payload: Buffer): Buffer {
 
 function startFakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
   const machines = options.machines ?? ["m1"];
+  let openStatus = options.openStatus;
+  let machinesStatus = options.machinesStatus;
+  let delayMs = options.delayMs;
+  const grants = options.requireGrant ? new Set<string>() : undefined;
   const requests: FakeHub["requests"] = [];
   const upgrades: string[] = [];
   const frames: Buffer[] = [];
@@ -87,8 +95,8 @@ function startFakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
           return;
         }
         if (req.method === "GET" && req.url === "/api/v1/machines") {
-          if (options.machinesStatus) {
-            reply(options.machinesStatus, { error: "machines failed" });
+          if (machinesStatus) {
+            reply(machinesStatus, { error: "machines failed" });
             return;
           }
           reply(200, { machines: machines.map((id) => ({ id })) });
@@ -96,14 +104,16 @@ function startFakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
         }
         const open = /^\/api\/v1\/machines\/([^/]+)\/ports\/(\d+)\/open$/.exec(req.url ?? "");
         if (req.method === "POST" && open) {
-          if (options.openStatus) {
-            reply(options.openStatus, { error: "open failed" });
+          if (openStatus) {
+            reply(openStatus, { error: "open failed" });
             return;
           }
-          if (!machines.includes(decodeURIComponent(open[1]!))) {
+          const machineId = decodeURIComponent(open[1]!);
+          if (!machines.includes(machineId)) {
             reply(404, { error: "unknown machine" });
             return;
           }
+          grants?.add(`${machineId}:${open[2]!}`);
           reply(200, { port: Number(open[2]), listening: true, http: true });
           return;
         }
@@ -124,7 +134,7 @@ function startFakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
         reply(404, { error: "not found" });
       };
       const dispatch = () => {
-        if (options.delayMs) setTimeout(respond, options.delayMs);
+        if (delayMs) setTimeout(respond, delayMs);
         else respond();
       };
       if (options.gate) void Promise.resolve().then(() => options.gate!()).then(dispatch, () => undefined);
@@ -137,7 +147,10 @@ function startFakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
     socket.on("error", () => {});
     const url = req.url ?? "";
     upgrades.push(url);
-    if (options.wsStatus || !/^\/api\/v1\/machines\/m1\/ports\/\d+\/connect\?sig=.+$/.test(url) || !url.endsWith(`sig=${SIGNED}`)) {
+    const pathname = url.split("?")[0] ?? "";
+    const connect = /^\/api\/v1\/machines\/([^/]+)\/ports\/(\d+)\/connect$/.exec(pathname);
+    const granted = !grants || (connect !== null && grants.has(`${decodeURIComponent(connect[1]!)}:${connect[2]!}`));
+    if (options.wsStatus || !granted || !/^\/api\/v1\/machines\/m1\/ports\/\d+\/connect\?sig=.+$/.test(url) || !url.endsWith(`sig=${SIGNED}`)) {
       const status = options.wsStatus ?? 403;
       socket.end(`HTTP/1.1 ${status} Rejected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
       return;
@@ -254,6 +267,9 @@ function startFakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
         upgrades,
         frames,
         sockets,
+        clearGrants: () => { grants?.clear(); },
+        setOpenStatus: (status) => { openStatus = status; },
+        setDelayMs: (ms) => { delayMs = ms; },
         close: () => new Promise<void>((done) => {
           for (const socket of [...sockets]) socket.destroy();
           server.close(() => done());
@@ -601,10 +617,253 @@ test("opens only on 127.0.0.1 and forwards TCP bytes through the signed hub WebS
   assert.match(hub.upgrades[0]!, /^\/api\/v1\/machines\/m1\/ports\/5173\/connect\?sig=/);
   assert.equal(hub.upgrades[0]!.includes("token="), false);
 
-  // Reopening the same machine/port reuses the listener and instructions instead of binding another port.
+  // Reopening the same machine/port reuses the listener instead of binding another port, refreshing its grant.
   const again = await manager.open({ machineId: "m1", port: 5173 });
-  assert.deepEqual(again, result);
+  assert.equal(result.reused, false);
+  assert.deepEqual(again, { ok: true, localPort: result.localPort, reused: true });
   assert.equal(servers.length, 1);
+  assert.equal(hub.requests.filter((r) => r.method === "POST" && r.url === "/api/v1/machines/m1/ports/5173/open").length, 2);
+});
+
+test("reusing a tunnel refreshes port-open authorization after a hub restart", async (t) => {
+  const hub = await startFakeHub({ requireGrant: true });
+  t.after(() => hub.close());
+  const { manager, servers } = managerFor(hub, { maxTunnels: 1 });
+  t.after(() => manager.closeAll());
+  const count = (method: string, url: string) => hub.requests.filter((r) => r.method === method && r.url === url).length;
+
+  const first = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.reused, false);
+  const initial = await connectLocal(first.localPort);
+  t.after(() => initial.destroy());
+  initial.write(Buffer.from("first"));
+  assert.equal((await readExactly(initial, 5)).toString(), "first");
+  initial.destroy();
+  await closed(initial);
+
+  // A Hub restart clears the memory-only port-open grant; the existing listener alone no longer authorizes traffic.
+  hub.clearGrants();
+  const machinesBefore = count("GET", "/api/v1/machines");
+  const opensBefore = count("POST", "/api/v1/machines/m1/ports/5173/open");
+  const reuse = await manager.open({ machineId: "m1", port: 5173 });
+  assert.deepEqual(reuse, { ok: true, localPort: first.localPort, reused: true });
+  assert.equal(servers.length, 1, "reuse must not bind another listener or take another maxTunnels slot");
+  assert.equal(count("GET", "/api/v1/machines"), machinesBefore + 1);
+  assert.equal(count("POST", "/api/v1/machines/m1/ports/5173/open"), opensBefore + 1);
+
+  // The refreshed ownership and port-open grant authorize a new tunneled connection on the same listener.
+  const after = await connectLocal(first.localPort);
+  t.after(() => after.destroy());
+  after.write(Buffer.from("ok"));
+  assert.equal((await readExactly(after, 2)).toString(), "ok");
+});
+
+test("concurrent reuses share one authorization refresh and keep one listener", async (t) => {
+  const hub = await startFakeHub({ requireGrant: true });
+  t.after(() => hub.close());
+  const { manager, servers } = managerFor(hub, { maxTunnels: 1 });
+  t.after(() => manager.closeAll());
+  const count = (method: string, url: string) => hub.requests.filter((r) => r.method === method && r.url === url).length;
+
+  const first = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  hub.clearGrants();
+  hub.setDelayMs(40);
+  const machinesBefore = count("GET", "/api/v1/machines");
+  const opensBefore = count("POST", "/api/v1/machines/m1/ports/5173/open");
+  const results = await Promise.all([
+    manager.open({ machineId: "m1", port: 5173 }),
+    manager.open({ machineId: "m1", port: 5173 }),
+    manager.open({ machineId: "m1", port: 5173 }),
+  ]);
+  for (const result of results) assert.deepEqual(result, { ok: true, localPort: first.localPort, reused: true });
+  assert.equal(servers.length, 1);
+  assert.equal(count("GET", "/api/v1/machines"), machinesBefore + 1);
+  assert.equal(count("POST", "/api/v1/machines/m1/ports/5173/open"), opensBefore + 1);
+  const socket = await connectLocal(first.localPort);
+  t.after(() => socket.destroy());
+  socket.write(Buffer.from("co"));
+  assert.equal((await readExactly(socket, 2)).toString(), "co");
+});
+
+test("a refused reuse refresh closes the stale listener and returns unavailable", async (t) => {
+  const hub = await startFakeHub();
+  t.after(() => hub.close());
+  const { manager, servers } = managerFor(hub);
+  t.after(() => manager.closeAll());
+
+  const first = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.reused, false);
+  const connection = await connectLocal(first.localPort);
+  t.after(() => connection.destroy());
+  connection.write(Buffer.from("x"));
+  assert.equal((await readExactly(connection, 1)).toString(), "x");
+
+  hub.setOpenStatus(403);
+  assert.deepEqual(await manager.open({ machineId: "m1", port: 5173 }), { ok: false, reason: "unavailable" });
+  await closed(connection);
+  await assert.rejects(() => connectLocal(first.localPort));
+
+  // The failed refresh removed the stale entry so a later open can establish a fresh listener.
+  hub.setOpenStatus(undefined);
+  const reopened = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(reopened.ok, true);
+  if (!reopened.ok) return;
+  assert.equal(reopened.reused, false);
+  assert.equal(servers.length, 2);
+});
+
+test("a pin configured during a pending reuse refresh closes the tunnel and fails closed", async (t) => {
+  const hub = await startFakeHub();
+  t.after(() => hub.close());
+  let pin: { origin: string; fp: string } | undefined;
+  const { manager, servers } = managerFor(hub, { pin: () => pin });
+  t.after(() => manager.closeAll());
+  const count = (method: string, url: string) => hub.requests.filter((r) => r.method === method && r.url === url).length;
+
+  const first = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  const connection = await connectLocal(first.localPort);
+  t.after(() => connection.destroy());
+  connection.write(Buffer.from("x"));
+  await readExactly(connection, 1);
+
+  hub.setDelayMs(60);
+  const reuse = manager.open({ machineId: "m1", port: 5173 });
+  await waitFor(() => count("GET", "/api/v1/machines") === 2);
+  pin = { origin: hub.hub.url.origin, fp: "R".repeat(43) };
+  assert.deepEqual(await reuse, { ok: false, reason: "unavailable" });
+  await closed(connection);
+  await assert.rejects(() => connectLocal(first.localPort));
+  assert.equal(servers.length, 1);
+  assert.equal(count("POST", "/api/v1/machines/m1/ports/5173/open"), 1);
+});
+
+test("close and closeAll during a pending reuse refresh discard it without closing a replacement", async (t) => {
+  const hub = await startFakeHub();
+  t.after(() => hub.close());
+  const { manager, servers } = managerFor(hub);
+  t.after(() => manager.closeAll());
+  const count = (method: string, url: string) => hub.requests.filter((r) => r.method === method && r.url === url).length;
+
+  const first = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  hub.setDelayMs(60);
+  const reuse = manager.open({ machineId: "m1", port: 5173 });
+  await waitFor(() => count("GET", "/api/v1/machines") === 2);
+  manager.close({ machineId: "m1", port: 5173 });
+  const replacement = manager.open({ machineId: "m1", port: 5173 });
+  assert.deepEqual(await reuse, { ok: false, reason: "unavailable" });
+  const replaced = await replacement;
+  assert.equal(replaced.ok, true);
+  if (!replaced.ok) return;
+  assert.equal(replaced.reused, false);
+  assert.equal(servers.length, 2);
+  const live = await connectLocal(replaced.localPort);
+  t.after(() => live.destroy());
+  live.write(Buffer.from("new"));
+  assert.equal((await readExactly(live, 3)).toString(), "new");
+
+  hub.setDelayMs(0);
+  const secondKey = await manager.open({ machineId: "m1", port: 5174 });
+  assert.equal(secondKey.ok, true);
+  if (!secondKey.ok) return;
+  hub.setDelayMs(60);
+  const machinesBefore = count("GET", "/api/v1/machines");
+  const pendingReuse = manager.open({ machineId: "m1", port: 5174 });
+  await waitFor(() => count("GET", "/api/v1/machines") === machinesBefore + 1);
+  manager.closeAll();
+  assert.deepEqual(await pendingReuse, { ok: false, reason: "unavailable" });
+  await closed(live);
+  await assert.rejects(() => connectLocal(secondKey.localPort));
+});
+
+test("a concurrent open that joins an in-flight creation is marked reused and protects the listener", async (t) => {
+  const hub = await startFakeHub({ delayMs: 30 });
+  t.after(() => hub.close());
+  const { manager, servers } = managerFor(hub);
+  t.after(() => manager.closeAll());
+
+  const [creator, joiner] = await Promise.all([
+    manager.open({ machineId: "m1", port: 5173 }),
+    manager.open({ machineId: "m1", port: 5173 }),
+  ]);
+  assert.equal(creator.ok, true);
+  assert.equal(joiner.ok, true);
+  if (!creator.ok || !joiner.ok) return;
+  assert.equal(creator.reused, false);
+  assert.equal(joiner.reused, true);
+  assert.equal(creator.localPort, joiner.localPort);
+  assert.equal(servers.length, 1);
+
+  manager.closeIfUnused({ machineId: "m1", port: 5173 });
+  const live = await connectLocal(creator.localPort);
+  t.after(() => live.destroy());
+  live.write(Buffer.from("shared"));
+  assert.equal((await readExactly(live, 6)).toString(), "shared");
+});
+
+test("closeIfUnused releases only an exclusive idle listener and preserves shared or active tunnels", async (t) => {
+  const hub = await startFakeHub();
+  t.after(() => hub.close());
+  const { manager, servers } = managerFor(hub, { halfCloseIdleMs: 20, flushTimeoutMs: 20 });
+  t.after(() => manager.closeAll());
+
+  const exclusive = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(exclusive.ok, true);
+  if (!exclusive.ok) return;
+  assert.equal(exclusive.reused, false);
+  manager.closeIfUnused({ machineId: "m1", port: 5173 });
+  await assert.rejects(() => connectLocal(exclusive.localPort));
+
+  // A reused listener stays alive even after its current connections close.
+  const shared = await manager.open({ machineId: "m1", port: 5173 });
+  assert.equal(shared.ok, true);
+  if (!shared.ok) return;
+  assert.equal(shared.reused, false);
+  const reuse = await manager.open({ machineId: "m1", port: 5173 });
+  assert.deepEqual(reuse, { ok: true, localPort: shared.localPort, reused: true });
+  const existing = await connectLocal(shared.localPort);
+  existing.write(Buffer.from("keep"));
+  assert.equal((await readExactly(existing, 4)).toString(), "keep");
+  manager.closeIfUnused({ machineId: "m1", port: 5173 });
+  existing.write(Buffer.from("alive"));
+  assert.equal((await readExactly(existing, 5)).toString(), "alive");
+  existing.destroy();
+  await closed(existing);
+  await wait(80);
+  manager.closeIfUnused({ machineId: "m1", port: 5173 });
+  const stillShared = await connectLocal(shared.localPort);
+  t.after(() => stillShared.destroy());
+  stillShared.write(Buffer.from("still"));
+  assert.equal((await readExactly(stillShared, 5)).toString(), "still");
+
+  // An active connection protects a listener that no other caller has reused.
+  const activeFirst = await manager.open({ machineId: "m1", port: 5174 });
+  assert.equal(activeFirst.ok, true);
+  if (!activeFirst.ok) return;
+  assert.equal(activeFirst.reused, false);
+  const active = await connectLocal(activeFirst.localPort);
+  active.write(Buffer.from("up"));
+  assert.equal((await readExactly(active, 2)).toString(), "up");
+  manager.closeIfUnused({ machineId: "m1", port: 5174 });
+  active.write(Buffer.from("gone"));
+  assert.equal((await readExactly(active, 4)).toString(), "gone");
+  active.destroy();
+  await closed(active);
+  const activeServer = servers[servers.length - 1]!;
+  for (let i = 0; i < 50 && activeServer.listening; i += 1) {
+    manager.closeIfUnused({ machineId: "m1", port: 5174 });
+    await wait(10);
+  }
+  await assert.rejects(() => connectLocal(activeFirst.localPort));
 });
 
 test("rejects missing credentials, non-owned machines, refusals and limits", async (t) => {

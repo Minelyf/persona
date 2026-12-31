@@ -241,10 +241,10 @@ export function LinkRoutingPickerHost(
           <p className="rounded-md bg-orange/10 px-2.5 py-2 text-meta text-orange">{t("link-routing.private_warning")}</p>
         ) : null}
         {classification === "metadata" ? (
-          <p className="rounded-md bg-danger/10 px-2.5 py-2 text-meta text-danger">{t("link-routing.metadata_blocked")}</p>
+          <p className="rounded-md bg-red-tint px-2.5 py-2 text-meta text-red">{t("link-routing.metadata_blocked")}</p>
         ) : null}
         {classification === "invalid" ? (
-          <p className="rounded-md bg-danger/10 px-2.5 py-2 text-meta text-danger">{t("link-routing.invalid_url")}</p>
+          <p className="rounded-md bg-red-tint px-2.5 py-2 text-meta text-red">{t("link-routing.invalid_url")}</p>
         ) : null}
         {onlineMachines.length === 0 ? (
           <p className="text-meta text-ink-3">{t("link-routing.no_machines")}</p>

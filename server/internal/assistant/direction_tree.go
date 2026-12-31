@@ -502,11 +502,8 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 		groups = tb.directionLastSessions(s.todos.taskFollowers(s.canonical))
 		tb.result.partial = true
 	}
-	// A filed session may still have a saved title, including in the last good tree.
 	for id, rows := range groups {
-		groups[id] = fleetinventory.VisibleTitles(ctx, s.taskVisibility(), rows, func(r *directionSession) (string, string, *string) {
-			return r.MachineID, r.SessionID, &r.Title
-		})
+		groups[id] = s.taskVisibility().Directions(ctx, rows)
 	}
 	tb.directionTreeSessionRows(groups, out)
 	for i := range out.Directions {

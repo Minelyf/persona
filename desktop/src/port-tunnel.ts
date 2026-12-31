@@ -158,6 +158,7 @@ interface TunnelConnection {
 interface PendingOpen {
   readonly promise: Promise<DesktopPortTunnelResult>;
   readonly release: () => void;
+  readonly shared: { value: boolean };
 }
 
 interface ActiveTunnel {
@@ -170,6 +171,8 @@ interface ActiveTunnel {
   lastActivity: number;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
   closed: boolean;
+  shared: boolean;
+  refresh: Promise<DesktopPortTunnelResult> | undefined;
 }
 
 /**
@@ -217,12 +220,12 @@ export class DesktopPortTunnel {
     if (this.blockIfPinned()) return { ok: false, reason: "unavailable" };
     const key = tunnelKey(request);
     const existing = this.tunnels.get(key);
-    if (existing && !existing.closed) {
-      existing.lastActivity = this.now();
-      return { ok: true, localPort: existing.localPort };
-    }
+    if (existing && !existing.closed) return this.reuseTunnel(existing, key);
     const inflight = this.pending.get(key);
-    if (inflight) return inflight.promise;
+    if (inflight) {
+      inflight.shared.value = true;
+      return inflight.promise.then((result) => (result.ok ? { ...result, reused: true } : result));
+    }
     if (this.tunnels.size + this.reserved >= this.maxTunnels) return { ok: false, reason: "limit" };
     let released = false;
     const release = () => {
@@ -231,12 +234,13 @@ export class DesktopPortTunnel {
       this.reserved = Math.max(0, this.reserved - 1);
     };
     this.reserved += 1;
+    const shared = { value: false };
     let entry: PendingOpen;
-    const operation = this.createTunnel(request, key).finally(() => {
+    const operation = this.createTunnel(request, key, shared).finally(() => {
       release();
       if (this.pending.get(key) === entry) this.pending.delete(key);
     });
-    entry = { promise: operation, release };
+    entry = { promise: operation, release, shared };
     this.pending.set(key, entry);
     return operation;
   }
@@ -253,6 +257,17 @@ export class DesktopPortTunnel {
     }
     const tunnel = this.tunnels.get(key);
     if (tunnel) this.closeTunnel(tunnel);
+  }
+
+  /** Close the listener only when no other caller or active connection can still be using it. */
+  closeIfUnused(value: unknown): void {
+    const request = parsePortTunnelRequest(value);
+    if (!request) return;
+    const key = tunnelKey(request);
+    const tunnel = this.tunnels.get(key);
+    if (!tunnel || tunnel.closed) return;
+    if (tunnel.shared || tunnel.refresh || tunnel.connections.size > 0) return;
+    this.closeTunnel(tunnel);
   }
 
   /** Stop every listener and connection; called on navigation, renderer exit, window close and app quit. */
@@ -275,7 +290,51 @@ export class DesktopPortTunnel {
     return true;
   }
 
-  private async createTunnel(request: DesktopPortTunnelRequest, key: string): Promise<DesktopPortTunnelResult> {
+  /** Reuse an existing listener only after re-validating its authorization; concurrent reuses share one refresh. */
+  private reuseTunnel(tunnel: ActiveTunnel, key: string): Promise<DesktopPortTunnelResult> {
+    tunnel.shared = true;
+    tunnel.lastActivity = this.now();
+    if (tunnel.refresh) return tunnel.refresh;
+    let refresh: Promise<DesktopPortTunnelResult>;
+    const operation = this.refreshTunnel(tunnel, key).finally(() => {
+      if (tunnel.refresh === refresh) tunnel.refresh = undefined;
+    });
+    refresh = operation;
+    tunnel.refresh = refresh;
+    return refresh;
+  }
+
+  /** Re-check the pin, current token, Hub, ownership and port-open grant before handing out an existing listener. */
+  private async refreshTunnel(tunnel: ActiveTunnel, key: string): Promise<DesktopPortTunnelResult> {
+    const generation = this.generation;
+    const epoch = this.keyEpoch(key);
+    const stale = () =>
+      this.generation !== generation || this.keyEpoch(key) !== epoch || tunnel.closed || this.tunnels.get(key) !== tunnel;
+    const fail = (): DesktopPortTunnelResult => {
+      if (this.tunnels.get(key) === tunnel) this.closeTunnel(tunnel);
+      return { ok: false, reason: "unavailable" };
+    };
+    if (this.blockIfPinned()) return { ok: false, reason: "unavailable" };
+    if (stale()) return { ok: false, reason: "unavailable" };
+    const hub = this.options.hub();
+    const token = this.options.token();
+    if (!hub || !validToken(token)) return fail();
+    if (hub.url.origin !== tunnel.hub.url.origin || hub.prefix !== tunnel.hub.prefix) return fail();
+    const prepared = await this.prepare(hub, token, tunnel.request, AbortSignal.timeout(this.requestTimeoutMs));
+    if (this.blockIfPinned()) return { ok: false, reason: "unavailable" };
+    if (stale()) return { ok: false, reason: "unavailable" };
+    if (prepared) return fail();
+    if (this.blockIfPinned()) return { ok: false, reason: "unavailable" };
+    if (stale()) return { ok: false, reason: "unavailable" };
+    tunnel.lastActivity = this.now();
+    return { ok: true, localPort: tunnel.localPort, reused: true };
+  }
+
+  private async createTunnel(
+    request: DesktopPortTunnelRequest,
+    key: string,
+    shared: { readonly value: boolean },
+  ): Promise<DesktopPortTunnelResult> {
     const generation = this.generation;
     const epoch = this.keyEpoch(key);
     const stale = () => this.generation !== generation || this.keyEpoch(key) !== epoch;
@@ -307,6 +366,8 @@ export class DesktopPortTunnel {
       lastActivity: this.now(),
       idleTimer: undefined,
       closed: false,
+      shared: false,
+      refresh: undefined,
     };
     server.on("connection", (socket: Socket) => this.accept(tunnel, socket));
     try {
@@ -341,10 +402,11 @@ export class DesktopPortTunnel {
       return { ok: false, reason: "failed" };
     }
     tunnel.localPort = address.port;
+    tunnel.shared = shared.value;
     server.on("error", () => this.closeTunnel(tunnel));
     this.tunnels.set(key, tunnel);
     this.armIdle(tunnel);
-    return { ok: true, localPort: address.port };
+    return { ok: true, localPort: address.port, reused: false };
   }
 
   private async prepare(

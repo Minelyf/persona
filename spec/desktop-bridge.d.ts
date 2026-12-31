@@ -225,9 +225,12 @@ export interface DesktopPortTunnelRequest {
 /** Why a loopback port tunnel was not opened. No credential, signed URL or target URL is included. */
 export type DesktopPortTunnelError = "invalid" | "denied" | "unavailable" | "limit" | "failed";
 
-/** Result of opening a loopback port tunnel. `localPort` listens on 127.0.0.1 only. */
+/**
+ * Result of opening a loopback port tunnel. `localPort` listens on 127.0.0.1 only. `reused` is false only for the
+ * call that created the listener; older shells omit it, so the web treats an absent value as shared.
+ */
 export type DesktopPortTunnelResult =
-  | { readonly ok: true; readonly localPort: number }
+  | { readonly ok: true; readonly localPort: number; readonly reused?: boolean }
   | { readonly ok: false; readonly reason: DesktopPortTunnelError };
 
 /**
@@ -239,6 +242,11 @@ export interface DesktopPortTunnel {
   open(request: DesktopPortTunnelRequest): Promise<DesktopPortTunnelResult>;
   /** Stops the tunnel for this machine and port; repeated calls have no effect. */
   close(request: DesktopPortTunnelRequest): Promise<void>;
+  /**
+   * Stops the tunnel only when this open never got shared: no other caller reused it, no active local TCP connection
+   * holds it and no reuse refresh is in flight. Optional so the web keeps working with older shells.
+   */
+  closeIfUnused?(request: DesktopPortTunnelRequest): Promise<void>;
 }
 
 export interface DesktopTerminalLocal {

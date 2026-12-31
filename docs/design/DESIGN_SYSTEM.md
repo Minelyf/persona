@@ -201,7 +201,7 @@ Defined once in `apple/Shared/StatusPalette.swift:19-39` and shared by the app, 
 | Error | `#D1342C`/`#FF6961` | `#B3261E`/`#FF6961` | red; the `error` phase of `Session.view` (a model error, a usage limit, a refused start, an interrupted run; `docs/protocol/agent-states.md` "Five phases"), Apple only so far (`StatusPalette.error`, P5b of #15397) |
 | Idle / Offline | secondary at 0.55 / 0.3 | secondary | gray |
 
-Needs you is blue on every client (`docs/design/DECISIONS.md`, 11-11). Android reads these values from the generated tokens (`spec/tokens/color.status.json`); the web still uses amber (`web/src/styles.css:233`), DS-01. The web's Unread dot (`--status-unread`) is the light value above, not its text green `--green`, which is too dark to tell from the idle dot at mark size (#27865); dark keeps `--green`. Waiting in the background is `status.<mode>.backgroundWaiting` there; Android Glass draws it as iOS does (`PersonaPalette.backgroundWaiting`, picked by `PersonaPalette.status(status, waitsInBackground)` as iOS's `Session.stateTone`), and Brief and Board keep Working's colors for it. It is also a count of its own, on every client and in every style: the quick filters and a heading's state counts (`StateCounts`: a computer's or a space's) leave such an agent out of Working and show it with the clock.
+Needs you is blue on every client (`docs/design/DECISIONS.md`, 11-11). Android reads these values from the generated tokens (`spec/tokens/color.status.json`); the web uses the same blue: `--status-needs` (`#007aff` / `#0a84ff`) for dots and fills and `--status-needs-ink` (`#0057a2` / `#63adff`) for counts and words, as the Tailwind colors `bg-status-needs` and `text-status-needs-ink` (`web/src/styles.css`; DS-01, resolved). `text-status-working` is the working color (`--status-working`), a Tailwind color since #51485; before, it named nothing and drew nothing. The web's Unread dot (`--status-unread`) is the light value above, not its text green `--green`, which is too dark to tell from the idle dot at mark size (#27865); dark keeps `--green`. Waiting in the background is `status.<mode>.backgroundWaiting` there; Android Glass draws it as iOS does (`PersonaPalette.backgroundWaiting`, picked by `PersonaPalette.status(status, waitsInBackground)` as iOS's `Session.stateTone`), and Brief and Board keep Working's colors for it. It is also a count of its own, on every client and in every style: the quick filters and a heading's state counts (`StateCounts`: a computer's or a space's) leave such an agent out of Working and show it with the clock.
 
 #### Fills, diff, hues, shell neutrals
 
@@ -271,12 +271,12 @@ Apple levels (`apple/Shared/Design/Theme.swift:286-376`). On iOS each is a Dynam
 | `display` | title, bold (`:334`) | 28 | 24 | 1.2 | none; 20-28 px literals |
 | `presentation` | largeTitle, bold | 34 | n/a | n/a | `text-3xl` / `text-4xl` titles and `text-4xl` / `text-5xl` numbers in the weekly review's presenter |
 | `title` | title2, semibold (`:336`) | 22 | 18 | 1.25 | none |
-| `heading` | headline (`:338`) | 17 | 13 | 1.3 | 13-14 px semibold literals |
+| `heading` | headline (`:338`) | 17 | 13 | 1.3 | `text-card-title` (15 px) for top-bar titles; `text-body` (14 px) semibold for panel headings and dialog titles |
 | `body` | body (`:340`) | 17 | 13 | 1.45 | `--chat-body` 15 px (16 on phones) |
 | `secondary` | subheadline (`:342`) | 15 | 12 | 1.4 | `--chat-secondary` 14 px (15) |
-| `caption` | footnote (`:344`) | 13 | 11 | 1.35 | 11-12.5 px literals |
-| `sectionHeader` | footnote, semibold (`:346`) | 13 | 11 | n/a | 10.5 px uppercase in lists |
-| `label` | caption (`:348`) | 12 | 11 | 1.3 | 11-11.5 px literals |
+| `caption` | footnote (`:344`) | 13 | 11 | 1.35 | `text-meta` (13 px) for buttons, menu rows and palette rows; `text-label` (12 px) for secondary lines |
+| `sectionHeader` | footnote, semibold (`:346`) | 13 | 11 | n/a | `text-submeta` (11 px) uppercase in menus, lists and the palette |
+| `label` | caption (`:348`) | 12 | 11 | 1.3 | `text-label` (12 px); `text-submeta` (11 px), the floor, for counts and key caps |
 | `code` | footnote, monospaced (`:350`) | 13 | 11 | 1.35 | 12.5 px mono |
 
 Notes:
@@ -285,6 +285,9 @@ Notes:
 - Emphasis tokens (`bodyStrong`, `secondaryStrong`, `captionStrong`, `labelStrong` and so on, `:356-365`) are the only way to change weight. `TypeScaleTests` forbids `.weight(` on a level.
 - All non-overridden Glass roles retain their existing `Tokens.Type` mappings from `spec/tokens/type.json`, including shared weights. Long-form reading uses the documented Android-specific values in `spec/tokens/type-glass.json` (`Tokens.TypeGlass`, #5780): body / bodyStrong / voice 16sp and callout / labelSmall 14sp, one point below the corresponding iOS levels. Emphasis is semibold, line height is left to the platform, and Brief / Board are unchanged. `scripts/assets/test_gen_tokens.py` checks the shared levels against `Theme.Font` and `Theme.Level` (DS-12, resolved 11-11). `presentation` is not a shared level: an iOS-only display style for the weekly review's presenter, its only user, with no `Theme.Level` case and no `type.*` token; the test leaves it out by name (#19349).
 - Web's shared role type tokens in `web/src/styles.css` sit on an integer 1 px scale: `text-card-title` (15 px / 22 px, −0.01em), `text-body` (14 px / 20 px, −0.006em; body copy, the size of `text-sm`, for new code instead of `text-sm` or `text-[14px]`), `text-meta` (13 px / 20 px, −0.005em), `text-tree-row` (13 px / 18 px, −0.005em), `text-label` (12 px / 16 px, 0em) and `text-submeta` (11 px / 16 px, +0.01em), with unitless `calc(L / S)` line heights so `--text-scale` scales leading proportionally. Elsewhere, legacy `text-[Npx]` uses remain tracked by the web font ratchet.
+- Web core primitives (#51485) sit on that ladder, never on a half pixel: `Button` is `text-meta` (13 px) and `size="sm"` is `text-label` (12 px); every `Menu` row, its search field, a toast and `SearchField` are `text-meta` (`SearchField size="sm"` `text-label`); a menu heading, a row's tag, badge, hint and key, `CountBadge`, `Kbd`, `Pill` and `StatePill` are `text-submeta` (11 px); `SecondLine` is `text-label`; a `Dialog` title is `text-body`. Nothing in the interface is under 11 px. A caller's size class on `Button` replaces the base one (`textSize`, `hasTextSize` in `web/src/ui/atoms.tsx`) instead of being joined with it, where the stylesheet's order, not the caller, decided which won.
+- The ⌘K command palette has four sizes (`PALETTE_TYPE`, `web/src/views/palette/palette-type.ts`): the query `text-body` (14 px); every result row `text-meta` (13 px), the AI search's rows included (they were 14 px); what sits under or beside a row, its chips and the footer `text-label` (12 px); group headings and key caps `text-submeta` (11 px). `web/src/views/Palette.test.tsx` fails on any other size.
+- The web font ratchet (`scripts/ci/web_font_ratchet.py`) also holds, in `scripts/ci/web_font_strict_baseline.json`, the sizes under 11 px and the `rem` font sizes per file (they may only fall), and refuses any `text-*` class in a class string that nothing defines (no Tailwind default, `@theme` token or CSS rule), since such a class draws nothing. Its failures list the `@theme` sizes to use instead.
 - Web page headings (#51348): a page title in the top bar is `<h1>` in `text-card-title font-semibold` (15 px); a hero heading in the content area (Overview, Settings v2, a knowledge entry, Task Detail) is `<h1>` in `text-xl font-semibold` (20 px). Inside one view each heading level is no larger than the level above it (`h1 ≥ h2 ≥ h3 ≥ h4`; a canvas or panel `<h2>` under a 15 px title is 14 px `text-body`), and a heading holds a button rather than sitting inside one. `web/src/ui/heading-hierarchy.test.ts` checks the pages it lists.
 - Web text scale: the build multiplies every font size and pixel line height it sees by `--text-scale` (`web/src/lib/text-scale.ts`). Sizes it cannot see carry the factor themselves: `clamp(…)` and `var(--x, fallback)` sizes in CSS are wrapped in `calc(… * var(--text-scale, 1))`, and runtime styles (CodeMirror themes, SVG `<text>`, inline styles) write `calc(Npx * var(--text-scale, 1))` (a file-local `scaledPx(n)`), passed through `style` because an SVG `fontSize` attribute takes no `calc()`. Text measured in script (SVG layout, axis room, canvas widths) multiplies by `useTextScale()` from `web/src/ui/text-scale-factor.ts` (`TEXT_SCALES`, keyed by the saved text size in `ui/look.ts`; its own file so the first screen does not carry it), never by the computed `--text-scale`, which reads back as its `calc()` string; the hook re-renders, so a layout memo that lists the factor is redone when the text size changes. A subtree that pins `--text-scale` itself (a shared picture's staging and export trees in `ExportImage.tsx`) wraps its children in `FixedTextScale` with the same value, so the hook returns it there and script measures what the subtree draws. The helper stays file-local on purpose: a shared module imported by several lazy pages changed Rolldown's chunk grouping and pulled unrelated code onto the first screen. The Admin page reads the same stored text size as the main app. The sans and monospace stacks keep a CJK face (`"PingFang SC"`, `"Microsoft YaHei"`, `"Noto Sans CJK SC"`) before their generic family, so a monospace preset that points inline code at `--font-mono` keeps it too.
 - Mac uses fixed sizes times `Font.scale`, floor 11 pt.
@@ -347,6 +350,11 @@ A media stage has a radius proportional to its width, so its corners keep their 
 A square icon tile uses `rounded-tile` (`--radius-tile`, 25% of the side). The 28 px extension offer tile has a 7 px
 radius, consistent with the other logo tiles' 7/9/11 px radii. Role icons from 16–28 px have 4–7 px radii (#31728).
 
+Nested corners are concentric: an inner corner is the outer one minus the padding between them. A web segmented
+control's track is `rounded-control` (8 px) with `p-0.5` (2 px), so its thumb and segments are `rounded-chip` (6 px)
+(`SEGMENT_TRACK`, `SEGMENT_THUMB`, `SEGMENT` in `web/src/ui/Segmented.tsx`, #51485); an 8 px thumb in an 8 px track
+pinched at the corners. The sidebar's row group (11 px around 7 px rows with 4 px padding) follows the same rule.
+
 ### 2.5 Sizes
 
 `Theme.Size` (`apple/Shared/Design/Theme.swift:457-570`) always goes through `scaledFrame`.
@@ -374,6 +382,14 @@ radius, consistent with the other logo tiles' 7/9/11 px radii. Role icons from 1
 - Retired native Mac sizes: the former target had a Mac-only token file; that target and its tokens were removed.
 
 ### 2.6 Shadow and elevation
+
+**Web layers** (#51485): fixed layers stack in one order. Page content, then Settings v2 (`z-10`), the sidebar drawer
+and side panel (`z-30`), the full-screen layout workbench (`.uil-root[data-uil-fullscreen]`, 39), the modal layer
+(`Dialog` and the extension sheet, `z-40`), portaled menus (`z-50`) and the FloatBar (130). Two modals on one layer
+stack by the order they opened in, since each portals to the end of `<body>`: a Dialog the extension sheet opens is
+above it. The workbench sat at 45, over the dialogs it opened. The extension sheet's backdrop isolates its own layers,
+and its panel's body copy is `text-meta` (13 px) whatever the page under it set. `web/src/ui/layers.test.ts` holds the
+order.
 
 Apple has no shadow tokens. Shadows are inline literals:
 
@@ -2076,7 +2092,10 @@ Preview / Tail, a route on a map, which knowledge map shows, the assistant whose
 (`web/src/views/assistant/parts.tsx`), or, where a segment holds more than words (a status mark, a count, an avatar),
 the page's own buttons on `SegmentedTrack` with `role="radio"` and `aria-checked`. One keyboard stop: the chosen
 segment has `tabIndex` 0, and `onSegmentKey` (`web/src/ui/Segmented.tsx`) makes Arrow keys, Home and End choose the
-segment they reach and move the focus to it. A kind that is a page of its own (the knowledge base's Projects, Topics,
+segment they reach and move the focus to it. A plain row of words can use `Segmented` in `web/src/ui/Segmented.tsx`
+(the Overview attention window toggle does). Every segmented control shares one geometry: an 8 px track with 2 px
+padding and a 6 px thumb and segments, words at `text-label` (12 px) (`SEGMENT_TRACK`, `SEGMENT_THUMB`, `SEGMENT`;
+section 2.4); a pill-shaped row (`rounded-full` track and thumb) is concentric as it is. A kind that is a page of its own (the knowledge base's Projects, Topics,
 Chats…) is a link marked `aria-current="page"`, not a choice.
 
 ### 3.7.2 Tick boxes (iOS)
@@ -2086,6 +2105,16 @@ Chats…) is a link marked `aria-current="page"`, not a choice.
 - `TickBox` (same file, #7013) is the same box with a third state, a dash (`Theme.Icon.partlyCheckedBox`), for a mark that can cover part of an item: a file partly staged in a session's Git tab. It runs an action instead of flipping a binding (the state is the computer's, read back after the write), shows a spinner in the box's place while that runs, and sits in a square as large as a tap target; VoiceOver reads it as a toggle whose label says what a tap does ("Stage main.swift") and whose value says the state. Why not `TickBoxToggleStyle`: a toggle has two states, and staging has three. Settings keep `Toggle`'s switch.
 
 ### 3.8 Chips, badges, avatars, marks
+
+**Web marks on small icons and avatars** (#51485): one mark on a face or an icon of 28 px or less. The web
+`AssistantAvatar`'s waiting mark sits just outside the rim (`-top-0.5 -right-0.5`), ringed in the surface's color, and
+takes the place of the green online dot, since "online" is in the line beside it; an offline or installing dot is news and
+stays. The 28 px assistant rows of the switcher menus draw no status dot: their second line says the status and their
+count is the row's one mark. The compact main chat's count badge (`text-submeta`, 11 px) sits outside the icon's corner
+with a ring in the rail's color, and no working mark beside it while it counts. The folded rail (`SidebarRail`) puts
+each icon on a 28 px tile (`RailTile`, `rounded-control`) inside its 36 px target, every icon 16 px with a 1.8 stroke;
+the tile takes the hover fill under the pointer and the accent fill (`bg-accent-tint`, `text-accent-ink`) only on the
+open page; a page's badge dot sits on the tile's corner. `CountBadge` digits are `text-submeta` (11 px), the floor for text.
 
 `Chip` (look neutral, tint or outline), `CountBadge` (99+ cap), `LinkBadge`, `Monogram`, `ChatAvatar`, `AgentMark`, `CodingAgentAvatar`, `HostingEngineBadge`, `BrandMark`, `SessionAvatar`, `ThreadAvatar`. An agent named by its kind reads the same on every client, using the product's own spelling (TRAE CLI, with opencode and pi in lower case): `spec/fixtures/agent-names/names.json`, which the web's `agentName` and the iPhone's `AgentKind(usageAgent:)` are tested against (#10042). Chips are text-only and read as their text. Decorative marks are hidden from VoiceOver when adjacent text names them. Sources are in `apple/Persona/DesignSystem/Components.swift` and neighbors.
 
@@ -2482,6 +2511,13 @@ keep their previous layout and behavior. When `todo_images` is absent because an
 the picker is hidden and an image-less create is never sent. All controls use the existing 44 px touch expansion and en, zh-Hans and ja
 copy. The assistant manager owns persistence and handoff; the Web client does not invent a temporary upload or a local
 machine path.
+
+The web's empty state is `Empty` (`web/src/ui/Empty.tsx`): a 40 px icon disc on `bg-field`, the title in `text-body`
+(14 px) medium, an optional hint in `text-label` (12 px, up to 320 px wide) and an optional action, centered in the room
+it is given. `className` replaces its default sizing (`flex-1 px-6 py-12`) for a panel (`h-full p-6`); it passes a role
+and `data-*` hooks through. Views use it rather than drawing their own disc and lines (#51485: the request graph, the
+Inbox detail placeholder, an unavailable thread, Messages' off, empty and pick states, the background tasks panel and the
+Changes panel; `web/src/ui/Empty.test.tsx`).
 
 `EmptyStateView` (`apple/Persona/DesignSystem/Components.swift:488`): symbol, title, one-sentence message, optional prominent action, and an optional `secondaryAction`. When both `action` and `secondaryAction` are given (for example **Retry** alongside **View through the computer** on a direct-preview failure), they are laid out in a `StackingButtonRow` with `.buttonLabelLine()` so labels stay on one line and stack vertically when they do not fit side by side. Where the page already has its prominent action (a foot toolbar's +) and the empty state's action only leads to another place that holds what this one lacks, the action takes the link look (`actionLook: .link`): the accent's words and ›, one line, a finger's height, never a second filled button (#10465, To-dos' Today: "3 coming up this week ›"; iOS, hubs with `todo_view`, from #10465's switch-on); BeautifulUI draws its own secondary button for either. 92 uses. System `ContentUnavailableView` is used in about 22 other places and looks different (DS-15). Search results may use `ContentUnavailableView.search`. Web has no shared empty state outside admin; Android has `JEmptyState`. An offline current assistant (several assistants) takes the place of a merged list's empty state with its own: the assistant avatar faded with its offline mark, "<name> is offline" and when it last synced (web `OfflineState` in `web/src/views/ManagerParts.tsx`; Android `JAssistantOffline`, a `JEmptyState` whose `leading` slot holds `JManagerAvatar`; `docs/assistant/managers.md` "Clients").
 
@@ -4314,8 +4350,8 @@ Current gaps against this contract are listed in `docs/design/HIG_AUDIT.md`. No 
 | Styles | 5 | 1 | 3 (Glass shared) | different sets |
 | Accent presets | 5 | same hex | same set | consistent |
 | Roles (danger, positive, ai) | reference | different hex | same hex | web differs |
-| Needs-you color | blue | amber | blue | web differs (DS-01) |
-| Type scale | Dynamic Type, 28/22/17/17/15/13/12 | px literals | sizes match, no in-app size setting | web has no tokens |
+| Needs-you color | blue | blue (`--status-needs`, `--status-needs-ink`) | blue | consistent (DS-01 resolved) |
+| Type scale | Dynamic Type, 28/22/17/17/15/13/12 | `@theme` ladder 11/12/13/14/15 px (`text-submeta` … `text-card-title`), legacy px literals held by a ratchet | sizes match, no in-app size setting | web has tokens; literals falling |
 | Interface / reading scale | xxxLarge interface cap, reading to AX5 | not specified | 1.35 interface cap, reading follows the system scale | Apple and Android share the semantic split |
 | Spacing | 0-32 with `sm` 6 | Tailwind default | same scale | web differs |
 | Radius | 6/10/14/20/22 | 6/8/10 plus literals | 6/10/14/20/22, per-style variants | web and Android differ |
@@ -4491,7 +4527,7 @@ This requested HarmonyOS presentation uses compact icon submissions while retain
 
 | ID | What | Where | Impact | Recommended unification |
 | --- | --- | --- | --- | --- |
-| DS-01 | Needs-you color: blue on Apple and Android (decided 11-11); amber on the web | `apple/Shared/StatusPalette.swift:20`; `spec/tokens/color.status.json`; `web/src/styles.css:233` | The web shows another color for the same state | Move the web to the same blue (its own issue) |
+| DS-01 | Resolved: Needs-you is blue on every client (decided 11-11); the web's `--status-needs` / `--status-needs-ink` match Apple and Android | `apple/Shared/StatusPalette.swift:20`; `spec/tokens/color.status.json`; `web/src/styles.css` | None | None |
 | DS-02 | Weights documented as bold; code is semibold | `docs/apple/ios.md` (heading, sectionHeader) vs `apple/Shared/Design/Theme.swift:338`, `:346` | Doc misleads new styles | Fix the doc |
 | DS-03 | Docs list five radii; code has seven plus `appIcon` | `apple/Shared/Design/Theme.swift:181-198` | `thumbnail` and `page` undocumented | Document all, or fold `thumbnail` into `badge` |
 | DS-04 | Duplicate hex values under different names (`#1D7A4C`/`#4CC38A` in Diff.add, Hue.green, unread text; `#2E6FD0`/`#5B9BFF` in loop and Hue.blue; `#B35400`/`#FF9F0A` in cautionText and Hue.orange; system blue literal written twice) | `apple/Shared/Design/Theme.swift:151,171,173,813-815`; `apple/Shared/StatusPalette.swift:24`; `apple/Shared/Design/Styles/Glass.swift:23`; `apple/Shared/Design/Palette.swift:8` | A change in one silently misses the others | Alias to one source; make the blue accent read `Palette.systemBlue` |

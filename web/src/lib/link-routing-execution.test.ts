@@ -171,7 +171,47 @@ describe("openLinkInAppOrTunnel", () => {
     }
   });
 
-  it("closes the tunnel and falls back when the system browser refuses the local URL", async () => {
+  it("closes an exclusively created tunnel and falls back when the system browser refuses the local URL", async () => {
+    const open = vi.fn(async () => ({ ok: true as const, localPort: 43210, reused: false }));
+    const close = vi.fn(async () => undefined);
+    const closeIfUnused = vi.fn(async () => undefined);
+    const openExternalURL = vi.fn(async () => ({ ok: false as const, error: "failed" as const }));
+    setDesktopBridge({ portTunnel: { open, close, closeIfUnused }, openExternalURL });
+    const result = await openLinkInAppOrTunnel({
+      machineId: "target-mac",
+      url: "http://localhost:5173/",
+    });
+    expect(result).toBe("in_app");
+    expect(closeIfUnused).toHaveBeenCalledWith({ machineId: "target-mac", port: 5173 });
+    expect(close).not.toHaveBeenCalled();
+    expect(getPanel()?.kind).toBe("preview");
+  });
+
+  it("leaves a reused shared tunnel intact and falls back when the system browser refuses the local URL", async () => {
+    const open = vi.fn(async () => ({ ok: true as const, localPort: 43210, reused: true }));
+    const close = vi.fn(async () => undefined);
+    const closeIfUnused = vi.fn(async () => undefined);
+    const openExternalURL = vi.fn(async () => ({ ok: false as const, error: "failed" as const }));
+    setDesktopBridge({ portTunnel: { open, close, closeIfUnused }, openExternalURL });
+    const result = await openLinkInAppOrTunnel({
+      machineId: "target-mac",
+      sourceMachineId: "source-mac",
+      sourceSessionId: "source-session",
+      url: "http://localhost:5173/docs",
+    });
+    expect(result).toBe("in_app");
+    expect(close).not.toHaveBeenCalled();
+    expect(closeIfUnused).not.toHaveBeenCalled();
+    expect(getPanel()).toMatchObject({
+      kind: "preview",
+      mid: "target-mac",
+      url: "http://localhost:5173/docs",
+      sourceMid: "source-mac",
+      sourceSid: "source-session",
+    });
+  });
+
+  it("keeps an older desktop shell tunnel alive after a failed browser launch instead of closing a possibly shared listener", async () => {
     const open = vi.fn(async () => ({ ok: true as const, localPort: 43210 }));
     const close = vi.fn(async () => undefined);
     const openExternalURL = vi.fn(async () => ({ ok: false as const, error: "failed" as const }));
@@ -181,7 +221,7 @@ describe("openLinkInAppOrTunnel", () => {
       url: "http://localhost:5173/",
     });
     expect(result).toBe("in_app");
-    expect(close).toHaveBeenCalledWith({ machineId: "target-mac", port: 5173 });
+    expect(close).not.toHaveBeenCalled();
     expect(getPanel()?.kind).toBe("preview");
   });
 

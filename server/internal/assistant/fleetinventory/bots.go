@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -249,6 +250,11 @@ func VisibleTitles[T any](ctx context.Context, v TaskVisibility, links []T, fiel
 	return out
 }
 
+// Directions is VisibleTitles for a direction's sessions: a filed one may still have a saved title, including in the last good tree.
+func (v TaskVisibility) Directions(ctx context.Context, rows []sidebar.DirectionSession) []sidebar.DirectionSession {
+	return VisibleTitles(ctx, v, rows, func(r *sidebar.DirectionSession) (string, string, *string) { return r.MachineID, r.SessionID, &r.Title })
+}
+
 // A journey or direction can be read before the first session list loads the archive.
 func (v TaskVisibility) withheld(ctx context.Context, machine, id string) bool {
 	if v.devices == nil {
@@ -318,34 +324,17 @@ func (v TaskVisibility) Complete(ctx context.Context, machine string, want map[s
 // TaskRow retains state and access metadata without disclosing a withheld chat.
 func TaskRow(devices any, machine string, row proto.Session) proto.Session {
 	if Withheld(devices, machine, &row) {
-		row.Title, row.LastText, row.AgentName, row.Branch = "", "", "", ""
-		row.Asks, row.AttentionReason, row.Activity = "", "", ""
-		row.Subagents = slices.Clone(row.Subagents)
-		for i := range row.Subagents {
-			row.Subagents[i].Description, row.Subagents[i].Type = "", ""
-		}
-		if row.Work != nil {
-			// Older archive records keep full work reports. Keep timing, counts and
-			// the distinction between a named external wait and background work.
-			w := *row.Work
-			w.Line, w.Then = "", ""
-			if w.Wait != "" {
-				w.Wait = "…"
-			}
-			w.Questions, w.Link, w.Artifacts = nil, nil, nil
-			if w.Agent != nil {
-				w.Agent = &proto.WorkAgent{}
-			}
-			if w.CI != nil {
-				w.CI = &proto.WorkCI{FallbackAt: w.CI.FallbackAt}
-			}
-			if w.Closeout != nil {
-				w.Closeout = &proto.Closeout{Status: w.Closeout.Status}
-			}
-			row.Work = &w
-		}
+		row = wordless(row)
 	}
 	return row
+}
+
+// Rows is TaskRow for rows of several computers, which are the caller's own.
+func (v TaskVisibility) Rows(rows []proto.Session) []proto.Session {
+	for i := range rows {
+		rows[i] = TaskRow(v.devices, rows[i].MachineID, rows[i])
+	}
+	return rows
 }
 
 // Unworded applies TaskRow to a successful archive lookup.

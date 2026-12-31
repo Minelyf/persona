@@ -432,7 +432,7 @@ func (b *Bridge) tellNobodys(nobodys map[string]bool) {
 	}
 	b.told.mu.Unlock()
 	if news {
-		b.local.BotsChanged()
+		b.local.BotsChanged(nil)
 	}
 }
 
@@ -493,7 +493,7 @@ func (b *Bridge) tellBots(chats []orcaChat, orcaOf map[string]string) {
 		}
 	}
 	if moved || !maps.EqualFunc(before, now, func(a, b proto.OrcaBot) bool { return reflect.DeepEqual(a, b) }) {
-		b.local.BotsChanged()
+		b.local.BotsChanged(nil)
 	}
 }
 
@@ -512,6 +512,6 @@ func (b *Bridge) tellItems(bots []proto.OrcaBot, waiting map[string]bool) {
 	b.told.list = said.String()
 	b.told.mu.Unlock()
 	if changed {
-		b.local.BotsChanged()
+		b.local.BotsChanged(nil)
 	}
 }

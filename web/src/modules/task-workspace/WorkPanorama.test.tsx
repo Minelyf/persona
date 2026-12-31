@@ -178,9 +178,16 @@ it.each([2, 3, 4])("maps %i choices and their outcomes without repeating the sam
   expect(map.textContent).not.toContain("only_owner_knows");
   const expand = map.querySelector<HTMLButtonElement>('[data-map-node="progress"] button')!;
   expect(expand.getAttribute("aria-expanded")).toBe("false");
+  const bodyId = expand.getAttribute("aria-controls");
+  expect(bodyId).toBeTruthy();
+  const body = [...map.querySelectorAll("p")].find(node => node.id === bodyId);
+  expect(body).not.toBeUndefined();
+  expect(expand.textContent).toContain(t("ui-disclosure.full_text"));
+  expect(expand.textContent).not.toContain("The new connection");
   await act(async () => expand.click());
   expect(expand.getAttribute("aria-expanded")).toBe("true");
-  expect(expand.textContent).toContain(sample.story!.latest_report!.text);
+  expect(expand.textContent).toContain(t("ui-disclosure.show_less"));
+  expect(body!.textContent).toContain(sample.story!.latest_report!.text);
   expect(props.onSelectTask).not.toHaveBeenCalled();
 });
 

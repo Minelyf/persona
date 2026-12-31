@@ -8,7 +8,9 @@ import type { KBDetailResponse, KBList } from "../../lib/kb";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { KnowledgeTopicsSwitch } from "../settings/KnowledgeTopics";
 import { EntryDetail } from "./KBDetail";
-import { KnowledgeMap } from "./KnowledgeMap";
+import { KnowledgeMap, measureAt, textWidth } from "./KnowledgeMap";
+import { setTextSize } from "../../ui/look";
+import { TEXT_SCALES } from "../../ui/text-scale-factor";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Request = { url: string; init: RequestInit; resolve: (value: Response) => void };
@@ -367,5 +369,42 @@ describe("the knowledge points card", () => {
     expect(host.querySelector("[role=switch]")).toBeNull();
     expect(requests.some((r) => r.url.endsWith("/api/v1/assistant"))).toBe(false);
     expect(host.textContent).toContain("Open the knowledge map");
+  });
+});
+
+describe("the map's text measuring follows the text size (#51348 follow-up)", () => {
+  afterEach(() => act(() => setTextSize("standard")));
+
+  it("measures labels at the size they are drawn, with each text size's widths kept apart", () => {
+    const at = (size: keyof typeof TEXT_SCALES) => textWidth("Results are grouped", 12, 400, TEXT_SCALES[size]);
+    expect(at("small")).toBeLessThan(at("standard"));
+    expect(at("large")).toBeGreaterThan(at("standard"));
+    // the cache is keyed by the drawn size: the Standard width is the same after Small and Large were measured
+    expect(at("standard")).toBe(textWidth("Results are grouped", 12, 400, 1));
+    // one set of functions per size, so a layout memo that depends on it reruns only when the size changes
+    expect(measureAt(TEXT_SCALES.large)).toBe(measureAt(TEXT_SCALES.large));
+    expect(measureAt(TEXT_SCALES.large)).not.toBe(measureAt(TEXT_SCALES.standard));
+    // a group's box is as wide as its one-line title (a point's text wraps, so its box can narrow as the text grows)
+    const group = { id: "g", kind: "group", title: "Cache" } as unknown as Parameters<ReturnType<typeof measureAt>["measure"]>[0];
+    const box = (size: keyof typeof TEXT_SCALES) => measureAt(TEXT_SCALES[size]).measure(group).w;
+    expect(box("small")).toBeLessThan(box("standard"));
+    expect(box("large")).toBeGreaterThan(box("standard"));
+  });
+
+  it("lays the map out again when the text size changes, without a remount", async () => {
+    act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
+    await answer("/api/v1/kb/topics", { items: [{ kind: "topics", id: "search", name: "Search", relevance: 0, extra: "3" }] });
+    await answer("/api/v1/kb/topics/search", topic);
+    const svg = host.querySelector("svg[data-map]")!;
+    const card = () => svg.querySelector<SVGGElement>('g[aria-label="Decision: Results are grouped by entry"]')!;
+    const width = () => Number(card().querySelector("rect")!.getAttribute("width"));
+    const standard = width();
+    act(() => setTextSize("large"));
+    expect(host.querySelector("svg[data-map]")).toBe(svg);
+    expect(width()).toBeGreaterThan(standard);
+    act(() => setTextSize("small"));
+    expect(width()).toBeLessThan(standard);
+    act(() => setTextSize("standard"));
+    expect(width()).toBe(standard);
   });
 });

@@ -42,6 +42,12 @@ func sandboxProgram(t *testing.T) []byte {
 	t.Helper()
 	b := &sandboxProgramBuild
 	b.once.Do(func() {
+		// A compiled test binary run where there is no Go toolchain (scripts/ci/extension-container.py, in the hub's
+		// runtime stage) is given the program built beforehand.
+		if prebuilt := os.Getenv("PERSONA_TEST_SANDBOX_PROGRAM"); prebuilt != "" {
+			b.bin, b.err = os.ReadFile(prebuilt)
+			return
+		}
 		if b.dir, b.err = os.MkdirTemp("", "extmgr-sandboxprogram-"); b.err != nil {
 			return
 		}

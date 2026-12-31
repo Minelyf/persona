@@ -40,6 +40,11 @@ PERSONAD_PROC='(/opt/persona/personad|/opt/persona/nodes/personad-linux-[a-z0-9]
 runs_in edge "$PERSONAD_PROC hub edge --external-slots"
 runs_in hub-blue "$PERSONAD_PROC hub slot --register --slot blue"
 runs_in manager '/opt/persona/nodes/persona-manager assistant'
+# A real extension in this release image, Compose launch and PUID/PGID: sandbox.active=true, isolation, protected proc,
+# a fail-closed start and the configuration rollback (docs/operations/docker.md "Extension sandboxes").
+printf 'Checking the extension sandbox in the release image\n'
+python3 "$(dirname "$0")/extension-container.py" release --fixture "$PWD" --image persona-hub:ci \
+  --program "${CI_SANDBOX_PROGRAM:?}"
 # Drain producer output under pipefail: an early grep exit can make Docker exec
 # return 255 even when the expected pairing link was present.
 # In the blue-green topology the resident edge owns the published ports and the
@@ -120,4 +125,4 @@ printf 'Checking PERSONA_SPLIT_PROGRAMS=0 runs built-in manager on personad\n'
 PERSONA_SPLIT_PROGRAMS=0 docker compose up -d --no-deps manager
 healthy
 runs_in manager "$PERSONAD_PROC assistant"
-printf 'PASS hub image: edge blue-green cutover, health, TLS, pairing, web, admin isolation, file ownership and its programs\n'
+printf 'PASS hub image: extension sandbox, edge blue-green cutover, health, TLS, pairing, web, admin isolation, file ownership and its programs\n'

@@ -75,7 +75,7 @@ final class LiveActivityController {
         var at: Date
     }
 
-    private static let maxPendingEnded = 16
+    static let maxPendingEnded = 16
 
     private let islandDefaults: UserDefaults
     private let islandFolder: URL?
@@ -95,6 +95,10 @@ final class LiveActivityController {
     private var reportFlushTask: Task<Void, Never>?
     private var reportGeneration = 0
     private var reportDeliveryEpoch = 0
+    private var reportFlushID = 0
+    private var reportRetryID = 0
+    private var inFlightRunningActivityID: String?
+    private var inFlightFlushID: Int?
     private var retryImmediatelyAfterInFlight = false
 
     init(
@@ -311,19 +315,21 @@ final class LiveActivityController {
     func forgetHubReports() {
         reportGeneration += 1
         reportDeliveryEpoch += 1
+        reportFlushID += 1
         reportFlushTask?.cancel()
         reportFlushTask = nil
-        reportRetryTask?.cancel()
-        reportRetryTask = nil
-        reportRetryDue = nil
+        cancelReportRetry()
         reportFailure = nil
         retryImmediatelyAfterInFlight = false
         ignoredEndedActivityIDs.formUnion(watching)
         if let id = knownRunningActivity?.id { ignoredEndedActivityIDs.insert(id) }
         if let id = deliveredRunningActivity?.id { ignoredEndedActivityIDs.insert(id) }
+        if let id = inFlightRunningActivityID { ignoredEndedActivityIDs.insert(id) }
         if ignoredEndedActivityIDs.count > Self.maxPendingEnded {
             ignoredEndedActivityIDs = Set(ignoredEndedActivityIDs.prefix(Self.maxPendingEnded))
         }
+        inFlightRunningActivityID = nil
+        inFlightFlushID = nil
         reportDestination = nil
         deliveredPushToStartToken = nil
         deliveredRunningActivity = nil
@@ -626,11 +632,34 @@ final class LiveActivityController {
             }
         } else {
             pendingEnded.append(PendingEnded(activityID: activityID, destination: destination))
-            if pendingEnded.count > Self.maxPendingEnded {
-                pendingEnded.removeFirst(pendingEnded.count - Self.maxPendingEnded)
-            }
+            trimPendingEnded()
         }
         return scheduleFlush(bypassBackoff: true)
+    }
+
+    /// Bounds `pendingEnded` while preserving the end report for whichever activity the hub currently holds (or is
+    /// about to receive from an in-flight token report) so recovery can always clear a stale hub token (#51500).
+    private func trimPendingEnded() {
+        let deliveredID = deliveredRunningActivity?.id
+        let inFlightID = inFlightRunningActivityID
+        while pendingEnded.count > Self.maxPendingEnded {
+            if let dropIndex = pendingEnded.firstIndex(where: {
+                $0.activityID != deliveredID && $0.activityID != inFlightID
+            }) {
+                pendingEnded.remove(at: dropIndex)
+            } else {
+                pendingEnded.removeFirst()
+            }
+        }
+    }
+
+    private func nextPendingEnded() -> PendingEnded? {
+        if let deliveredID = deliveredRunningActivity?.id,
+           deliveredID != knownRunningActivity?.id,
+           let match = pendingEnded.first(where: { $0.activityID == deliveredID }) {
+            return match
+        }
+        return pendingEnded.first(where: { $0.activityID != knownRunningActivity?.id })
     }
 
     private func liveRunningActivity() -> RunningActivity? {
@@ -669,11 +698,16 @@ final class LiveActivityController {
         return discoveredNew
     }
 
-    private func resetReportBackoffForRecovery() {
-        reportFailure = nil
+    private func cancelReportRetry() {
+        reportRetryID += 1
         reportRetryTask?.cancel()
         reportRetryTask = nil
         reportRetryDue = nil
+    }
+
+    private func resetReportBackoffForRecovery() {
+        reportFailure = nil
+        cancelReportRetry()
         if reportFlushTask != nil {
             retryImmediatelyAfterInFlight = true
         }
@@ -684,17 +718,17 @@ final class LiveActivityController {
             reportDeliveryEpoch += 1
             deliveredPushToStartToken = nil
             deliveredRunningActivity = nil
+            inFlightRunningActivityID = nil
+            inFlightFlushID = nil
             pendingEnded.removeAll { $0.destination != nil && $0.destination != destination }
             reportFailure = nil
-            reportRetryTask?.cancel()
-            reportRetryTask = nil
-            reportRetryDue = nil
+            cancelReportRetry()
         }
         reportDestination = destination
     }
 
     private func hasPendingReport() -> Bool {
-        if pendingEnded.contains(where: { $0.activityID != knownRunningActivity?.id }) {
+        if nextPendingEnded() != nil {
             return true
         }
         if let startToken = knownPushToStartToken, startToken != deliveredPushToStartToken {
@@ -711,17 +745,13 @@ final class LiveActivityController {
         guard let target = currentReportTarget() else {
             // No hub available yet (unpaired, registry unread before first unlock, demo, or automation):
             // stage tokens/end reports in memory without spinning a retry timer.
-            reportRetryTask?.cancel()
-            reportRetryTask = nil
-            reportRetryDue = nil
+            cancelReportRetry()
             return nil
         }
         reconcileDestination(target.destination)
         guard hasPendingReport() else {
             reportFailure = nil
-            reportRetryTask?.cancel()
-            reportRetryTask = nil
-            reportRetryDue = nil
+            cancelReportRetry()
             return reportFlushTask
         }
         if !bypassBackoff, let failure = reportFailure {
@@ -731,23 +761,31 @@ final class LiveActivityController {
                 return reportFlushTask
             }
         }
-        reportRetryTask?.cancel()
-        reportRetryTask = nil
-        reportRetryDue = nil
+        cancelReportRetry()
         if let existing = reportFlushTask {
             if bypassBackoff { retryImmediatelyAfterInFlight = true }
             return existing
         }
+        reportFlushID += 1
+        let flushID = reportFlushID
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.drainPendingReports()
+            await self.drainPendingReports(flushID: flushID)
         }
         reportFlushTask = task
         return task
     }
 
-    private func drainPendingReports() async {
-        defer { reportFlushTask = nil }
+    private func drainPendingReports(flushID: Int) async {
+        defer {
+            if reportFlushID == flushID {
+                reportFlushTask = nil
+            }
+            if inFlightFlushID == flushID {
+                inFlightRunningActivityID = nil
+                inFlightFlushID = nil
+            }
+        }
         while !Task.isCancelled {
             guard let target = currentReportTarget() else {
                 return
@@ -755,26 +793,31 @@ final class LiveActivityController {
             reconcileDestination(target.destination)
 
             // 1. Flush undelivered ended reports first (excluding any currently running activity).
-            if let entry = pendingEnded.first(where: { $0.activityID != knownRunningActivity?.id }) {
+            if let entry = nextPendingEnded() {
                 let generation = reportGeneration
+                let epoch = reportDeliveryEpoch
                 let body = APIClient.LiveActivityReport(activityID: entry.activityID, ended: true)
                 do {
                     try await sendReport(target, body)
                     guard !Task.isCancelled, generation == reportGeneration else { return }
                     retryImmediatelyAfterInFlight = false
-                    pendingEnded.removeAll { $0.activityID == entry.activityID }
-                    if deliveredRunningActivity?.id == entry.activityID {
-                        deliveredRunningActivity = nil
+                    if epoch == reportDeliveryEpoch {
+                        pendingEnded.removeAll { $0.activityID == entry.activityID }
+                        if deliveredRunningActivity?.id == entry.activityID {
+                            deliveredRunningActivity = nil
+                        }
+                        reportFailure = nil
+                    } else {
+                        pendingEnded.removeAll { $0.activityID == entry.activityID && $0.destination == target.destination }
                     }
-                    reportFailure = nil
                     continue
                 } catch {
                     guard !Task.isCancelled, generation == reportGeneration else { return }
-                    if error.isCancellation { return }
-                    if retryImmediatelyAfterInFlight {
+                    if retryImmediatelyAfterInFlight || epoch != reportDeliveryEpoch {
                         retryImmediatelyAfterInFlight = false
                         continue
                     }
+                    if error.isCancellation || currentReportTarget() == nil { return }
                     recordReportFailure()
                     return
                 }
@@ -797,22 +840,32 @@ final class LiveActivityController {
                 pushToken: sendActivity?.pushToken,
                 pushToStartToken: sendStartToken
             )
+            inFlightRunningActivityID = sendActivity?.id
+            inFlightFlushID = sendActivity != nil ? flushID : nil
             do {
                 try await sendReport(target, body)
+                if inFlightFlushID == flushID {
+                    inFlightRunningActivityID = nil
+                    inFlightFlushID = nil
+                }
                 guard !Task.isCancelled, generation == reportGeneration else { return }
                 retryImmediatelyAfterInFlight = false
                 if epoch == reportDeliveryEpoch {
                     if let sendStartToken { deliveredPushToStartToken = sendStartToken }
                     if let sendActivity { deliveredRunningActivity = sendActivity }
+                    reportFailure = nil
                 }
-                reportFailure = nil
             } catch {
+                if inFlightFlushID == flushID {
+                    inFlightRunningActivityID = nil
+                    inFlightFlushID = nil
+                }
                 guard !Task.isCancelled, generation == reportGeneration else { return }
-                if error.isCancellation { return }
-                if retryImmediatelyAfterInFlight {
+                if retryImmediatelyAfterInFlight || epoch != reportDeliveryEpoch {
                     retryImmediatelyAfterInFlight = false
                     continue
                 }
+                if error.isCancellation || currentReportTarget() == nil { return }
                 recordReportFailure()
                 return
             }
@@ -828,12 +881,17 @@ final class LiveActivityController {
 
     private func scheduleReportRetry(due: Date) {
         if reportRetryTask != nil, reportRetryDue == due { return }
-        reportRetryTask?.cancel()
+        cancelReportRetry()
         reportRetryDue = due
         let wait = max(due.timeIntervalSince(reportNow()), 1)
         let generation = reportGeneration
+        let retryID = reportRetryID
         reportRetryTask = Task { [weak self] in
-            guard let self, await self.reportSleep(.seconds(wait)), !Task.isCancelled, self.reportGeneration == generation else { return }
+            guard let self,
+                  await self.reportSleep(.seconds(wait)),
+                  !Task.isCancelled,
+                  self.reportGeneration == generation,
+                  self.reportRetryID == retryID else { return }
             self.reportRetryTask = nil
             self.reportRetryDue = nil
             _ = self.scheduleFlush(bypassBackoff: false)

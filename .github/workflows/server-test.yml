@@ -174,16 +174,8 @@ jobs:
         run: |
           security=$(docker info --format '{{json .SecurityOptions}}')
           if [[ "$security" == *apparmor* ]]; then
-            if ! command -v apparmor_parser >/dev/null; then
-              sudo apt-get update -qq
-              sudo apt-get install -y --no-install-recommends apparmor
-            fi
-            profiles=(deploy/docker/*.apparmor)
-            if [ "${#profiles[@]}" -ne 1 ] || [ ! -f "${profiles[0]}" ]; then
-              printf 'Expected one regular AppArmor profile file, found %s candidates\n' "${#profiles[@]}" >&2
-              exit 1
-            fi
-            sudo apparmor_parser -r "${profiles[0]}"
+            # The profile matching the VM's AppArmor userspace (4.x or 3.x), as docs/operations/docker.md describes.
+            python3 scripts/ci/extension-container.py apparmor-load
           fi
       - name: Ensure bubblewrap sandbox tool is installed
         if: matrix.shard == 'build-core-sample' || matrix.shard == 'build-schedule-sample'

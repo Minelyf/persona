@@ -1,4 +1,5 @@
-# Opt in only on an AppArmor host after loading persona-hub.apparmor (docs/operations/docker.md).
+# Opt in only on an AppArmor host after loading the profile for its parser: persona-hub.apparmor (4.x) or
+# persona-hub-3x.apparmor (3.x). See docs/operations/docker.md "Choosing the AppArmor profile".
 # docker compose -f compose.yaml -f compose.apparmor.yaml up -d
 services:
   hub-blue:

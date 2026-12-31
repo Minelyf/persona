@@ -86,6 +86,17 @@ jobs:
             NODE_OPTIONS=--max-old-space-size=8192
           cache-from: type=gha,scope=hub
           cache-to: type=gha,scope=hub,mode=max,timeout=2m,ignore-error=true
+      # The smoke builds the extension sandbox's test program (scripts/ci/extension-container.py release).
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Load the hub AppArmor profiles on the hosted VM
+        shell: bash
+        run: |
+          if [[ "$(docker info --format '{{json .SecurityOptions}}')" == *apparmor* ]]; then
+            python3 scripts/ci/extension-container.py apparmor-load --protected-proc
+          fi
       - name: Isolated Compose smoke
         env:
           CI_IMAGE_VERSION: ${{ steps.version.outputs.version }}

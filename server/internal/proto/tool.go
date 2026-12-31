@@ -103,9 +103,10 @@ type OwnerActionBatchID string
 
 // The kinds of a tool's failure (ToolResult.ErrorKind), as personad tool's exit codes have them.
 const (
-	ToolErrorDeclined    = "declined"     // the user (or connector_gate) did not allow the write
-	ToolErrorUnavailable = "unavailable"  // the node, the hub or the connector cannot be reached or is not signed in
-	ToolErrorRateLimited = "rate_limited" // the connector waits out a rate limit (RetryAfter seconds)
+	ToolErrorInvalidArguments = "invalid_arguments" // correct the payload before making a new call
+	ToolErrorDeclined         = "declined"          // the user (or connector_gate) did not allow the write
+	ToolErrorUnavailable      = "unavailable"       // the node, the hub or the connector cannot be reached or is not signed in
+	ToolErrorRateLimited      = "rate_limited"      // the connector waits out a rate limit (RetryAfter seconds)
 	// ToolErrorUnanswered: the write's card ended without the user's own answer (it expired, was withdrawn or cleared,
 	// someone else answered it): nothing was written, and the user did not decline it.
 	ToolErrorUnanswered = "unanswered"

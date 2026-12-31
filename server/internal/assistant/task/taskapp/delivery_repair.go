@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Delivery association sentinels shared by the assistant root and the repair hint renderer.
@@ -37,4 +40,15 @@ func DeliveryPRAgentError(err error, todoID, pr string) error {
 	}
 	hint += " If you are an acceptance or research agent and this PR is a tested, reviewed or referenced PR rather than this task's own delivery PR, omit delivery_pr instead."
 	return fmt.Errorf("%w\n%s", err, hint)
+}
+
+// DeliveryPRRejectionNotice names the rejected association only for delivery errors.
+func DeliveryPRRejectionNotice(lang i18n.Lang, err error, todoID, pr string) (detail, associationPR string) {
+	if !errors.Is(err, ErrDeliveryAssociation) {
+		return err.Error(), ""
+	}
+	if !errors.Is(err, ErrDeliveryUnbound) {
+		return err.Error(), pr
+	}
+	return i18n.T(lang, "assistant-tasks.delivery_pr_unlinked") + "\n" + textfmt.Clip(pr, 2048) + "\n" + err.Error() + "\n" + DeliveryPRRepairCommand(todoID, pr), pr
 }

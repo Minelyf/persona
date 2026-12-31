@@ -986,17 +986,7 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 		if errors.Is(err, errNoSupervisor) {
 			return proto.TextResult(res, false) // not an error: there is nobody to tell, and the agent goes on
 		}
-		if errors.Is(err, supervisequeue.ErrReportPending) {
-			return proto.ErrorResult(proto.ToolErrorUnavailable, supervisequeue.ErrReportPending.Error(), 0)
-		}
-		var limited supervisequeue.ReportRateLimitError
-		if errors.As(err, &limited) {
-			return proto.ErrorResult(proto.ToolErrorRateLimited, limited.Error(), limited.RetryAfterSeconds())
-		}
-		if err != nil {
-			return proto.TextResult(err.Error(), true)
-		}
-		return proto.TextResult(res, false)
+		return supervisequeue.ReportToolResult(res, err)
 	case "todo_decisions", "todo_decision_add", "todo_visual": // todo_decisions.go
 		res, err := s.agentDecisionTool(ctx, machine, session, name, args, time.Now())
 		if err != nil {
@@ -1042,19 +1032,16 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	if err := codereview.RejectWorkerReviewSkip(args); err != nil {
 		return "", err
 	}
-	a, err := supervisequeue.DecodeWorkerReport(args)
-	if err != nil {
-		return "", supervisequeue.FormatReportArgsError(err)
-	}
 	readonlyStop, _ := ctx.Value(readonlyStopReportKey{}).(bool)
+	a, decodeErr := supervisequeue.DecodeWorkerReport(args)
+	if decodeErr != nil && (a.ReportID == "" || readonlyStop) {
+		return "", supervisequeue.InvalidReport(supervisequeue.FormatReportArgsError(decodeErr))
+	}
 	if readonlyStop {
 		if a.ReportID == "" || a.ReportTask == "" {
 			return "", errNoSupervisor
 		}
 		a.Kind, a.Text = upReportBlocked, supervisequeue.ReadonlyStopText(s.lang(ctx), a.ReadonlyStopDetails)
-	}
-	if err := supervisequeue.ValidateReportKind(string(a.Kind)); err != nil {
-		return "", err
 	}
 	quietNow := now // receipt time, before ReportID replay moves `now` to reported_at
 
@@ -1088,24 +1075,17 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			a.Wait = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: source}, Reason: knowledge.ClipBytes(oneLine(waiting), 600)}
 		}
 	}
-	phase, err := taskapp.ReadTaskRuntimeReport(a.Phase, a.Wait)
-	if err != nil {
-		return "", err
+	phase, fullReport, validationErr := taskapp.AdmitWorkerReport(&a)
+	if decodeErr != nil {
+		validationErr = supervisequeue.FormatReportArgsError(decodeErr)
+	}
+	if validationErr != nil && (a.ReportID == "" || a.Handoff != nil || readonlyStop || session == "") {
+		return "", supervisequeue.InvalidReport(validationErr)
 	}
 	a.PR = strings.TrimSpace(a.PR)
-	fullReport, err := supervisequeue.ValidateReportText(a.Text)
-	if err != nil {
-		return "", err
-	}
 	text := clip(fullReport, 2000)
 	if session == "" {
 		return "Nobody receives this: the call came from outside an agent session.", errNoSupervisor
-	}
-	if err := supervisequeue.AdmitReportFindings(&a); err != nil {
-		return "", err
-	}
-	if a.Watch != nil && a.Kind != upReportBlocked {
-		return "", errors.New("watch is allowed only on a blocked report")
 	}
 	if a.Handoff != nil {
 		if phase != "" || a.PR != "" {
@@ -1127,6 +1107,9 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	t, ok := s.taskOf(ctx, machine, session)
 	supervised := ok && t.Supervision != nil && t.Supervision.Supervisor != ""
+	if !supervised && validationErr != nil {
+		return "", supervisequeue.InvalidReport(validationErr)
+	}
 	if !supervised {
 		// Any open todo's agent has a receiver while agent tasks are on (#3617, agent_tasks.go).
 		t, ok = s.superviseOpenTodoOf(ctx, machine, session)
@@ -1135,7 +1118,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		return "Nobody receives this: your work is not a task Persona supervises. Ask the user what you need the usual way.", errNoSupervisor
 	}
 
-	ctx, err = db.AuthorizeDispatchReport(ctx, s.store(), t.ID, s.canonical(machine), session)
+	ctx, err := db.AuthorizeDispatchReport(ctx, s.store(), t.ID, s.canonical(machine), session)
 	if err != nil {
 		return "", err
 	}
@@ -1172,13 +1155,36 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			}
 		}
 	}
+	reject := func(cause error) error {
+		if rejectionKey != "" && t.Supervision != nil && t.Supervision.Supervisor != "" {
+			noticeErr := supervisequeue.NotifyReportRejection(ctx, s.store(), rejectionKey, func() error {
+				detail := supervisequeue.ReportRejectionNotice(s.lang(ctx), cause, a.Text)
+				writer := db.WithDispatchWriter(ctx, t.ID, s.canonical(machine), session)
+				fresh, err := s.appendFeedOnce(writer, supervisequeue.ReportFeedID(rejectionKey), t.Supervision.Supervisor, feedReport, t.ID, reportBody{Kind: upReportBlocked, Text: detail})
+				if err != nil {
+					return errors.Join(supervisequeue.ErrReportPending, err)
+				}
+				if fresh {
+					s.signal(superviseSignal{Todo: t.ID, Kind: sigReport, Report: upReportBlocked, Key: now.UTC().Format(time.RFC3339Nano), At: now, Machine: s.canonical(machine), Session: session, Detail: detail, SourcePermission: devicewire.SourcePermissionFrom(ctx)})
+				}
+				return nil
+			})
+			if noticeErr != nil {
+				return errors.Join(cause, noticeErr)
+			}
+		}
+		return supervisequeue.InvalidReport(cause)
+	}
+	if validationErr != nil {
+		return "", reject(validationErr)
+	}
 	var doneWhen []string
 	if t.Supervision != nil {
 		doneWhen = t.Supervision.DoneWhen
 	}
 	reports, err := cleanCriterionReports(a.Criteria, doneWhen)
 	if err != nil {
-		return "", err
+		return "", reject(err)
 	}
 	readonly, err := s.readonlyStage(ctx, t.ID)
 	if err != nil {
@@ -1187,16 +1193,16 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	var findings []investigationFinding
 	if a.Findings != nil {
 		if err := supervisequeue.AdmitInvestigationOptIn(a, readonly, t.Supervision != nil && t.Supervision.Investigation != nil); err != nil {
-			return "", err
+			return "", reject(err)
 		}
 		findings, err = cleanInvestigationFindings(*a.Findings)
 		if err != nil {
-			return "", err
+			return "", reject(err)
 		}
 	}
 	if a.Kind == upReportDone {
 		if err := gate.RequireReport(readonly && supervised, t.Supervision != nil && !t.Supervision.Investigation.UnreportedEmpty(), a.Findings != nil); err != nil {
-			return "", err
+			return "", reject(err)
 		}
 	}
 	if s.rolePipelineOn(ctx) && (a.Kind == upReportDone || a.Kind == upReportBlocked) {
@@ -1279,6 +1285,9 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 	}
 	if err := s.recordCriterionReports(ctx, t, machine, session, reports, now.UTC()); err != nil {
+		if errors.Is(err, supervisequeue.ErrInvalidReport) {
+			return "", reject(err)
+		}
 		return "", err
 	}
 	if a.Wait != nil && !a.Wait.Until.IsZero() && waitsForSupervisor(t, a.Wait) {
@@ -1320,36 +1329,22 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	if err := s.recordTaskRuntimeReport(ctx, t, machine, session, string(a.Kind), phase, a.Wait, a.PR, block, now); err != nil {
 		if a.PR != "" {
-			if st := s.store(); rejectionKey != "" && st != nil {
-				// Claim the notice under the receipt lock before raising it. The report itself can still succeed
-				var notified bool
-				found, readErr := st.Setting(ctx, rejectionKey, &notified)
-				if readErr != nil {
-					return "", errors.Join(err, readErr)
+			noticeErr := supervisequeue.NotifyReportRejection(ctx, s.store(), rejectionKey, func() error {
+				detail, associationPR := taskapp.DeliveryPRRejectionNotice(s.lang(ctx), err, t.ID, a.PR)
+				if rejectionKey != "" {
+					ctx = context.WithValue(ctx, queuedReportDeliveryKey{}, rejectionKey)
 				}
-				if found && notified {
-					return "", taskapp.DeliveryPRAgentError(err, t.ID, a.PR)
-				}
-				if writeErr := st.PutSetting(ctx, rejectionKey, true); writeErr != nil {
-					return "", errors.Join(err, writeErr)
-				}
-			}
-			detail, associationPR := err.Error(), ""
-			if errors.Is(err, errRuntimeDeliveryAssociation) {
-				associationPR = a.PR
-				if errors.Is(err, taskapp.ErrDeliveryUnbound) {
-					detail = i18n.T(s.lang(ctx), "assistant-tasks.delivery_pr_unlinked") + "\n" + clip(a.PR, 2048) + "\n" + err.Error() + "\n" + taskapp.DeliveryPRRepairCommand(t.ID, a.PR)
-				}
-			}
-			if rejectionKey != "" {
-				ctx = context.WithValue(ctx, queuedReportDeliveryKey{}, rejectionKey)
-			}
-			_, signalErr := s.reportNowSignal(ctx, t, machine, session, upReportBlocked, detail, detail, []string{clip(a.PR, 2048)}, 0, 0, now, true, associationPR)
-			if signalErr != nil {
-				return "", errors.Join(err, signalErr)
+				_, signalErr := s.reportNowSignal(ctx, t, machine, session, upReportBlocked, detail, detail, []string{clip(a.PR, 2048)}, 0, 0, now, true, associationPR)
+				return signalErr
+			})
+			if noticeErr != nil {
+				return "", errors.Join(err, noticeErr)
 			}
 		}
-		return "", taskapp.DeliveryPRAgentError(err, t.ID, a.PR)
+		if errors.Is(err, errRuntimeDeliveryAssociation) {
+			return "", supervisequeue.InvalidReport(taskapp.DeliveryPRAgentError(err, t.ID, a.PR))
+		}
+		return "", err
 	}
 	receipt := ""
 	if a.PR != "" {

@@ -17,6 +17,33 @@ import (
 )
 
 type decisionLinkKey struct{}
+type decisionLinkSessionKey struct{}
+
+// BindSendDecisionLink pins an AGY decision target to its task link or records the bound member
+// session address for a non-AGY alias delivery.
+func BindSendDecisionLink(ctx context.Context, c proto.Session, linkSession string, linked bool, withAGY func(context.Context, proto.Session) context.Context) (context.Context, proto.Session) {
+	if IsAGYDecisionAddress(c.SessionID) {
+		target := PinDecisionSession(c, cmp.Or(linkSession, c.SessionID))
+		return withAGY(ctx, target), target
+	}
+	if linked && linkSession != "" && linkSession != c.SessionID {
+		ctx = WithDecisionLinkSession(ctx, linkSession)
+	}
+	return ctx, c
+}
+
+// WithDecisionLinkSession records the task-member session address bound to a non-AGY alias delivery.
+func WithDecisionLinkSession(ctx context.Context, session string) context.Context {
+	if session == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, decisionLinkSessionKey{}, session)
+}
+
+func decisionLinkSession(ctx context.Context) string {
+	s, _ := ctx.Value(decisionLinkSessionKey{}).(string)
+	return s
+}
 
 type decisionLink struct {
 	linkedAt          time.Time
@@ -198,26 +225,53 @@ func (p decisionProbe) dispatchStillCurrent(ctx context.Context, prior decisionA
 func SelectDecisionLink[T any](links []T, c proto.Session,
 	meta func(T) (machine, session string, linkedAt time.Time, active, dismissed bool),
 	names func(proto.Session, string) bool) (T, bool) {
-	var alias T
-	var aliasSession string
-	var aliasAt time.Time
-	var aliasActive bool
-	aliases := 0
+	var relExact, activeAlias, relAlias T
+	var hasRelExact bool
+	var activeAliasAt time.Time
+	var activeAliases, relAliases int
 	agy := IsAGYDecisionAddress(c.SessionID)
 	for _, a := range links {
 		machine, session, linkedAt, active, dismissed := meta(a)
 		if dismissed || machine != c.MachineID || !names(c, session) {
 			continue
 		}
-		if session == c.SessionID && (!agy || active) {
-			return a, true
+		if session == c.SessionID {
+			if active {
+				return a, true
+			}
+			if !hasRelExact {
+				relExact, hasRelExact = a, true
+			}
+			continue
 		}
-		if !agy || aliasSession == "" || active && (!aliasActive || linkedAt.After(aliasAt)) {
-			alias, aliasSession, aliasAt, aliasActive = a, session, linkedAt, active
+		if active {
+			if activeAliases == 0 || agy && linkedAt.After(activeAliasAt) {
+				activeAlias, activeAliasAt = a, linkedAt
+			}
+			activeAliases++
+		} else {
+			if relAliases == 0 {
+				relAlias = a
+			}
+			relAliases++
 		}
-		aliases++
 	}
-	return alias, aliases == 1 || agy && aliases > 0
+	if activeAliases == 1 || agy && activeAliases > 0 {
+		return activeAlias, true
+	}
+	if activeAliases > 1 {
+		return relExact, false
+	}
+	if hasRelExact && !agy {
+		return relExact, true
+	}
+	if relAliases == 1 {
+		return relAlias, true
+	}
+	if hasRelExact {
+		return relExact, true
+	}
+	return relAlias, false
 }
 
 // HasLinkGeneration reports whether any candidate matches the exact link generation at microsecond precision.

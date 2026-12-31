@@ -282,7 +282,7 @@ func DeliverBoundReport(ctx context.Context, r Request, send Dialer) proto.ToolR
 	// the worker report contract.
 	if r.Kind == BoundReport {
 		if err := preflightWorkerReportArgs(r.Args); err != nil {
-			return proto.TextResult("report_to_supervisor was not queued or sent: "+err.Error(), true)
+			return invalidReportResult(err)
 		}
 	}
 	path, err := storeReport(r)

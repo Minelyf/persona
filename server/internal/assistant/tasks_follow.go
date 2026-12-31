@@ -1686,10 +1686,11 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 		if !guard(cur) {
 			return assistantwire.FeedItem{}, db.ErrTodoCompleted
 		}
-		if agentdelivery.IsAGYDecisionAddress(c.SessionID) && agentdelivery.HasDecisionProbe(ctx) {
-			link, _ := ownerAnswerLink(cur, c)
-			target = agentdelivery.PinDecisionSession(c, cmp.Or(link.SessionID, c.SessionID))
-			ctx = s.withDecisionLink(ctx, todoID, target, link)
+		if agentdelivery.HasDecisionProbe(ctx) {
+			link, linked := ownerAnswerLink(cur, c)
+			ctx, target = agentdelivery.BindSendDecisionLink(ctx, c, link.SessionID, linked, func(cctx context.Context, p proto.Session) context.Context {
+				return s.withDecisionLink(cctx, todoID, p, link)
+			})
 		}
 	}
 	params := map[string]any{"session_id": target.SessionID, "text": text, "message_source": prompts.SentSource(conversation, text)}

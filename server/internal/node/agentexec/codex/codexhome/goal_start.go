@@ -584,8 +584,16 @@ func TextGoal(ctx context.Context, id, pane, goal string, native StartOutcome, p
 		p.log("start %s: text goal not sent: %v", id, err)
 		return
 	}
-	if current := p.sessionOfPane(pane); current != id { // an engine switch may have replaced the agent in the pane
-		p.log("start %s: text goal not sent: the pane is no longer this session (%q)", id, current)
+	// The write lock follows the session. An engine switch can reuse its pane
+	// during preflight or confirmation, even with identical composer text.
+	checkOwner := func(pane string) error {
+		if current := p.sessionOfPane(pane); current != id {
+			return fmt.Errorf("the pane is no longer this session (%q)", current)
+		}
+		return nil
+	}
+	if err := checkOwner(pane); err != nil {
+		p.log("start %s: text goal not sent: %v", id, err)
 		return
 	}
 	// The same look a send takes first: a draft or an approval is still the user's, for this message too.
@@ -616,6 +624,10 @@ func TextGoal(ctx context.Context, id, pane, goal string, native StartOutcome, p
 			tabToQueue = preEmpty && s.TabToQueue
 		}
 	}
+	if err := checkOwner(pane); err != nil {
+		p.log("start %s: text goal not sent: %v", id, err)
+		return
+	}
 	typedAt := time.Now()
 	initialKey, err := p.prompt(ctx, pane, goal, tabToQueue)
 	if err != nil {
@@ -628,10 +640,19 @@ func TextGoal(ctx context.Context, id, pane, goal string, native StartOutcome, p
 	rolloutHasText := func() (bool, *proto.GoalInfo) {
 		return p.userMessage != nil && p.userMessage(native.path, goal, typedAt), nil
 	}
+	sendKeys := p.sendKeys
+	if sendKeys != nil {
+		sendKeys = func(ctx context.Context, pane string, keys ...string) error {
+			if err := checkOwner(pane); err != nil {
+				return err
+			}
+			return p.sendKeys(ctx, pane, keys...)
+		}
+	}
 	recorded, _, cleared, err := confirmGoalSubmission(
 		ctx, pane, goal, preEmpty, preQueued, true, initialKey,
 		rolloutHasText, rolloutHasText,
-		p.readScreen, p.sendKeys, p.isTerminal, p.refreshPane, p.uncertain,
+		p.readScreen, sendKeys, p.isTerminal, p.refreshPane, p.uncertain,
 		p.confirmWait, p.confirmStep, nil,
 	)
 	if err != nil {
@@ -640,6 +661,10 @@ func TextGoal(ctx context.Context, id, pane, goal string, native StartOutcome, p
 		} else {
 			p.log("start %s: the text goal may still be in the input box: %v", id, err)
 		}
+		return
+	}
+	if err := checkOwner(pane); err != nil {
+		p.log("start %s: skipping text goal input tracking: %v", id, err)
 		return
 	}
 	p.typed(pane, goal)

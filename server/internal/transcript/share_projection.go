@@ -288,7 +288,7 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 		}
 		out.Omissions = append(out.Omissions, reason)
 	}
-	add := func(identity string, first int64, timestamp time.Time, message devicewire.PublicShareMessage) bool {
+	add := func(identity string, first int64, timestamp time.Time, tag devicewire.ShareInputTag, message devicewire.PublicShareMessage) bool {
 		identity = shareDigest([]byte(identity))
 		if prior, ok := frontier.FirstSeen[identity]; ok {
 			first = prior
@@ -298,7 +298,7 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 		if len(frontier.FirstSeen) > ShareLogicalLimit {
 			return false
 		}
-		out.Messages = append(out.Messages, devicewire.ShareProjectionMessage{Identity: identity, FirstSeen: first, Timestamp: timestamp, Message: message})
+		out.Messages = append(out.Messages, devicewire.ShareProjectionMessage{Identity: identity, FirstSeen: first, Timestamp: timestamp, InputTag: tag, Message: message})
 		return len(out.Messages) <= ShareLogicalLimit
 	}
 	type turn struct {
@@ -341,7 +341,7 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 		for _, clean := range segments[:len(segments)-1] {
 			exec = append(exec, devicewire.ShareExecution{Kind: devicewire.ShareExecutionKindText, Text: ShareDisplayText(clean)})
 		}
-		return add("turn:"+current.id, current.first, current.timestamp, devicewire.PublicShareMessage{
+		return add("turn:"+current.id, current.first, current.timestamp, "", devicewire.PublicShareMessage{
 			Role:      devicewire.PublicShareRoleAssistant,
 			Text:      ShareDisplayText(final),
 			Execution: exec,
@@ -420,7 +420,7 @@ func projectShareBytes(ctx context.Context, data []byte, source, incarnation str
 						for _, reason := range res.omissions {
 							omission(reason)
 						}
-						return add(idPrefix+r.id, r.start, e.Timestamp, devicewire.PublicShareMessage{
+						return add(idPrefix+r.id, r.start, e.Timestamp, res.inputTag, devicewire.PublicShareMessage{
 							Role: devicewire.PublicShareRoleUser,
 							Text: res.text,
 						})

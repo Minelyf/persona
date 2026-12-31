@@ -3,11 +3,13 @@ package transcript
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func TestShareSanitizerBeforeDisplayClipping(t *testing.T) {
@@ -663,4 +665,37 @@ func shareMustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestShareInputTagStaysPrivate(t *testing.T) {
+	const tag devicewire.ShareInputTag = "pshare1_0123456789abcdef0123456789abcdef"
+	text := prompts.ShareInputText("Same input", tag)
+	for name, data := range map[string]string{
+		"terminal": fmt.Sprintf(`{"type":"user","uuid":"native","origin":{"kind":"human"},"message":{"role":"user","content":%q}}`, text),
+		"paste":    fmt.Sprintf(`{"type":"user","uuid":"native","origin":{"kind":"human"},"message":{"role":"user","content":%q}}`, `<pasted_content id="1">`+text+"</pasted_content>"),
+		"codex": fmt.Sprintf(`{"type":"session_meta","payload":{"id":"thread"}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"input","content":[{"type":"text","text":%q}]}}}`, text),
+		"agy": fmt.Sprintf(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":%q}`, "<USER_REQUEST>\n"+text+"\n</USER_REQUEST>"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := ProjectShareBytes(t.Context(), []byte(data+"\n"), "source", "incarnation", nil)
+			if err != nil || !p.Complete || len(p.Messages) != 1 || p.Messages[0].InputTag != tag || p.Messages[0].Message.Text != "Same input" || p.Omitted != 0 {
+				t.Fatalf("private input projection: %+v, %v", p, err)
+			}
+			public, err := json.Marshal(p.Messages[0].Message)
+			if err != nil || strings.Contains(string(public), string(tag)) {
+				t.Fatal("tag reached public message")
+			}
+		})
+	}
+	if echoed, err := SanitizeShareText("echo_" + string(tag) + "_suffix"); err != nil || strings.Contains(echoed, string(tag)) {
+		t.Fatal("echoed tag escaped redaction")
+	}
+	for _, input := range []string{"<task-notification>done</task-notification>", "<command-name>/help</command-name>", "[Request interrupted by user]"} {
+		original := classifyAndCleanShareUserInput(input, false)
+		tagged := classifyAndCleanShareUserInput(prompts.ShareInputText(input, tag), false)
+		if tagged.outcome != original.outcome || tagged.outcome == shareUserInputInclude {
+			t.Fatal("tag bypassed the source classifier")
+		}
+	}
 }

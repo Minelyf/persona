@@ -2,7 +2,9 @@ package devicewire
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -417,10 +419,26 @@ type ShareProjectionRequest struct {
 	Incarnation string            `json:"incarnation"`
 	Previous    *ShareFrontier    `json:"previous,omitempty"`
 }
+
+// ShareInputTag correlates one app delivery with a native user record. It is
+// private to the projection RPC and never establishes user provenance.
+type ShareInputTag string
+
+// Valid checks the envelope format. Only a stored receipt proves the match.
+func (tag ShareInputTag) Valid() bool {
+	raw, ok := strings.CutPrefix(string(tag), "pshare1_")
+	if !ok || len(raw) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
+}
+
 type ShareProjectionMessage struct {
-	Submission bool   `json:"submission,omitempty"`
-	Identity   string `json:"identity"`
-	FirstSeen  int64  `json:"first_seen"`
+	InputTag   ShareInputTag `json:"input_tag,omitempty"`
+	Submission bool          `json:"submission,omitempty"`
+	Identity   string        `json:"identity"`
+	FirstSeen  int64         `json:"first_seen"`
 	// Timestamp orders trusted submitted input alongside native replies; it is
 	// never included in PublicShareMessage and never establishes eligibility.
 	Timestamp time.Time          `json:"timestamp,omitempty"`

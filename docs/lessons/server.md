@@ -1259,6 +1259,10 @@ cost is smaller than a broken image. When something has to be listed by hand in 
 
 ## Sharing frontiers and migration lanes (#3604)
 
+- A terminal can assign an app input its own record ID after a long startup
+  delay. Equal text and nearby timestamps also occur for independent inputs.
+  Correlate the receipt with the native record at submission and keep both
+  publication frontiers when showing the pair once (#5281).
 - Hand-picked migration numbers were global across the hub and manager sets, even
   though their files live in separate directories: distinct filenames with the same
   prefix collided. New migrations are named by the UTC second they are written

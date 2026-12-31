@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -18,6 +19,7 @@ const (
 )
 
 type shareUserInputResult struct {
+	inputTag  devicewire.ShareInputTag
 	outcome   int
 	text      string
 	reason    string
@@ -120,6 +122,16 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 	if isAgy {
 		if m := shareAgyUserRequestRe.FindStringSubmatch(s); m != nil {
 			s = m[1]
+		}
+	}
+	// Classify the original input, so the delivery envelope cannot hide an
+	// interrupt, local command, automated turn or unknown source.
+	s, inputTag := prompts.CutShareInputTag(s)
+	if inputTag == "" && strings.Contains(s, `"share_input"`) {
+		if paste, ok := WholePaste(s); ok {
+			if body, tag := prompts.CutShareInputTag(paste); tag != "" {
+				s, inputTag = body, tag
+			}
 		}
 	}
 	trimmed := strings.TrimSpace(s)
@@ -272,6 +284,7 @@ func classifyAndCleanShareUserInput(raw string, isAgy bool) shareUserInputResult
 		return shareUserInputResult{outcome: shareUserInputSkip}
 	}
 	return shareUserInputResult{
+		inputTag:  inputTag,
 		outcome:   shareUserInputInclude,
 		text:      ShareDisplayText(clean),
 		omissions: strippedOmissions,

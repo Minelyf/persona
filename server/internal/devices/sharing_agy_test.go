@@ -68,7 +68,7 @@ func TestShareAgyCatalogPreviewFutureAndEmptyRefusal(t *testing.T) {
 	}
 
 	// Record one delivered Persona app submission for sessionID (interleaved before the assistant turn).
-	if err := store.PutShareSubmission(ctx, "sub-agy-1", owner.Machine, owner.SessionID, owner.Incarnation, "digest-1", "Synthetic Persona submission"); err != nil {
+	if err := store.PutShareSubmission(ctx, "sub-agy-1", owner.Machine, owner.SessionID, owner.Incarnation, "digest-1", "Synthetic Persona submission", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SettleShareSubmission(ctx, "sub-agy-1", owner.Machine, owner.SessionID, "delivered"); err != nil {

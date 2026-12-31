@@ -214,6 +214,42 @@ describe("the error an Agent's chat stopped on", () => {
     expect(button(inChat(), "重试")).toBeUndefined();
   });
 
+  it("hides only the current failure while this session reports a live retry", async () => {
+    const { receiveLive, resetLive } = await import("../../lib/live");
+    const retry = { retry_error: "stream reading error: unexpected EOF", retry_attempt: 2 };
+    const push = (session_id: string, live: typeof retry | null) =>
+      act(() => receiveLive({ machine_id: "hub", session_id, live }));
+    const failure = msg("e1", 2, "assistant", `API Error: ${retry.retry_error}`);
+    transcript.items = [failedTurn[0], failure];
+    captured.session = { ...IDLE, state: "working", status: "working" };
+    try {
+      await draw();
+      await waitFor(() => expect(inChat()).not.toBeNull());
+      push("other", retry);
+      expect(inChat()).not.toBeNull();
+      push("c1", { ...retry, retry_attempt: 0 });
+      expect(inChat()).not.toBeNull();
+      push("c1", retry);
+      expect(banner()).toBeNull();
+      expect(inChat()).toBeNull();
+      push("c1", null);
+      expect(inChat()).not.toBeNull();
+      push("c1", retry);
+      transcript.items = [...transcript.items, msg("u2", 3, "user", "Another question")];
+      await draw();
+      expect(inChat()).not.toBeNull();
+      transcript.items = [failedTurn[0], msg("auth", 4, "assistant", "API Error: 401 authentication_error")];
+      await draw();
+      expect(inChat()).not.toBeNull();
+      transcript.items = [failedTurn[0], failure];
+      captured.session = IDLE;
+      await draw();
+      expect(banner()).not.toBeNull();
+    } finally {
+      act(() => resetLive());
+    }
+  });
+
   it("is not a banner while the Agent works", async () => {
     captured.session = { ...IDLE, status: "working" };
     await draw();

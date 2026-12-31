@@ -14,9 +14,10 @@ import (
 // built here from those dependencies and the Kernel's services. The zero Module has no store; only NewModule makes
 // one.
 type Module struct {
-	store    func() any
-	events   func(ctx context.Context, ev map[string]any)
-	original func(context.Context, StarSource) (proto.Item, error)
+	prompts   func() PromptStore
+	revisions func() RevisionedSettings
+	events    func() seam.Broadcaster
+	original  func(context.Context, StarSource) (proto.Item, error)
 }
 
 // WithOriginals lets the book check a former address against the node that owns the original.
@@ -31,21 +32,19 @@ func (m Module) WithOriginals(call func(context.Context, string, string, any, an
 	return m
 }
 
-// NewModule is saved with the assistant's store (store returns nil when there is none) and the events that tell the
-// apps what changed. A nil function is a defect.
-//
-// Its parameters are saved's legacy shape, not an example to copy: a new module takes typed port interfaces through
-// its NewModule (docs/server/architecture.md "Validated and sealed"). The store is untyped and the events are maps
-// because saved.Host always took them that way and open drafts edit saved.go and the files that assert saved's ports
-// back out of the store; #15222 gives saved typed ports once they land.
-func NewModule(store func() any, events func(ctx context.Context, ev map[string]any)) Module {
-	if store == nil {
-		defect.Raise("saved.NewModule", "the store is nil")
+// NewModule takes live ports so replacing the store or hub also affects registered routes.
+// A nil provider is a defect. A provider may return nil while its service is unavailable.
+func NewModule(prompts func() PromptStore, revisions func() RevisionedSettings, events func() seam.Broadcaster) Module {
+	if prompts == nil {
+		defect.Raise("saved.NewModule", "the prompt store is nil")
+	}
+	if revisions == nil {
+		defect.Raise("saved.NewModule", "the revision store is nil")
 	}
 	if events == nil {
 		defect.Raise("saved.NewModule", "the events are nil")
 	}
-	return Module{store: store, events: events}
+	return Module{prompts: prompts, revisions: revisions, events: events}
 }
 
 // Name is saved's name in the kernel.
@@ -53,15 +52,16 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
 
 // Register adds saved's routes through k. A zero Module is a defect.
 func (m Module) Register(k seam.Kernel) {
-	if m.store == nil {
+	if m.prompts == nil {
 		defect.Raise("saved.Module.Register", "a Module comes from NewModule")
 	}
 	Register(Host{
-		Store:    m.store,
-		original: m.original,
-		Event:    m.events,
-		Handle:   func(pattern string, fn http.HandlerFunc) { k.Route(seam.NewRoute(pattern, fn)) },
-		Full:     k.Full,
-		BodyErr:  k.BodyError,
+		Prompts:   m.prompts,
+		Revisions: m.revisions,
+		original:  m.original,
+		Event:     k.WithBroadcaster(m.events).Publish,
+		Handle:    func(pattern string, fn http.HandlerFunc) { k.Route(seam.NewRoute(pattern, fn)) },
+		Full:      k.Full,
+		BodyErr:   k.BodyError,
 	})
 }

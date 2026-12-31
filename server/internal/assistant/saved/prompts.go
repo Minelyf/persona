@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -27,8 +28,8 @@ type promptReader interface {
 	Setting(ctx context.Context, key string, out any) (bool, error)
 }
 
-// promptStore is the part of the assistant's store the prompts use.
-type promptStore interface {
+// PromptStore is the part of the assistant's store the prompts use.
+type PromptStore interface {
 	promptReader
 	PutSetting(ctx context.Context, key string, value any) error
 }
@@ -126,8 +127,8 @@ func sameSavedPromptName(a, b string) bool { return strings.EqualFold(a, b) }
 
 // savedPrompts are the saved prompts, in the "/" list's order.
 func (b *promptBook) prompts(ctx context.Context) ([]Prompt, error) {
-	st, ok := b.h.Store().(promptStore)
-	if !ok {
+	st := b.h.Prompts()
+	if st == nil {
 		return nil, errSavedPromptsStore
 	}
 	var prompts []Prompt
@@ -150,14 +151,14 @@ func (b *promptBook) change(ctx context.Context, change func([]Prompt) ([]Prompt
 	if err != nil {
 		return nil, err
 	}
-	st, ok := b.h.Store().(promptStore)
-	if !ok {
+	st := b.h.Prompts()
+	if st == nil {
 		return nil, errSavedPromptsStore
 	}
 	if err := st.PutSetting(ctx, PromptsKey, next); err != nil {
 		return nil, err
 	}
-	b.h.Event(ctx, map[string]any{"type": "assistant_saved_prompts"})
+	b.h.Event(ctx, assistantwire.SavedPromptsEvent{Type: assistantwire.SavedPromptsChanged})
 	return next, nil
 }
 

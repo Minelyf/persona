@@ -122,7 +122,7 @@ their own. Each new package states its layer in its package comment (`//persona:
 
 The kernel is a typed registration seam (D2). `Kernel` is an opaque struct with unexported fields, and only
 `(*Registry).Register` makes one. Its members are either the few services every module uses (its routes, the access
-check, body errors and publishing events, which moved from S4 to #15222) or slots that each replace a central-list
+check, body errors and publishing events, which landed with saved in #15222) or slots that each replace a central-list
 line; never a domain method and never a store. A module takes its own dependencies through its own constructor, from
 the composition root in assistant.New. saved is its first user, so it starts with the services and no slots:
 
@@ -133,15 +133,15 @@ type Module interface {
 }
 
 // In assistant.New; the ports are package assistant's own, typed:
-reg := kernel.NewRegistry(routes, access, bodies) // RouteTable, Access, BodyErrors; a nil port is a defect
-reg.Register(saved.NewModule(store, events))       // a module's dependencies come through its constructor
+reg := seam.NewRegistry(routes, access, bodies, defects) // a nil port is a defect
+reg.Register(saved.NewModule(prompts, revisions, events))
 reg.Seal()                                          // registering after Seal is a defect
 
 // Services, as Kernel methods:
 func (k Kernel) Route(r Route) // r from NewRoute(pattern, fn): a relayed route, in assistantwire.Routes or InboxRoutes
 func (k Kernel) Full(r *http.Request) bool
 func (k Kernel) BodyError(w http.ResponseWriter, err, bad error)
-func (k Kernel) Publish(ctx context.Context, ev assistantwire.Event) // #15222, moved from S4: a struct per event kind
+func (k Kernel) Publish(ctx context.Context, ev assistantwire.Event) // landed in #15222 with one struct per kind
 
 // Slots, added in steps S4 and S5.
 func (k Kernel) Bus(m BusMethod) // m from NewBusMethod[P, R](name, fn): params decoded into P once
@@ -161,11 +161,9 @@ func (k Kernel) Snapshot(fn func(ctx context.Context, snap *assistantwire.Snapsh
   handlers registered through the kernel run under the one listed catch site, kernel/seam/dispatch.go: a defect there is
   reported and answered with 500, and any other panic goes on to net/http. Tables run in registration order, which is
   today's line order, and dispatch goes through the registry, which never hands out its slices.
-- **Hosts stay with their modules.** `saved.Host` and `saved.Register` stay as saved's adapter: a new saved/module.go
-  holds the dependencies `saved.NewModule` was given and builds `saved.Host` from them and the Kernel's methods, so
-  `server/internal/assistant/saved/saved.go` is untouched. saved's own untyped Host stays inside package saved until
-  its open drafts merge or idle 14 days; its typed ports then replace it (#15222). The Inbox module takes typed ports
-  through its NewModule from the start, never saved's `func() any` store or map events.
+- **Hosts stay with their modules.** `saved/module.go` builds `saved.Host` from the typed prompt, revision and
+  broadcast ports passed to `saved.NewModule` and the Kernel's methods. Saved publishes its three contract events
+  through `Kernel.Publish` (#15222). The Inbox module also takes typed ports through its constructor.
 - **One registry.** The same registry backs #7891's registry stage: in-package domains register routes, loops and tools
   from their own files through package-level front doors taking the same typed names, which New feeds in before the
   modules, so there is one duplicate rule and one tool placement function. `Kernel.Bus` is the seam for any domain's
@@ -411,7 +409,7 @@ repository and the facade; and the client steps wait for the client domain guard
   still name `extension_context.go`, whose header now points to the Inbox file.
 
 ### S4. Routes, bus methods, hooks and snapshot through the kernel
-- **Change:** the kernel gains Bus, TurnSettled, Connected, Snapshot and Publish (Publish moved to #15222, as built
+- **Change:** the kernel gains Bus, TurnSettled, Connected and Snapshot (Publish landed separately in #15222, as described
   below); it lands after agentref, the shared session identity after #12899. An Inbox module in package assistant registers through the sealed kernel the unchanged
   `inboxRoutes` body, the 8 bus methods (`inboxRequest` split per method, each a `NewBusMethod` over the existing
   assistantwire request and reply types), `inboxAgentTurnSettled` (its hook takes `agentref.Ref`: turnEnded parses the
@@ -438,7 +436,7 @@ repository and the facade; and the client steps wait for the client domain guard
   switch built. Two parts of the text above did not hold on main, so they did not land: the Inbox in package
   `assistant` builds no `map[string]any` app event (`inbox.changed` and `inbox.needs_you` already carry assistantwire
   structs, and the extension manager builds the apps' `{"type":"inbox"}`), so `Kernel.Publish`, `assistantwire.Event`
-  and the golden per event kind moved to their first user, saved's events (#15222); and `TestDomainLayers` with a
+  and the golden per event kind landed with saved's events (#15222). Also, `TestDomainLayers` with a
   base refuses a count line the merge base lacks, so no `app-bridge-call` count starts: the Inbox's hook matches an open item's Agent link with `agentref.Ref.IsSame`
   and goes on with that link's ids. None of the 57 lines in 26 test files that build `&Service{}` without `New`
   reaches a path that reads the kernel (`Service.snapshot`, `BusHub.request`, `BusHub.onHello`, `turnEnded`), so

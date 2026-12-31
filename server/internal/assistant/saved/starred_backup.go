@@ -176,8 +176,8 @@ type starBackupImport struct {
 }
 
 func (b *starBook) previewBackup(ctx context.Context, messages []starBackupMessage) (starBackupPreview, error) {
-	st, ok := b.h.Store().(revisionedSettings)
-	if !ok {
+	st := b.h.Revisions()
+	if st == nil {
 		return starBackupPreview{}, errStarStore
 	}
 	doc, err := loadStars(ctx, st)

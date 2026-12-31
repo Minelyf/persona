@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 )
 
@@ -240,4 +241,22 @@ func TestAnyOtherPanicGoesOn(t *testing.T) {
 			t.Errorf("reported %q for a panic that is no defect", p.reported)
 		}
 	}
+}
+
+func TestPublishRequiresARegisteredKernelAndTypedEvent(t *testing.T) {
+	ctx := t.Context()
+	ev := assistantwire.StarredEvent{Type: assistantwire.StarredChanged}
+	var k seam.Kernel
+	raises(t, "seam.Kernel.Publish: a Kernel comes from Registry.Register", func() { k.Publish(ctx, ev) })
+	reg := newPorts().registry()
+	reg.Register(named("saved", func(module seam.Kernel) {
+		raises(t, "the module has no broadcaster", func() { module.Publish(ctx, ev) })
+		raises(t, "the broadcaster is nil", func() { module.WithBroadcaster(nil) })
+		k = module.WithBroadcaster(func() seam.Broadcaster { return nil })
+	}))
+	reg.Seal()
+	raises(t, "the registry is sealed", func() { k.WithBroadcaster(func() seam.Broadcaster { return nil }) })
+	raises(t, "the event has no type", func() { k.Publish(ctx, nil) })
+	raises(t, "the event has no type", func() { k.Publish(ctx, assistantwire.StarredEvent{}) })
+	k.Publish(ctx, ev)
 }

@@ -19,9 +19,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/questionreads"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
+	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/savedplaces"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,6 +47,18 @@ func Register[S any](reg *seam.Registry, store func() platform.Store, base platf
 	registerMigration(reg, store, base, machines)
 	reg.Register(agentNamingRoutes{component: naming})
 	reg.Register(readinessRoutes{component: readiness})
+}
+
+// The production database must support revision checks. Other platform stores may
+// serve prompts without supporting atomic edits to searches and starred messages.
+var _ saved.RevisionedSettings = (*db.DB)(nil)
+
+// SavedRevisions adapts the optional capability each time the assistant's store is read.
+func SavedRevisions(store func() platform.Store) func() saved.RevisionedSettings {
+	return func() saved.RevisionedSettings {
+		st, _ := store().(saved.RevisionedSettings)
+		return st
+	}
 }
 
 type agentNamingRoutes struct{ component *agentnaming.Component }

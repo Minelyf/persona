@@ -8,16 +8,18 @@ import (
 	"encoding/hex"
 	"net/http"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Host is what the package takes from the assistant Service.
 type Host struct {
 	original func(context.Context, StarSource) (proto.Item, error)
-	// Store is the assistant's current store (nil when there is none).
-	Store func() any
+	// Each port returns nil when the current store lacks that capability.
+	Prompts   func() PromptStore
+	Revisions func() RevisionedSettings
 	// Event tells the apps what changed.
-	Event func(ctx context.Context, ev map[string]any)
+	Event func(ctx context.Context, ev assistantwire.Event)
 	// Handle adds one of the routes the hub relays.
 	Handle func(pattern string, fn http.HandlerFunc)
 	// Full says whether the request came from a device that may do everything.

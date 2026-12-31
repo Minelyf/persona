@@ -2,6 +2,7 @@ package seam
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -190,13 +191,48 @@ func (r *Registry) made(op string) {
 	}
 }
 
-// Kernel is what one module registers through: the services every module uses (Route, Full, BodyError) and the
+// Kernel is what one module registers through: the services every module uses (Route, Full, BodyError, Publish) and the
 // slots that each replace a central line of package assistant (Bus and Event in bus.go; Tool in tools.go; Loop in
 // loops.go; TurnSettled, Connected, Helloed, Stopped and Snapshot in hooks.go). The zero Kernel belongs to no registry;
 // only Registry.Register makes one, for the module it registers.
 type Kernel struct {
-	reg    *Registry
-	module ModuleName
+	reg         *Registry
+	module      ModuleName
+	broadcaster func() Broadcaster
+}
+
+// Broadcaster is the hub port for sending a message to the apps.
+type Broadcaster interface {
+	Broadcast(context.Context, assistantwire.Broadcast)
+}
+
+// WithBroadcaster binds the module's live hub port to its own copy of the kernel.
+func (k Kernel) WithBroadcaster(current func() Broadcaster) Kernel {
+	const op = "seam.Kernel.WithBroadcaster"
+	k.registry(op).open(op)
+	if current == nil {
+		defect.Raise(op, "the broadcaster is nil")
+	}
+	k.broadcaster = current
+	return k
+}
+
+// Publish sends a typed event to the current hub. Like Service.event, it skips
+// delivery when the hub is absent or the message cannot be encoded.
+func (k Kernel) Publish(ctx context.Context, ev assistantwire.Event) {
+	const op = "seam.Kernel.Publish"
+	k.registry(op)
+	if k.broadcaster == nil {
+		defect.Raise(op, "the module has no broadcaster")
+	}
+	if ev == nil || ev.EventType() == "" {
+		defect.Raise(op, "the event has no type")
+	}
+	if hub := k.broadcaster(); hub != nil {
+		if raw, err := json.Marshal(ev); err == nil {
+			hub.Broadcast(ctx, assistantwire.Broadcast{Message: raw})
+		}
+	}
 }
 
 // Route serves r through the registry's RouteTable, under the kernel's catch site (dispatch.go). A zero Route, a

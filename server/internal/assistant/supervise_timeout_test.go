@@ -254,7 +254,7 @@ func TestUsageLimitHeldEscalationPrivacyAndFailedStart(t *testing.T) {
 			requireSupervisionOK(t, err)
 			limited := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Space: tc.space, UpdatedAt: now.Add(-40 * time.Minute), TurnError: "usage limit reached", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset}
 			if tc.name == "confirmed 503" {
-				setSettings(t, s, func(v *Settings) { v.Leaders = []string{"conv2"} })
+				s.directions().ProfileChanged("conv1", "", []string{"conv2"})
 				limited.Launcher, limited.TurnError, limited.TurnErrorResetsAt = "primary", "HTTP 503 Service Unavailable", nil
 				limited.TurnErrorKind, limited.TurnErrorCode = proto.TurnErrorTransient, proto.TurnErrorUpstreamUnavailable
 				s.models().RecordHealth(t.Context(), "server", limited.Launcher, models.HealthResult{Kind: models.ErrKindUpstream, Err: limited.TurnError, At: limited.UpdatedAt})

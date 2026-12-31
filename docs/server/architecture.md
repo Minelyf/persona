@@ -3237,6 +3237,12 @@ does not count, so the ratchets measure state, not only files:
   refuses an exported name that takes or gives a whole record. Tests outside the package make and read records through
   `record/recordtest`, in the stored format.
 
+- **Starting an agent again in its terminal**: `sessionexec/switchflow` owns the one order for a move to another
+  launcher, another CLI or a permission mode no key reaches, and the books of what is under way (`switchflow.Book`,
+  held by the resident process through `resident.Books`). A CLI answers only for itself, through `Source`, `Target`,
+  `Relauncher` and `Restarter`; the root says where a session runs and does what its terminals are asked. When to look
+  again, what may be sent twice and what a failure goes back to change there and nowhere else.
+
 With `CI_BASE_SHA` every count is also held to the merge base. `python3 scripts/ci/lower_baselines.py --only
 node-root,node-globals,node-interface-width,node-interface-escapes` lowers the baselines; nothing raises them.
 

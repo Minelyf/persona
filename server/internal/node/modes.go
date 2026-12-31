@@ -248,7 +248,7 @@ func (n *Node) currentModesWithEffort(id string, m quickMeta, confirmed string, 
 func (n *Node) modesOf(id string) (mode, effort string) {
 	m, a := n.metaOf(id), n.panes.View().Agent(id)
 	if a.Agent == "claude" && a.PaneID != "" {
-		confirmed, at := n.switches().EffortSnapshot(id, a.PaneID)
+		confirmed, at := n.books().Picks().EffortSnapshot(id, a.PaneID)
 		if !at.IsZero() {
 			return n.currentModesWithEffort(id, m, confirmed, at)
 		}
@@ -482,7 +482,7 @@ func (n *Node) updateModesWithInput(ctx context.Context, id, mode, effort string
 	if n.isAssistantSession(id) {
 		return n.updateAssistantModes(ctx, e, nil, false)
 	}
-	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
+	if err := n.switching().Refusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 		return err
 	}
 	// A Codex thread on its app-server takes Codex's efforts, checked against its model (codex_effort.go).
@@ -753,7 +753,7 @@ func (n *Node) updateTerminalModes(ctx context.Context, e *modesEdit) error {
 			return err
 		}
 		defer unlock()
-		defer n.switches().modesInput.Take(id)()
+		defer n.books().Picks().Input().Take(id)()
 	}
 	applied := false // an earlier part of the request took effect: a later failure is a partial one
 	fail := func(err error) error {
@@ -775,7 +775,8 @@ func (n *Node) updateTerminalModes(ctx context.Context, e *modesEdit) error {
 			}
 		}
 	} else if mode != "" {
-		applied = n.dropModeRestart(id, mode)
+		now, _ := n.modesOf(id)
+		applied = n.switching().CallOffRestart(id, mode, now)
 	}
 	pane, err := n.paneFor(ctx, id)
 	if !applied && (err != nil || n.paneProcessStopped(ctx, id, pane)) {
@@ -835,14 +836,14 @@ func (n *Node) updateTerminalModes(ctx context.Context, e *modesEdit) error {
 }
 
 // bypassByRestart takes a pick of Allow All for a claude that has no bypass flag: no key reaches it, so it is
-// restarted in it once its turn is over (mode_restart.go, #6476). With restarts and answered false the pick goes on
+// restarted in it once its turn is over (sessionexec/switchflow, #6476). With restarts and answered false the pick goes on
 // as any other; answered says the session had stopped and keeps it for its next Resume.
 func (n *Node) bypassByRestart(ctx context.Context, e *modesEdit) (restarts, answered bool, err error) {
 	canBypass, known := n.canBypassKnownIn(nil, e.id, nil)
 	if canBypass {
 		return false, false, nil
 	}
-	if err := n.restartable(ctx, e.id); err != nil {
+	if err := n.switching().Restartable(ctx, e.id); err != nil {
 		switch code := rpcCode(err); {
 		case code == proto.CodeModesOnComputer:
 			return false, false, err
@@ -858,7 +859,7 @@ func (n *Node) bypassByRestart(ctx context.Context, e *modesEdit) (restarts, ans
 			return false, false, nil
 		}
 	}
-	if err := n.queueModeRestart(ctx, e.id, e.mode); err != nil {
+	if err := n.switching().QueueRestart(ctx, e.id, e.mode, errRestartProcessUnknown); err != nil {
 		if errors.Is(err, errRestartProcessUnknown) {
 			if pane, paneErr := n.paneFor(ctx, e.id); paneErr == nil && n.paneProcessStopped(ctx, e.id, pane) {
 				if answered, saveErr := n.saveForResume(ctx, e); saveErr != nil || answered {
@@ -918,7 +919,7 @@ func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, e
 	if h, _, known := n.runtimes.belongs(id); h != nil || known {
 		return false, false, nil
 	}
-	if err := n.switchingRefusal(id); err != nil || n.state == nil {
+	if err := n.switching().Refusal(id); err != nil || n.state == nil {
 		return false, false, err
 	}
 	if err := n.awaitStateLoaded(ctx); err != nil || notOrdinary() {
@@ -948,7 +949,7 @@ func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, e
 	if !n.state.SaveStoppedChoice(id, cwd, had, recordwire.StoppedChoice{Mode: mode, PrevMode: prevMode, Effort: effort, RequestedModel: model, StoredModel: storedModel, ModeAt: modeAt}) && had {
 		return false, false, nil
 	}
-	n.switches().dropRestart(id)
+	n.books().Switches().Restarts().Drop(id)
 	if mode != "" || effort != "" {
 		n.noteModes(id, mode, effort)
 	}

@@ -122,7 +122,7 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *recordwir
 	if n.externalCodex(id) || n.codexPath(id) != "" || n.traexPath(id) != "" {
 		return fmt.Errorf("Codex / TRAE CLI 的会话不支持在手机上切换模型")
 	}
-	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
+	if err := n.switching().Refusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 		return err
 	}
 	// Outside / Claude Desktop sessions without a terminal pane switch session-only model via Persona's Claude plugin.
@@ -221,7 +221,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 			return false, err == nil && (mode != "" || strings.TrimSpace(model) != "" || strings.TrimSpace(effort) != ""), "", err
 		}
 		if src, found := n.codexSource(id); found && codexDesktopChat(src) {
-			if err := n.switchingRefusal(id); err != nil {
+			if err := n.switching().Refusal(id); err != nil {
 				return false, false, "", err
 			}
 			if err := n.codexDesktopModes(ctx, id, src, model, mode, effort); err != nil {
@@ -231,7 +231,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 		}
 		// A Codex in a pane on the terminal route: Codex's own /model, typed into its box (codex_terminal_modes.go).
 		if t, why, ok := n.codexOnTerminalCtx(ctx, id, true); ok {
-			if err := n.switchingRefusal(id); err != nil {
+			if err := n.switching().Refusal(id); err != nil {
 				return false, false, "", err
 			}
 			if mode != "" {
@@ -261,7 +261,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 			if err := validModes("", effort); err != nil {
 				return false, false, "", err
 			}
-			if err := n.switchingRefusal(id); err != nil {
+			if err := n.switching().Refusal(id); err != nil {
 				return false, false, "", err
 			}
 			if handled, err := n.ccPluginSetSettings(ctx, id, m, effort); handled {
@@ -338,6 +338,6 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *lis
 		return // pid 0 (no running claude) has no start time
 	}
 	n.state.ClaimTerminalModel(id, model)
-	n.noteSwitchedModel(id, proto.PendingSwitch{Model: model}) // the app's pick in memory is this one, or none
+	switchConnection{n}.NoteSwitchedModel(id, proto.PendingSwitch{Model: model}) // the app's pick in memory is this one, or none
 	s.RequestedModel = &model
 }

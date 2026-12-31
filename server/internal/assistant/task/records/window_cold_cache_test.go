@@ -118,17 +118,21 @@ func TestWindowColdHeaderCacheHitRevalidateAndInvalidate(t *testing.T) {
 		t.Fatalf("historyCalls after cold miss = %d, want 1", got)
 	}
 
-	// 2. Unchanged seq serves directly from cache with 0 history scans and 0 coldVer probes.
+	// 2. Unchanged coldVer revalidates directly from cache with 0 history scans.
 	coldVerBefore := st.coldVerCalls.Load()
 	rows, err = w.Missing(ctx, nil)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("second read = %+v, %v", rows, err)
 	}
-	if st.historyCalls.Load() != 1 || st.coldVerCalls.Load() != coldVerBefore {
-		t.Fatalf("unchanged seq should hit fast path: history=%d coldVer=%d->%d", st.historyCalls.Load(), coldVerBefore, st.coldVerCalls.Load())
+	if st.historyCalls.Load() != 1 {
+		t.Fatalf("unchanged coldVer should not rescan cold history: history=%d", st.historyCalls.Load())
+	}
+	if st.coldVerCalls.Load() != coldVerBefore+1 {
+		t.Fatalf("expected 1 ColdHeaderVersion probe on hit, got %d", st.coldVerCalls.Load()-coldVerBefore)
 	}
 
-	// 3. Open-todo edit bumps seq while coldVer stays identical -> revalidates without rescanning history!
+	// 3. Open-todo edit bumps seq while coldVer stays identical -> revalidates without rescanning history.
+	coldVerBefore = st.coldVerCalls.Load()
 	st.mu.Lock()
 	st.seq = "seq-2"
 	st.mu.Unlock()
@@ -143,10 +147,28 @@ func TestWindowColdHeaderCacheHitRevalidateAndInvalidate(t *testing.T) {
 		t.Fatalf("expected 1 ColdHeaderVersion probe, got %d", st.coldVerCalls.Load()-coldVerBefore)
 	}
 
-	// 4. Cold row edit changes both seq and coldVer -> invalidates and rescans fresh title!
+	// 4. Cross-connection write to a cold-header input omitted from todo_list_seq triggers (e.g.
+	//    assistant.todo_stages, todo_agents, todo_spaces, todo_images): seq is UNCHANGED while
+	//    coldVer changes -> MUST invalidate and rescan immediately instead of serving stale headers.
+	st.mu.Lock()
+	st.coldVer = "cold-v2-untracked-seq"
+	st.coldTitles["cold_1"] = "Stage-updated archived task 1"
+	st.mu.Unlock()
+	rows, err = w.Missing(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *rows["cold_1"] != "full:Stage-updated archived task 1" {
+		t.Fatalf("stale cold row when coldVer changed with unchanged seq: got %q", *rows["cold_1"])
+	}
+	if st.historyCalls.Load() != 2 {
+		t.Fatalf("expected rescan when coldVer changed with unchanged seq, historyCalls = %d", st.historyCalls.Load())
+	}
+
+	// 5. Cold row edit changes both seq and coldVer -> invalidates and rescans fresh title!
 	st.mu.Lock()
 	st.seq = "seq-3"
-	st.coldVer = "cold-v2"
+	st.coldVer = "cold-v3"
 	st.coldTitles["cold_1"] = "Renamed archived task 1"
 	st.mu.Unlock()
 	rows, err = w.Missing(ctx, nil)
@@ -156,7 +178,7 @@ func TestWindowColdHeaderCacheHitRevalidateAndInvalidate(t *testing.T) {
 	if *rows["cold_1"] != "full:Renamed archived task 1" {
 		t.Fatalf("stale cold row after edit: got %q", *rows["cold_1"])
 	}
-	if st.historyCalls.Load() != 2 {
+	if st.historyCalls.Load() != 3 {
 		t.Fatalf("expected rescan after coldVer change, historyCalls = %d", st.historyCalls.Load())
 	}
 

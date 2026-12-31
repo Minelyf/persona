@@ -500,11 +500,12 @@ Who it serves: someone in an Agent's chat who wants it to go on with another mod
 provider whose quota is not used up) without starting over. Claude Code reads its gateway, key and model from the
 environment it starts with, and `/model` only picks among the current provider's models, so there is nothing to type:
 the node quits the agent and resumes the same conversation (`--resume <id>`) through the other launcher, in the same
-terminal. Code: `server/internal/node/launcher_switch.go`; wire: [protocol.md](../protocol/protocol.md), "Switching a
+terminal. Code: `server/internal/node/sessionexec/switchflow` (the order every switch follows; each CLI answers for
+itself in the node's `claude_switch.go`, `codex_switch.go` and `agy_model_switch.go`); wire: [protocol.md](../protocol/protocol.md), "Switching a
 running Agent to another provider".
 
 - **Picking is not switching.** `POST …/modes {launcher, from, model?, effort?}` (node `session.modes`) checks the pick
-  (`planSwitch`, outside the session's typing lock: the checks run a login shell and may ask the hub for a provider's
+  (`Flow.Pick`, outside the session's typing lock: the checks run a login shell and may ask the hub for a provider's
   secrets) and keeps it as the session's pending switch (`pending_switch` on its row); nothing is quit or typed, so a
   pick never cuts into a turn. The session's own launcher drops a pending switch. Recording takes the typing lock, so a
   pick made while a switch is being carried out is taken against the launcher the agent runs on afterwards; with
@@ -557,7 +558,7 @@ running Agent to another provider".
   however old: the session list leaves out the ones started over a day ago, the switch counts them from the process's
   start (its ultracode process boundary; a day when that is not known). A transcript whose first read is still running
   counts as busy.
-- **Everything is worked out before the quit** (`applySwitch`, inside the message's turn, after the usual draft and dialog
+- **Everything is worked out before the quit** (`Flow.Apply`, inside the message's turn, after the usual draft and dialog
   checks, at most a minute): the launcher's checks below, the conversation's folder, the model to start with, the
   launcher and model to come back with. Then a last look (the agent's state, background work, a draft or dialog in the
   box: a turn may have started meanwhile), the session is listed as starting (messages and the user's Resume wait for it),
@@ -583,7 +584,7 @@ running Agent to another provider".
   the connection does not leave the agent quit and not started again. The start on the new launcher gets 90 seconds.
   The hub waits 8 minutes for a message with `apply_switch` (enough for a switch to the other engine too, below). A resident node (`personad node --attach`, Persona Link)
   makes a new Node for each connection; what the node keeps of switches outside the records is shared by its Nodes
-  (`switch_share.go`, handed over as the background scans are): the next connection's Node lists a switch still under
+  (`switchflow.Book`, held by the resident process): the next connection's Node lists a switch still under
   way as starting, its messages and the user's Resume wait for it, picks and stops are refused; the records the switch
   writes once its connection is gone go to the next Node, over the copy it loaded from the hub, and through it to the
   hub, in the order the switch wrote them, and only the fields the switch owns (launcher, model, folder, start time, plan
@@ -637,14 +638,14 @@ Codex) without starting over, in the same terminal. Neither engine can read the 
 the other engine a handoff of it; when the conversation ran on that engine before, the session it ran in then is
 resumed instead, with only what happened meanwhile. It is the provider switch above with a launcher of the other
 engine: the same pick, the same message that carries it out, the same time bounds and rollback. Code:
-`server/internal/node/engine_switch.go` (the handoff text: `engine_handoff.go`); wire:
+`switchflow/move.go` (the handoff text: `engine_handoff.go`); wire:
 [protocol.md](../protocol/protocol.md), "Switching a running Agent to another engine"; the Codex side:
 [codex.md](codex.md) ("Starting from the phone", "Resuming from the phone").
 
 - **Picking**: `session.modes` with a launcher whose engine (`launcherModelsAgent`, after the checks that keep a word that
-  is no launcher from being run) is the other one than the agent's is a switch to it (`planEngineSwitch`), kept as the
+  is no launcher from being run) is the other one than the agent's is a switch to it (`Flow.planMove`), kept as the
   pending switch with `agent` naming the engine. Checked: a Claude Code or Codex Agent in a terminal Persona drives
-  (`switchSession` with `engine` set: still not an assistant conversation, a runtime's or botmux's session, a Codex
+  (`switchSite` with `across` set: still not an assistant conversation, a runtime's or botmux's session, a Codex
   thread an app-server or another program runs, an agent in a terminal only); its own launcher known, since a failed
   switch brings it back there (Claude Code: as above; Codex: its record's, which must still run Codex); its conversation's
   folder (Claude Code: `switchCwd`; Codex: its record's, else its rollout's `session_meta`); the launcher on the
@@ -658,15 +659,15 @@ engine: the same pick, the same message that carries it out, the same time bound
   a model picked one the launcher runs by default that can be seen, unless it ran on that launcher; a Codex thread
   needs what any resume of it does (`codexResumable`), a launcher running Codex in its home, and no unconfirmed resume of
   it still coming up.
-- **Carrying it out** (`applyEngineSwitch`, inside the message's turn, before a Codex's app-server would take the
+- **Carrying it out** (`Flow.Move`, inside the message's turn, before a Codex's app-server would take the
   message): a busy agent gets the message and the switch waits (Claude Code: `switchBusy`; Codex: working and not only by
   herdr's stale word, waiting for the user, a turn on its app-server, starting); a message with photos is refused
   (`switch_unsupported`) and the switch waits, since only text goes over; then the usual draft and dialog checks, the
   plan again, both handoffs (the whole conversation, and for a parked session only the stretches after its last one plus
   the current), a last look, the session listed as starting, Ctrl+C (`quitAgent`), and a wait for the shell
-  (`shellAfterQuit` for the engine: for a Codex, until no Codex CLI holds its rollout; an app-server keeping the thread loaded does
+  (`Terminal.AwaitShell`: for a Codex, until no Codex CLI holds its rollout; an app-server keeping the thread loaded does
   not count). Then the to-do link of the pane (`persona_todo_ref`) is written as its `persona_from`, so the new session
-  joins the same to-do, and the other engine starts in that shell (`startEngine`, the pane adopted as "Run Agent Here"
+  joins the same to-do, and the other engine starts in that shell (`startLeg`, the pane adopted as "Run Agent Here"
   does): the parked session resumed (`--resume <id>` and the message; `codex resume <id> -- <message>` through
   codex-start in its folder), else a fresh one (`--session-id`, the prompt typed once it is ready, `cd` first when the
   shell is elsewhere; codex-start with `dir`). The start's prompt is the handoff block and the user's words (`handoffMessage`, template `prompts/agents/engine_handoff_message.md`); nothing is
@@ -677,7 +678,7 @@ engine: the same pick, the same message that carries it out, the same time bound
   rows; then the new record loses the pending switch (and keeps the model picked for Codex, what a Resume of it runs),
   and the session switched away from loses its history, switch and pane (a reload binds the pane to the new session
   only). The pane, when Persona opened it for the old session, is marked as the new one's (`persona_tab`). A switch
-  whose connection went away hands the new session's record on as well (`switchShare.keep`: its last stretch names the
+  whose connection went away hands the new session's record on as well (`Book.Keep`: its last stretch names the
   switch's session).
 - **The list** (`modelswitch.JoinStretches`): rows get the history their records carry, and every session named in another listed
   row's history, other than that row's own, is left out while it is parked there (`parkedRow`: idle, done, offline or
@@ -692,20 +693,20 @@ engine: the same pick, the same message that carries it out, the same time bound
   keep the newer one unless the older one runs. A row continuing a conversation shows its first stretch's title unless
   its own is manual.
 - **The parked session while it is resumed**: the switch holds it from just before the first Ctrl+C until the switch
-  ends (`switchShare.hold`, unlisted): a message to it and the user's Resume (`awaitSwitch`) wait for it and then find
+  ends (`Book.hold`, unlisted): a message to it and the user's Resume (`Flow.Resume`) wait for it and then find
   it running, a stop, a pick or keys are refused, so no second writer of its conversation starts beside the switch's.
-  The user's Resume registers itself while it starts a session (`resumeTurn`, `switchShare.resuming`, after it waited
+  The user's Resume registers itself while it starts a session (`resumeTurn`, `Book.Resuming`, after it waited
   for any switch of it): a switch does not take up a session being resumed so (the hold is refused, and a fresh
   session takes the conversation). As soon as it holds the session, before the first Ctrl+C, the switch looks at it
   again (`parkedNow`: running, or no longer passing its checks: a fresh session takes the conversation at once), and
-  once more right before the resume (`resumeParked`): the session's typing lock is waited out within the start's time
-  (`waitTyping`: a resume of it already under way, a Codex's resumeCodexSession), and one that runs by then, is open in
+  once more right before the resume (`startLeg`): the session's typing lock is waited out within the start's time
+  (`waitTurn`: a resume of it already under way, a Codex's resumeCodexSession), and one that runs by then, is open in
   another claude or is no Codex thread to resume any more is not resumed; a start that finds it running elsewhere and
   typed nothing counts as one that did not come up. The typing lock is not
   what holds it: the claude start's first prompt takes that lock itself.
 - **Fallbacks**: a parked session that does not come up gives way to a fresh one once (its record put back,
   `record.Store.UndoEngineSwitch`); a fresh one that does not come up loses the history it was given, the pane is cleared and the
-  agent resumed on its own launcher (`comeBack`: Claude Code as above; Codex `codex resume <id>` with its record's
+  agent resumed on its own launcher (`ComeBack`: Claude Code as above; Codex `codex resume <id>` with its record's
   model and mode), `switch_failed`, or `switch_failed_stopped` when that does not come up either. A start in the adopted
   pane never closes it (`closeNewTab`, `closeCodexStart`).
 - **A start that may have the message never falls back.** The message is in a Codex start's argv: once codex-start has
@@ -717,19 +718,19 @@ engine: the same pick, the same message that carries it out, the same time bound
   front, `codexFailWait`); what codex-start printed is not otherwise read for this (its notes, `personad codex-start (note):`,
   come right before the Codex with the message; a codex-start that failed is back at the shell). So is a claude start
   whose first prompt was typed but not taken (herdr's error is not one of nothing typed). Then the switch stops where
-  it is (`unconfirmedSwitch`): no Ctrl+C, no other start, no rollback, the pending switch dropped, and the message
+  it is (`Flow.unconfirmed`): no Ctrl+C, no other start, no rollback, the pending switch dropped, and the message
   answered as uncertain so the app does not offer the words again as if nothing had gone. When the session that start
   was for is known (a fresh claude's id, the parked session) the records say the conversation went on there
-  (`engineSwitched`, which makes a record for a session Persona has none of, a parked Codex thread started elsewhere):
+  (`Flow.settle`, which makes a record for a session Persona has none of, a parked Codex thread started elsewhere):
   it is the conversation's row, and the session switched away from, which was quit, is an earlier stretch of it. A
   fresh Codex thread that did not show is not known: the pane stops standing for the session switched away from (its
   binding and its record's pane go, so its row does not show the Codex and a message to it is not typed into it), no
-  other thread is guessed for the pane, and the node looks for the thread for five more minutes (`watchLateCodex`):
+  other thread is guessed for the pane, and the node looks for the thread for five more minutes (`Flow.Late`):
   once it shows, it is bound to the pane and takes the conversation; a pane back at its shell ends the look. Meanwhile
   the session switched away from is listed with the switch (`pending_switch`), though it is dropped, however long ago it
   was picked, whatever launcher of its engine is picked for it since, and with a row of its own when nothing else lists
   it (an Antigravity pane's); a record the thread writes, or the stretch it leaves (an Antigravity pane's conversation),
-  is held for the next connection's Node, as a switch's are (`switch_share.go`): the thread may
+  is held for the next connection's Node, as a switch's are (`Book.Keep`): the thread may
   still make a session under an id of its own, which a manager tells a visitor's start from (docs/assistant/assistant.md,
   "Guest conversations"). A start whose codex-start file was never claimed withdraws it (so a line the shell runs late
   finds nothing) and falls back as before.
@@ -743,14 +744,14 @@ engine: the same pick, the same message that carries it out, the same time bound
   message whose arrival was not confirmed), so it never comes twice; also when the session's lost first message is
   cleared that way, and on a session a later switch moves the conversation away from.
 - **Time**: as the provider switch, but up to three starts (the parked session, a fresh one, the agent back), so the
-  switch's own clock is 5½ minutes (`engineSwitchBudget`); with the minute of checks and the handoff built before the
+  switch's own clock is 5½ minutes (`acrossBudget`); with the minute of checks and the handoff built before the
   quit it stays under the hub's 8-minute wait for a message with `apply_switch`.
 - **Not carried over**: the reasoning, tool results and everything the handoff leaves out; the prompt cache (once); the
   ultracode switch, "allow for this session" rules, background work (it holds the switch back), photos.
 - **Known limits**: a Codex effort of `minimal` or `ultra` is refused when picked (a start takes Claude Code's levels and
   `auto` only); the block names a model only when the pick or the launcher's list names one (the list's placeholder for a
   launcher that names none is not shown); a switch whose connection goes away and then fails rolls its records back on
-  the old connection's Node only (`switchShare.keep` hands on what the switch wrote, not the rollback), which leaves a
+  the old connection's Node only (`Book.Keep` hands on what the switch wrote, not the rollback), which leaves a
   started session that never came up with the history: it is not listed (no transcript), so nothing is hidden by it; on
   a node without `engine_switch`, a pick of a launcher of any other agent reads "Update the node" (`hub/ultracode.go`).
   A Codex thread in a `CODEX_HOME` other than the default (a launcher that sets one, a thread of another home) is not
@@ -1726,7 +1727,7 @@ Variable injection when disabled:
 Claude Code has Allow All (`bypassPermissions`) in its Shift+Tab cycle only when it was started with
 `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--permission-mode bypassPermissions`
 (`bypass_available`, #1379). For any other terminal Claude Code, picking it (the composer's permission picker, `/permissions`,
-#6476) does not fail. The node restarts the session in it (`server/internal/node/mode_restart.go`):
+#6476) does not fail. The node restarts the session in it (`server/internal/node/sessionexec/switchflow/restart.go`):
 
 - **When**: once the turn is over. A busy agent (working, waiting for the user, still starting, or with background work a
   quit would end, the launcher switch's `switchBusy`) keeps its turn, and no running tool call is interrupted. The session
@@ -1740,7 +1741,7 @@ Claude Code has Allow All (`bypassPermissions`) in its Shift+Tab cycle only when
   stopped (`switch_failed_stopped`).
 - **What the apps see**: `bypass_pending: true` on the row while the restart waits, with `permission_mode` still the mode
   it runs in. Picking any other mode first drops the restart (picking the mode it still runs in withdraws it: recorded as
-  called off, not as a change of mode, #11089), and so does a pick older than two hours (`claude.ModeRestartMaxAge`).
+  called off, not as a change of mode, #11089), and so does a pick older than two hours (`switchflow.RestartMaxAge`).
 - **Clients**: the web (#6476), iOS and Android (#6513) offer the pick wherever their mode menu is, with the note
   "Restarts the session to apply it once this turn ends" under it and in its confirmation, and `/permissions` in the
   composer's "/" list opening that menu with all five modes. While `bypass_pending` is set, their mode buttons keep the mode

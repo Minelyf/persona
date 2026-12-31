@@ -3,15 +3,16 @@ package node
 import (
 	"cmp"
 	"errors"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The handoff summary of a conversation moving between Claude Code, Codex and Antigravity (#5054, engine_switch.go):
+// The handoff summary of a conversation moving between Claude Code, Codex and Antigravity (#5054, sessionexec/switchflow/move.go):
 // what the other engine is given, in front of the user's message, to go on with the conversation. Built by code from
 // the conversation's transcripts, bounded, the same for the same transcripts; no model is asked.
 
@@ -52,6 +53,15 @@ func (n *Node) handoffNoteFor(spans []modelswitch.HandoffSpan, note modelswitch.
 		return note, failed
 	}
 	return note, nil
+}
+
+func (s switchSessions) Handoff(legs []proto.EngineLeg, after int, id, from, to string) (string, error) {
+	return s.n.engineHandoff(modelswitch.HandoffSpans(legs, after, id, from), from, to, after >= 0)
+}
+
+// FirstMessage is text behind h, as a switch types it in front of the other CLI.
+func (s switchSessions) FirstMessage(h *recordwire.Handoff, text string) string {
+	return modelswitch.HandoffMessage(h.Text, h.From, h.To, h.Model, h.Resumed, text)
 }
 
 // stretchReader is a CLI whose conversations are not in the transcripts the node lists.

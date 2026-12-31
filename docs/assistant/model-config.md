@@ -1302,7 +1302,19 @@ The `/model` list is not every model a launcher can run: a gateway behind a `~/.
 
 ## Upstream rate limits
 
-Direct-API purposes (knowledge processing, Inbox triage / assessment / drafting, translation, titles) all run in the manager and share the client in `server/internal/ai`. Each connection (address + key, regardless of purpose) has its own gate (`ai/limit.go`):
+Direct-API purposes (knowledge processing, Inbox triage / assessment / drafting, translation, titles) all run in the manager and share the client in `server/internal/ai`. Each normalized model on a connection (address + key) has its own gate across purposes. Explicit account-wide holds still apply to all models using that credential.
+
+Operators can optionally set `agents.triage.channel_429.model_limits` in `manager.json`. For example, this array allows two simultaneous calls and up to twelve starts in any rolling minute for one provider and model.
+
+```json
+[{"provider":"launcher.relay","model":"example-small","max_concurrent":2,"rpm":12}]
+```
+
+The first matching entry wins. Use the concrete provider ID and resolved model ID (model case and surrounding spaces are ignored). Omit an entry to remove its limits. A missing or non-positive number leaves that dimension unlimited. The list defaults to empty and `channel_429.mode` set to `disabled` bypasses it.
+
+Limits are shared in one manager process across purposes and routes, including requests sent through a node. Each HTTP attempt counts, including compatibility retries. A headless launcher call counts once, regardless of requests inside the CLI. Calls made independently by interactive runtimes are outside this gate. The slot lasts through the stream or launcher call. Excess requests return the existing busy pause immediately, with the next available time for a full minute window. A refusal spends no start and leaves upstream recovery unchanged.
+
+Upstream responses still control the adaptive gate (`ai/limit.go`).
 
 | Upstream response | Interpreted as | Pause behavior |
 | --- | --- | --- |

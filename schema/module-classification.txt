@@ -1210,10 +1210,12 @@ go server/internal/node/sessionsearch core
 go server/internal/node/startreceipt core
 go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
+go server/internal/node/subagentlife/agentusage core
 go server/internal/node/subagentlife/integration core
 go server/internal/node/taskworkspace/local core
 go server/internal/node/taskworkspace/local/managedworkspace core
 go server/internal/node/transcriptindex core
+go server/internal/node/transcriptindex/livereply core
 go server/internal/node/turnresume core
 go server/internal/node/usagezst core
 go server/internal/node/usagezst/zsttest core

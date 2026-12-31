@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.34.0 - 2026-12-31
+
+- Keep post links, quotes, code blocks and visible card fields and actions in archived messages. Expand embedded merged forwards in time order, with limits of four levels, 200 messages and 20,000 characters. Skip removed and hidden children and omit anonymous sender names.
+
 ## 0.33.2 - 2026-12-31
 
 - Implement the process extension protocol `drain` method (`drain`, `status`, `resume`) so `extmgr` can gracefully drain in-flight `/agent` handovers during upgrades and shutdowns: new `/agent` triggers pause while draining, in-flight `_hand_over` tasks are waited on up to the drain deadline, and `resume` re-enables triggers and replays any deferred pending handovers.

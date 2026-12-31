@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -101,7 +102,7 @@ func TestSubagentMetaPathsMatchGlob(t *testing.T) {
 	for _, path := range []string{dir, filepath.Join(dir, "agent-*"), filepath.Join(dir, "["), dir + string(filepath.Separator) + "."} {
 		want, _ := filepath.Glob(filepath.Join(path, "agent-*.meta.json"))
 		for _, pass := range []*listRound{nil, newListRound(), cold, warm} {
-			if got := subagentMetaPaths(path, pass.files()); !slices.Equal(got, want) {
+			if got := subagentlife.MetaPaths(path, pass.files().dirNames); !slices.Equal(got, want) {
 				t.Errorf("meta paths in %q = %q, want Glob order %q", path, got, want)
 			}
 		}
@@ -169,7 +170,7 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 				if i < sessionCount {
 					want = agentsPerSession
 				}
-				got := subagentsInPass(s.parent, s.dir, pass.files(), nil)
+				got := subagentlife.List(s.parent, s.dir, pass.files().dirNames, nil)
 				if len(got) != want {
 					b.Fatalf("%s: listed %d subagents, want %d", s.dir, len(got), want)
 				}
@@ -189,7 +190,7 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 			for b.Loop() {
 				pass := newPass(base.Add(time.Duration(round%50+1) * time.Second))
 				for _, s := range sessions {
-					subagentsInPass(s.parent, s.dir, pass.files(), nil)
+					subagentlife.List(s.parent, s.dir, pass.files().dirNames, nil)
 				}
 				round++
 			}

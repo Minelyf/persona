@@ -6741,7 +6741,7 @@ class Connector:
             info["done"] = True
         return {
             "chat": info,
-            "messages": [_archive_message(m) for m in rows],
+            "messages": [_archive_message(m, post_markdown=True) for m in rows],
         }
 
     # history (docs/protocol/connector-protocol.md "History")
@@ -6888,7 +6888,7 @@ class Connector:
                 if not r.get("text") and not r.get("media"):
                     continue
                 seen_ids.add(r["id"])
-                messages.append(_archive_message(r))
+                messages.append(_archive_message(r, post_markdown=True))
 
             out = {"messages": messages}
             if local_only and messages:
@@ -7011,7 +7011,7 @@ class Connector:
                 "chat": m["chat"],
                 "position": str(m["position"]),
                 "at": rfc3339(m["at"]),
-                "message": _archive_message(m),
+                "message": _archive_message(m, post_markdown=True),
             }
             if phase == "mine":
                 anchor["mine"] = True
@@ -7884,9 +7884,17 @@ def _thread_media(msg_id, media):
     return out
 
 
-def _archive_message(m):
+def _archive_message(m, *, post_markdown=False):
+    """Only knowledge imports opt into Markdown. History and thread tools return plain text."""
+    text = m["text"]
+    if m["type"] in ("POST", "CARD", "MERGE_FORWARD"):
+        if m.get("deleted") or m.get("recalled"):
+            return {"id": m["id"], "position": str(m["position"]), "type": m["type"], "text": "",
+                    "at": rfc3339(m["at"])}
+        if post_markdown and m["type"] == "POST":
+            text = m.get("markdown") or text
     out = {"id": m["id"], "position": str(m["position"]), "sender_id": m["sender"], "sender_name": m["sender_name"],
-           "type": m["type"], "text": m["text"], "at": rfc3339(m["at"])}
+           "type": m["type"], "text": text, "at": rfc3339(m["at"])}
     if m.get("sender_type") in ("user", "bot", "agent"):
         out["sender_type"] = m["sender_type"]
     if m["mine"]:

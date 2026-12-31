@@ -651,11 +651,17 @@ type TodoWriteDelta struct {
 	StillRunning *TodoStillRunning `json:"still_running,omitempty"`
 }
 
+// TodoDecisionID: A recorded owner decision identifier.
+type TodoDecisionID string
+
+// String returns the ID as it is on the wire.
+func (v TodoDecisionID) String() string { return string(v) }
+
 // TodoOwnerAttestation: the owner's explicit, round-bound confirmation that an external deployment target the hub
 // cannot inspect is live. Written only from an owner card answer.
 type TodoOwnerAttestation struct {
-	DecisionID     string            `json:"decision_id,omitempty"`
-	AskID          string            `json:"ask_id"`
+	DecisionID     TodoDecisionID    `json:"decision_id,omitempty"`
+	AskID          TodoAskID         `json:"ask_id"`
 	OptionLabel    string            `json:"option_label"`
 	WhyOwner       string            `json:"why_owner,omitempty"`
 	CompletionMode string            `json:"completion_mode"`

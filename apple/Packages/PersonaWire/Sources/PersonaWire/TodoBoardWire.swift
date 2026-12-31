@@ -1882,11 +1882,36 @@ public nonisolated struct TodoWriteDelta: Codable, Hashable, Sendable {
     }
 }
 
+/// A recorded owner decision identifier.
+/// It encodes as the bare string.
+public nonisolated struct TodoDecisionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 /// The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live.
 /// Written only from an owner card answer.
 public nonisolated struct TodoOwnerAttestation: Codable, Hashable, Sendable {
-    public var decisionId: String?
-    public var askId: String
+    public var decisionId: TodoDecisionID?
+    public var askId: TodoAskID
     public var optionLabel: String
     public var whyOwner: String?
     public var completionMode: String
@@ -1897,7 +1922,7 @@ public nonisolated struct TodoOwnerAttestation: Codable, Hashable, Sendable {
     public var repoRevision: Int?
     public var attestedAt: String?
 
-    public init(decisionId: String? = nil, askId: String = "", optionLabel: String = "", whyOwner: String? = nil, completionMode: String = "", gate: String = "", deliveryPrs: [String]? = nil, deliveryIssues: [String]? = nil, prHeads: [String: String]? = nil, repoRevision: Int? = nil, attestedAt: String? = nil) {
+    public init(decisionId: TodoDecisionID? = nil, askId: TodoAskID = TodoAskID(""), optionLabel: String = "", whyOwner: String? = nil, completionMode: String = "", gate: String = "", deliveryPrs: [String]? = nil, deliveryIssues: [String]? = nil, prHeads: [String: String]? = nil, repoRevision: Int? = nil, attestedAt: String? = nil) {
         self.decisionId = decisionId
         self.askId = askId
         self.optionLabel = optionLabel
@@ -1927,8 +1952,8 @@ public nonisolated struct TodoOwnerAttestation: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.decisionId = try? c.decodeIfPresent(String.self, forKey: .decisionId)
-        self.askId = (try? c.decodeIfPresent(String.self, forKey: .askId)) ?? ""
+        self.decisionId = try? c.decodeIfPresent(TodoDecisionID.self, forKey: .decisionId)
+        self.askId = (try? c.decodeIfPresent(TodoAskID.self, forKey: .askId)) ?? TodoAskID("")
         self.optionLabel = (try? c.decodeIfPresent(String.self, forKey: .optionLabel)) ?? ""
         self.whyOwner = try? c.decodeIfPresent(String.self, forKey: .whyOwner)
         self.completionMode = (try? c.decodeIfPresent(String.self, forKey: .completionMode)) ?? ""

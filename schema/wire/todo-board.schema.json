@@ -1282,6 +1282,11 @@
         }
       }
     },
+    "TodoDecisionID": {
+      "description": "A recorded owner decision identifier.",
+      "type": "string",
+      "x-id": "TodoDecisionID"
+    },
     "TodoOwnerAttestation": {
       "type": "object",
       "description": "The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live. Written only from an owner card answer.",
@@ -1293,10 +1298,10 @@
       ],
       "properties": {
         "decision_id": {
-          "type": "string"
+          "$ref": "#/$defs/TodoDecisionID"
         },
         "ask_id": {
-          "type": "string"
+          "$ref": "#/$defs/TodoAskID"
         },
         "option_label": {
           "type": "string"

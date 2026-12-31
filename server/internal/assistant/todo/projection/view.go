@@ -631,7 +631,7 @@ func validOwnerAskLinks(links []proto.TodoCardLink) []assistantwire.OwnerAskLink
 			continue
 		}
 		seen[u] = true
-		out = append(out, assistantwire.OwnerAskLink{Label: lk.Label, URL: u, Kind: string(lk.Kind)})
+		out = append(out, assistantwire.OwnerAskLink{Label: lk.Label, URL: u, Kind: assistantwire.OwnerAskLinkKind(lk.Kind)})
 	}
 	if len(out) == 0 {
 		return nil

@@ -526,7 +526,7 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
 
     private func validatedReceipt(_ result: ExtensionQuickResult, operationID: String) throws -> ExtensionQuickReceipt {
         guard let receipt = result.receipt, receipt.operationId.rawValue == operationID,
-              !receipt.receiptId.isEmpty,
+              !receipt.receiptId.rawValue.isEmpty,
               [ExtensionQuickReceiptStatus.received, ExtensionQuickReceiptStatus.committed,
                ExtensionQuickReceiptStatus.delivered, ExtensionQuickReceiptStatus.executed].contains(receipt.status),
               JSON.parseDate(receipt.confirmedAt) != nil else {
@@ -557,7 +557,7 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
         case ExtensionQuickInputKind.none:
             return input == nil
         case ExtensionQuickInputKind.option:
-            guard let input, let option = input.optionId, !option.isEmpty, input.integer == nil, input.text == nil,
+            guard let input, let option = input.optionId?.rawValue, !option.isEmpty, input.integer == nil, input.text == nil,
                   (1...64).contains(option.utf8.count) else { return false }
             return option.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._:-".contains($0)) }
         case ExtensionQuickInputKind.integer:

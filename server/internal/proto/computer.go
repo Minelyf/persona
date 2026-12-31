@@ -64,6 +64,9 @@ type Computer struct {
 	PersonaControl *PersonaControlStatus `json:"persona_control,omitempty"`
 }
 
+// PersonaControlError holds a short, non-secret refusal reason from the persona_native control backend.
+type PersonaControlError string
+
 // PersonaControlStatus is the first-party persona_native control backend's capability and arbiter state. It is
 // produced by the node and is always optional: an older node omits it and the hub falls back to cua/lcu.
 type PersonaControlStatus struct {
@@ -91,7 +94,7 @@ type PersonaControlStatus struct {
 	// Persona Input carries no screen frames; the hub must not claim dirty-rect diffs for this backend.
 	DiffSupported bool `json:"diff_supported,omitempty"`
 	// LastError is a short, non-secret reason the last control op was refused.
-	LastError string `json:"last_error,omitempty"`
+	LastError PersonaControlError `json:"last_error,omitempty"`
 }
 
 // PersonaControlRequest is one first-party control operation sent through computer.call on the persona_native
@@ -606,19 +609,19 @@ func containsCredentialLike(s string) bool {
 // PersonaControlElement is one interactive node in the compact semantic tree. Secure fields (passwords, secret boxes)
 // carry no value and are flagged Secure; the kernel never includes their contents.
 type PersonaControlElement struct {
-	Ref        string   `json:"ref"`
-	Role       string   `json:"role"`
-	Title      string   `json:"title,omitempty"`
-	Identifier string   `json:"identifier,omitempty"`
-	Help       string   `json:"help,omitempty"`
-	Enabled    bool     `json:"enabled,omitempty"`
-	Focused    bool     `json:"focused,omitempty"`
-	Secure     bool     `json:"secure,omitempty"`
-	X          int      `json:"x,omitempty"`
-	Y          int      `json:"y,omitempty"`
-	Width      int      `json:"width,omitempty"`
-	Height     int      `json:"height,omitempty"`
-	Children   []string `json:"children,omitempty"`
+	Ref        string                  `json:"ref"`
+	Role       ControlBatchElementRole `json:"role"`
+	Title      string                  `json:"title,omitempty"`
+	Identifier string                  `json:"identifier,omitempty"`
+	Help       string                  `json:"help,omitempty"`
+	Enabled    bool                    `json:"enabled,omitempty"`
+	Focused    bool                    `json:"focused,omitempty"`
+	Secure     bool                    `json:"secure,omitempty"`
+	X          int                     `json:"x,omitempty"`
+	Y          int                     `json:"y,omitempty"`
+	Width      int                     `json:"width,omitempty"`
+	Height     int                     `json:"height,omitempty"`
+	Children   []string                `json:"children,omitempty"`
 }
 
 // PersonaControlTree is the trimmed interactive semantic tree for one target window plus a revision and stable refs.

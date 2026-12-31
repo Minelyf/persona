@@ -202,7 +202,7 @@ func (a *AgentCLIInstaller) start(ctx context.Context, cli string) proto.AgentCL
 			State:      proto.AgentCLIStateInstalled,
 			Path:       bin,
 			Version:    ver,
-			FinishedAt: &now,
+			FinishedAt: now,
 		}
 		a.states[cli] = &agentCLISlot{state: st}
 		a.mu.Unlock()
@@ -217,7 +217,7 @@ func (a *AgentCLIInstaller) start(ctx context.Context, cli string) proto.AgentCL
 			CLI:       cli,
 			State:     proto.AgentCLIStateInstalling,
 			Step:      "starting",
-			StartedAt: &now,
+			StartedAt: now,
 		},
 		done: done,
 	}
@@ -275,7 +275,7 @@ func (a *AgentCLIInstaller) runJob(cli string, slot *agentCLISlot, done chan str
 
 	a.mu.Lock()
 	slot.done = nil
-	slot.state.FinishedAt = &finished
+	slot.state.FinishedAt = finished
 	slot.state.Output = sanitizeAgentCLIOutput(res.Output)
 	if res.Method != "" {
 		slot.state.Method = res.Method
@@ -284,9 +284,9 @@ func (a *AgentCLIInstaller) runJob(cli string, slot *agentCLISlot, done chan str
 		slot.state.State = proto.AgentCLIStateFailed
 		slot.state.Step = ""
 		if errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
-			slot.state.Error = fmt.Sprintf("installation timed out after %s", timeout.Round(time.Second))
+			slot.state.Error = proto.AgentCLIInstallError(fmt.Sprintf("installation timed out after %s", timeout.Round(time.Second)))
 		} else {
-			slot.state.Error = sanitizeAgentCLIOutput(err.Error())
+			slot.state.Error = proto.AgentCLIInstallError(sanitizeAgentCLIOutput(err.Error()))
 		}
 		a.mu.Unlock()
 		a.logf("agent-cli: install %s failed: %v", cli, err)
@@ -860,14 +860,5 @@ func sanitizeAgentCLIOutput(raw string) string {
 }
 
 func cloneAgentCLIInstallState(st proto.AgentCLIInstallState) proto.AgentCLIInstallState {
-	out := st
-	if st.StartedAt != nil {
-		t := *st.StartedAt
-		out.StartedAt = &t
-	}
-	if st.FinishedAt != nil {
-		t := *st.FinishedAt
-		out.FinishedAt = &t
-	}
-	return out
+	return st
 }

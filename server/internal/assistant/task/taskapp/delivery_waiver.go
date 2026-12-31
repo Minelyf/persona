@@ -347,7 +347,7 @@ func DecisionWaiverAttestation(decisionID string) *assistantwire.TodoOwnerAttest
 	if decisionID == "" {
 		return nil
 	}
-	return &assistantwire.TodoOwnerAttestation{DecisionID: decisionID}
+	return &assistantwire.TodoOwnerAttestation{DecisionID: assistantwire.TodoDecisionID(decisionID)}
 }
 
 // ResolveMissingPRAttestation returns the owner attestation that lifts a

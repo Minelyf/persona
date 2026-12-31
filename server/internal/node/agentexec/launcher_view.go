@@ -6,7 +6,7 @@ import "github.com/nwverse/persona/server/internal/proto"
 // plus the agent it starts, for hubs that read agent_type.
 type LauncherView struct {
 	proto.Launcher
-	AgentType string `json:"agent_type,omitempty"`
+	AgentType Family `json:"agent_type,omitempty"`
 }
 
 // LauncherListReply is the launchers.list wire response returned by a node.
@@ -59,7 +59,7 @@ func TypedLaunchers(list []proto.Launcher, registry *Registry) []LauncherView {
 			_, _, _, dynamic := LookupDynamicModelInvoker(registry, l.Source, agentType)
 			l.ModelRun = dynamic
 		}
-		out = append(out, LauncherView{Launcher: l, AgentType: agentType})
+		out = append(out, LauncherView{Launcher: l, AgentType: Family(agentType)})
 		seen[l.Name] = true
 	}
 	return out

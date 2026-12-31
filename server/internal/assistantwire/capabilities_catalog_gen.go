@@ -3,6 +3,11 @@
 
 package assistantwire
 
+import (
+	"encoding/json"
+	"errors"
+)
+
 // IntegrationCategoryID is an ID.
 type IntegrationCategoryID string
 
@@ -262,6 +267,67 @@ func (v CapabilityNextAction) Valid() bool {
 	return false
 }
 
+// CapabilityProviderMissing: true only for a catalog-only built-in extension host whose standalone provider is not
+// installed. An installed extension can still report missing_dependency because one of its child connectors or
+// channels lacks a program.
+// It has three values: CapabilityProviderMissingDefault (absent from the JSON), CapabilityProviderMissingTrue and
+// CapabilityProviderMissingFalse.
+type CapabilityProviderMissing uint8
+
+const (
+	// CapabilityProviderMissingDefault: absent.
+	CapabilityProviderMissingDefault CapabilityProviderMissing = iota
+	// CapabilityProviderMissingTrue: true.
+	CapabilityProviderMissingTrue
+	// CapabilityProviderMissingFalse: false.
+	CapabilityProviderMissingFalse
+)
+
+// IsZero reports CapabilityProviderMissingDefault, which omitzero leaves out of the JSON.
+func (v CapabilityProviderMissing) IsZero() bool { return v == CapabilityProviderMissingDefault }
+
+// Or is the boolean v says, or absent when v is the default.
+func (v CapabilityProviderMissing) Or(absent bool) bool {
+	switch v {
+	case CapabilityProviderMissingTrue:
+		return true
+	case CapabilityProviderMissingFalse:
+		return false
+	}
+	return absent
+}
+
+// MarshalJSON writes true or false; CapabilityProviderMissingDefault is null (a field tagged omitzero leaves it out
+// instead).
+func (v CapabilityProviderMissing) MarshalJSON() ([]byte, error) {
+	switch v {
+	case CapabilityProviderMissingDefault:
+		return []byte("null"), nil
+	case CapabilityProviderMissingTrue:
+		return []byte("true"), nil
+	case CapabilityProviderMissingFalse:
+		return []byte("false"), nil
+	}
+	return nil, errors.New("CapabilityProviderMissing: not one of its three values")
+}
+
+// UnmarshalJSON reads true or false, and null as absent; anything else fails.
+func (v *CapabilityProviderMissing) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*v = CapabilityProviderMissingDefault
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*v = CapabilityProviderMissingFalse
+	if b {
+		*v = CapabilityProviderMissingTrue
+	}
+	return nil
+}
+
 // CapabilityEffectiveState: current executability on the selected manager. A suggested action never grants access or
 // changes settings.
 type CapabilityEffectiveState struct {
@@ -274,7 +340,7 @@ type CapabilityEffectiveState struct {
 	NextAction CapabilityNextAction `json:"next_action"`
 	// True only for a catalog-only built-in extension host whose standalone provider is not installed. An installed
 	// extension can still report missing_dependency because one of its child connectors or channels lacks a program.
-	ProviderMissing *bool `json:"provider_missing,omitempty"`
+	ProviderMissing CapabilityProviderMissing `json:"provider_missing,omitzero"`
 }
 
 // CapabilityModuleID is an ID.

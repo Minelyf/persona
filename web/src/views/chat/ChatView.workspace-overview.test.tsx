@@ -4,7 +4,7 @@
 // there, keeping the transcript and its jumps; nothing is drawn beside the chat. Off, the overview opens beside it.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -31,11 +31,17 @@ import { SidePanel } from "../shell/overlays/SidePanel";
 
 const agent = { machine_id: "mac", session_id: "s1", title: "Checks", cwd: "/code", agent: "codex", status: "idle", state: "idle" } as Session;
 const settle = async () => {
+  await vi.dynamicImportSettled();
   for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
 
 let host: HTMLDivElement;
 let root: Root;
+beforeAll(async () => {
+  // Preload lazy WorkspaceRow + SessionOverview chunks outside individual tests so cold parallel transforms
+  // cannot resolve after environment teardown or lag behind settle().
+  await Promise.all([import("../WorkspaceRow"), import("./SessionOverview")]);
+}, 60_000);
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
@@ -45,9 +51,10 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
   act(() => closePanel());
+  await vi.dynamicImportSettled();
   host.remove();
   reset();
   localStorage.clear();
@@ -75,9 +82,11 @@ it("draws the chat's overview into the Overview tab, not beside the chat, while 
   localStorage.setItem(WORKSPACE_LAB_KEY, "1");
   await draw();
   act(() => openPanel({ kind: "overview", mid: "mac", sid: "s1" }));
-  await settle();
-  expect(slot()).not.toBeNull();
-  expect(overviews()).toHaveLength(1);
+  await vi.waitFor(async () => {
+    await settle();
+    expect(slot()).not.toBeNull();
+    expect(overviews()).toHaveLength(1);
+  }, { timeout: 4000 });
   expect(slot()!.contains(overviews()[0]!)).toBe(true);
   expect(overviews()[0]!.hasAttribute("data-in-panel")).toBe(true);
   // the panel closing takes it away
@@ -90,13 +99,17 @@ it("lets the overview go when another tab's panel is shown, and draws it again o
   localStorage.setItem(WORKSPACE_LAB_KEY, "1");
   await draw();
   act(() => openPanel({ kind: "overview", mid: "mac", sid: "s1" }));
-  await settle();
-  expect(overviews()).toHaveLength(1);
+  await vi.waitFor(async () => {
+    await settle();
+    expect(overviews()).toHaveLength(1);
+  }, { timeout: 4000 });
   act(() => openPanel({ kind: "files", mid: "mac", sid: "s1", cwd: "/code" }));
   await settle();
   expect(overviews()).toHaveLength(0);
   act(() => openPanel({ kind: "overview", mid: "mac", sid: "s1" }));
-  await settle();
-  expect(overviews()).toHaveLength(1);
+  await vi.waitFor(async () => {
+    await settle();
+    expect(overviews()).toHaveLength(1);
+  }, { timeout: 4000 });
   expect(slot()!.contains(overviews()[0]!)).toBe(true);
 });

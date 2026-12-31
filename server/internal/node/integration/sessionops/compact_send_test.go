@@ -303,7 +303,7 @@ func TestSessionSendCompactAfterTurnOutcomeEvents(t *testing.T) {
 		n.must("sessions.list", map[string]any{})
 		n.until("compact delivery failure event", func() bool {
 			for _, ev := range decodeCompactEvents(n.events(nodeproto.EventCompactDelivery)) {
-				if ev.SessionID == sid && ev.ClientMsgID == "msg-fail-1" && !ev.Delivered && strings.Contains(ev.Error, "stopped before its turn ended") {
+				if ev.SessionID == sid && ev.ClientMsgID == "msg-fail-1" && !ev.Delivered && strings.Contains(string(ev.Error), "stopped before its turn ended") {
 					return true
 				}
 			}

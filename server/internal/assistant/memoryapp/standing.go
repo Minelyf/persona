@@ -399,8 +399,7 @@ func (v *Version) selectEntries(entries []Entry) ([]Entry, [sha256.Size]byte, *p
 	for i, p := range version {
 		if e := current[i]; e.record.ID != "" && e.source == p.source && e.domain() == p.domain {
 			if p.unverified {
-				no := false
-				e.record.SpeakerVerified = &no
+				e.record.SpeakerVerified = wire.MemorySpeakerVerifiedFalse
 			}
 			e.record.Text, e.record.Standing = p.text, true
 			out = append(out, e)
@@ -444,7 +443,7 @@ func (version *Version) remember(snap PinSnapshot, selected []proto.AssistantEnt
 	var rows []pinned
 	for _, e := range snap.entries {
 		if chosen[e.ID()] && e.IsStanding() {
-			rows = append(rows, pinned{id: e.ID(), source: e.source, text: e.record.Text, domain: e.domain(), unverified: e.record.SpeakerVerified != nil && !*e.record.SpeakerVerified})
+			rows = append(rows, pinned{id: e.ID(), source: e.source, text: e.record.Text, domain: e.domain(), unverified: e.record.SpeakerVerified == wire.MemorySpeakerVerifiedFalse})
 		}
 	}
 	next := &pinnedState{
@@ -482,7 +481,7 @@ func standingFingerprint(entries []Entry) [sha256.Size]byte {
 		writeStr(e.domain())
 		writeStr(e.record.Text)
 		writeStr(e.record.OriginSpace)
-		if e.record.SpeakerVerified != nil && !*e.record.SpeakerVerified {
+		if e.record.SpeakerVerified == wire.MemorySpeakerVerifiedFalse {
 			_, _ = h.Write([]byte{1})
 		} else {
 			_, _ = h.Write([]byte{0})

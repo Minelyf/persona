@@ -123,7 +123,7 @@ func CompactDeliveryEvent(sessionID, clientMsgID string, err error) nodeproto.Co
 		Delivered:   err == nil,
 	}
 	if err != nil {
-		ev.Error = err.Error()
+		ev.Error = nodeproto.CompactDeliveryError(err.Error())
 	}
 	return ev
 }

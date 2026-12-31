@@ -33,6 +33,79 @@ type Item struct {
 // NavigationItemID is the item_id of a navigation projection row.
 type NavigationItemID string
 
+// NavigationRole is the speaker role of one projected navigation row ("user", "assistant", "system").
+// Unknown values keep their raw string on round-trips and report Valid() == false.
+type NavigationRole string
+
+const (
+	NavigationRoleUser      NavigationRole = "user"
+	NavigationRoleAssistant NavigationRole = "assistant"
+	NavigationRoleSystem    NavigationRole = "system"
+)
+
+// Valid reports whether r is one of the known navigation roles.
+func (r NavigationRole) Valid() bool {
+	switch r {
+	case NavigationRoleUser, NavigationRoleAssistant, NavigationRoleSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// NavigationKind is the item kind of one projected navigation row (matching proto.Kind* wire words).
+// Unknown values keep their raw string on round-trips and report Valid() == false.
+type NavigationKind string
+
+const (
+	NavigationKindText          NavigationKind = proto.KindText
+	NavigationKindThinking      NavigationKind = proto.KindThinking
+	NavigationKindToolUse       NavigationKind = proto.KindToolUse
+	NavigationKindToolResult    NavigationKind = proto.KindToolResult
+	NavigationKindNotice        NavigationKind = proto.KindNotice
+	NavigationKindImage         NavigationKind = proto.KindImage
+	NavigationKindRecap         NavigationKind = proto.KindRecap
+	NavigationKindVisualization NavigationKind = proto.KindVisualization
+	NavigationKindFold          NavigationKind = proto.KindFold
+)
+
+// Valid reports whether k is one of the known navigation item kinds.
+func (k NavigationKind) Valid() bool {
+	switch k {
+	case NavigationKindText, NavigationKindThinking, NavigationKindToolUse, NavigationKindToolResult,
+		NavigationKindNotice, NavigationKindImage, NavigationKindRecap, NavigationKindVisualization, NavigationKindFold:
+		return true
+	default:
+		return false
+	}
+}
+
+// NavigationHighlightJSON holds the compact JSON highlight classification metadata stored on a NavigationRow.
+type NavigationHighlightJSON json.RawMessage
+
+// MarshalJSON encodes the highlight payload as raw JSON (null when empty).
+func (h NavigationHighlightJSON) MarshalJSON() ([]byte, error) {
+	return json.RawMessage(h).MarshalJSON()
+}
+
+// UnmarshalJSON keeps a copy of the highlight payload as raw JSON.
+func (h *NavigationHighlightJSON) UnmarshalJSON(data []byte) error {
+	return (*json.RawMessage)(h).UnmarshalJSON(data)
+}
+
+// NavigationMetaJSON holds the compact JSON preview/answer metadata stored on a NavigationRow.
+type NavigationMetaJSON json.RawMessage
+
+// MarshalJSON encodes the metadata payload as raw JSON (null when empty).
+func (m NavigationMetaJSON) MarshalJSON() ([]byte, error) {
+	return json.RawMessage(m).MarshalJSON()
+}
+
+// UnmarshalJSON keeps a copy of the metadata payload as raw JSON.
+func (m *NavigationMetaJSON) UnmarshalJSON(data []byte) error {
+	return (*json.RawMessage)(m).UnmarshalJSON(data)
+}
+
 // NavigationRow is the compact, indexed projection of one stored item for message
 // navigation, previews, highlights and lightweight metadata. It never carries the
 // full message body: Preview and ReplyExcerpt are bounded excerpts, and Highlight
@@ -44,8 +117,8 @@ type NavigationRow struct {
 	ID                NavigationItemID
 	Seq               int
 	Position          int
-	Role              string
-	Kind              string
+	Role              NavigationRole
+	Kind              NavigationKind
 	TS                time.Time
 	SourceFingerprint string
 	UserInput         bool
@@ -56,8 +129,8 @@ type NavigationRow struct {
 	BeforeCompact     bool
 	SafePlain         bool
 	SafeHighlight     bool
-	Highlight         json.RawMessage
-	Meta              json.RawMessage
+	Highlight         NavigationHighlightJSON
+	Meta              NavigationMetaJSON
 }
 
 // Segment is a physical source's immutable position in a logical conversation.

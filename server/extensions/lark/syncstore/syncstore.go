@@ -78,7 +78,7 @@ func OfHost(records HostRecords) Records { return hostRecords{records} }
 type hostRecords struct{ HostRecords }
 
 func (r hostRecords) RecordsCommit(ctx context.Context, batch ext.RecordBatch) (wire.RecordsCommitResult, error) {
-	return r.HostRecords.RecordsCommit(ctx, wire.RecordsCommitParams{RequestID: batch.RequestID, Guards: batch.Guards, Ops: batch.Ops})
+	return r.HostRecords.RecordsCommit(ctx, wire.RecordsCommitParams{RequestID: wire.RecordsRequestID(batch.RequestID), Guards: batch.Guards, Ops: batch.Ops})
 }
 
 // Store is every account's sync state. One per process: the host lets only the current process write.

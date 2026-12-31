@@ -146,7 +146,7 @@ func engineMessage(p wire.OutboundPrepareParams) engine.Message {
 	}
 	slots := make([]engine.Slot, 0, len(rawSlots))
 	for _, s := range rawSlots {
-		slots = append(slots, engine.NewSlot(s.ID, engine.ParseSlotKind(s.Kind), s.Label))
+		slots = append(slots, engine.NewSlot(string(s.ID), engine.ParseSlotKind(string(s.Kind)), s.Label))
 	}
 
 	return engine.NewMessage(p.Text,

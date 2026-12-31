@@ -11,8 +11,8 @@ import (
 func TestFoldDirectionAttention(t *testing.T) {
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 	manager := assistantwire.TaskManagerID("assistant")
-	yes, no := true, false
-	rp := func(ownerAction *bool, state assistantwire.RolePipelineEffectiveState) *assistantwire.RolePipelineSummary {
+	yes, no := assistantwire.RolePipelineOwnerActionRequiredTrue, assistantwire.RolePipelineOwnerActionRequiredFalse
+	rp := func(ownerAction assistantwire.RolePipelineOwnerActionRequired, state assistantwire.RolePipelineEffectiveState) *assistantwire.RolePipelineSummary {
 		return &assistantwire.RolePipelineSummary{
 			State:               assistantwire.RolePipelineNeedsUser,
 			EffectiveState:      state,
@@ -32,33 +32,33 @@ func TestFoldDirectionAttention(t *testing.T) {
 		{
 			name:         "cardless pipeline action turns working into needs_you",
 			view:         assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Section: assistantwire.TodoListSectionWorking},
-			rp:           rp(&yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
+			rp:           rp(yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
 			wantNeedsYou: true,
 		},
 		{
 			name:          "pipeline without owner action keeps its task phase",
 			view:          assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Section: assistantwire.TodoListSectionWorking},
-			rp:            rp(&no, assistantwire.RolePipelineEffectiveStateRunning),
+			rp:            rp(no, assistantwire.RolePipelineEffectiveStateRunning),
 			canonical:     true,
 			wantCanonical: true,
 		},
 		{
 			name:         "live needs_you view is already owned by the row",
 			view:         assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou},
-			rp:           rp(&yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
+			rp:           rp(yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
 			wantNeedsYou: false,
 		},
 		{
 			name:         "projected wait reconciles the pipeline away",
 			view:         assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWaiting, Section: assistantwire.TodoListSectionWaiting},
 			wait:         &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindExternalEvent, Reason: "waiting", Since: now},
-			rp:           rp(&yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
+			rp:           rp(yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
 			wantNeedsYou: false,
 		},
 		{
 			name:         "done task stays closed",
 			view:         assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseDone, Section: assistantwire.TodoListSectionDone},
-			rp:           rp(&yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
+			rp:           rp(yes, assistantwire.RolePipelineEffectiveStateNeedsUser),
 			wantNeedsYou: false,
 		},
 		{

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/usageattrib"
 )
 
@@ -73,8 +74,7 @@ func buildDispatchAdvice(rows []db.ModelRoutingRow) []devicewire.UsageDispatchAd
 			// write copies the active row's timestamp). A nearby-only match is
 			// a correlation hint, not a same-moment equality claim.
 			if exact && sh.Model != "" && active.Model != "" {
-				matched := sh.Model == active.Model
-				adv.Matched = &matched
+				adv.Matched = proto.BoolOf(sh.Model == active.Model)
 			}
 		}
 		out = append(out, adv)

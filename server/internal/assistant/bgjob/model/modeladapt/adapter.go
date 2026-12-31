@@ -28,8 +28,8 @@ func Registration(j w.Job) w.Job {
 }
 
 func afterOpt(a, b w.OptionalTime) bool { return a.IsSet() && (!b.IsSet() || a.Time().After(b.Time())) }
-func afterPtrOpt(a *time.Time, b w.OptionalTime) bool {
-	return a != nil && (!b.IsSet() || a.After(b.Time()))
+func afterTimeOpt(a time.Time, b w.OptionalTime) bool {
+	return !a.IsZero() && (!b.IsSet() || a.After(b.Time()))
 }
 func seconds(n int) time.Duration { return time.Duration(n) * time.Second }
 
@@ -69,44 +69,51 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 	}
 	s.Cursor = model.ParseText(s.Cursor).Wire()
 	progress := model.ParseProgress(s.Cursor != "" && s.Cursor != j.LastCursor,
-		(afterPtrOpt(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now)) || workAdvanced, j.RequireCursorMove)
+		(afterTimeOpt(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now)) || workAdvanced, j.RequireCursorMove)
 	if !j.CursorChangedAt.IsSet() || progress.Advanced() {
 		j.CursorChangedAt = w.TimeAt(now)
 	}
 	if s.Cursor != "" {
 		j.LastCursor = s.Cursor
 	}
-	if afterPtrOpt(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now) {
-		j.LastProgressAt = w.TimePtr(s.ProgressAt)
+	if afterTimeOpt(s.ProgressAt, j.LastProgressAt) && !s.ProgressAt.After(now) {
+		j.LastProgressAt = w.TimeAt(s.ProgressAt)
 	}
-	if afterPtrOpt(s.ApprovedAt, j.ApprovedAt) && !s.ApprovedAt.After(now) {
-		j.ApprovedAt = w.TimePtr(s.ApprovedAt)
+	if afterTimeOpt(s.ApprovedAt, j.ApprovedAt) && !s.ApprovedAt.After(now) {
+		j.ApprovedAt = w.TimeAt(s.ApprovedAt)
 	}
 	// A legal rest or disabled provider does not consume the next step budget.
 	if s.State == w.StateRunning && (j.ObservedState == w.StateResting || j.ObservedState == w.StateUnavailable || j.ObservedState == w.StateUnknown) && j.AlertState == w.AlertStateHealthy {
 		j.CursorChangedAt = w.TimeAt(now)
 	}
 	j.ObservedState = s.State
-	if s.State == w.StateUnavailable && s.ResumeAt == nil {
+	resumeAt := s.ResumeAt
+	if s.State == w.StateUnavailable && resumeAt.IsZero() {
 		// An extension probe failure carries no schedule of its own. Keep the
 		// last known rest window so an outage before an expected resume stays
 		// healthy until that window and its step grace have actually elapsed.
-		s.ResumeAt = j.ResumeAt.Ptr()
+		if j.ResumeAt.IsSet() {
+			resumeAt = j.ResumeAt.Time()
+		}
 	}
-	j.ResumeAt = w.TimePtr(s.ResumeAt)
+	if !resumeAt.IsZero() {
+		j.ResumeAt = w.TimeAt(resumeAt)
+	} else {
+		j.ResumeAt = w.OptionalTime{}
+	}
 	j.Summary = model.ParseText(s.Summary).Wire()
 	j.ActionHint = model.ParseText(s.ActionHint).Wire()
 	until := int64(0)
-	if s.ResumeAt != nil {
-		until = int64(s.ResumeAt.Sub(now).Seconds())
-		if s.ResumeAt.After(now.Add(seconds(j.MaxRestSec))) {
+	if !resumeAt.IsZero() {
+		until = int64(resumeAt.Sub(now).Seconds())
+		if resumeAt.After(now.Add(seconds(j.MaxRestSec))) {
 			until = int64(j.MaxRestSec) + 1
 		}
-		if s.ResumeAt.Before(now.Add(-seconds(j.StepTimeoutSec))) {
+		if resumeAt.Before(now.Add(-seconds(j.StepTimeoutSec))) {
 			until = -int64(j.StepTimeoutSec) - 1
 		}
 	}
-	observation := model.ParseObservation(string(s.State), string(j.AlertState), s.ResumeAt != nil, progress.Advanced())
+	observation := model.ParseObservation(string(s.State), string(j.AlertState), !resumeAt.IsZero(), progress.Advanced())
 	window := model.ParseWindow(int64(now.Sub(j.CursorChangedAt.Time()).Seconds()), until, j.StepTimeoutSec, j.MaxRestSec)
 	alert := w.AlertState(model.Decide(observation, window).Wire())
 	expected := s.Expected || s.ReasonCode == "intentional_stop"
@@ -128,8 +135,8 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 			}
 			j.StoppedAt = w.TimeAt(since)
 		}
-	case s.Since != nil && !s.Since.After(now):
-		j.StoppedAt = w.TimePtr(s.Since)
+	case !s.Since.IsZero() && !s.Since.After(now):
+		j.StoppedAt = w.TimeAt(s.Since)
 	case !j.StoppedAt.IsSet():
 		j.StoppedAt = w.TimeAt(now)
 	}
@@ -151,8 +158,8 @@ func observe(j w.Job, s w.JobSnapshot, inGrace, rateDegraded, rateHold, workAdva
 		// kept separately so the stable episode identity does not change.
 		alert = w.AlertStateStalled
 	}
-	if s.State == w.StateResting && alert == w.AlertStateHealthy && s.ResumeAt != nil && s.ResumeAt.After(now) {
-		j.NextPollAt = now.Add(min(max(5*time.Minute, seconds(j.PollIntervalSec)), s.ResumeAt.Sub(now)))
+	if s.State == w.StateResting && alert == w.AlertStateHealthy && !resumeAt.IsZero() && resumeAt.After(now) {
+		j.NextPollAt = now.Add(min(max(5*time.Minute, seconds(j.PollIntervalSec)), resumeAt.Sub(now)))
 	}
 	reason := model.ParseText(s.ReasonCode).Wire()
 	latest := reason

@@ -94,7 +94,7 @@ func (p *outboundProvider) Prepare(ctx context.Context, req outboundhookwire.Pre
 func (p *outboundProvider) Observe(ctx context.Context, ev outboundhookwire.ObserveEvent) error {
 	params := wire.OutboundObserveParams{
 		Surface:     string(ev.Surface),
-		Kind:        string(ev.Kind),
+		Kind:        wire.OutboundObserveKind(ev.Kind),
 		Channel:     string(ev.Channel),
 		AccountHash: ev.AccountHash,
 		DocRef:      ev.DocRef,
@@ -122,8 +122,8 @@ func toWireOutboundPrepare(req outboundhookwire.PrepareRequest) wire.OutboundPre
 	}
 	for _, slot := range req.Slots {
 		p.Slots = append(p.Slots, wire.OutboundSlot{
-			ID:    string(slot.ID),
-			Kind:  string(slot.Kind),
+			ID:    wire.OutboundSlotID(slot.ID),
+			Kind:  wire.OutboundSlotKind(slot.Kind),
 			Label: slot.Label,
 		})
 	}

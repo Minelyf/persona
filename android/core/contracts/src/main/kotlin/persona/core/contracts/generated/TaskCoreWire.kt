@@ -1260,8 +1260,8 @@ object RolePipelineHandlerKindSerializer : KSerializer<RolePipelineHandlerKind> 
 data class RolePipelineHandler(
     val kind: RolePipelineHandlerKind,
     val role: CollaborationRoleSlug? = null,
-    @SerialName("machine_id") val machineId: String? = null,
-    @SerialName("session_id") val sessionId: String? = null,
+    @SerialName("machine_id") val machineId: MachineID? = null,
+    @SerialName("session_id") val sessionId: SessionID? = null,
     @SerialName("retry_count") val retryCount: Int? = null,
     @SerialName("max_retries") val maxRetries: Int? = null,
     @SerialName("next_attempt_at") val nextAttemptAt: String? = null,

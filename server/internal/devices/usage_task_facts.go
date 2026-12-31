@@ -133,11 +133,11 @@ func (d *Devices) loadFirstDispatches(ctx context.Context, st usageTaskStore, id
 //
 // firstAcceptedAt is the earliest accepted review time. A rework verdict is a
 // return, NOT a delivery and never a delivery timestamp.
-func (b taskFactsBundle) reviewFacts(todoID string) (ledgerPresent bool, firstExists bool, firstPassed *bool, qualityReworks, acceptanceCount *int, state string, firstAcceptedAt time.Time) {
+func (b taskFactsBundle) reviewFacts(todoID string) (ledgerPresent bool, firstExists bool, firstPassed usageattrib.VerdictTriState, qualityReworks, acceptanceCount *int, state string, firstAcceptedAt time.Time) {
 	s, ok := b.supervision[todoID]
 	if !ok {
 		// No supervision row at all: every review-derived field is unknown.
-		return false, false, nil, nil, nil, "", time.Time{}
+		return false, false, usageattrib.VerdictUnset, nil, nil, "", time.Time{}
 	}
 	ledgerPresent = true
 	state = s.State
@@ -146,15 +146,14 @@ func (b taskFactsBundle) reviewFacts(todoID string) (ledgerPresent bool, firstEx
 		_ = json.Unmarshal(s.Reviews, &reviews)
 	}
 	qr, ac := 0, 0
-	var firstPass *bool
+	firstPass := usageattrib.VerdictUnset
 	for _, rv := range reviews {
 		switch rv.Verdict {
 		case "accepted":
 			ac++
-			if firstPass == nil {
+			if firstPass == usageattrib.VerdictUnset {
 				firstExists = true
-				v := true
-				firstPass = &v
+				firstPass = usageattrib.VerdictTrue
 			}
 			if !rv.At.IsZero() && (firstAcceptedAt.IsZero() || rv.At.Before(firstAcceptedAt)) {
 				firstAcceptedAt = rv.At
@@ -165,15 +164,14 @@ func (b taskFactsBundle) reviewFacts(todoID string) (ledgerPresent bool, firstEx
 			if isQualityRework(rv) {
 				qr++
 			}
-			if firstPass == nil {
+			if firstPass == usageattrib.VerdictUnset {
 				firstExists = true
-				v := false
-				firstPass = &v
+				firstPass = usageattrib.VerdictFalse
 			}
 		}
 	}
 	// A present row with an empty/unrecognised review list gives measured zero
-	// counters but no first-pass conclusion: firstPass stays nil (null).
+	// counters but no first-pass conclusion: firstPass stays unset (null).
 	return ledgerPresent, firstExists, firstPass, &qr, &ac, state, firstAcceptedAt
 }
 

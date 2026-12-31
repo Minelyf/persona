@@ -333,7 +333,7 @@ func TestGetDocumentsRespectsArchiveFence(t *testing.T) {
 		wantStatuses := []string{"ok", "not_found", "not_found", "not_found", "not_found", "not_found"}
 		for i, want := range wantStatuses {
 			row := got.Documents[i]
-			if row.Status != want {
+			if string(row.Status) != want {
 				t.Fatalf("body=%v row[%d] (%s): status=%q, want %q", includeBody, i, row.ID, row.Status, want)
 			}
 			if want == "not_found" && (row.Title != "" || row.Revision != 0 || row.Body != "") {

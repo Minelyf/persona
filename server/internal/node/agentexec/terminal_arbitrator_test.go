@@ -38,7 +38,7 @@ func (f *fakeDetector) Detect(ctx context.Context, _ []agentexec.TerminalSnapsho
 }
 
 func testPane(id string) agentexec.PaneRef {
-	return agentexec.PaneRef{Kind: "herdr", ID: id}
+	return agentexec.PaneRef{Kind: agentexec.PaneKindHerdr, ID: agentexec.PaneID(id)}
 }
 
 func claimFor(pane agentexec.PaneRef, kind agentexec.ClaimEvidenceKind, conf agentexec.ClaimConfidence) agentexec.PaneClaim {

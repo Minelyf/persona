@@ -8,20 +8,20 @@ import PersonaExtensionWire
 
 @MainActor struct ExtensionNotificationActionsTests {
     @Test func typedInputChecksIntegerLimitsUTF8BytesAndListedOptions() {
-        func prompt(_ kind: String) -> ExtensionQuickPrompt {
+        func prompt(_ kind: ExtensionQuickInputKind) -> ExtensionQuickPrompt {
             ExtensionQuickPrompt(title: "Example", spec: .init(inputKind: kind, min: -2, max: 7, maxTextBytes: 4),
-                                 options: [.init(id: "first", label: "First")], reply: { _ in })
+                                 options: [.init(id: .init("first"), label: "First")], reply: { _ in })
         }
-        let integer = prompt("integer")
+        let integer = prompt(.integer)
         #expect(integer.input("-2")?.integer == -2 && integer.input("7")?.integer == 7)
         for invalid in ["", "-3", "8", "1.5", "99999999999999999999"] {
             #expect(integer.input(invalid) == nil)
         }
-        let text = prompt("text")
+        let text = prompt(.text)
         #expect(text.input("🌿")?.text == "🌿")
         #expect(text.input("🌿a") == nil && text.input("") == nil && text.input("a\0") == nil)
-        let option = prompt("option")
-        #expect(option.input("first")?.optionId == "first")
+        let option = prompt(.option)
+        #expect(option.input("first")?.optionId == .init("first"))
         #expect(option.input("First") == nil && option.input("unknown") == nil)
     }
 
@@ -55,7 +55,7 @@ import PersonaExtensionWire
         switch shortcut {
         case "reminder_log": raw = "250"; expected = .init(integer: 250)
         case "health_tell": raw = "Example"; expected = .init(text: raw)
-        default: raw = "cup"; expected = .init(optionId: raw)
+        default: raw = "cup"; expected = .init(optionId: .init(raw))
         }
         let deps = ExtensionNotificationHandler.Deps(group: { _ in "" }, api: { _ in legacy.client },
             open: { _, _, _ in Issue.record("Unexpected page") }, report: { _, _, body in reports.append(body) },
@@ -65,7 +65,7 @@ import PersonaExtensionWire
                     #expect(prompt.title == "Log water")
                     prompt.finish("3001")
                 }
-                if shortcut == "water_drink" { #expect(prompt.options.map(\.id) == ["cup"]) }
+                if shortcut == "water_drink" { #expect(prompt.options.map(\.id.rawValue) == ["cup"]) }
                 prompt.finish(prompts == 1 ? nil : raw)
                 prompt.finish(nil)
             })
@@ -80,7 +80,7 @@ import PersonaExtensionWire
         #expect(sent.modes == discovery + discovery + ["prepare", "execute", "receipt"])
         #expect(sent.inputs.compactMap { $0 } == [expected, expected])
         #expect(sent.occurrenceRefs.compactMap { $0 } == [occurrence, occurrence, occurrence])
-        #expect(store.savedOperations().first?.receipt?.receiptId == "receipt-1")
+        #expect(store.savedOperations().first?.receipt?.receiptId == .init("receipt-1"))
         #expect(reports == [String(localized: "Confirming the action…"), String(localized: "Action received")])
     }
 
@@ -89,10 +89,10 @@ import PersonaExtensionWire
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = AppModel(stateFolder: folder)
         var results: [ExtensionQuickInput?] = []
-        let first = ExtensionQuickPrompt(title: "Count", spec: .init(inputKind: "integer"), options: []) {
+        let first = ExtensionQuickPrompt(title: "Count", spec: .init(inputKind: .integer), options: []) {
             results.append($0)
         }
-        let second = ExtensionQuickPrompt(title: "Note", spec: .init(inputKind: "text", maxTextBytes: 16), options: []) {
+        let second = ExtensionQuickPrompt(title: "Note", spec: .init(inputKind: .text, maxTextBytes: 16), options: []) {
             results.append($0)
         }
         let live = ExtensionNotificationHandler.live(app)
@@ -112,11 +112,11 @@ import PersonaExtensionWire
             let window = UIWindow(windowScene: scene)
             window.overrideUserInterfaceStyle = style
             defer { window.isHidden = true }
-            for kind in ["integer", "text", "option"] {
+            for kind in [ExtensionQuickInputKind.integer, .text, .option] {
                 let spec = ExtensionQuickActionSpec(inputKind: kind, min: 1, max: 3000,
-                                                    maxTextBytes: kind == "text" ? 80 : nil)
+                                                    maxTextBytes: kind == .text ? 80 : nil)
                 let prompt = ExtensionQuickPrompt(title: "Daily check-in", spec: spec,
-                    options: [.init(id: "a", label: "Morning"), .init(id: "b", label: "Evening")], reply: { _ in })
+                    options: [.init(id: .init("a"), label: "Morning"), .init(id: .init("b"), label: "Evening")], reply: { _ in })
                 let sheet = ExtensionQuickInputSheet(prompt: prompt).environment(\.dynamicTypeSize, textSize)
                 let host = UIHostingController(rootView: sheet)
                 window.rootViewController = host

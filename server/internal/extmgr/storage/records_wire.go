@@ -97,7 +97,7 @@ func RecordScanWire(value extension.RecordScanResult) wire.RecordsScanResult {
 
 // RecordCommitWire converts a commit result to the wire shape.
 func RecordCommitWire(value extension.RecordCommitResult) wire.RecordsCommitResult {
-	out := wire.RecordsCommitResult{RequestID: string(value.RequestID), State: string(value.State), NextPart: value.NextPart}
+	out := wire.RecordsCommitResult{RequestID: wire.RecordsRequestID(value.RequestID), State: wire.RecordsCommitState(value.State), NextPart: value.NextPart}
 	for _, head := range value.Heads {
 		item := wire.RecordCommitHead{
 			Collection: string(head.Collection), HighSeq: strconv.FormatInt(int64(head.HighSeq), 10), Changed: head.Changed,

@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 )
 
-func quickTestExtension(t *testing.T, audience string, sources ...string) (*extension.Manifest, *extension.Extension) {
+func quickTestExtension(t *testing.T, audience wire.QuickAudience, sources ...string) (*extension.Manifest, *extension.Extension) {
 	t.Helper()
 	raw, _ := json.Marshal([]map[string]any{{
 		"id": "water", "title": "Water",

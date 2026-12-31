@@ -836,8 +836,8 @@ export function parseRolePipelineHandlerKind(raw: string): RolePipelineHandlerKi
 export interface RolePipelineHandler {
   kind: RolePipelineHandlerKind;
   role?: CollaborationRoleSlug;
-  machine_id?: string;
-  session_id?: string;
+  machine_id?: MachineID;
+  session_id?: SessionID;
   retry_count?: number;
   max_retries?: number;
   next_attempt_at?: string;

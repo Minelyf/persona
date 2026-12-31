@@ -634,13 +634,13 @@ func Reconcile(results []Result) Reconciliation {
 	}
 
 	types := []struct {
-		name string
+		name TokenType
 		get  func(Tokens) int64
 	}{
-		{"in", func(t Tokens) int64 { return t.In }},
-		{"cache_read", func(t Tokens) int64 { return t.CacheRead }},
-		{"cache_write", func(t Tokens) int64 { return t.CacheWrite }},
-		{"out", func(t Tokens) int64 { return t.Out }},
+		{TokenTypeIn, func(t Tokens) int64 { return t.In }},
+		{TokenTypeCacheRead, func(t Tokens) int64 { return t.CacheRead }},
+		{TokenTypeCacheWrite, func(t Tokens) int64 { return t.CacheWrite }},
+		{TokenTypeOut, func(t Tokens) int64 { return t.Out }},
 	}
 	out := Reconciliation{Reasons: parts}
 	ok := true

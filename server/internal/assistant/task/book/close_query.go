@@ -256,7 +256,7 @@ func RolePipelineSummaryHoldsSession(pipeline *assistantwire.RolePipelineSummary
 	}
 	handler := pipeline.Handler
 	if handler != nil && handler.Kind == assistantwire.RolePipelineHandlerKindStageAgent &&
-		same(handler.MachineID, machine) && slices.Contains(ids, handler.SessionID) {
+		same(string(handler.MachineID), machine) && slices.Contains(ids, string(handler.SessionID)) {
 		return true
 	}
 	return false

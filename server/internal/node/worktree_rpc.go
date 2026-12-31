@@ -41,7 +41,7 @@ func init() {
 			}
 		}
 		if in.Composer {
-			return orcahost.Composer(n.orcaWorkspace).Create(worktreeComposerContext(ctx, raw), in.Kind, in.WorkspaceID.String(), raw, localws.MaxBranch)
+			return orcahost.Composer(n.orcaWorkspace).Create(worktreeComposerContext(ctx, raw), string(in.Kind), in.WorkspaceID.String(), raw, localws.MaxBranch)
 		}
 		if err := rejectComposerFields(ctx, raw); err != nil {
 			return nil, err
@@ -50,7 +50,7 @@ func init() {
 			if strings.TrimSpace(in.Branch) != "" || strings.TrimSpace(in.Path) != "" {
 				return nil, errors.New("Choose automatic naming or an explicit branch and path")
 			}
-			return n.worktreeCreateAutomatic(withAgentWorktree(worktreeComposerContext(ctx, raw), in.ForAgent), in.Kind, in.WorkspaceID.String(), in.Cwd, in.ParentWorkspaceID.String())
+			return n.worktreeCreateAutomatic(withAgentWorktree(worktreeComposerContext(ctx, raw), in.ForAgent), string(in.Kind), in.WorkspaceID.String(), in.Cwd, in.ParentWorkspaceID.String())
 		}
 		ctx = withAgentWorktree(worktreeComposerContext(ctx, raw), in.ForAgent)
 		return n.worktreeCreateFixed(ctx, in)

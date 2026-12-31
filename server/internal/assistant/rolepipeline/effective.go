@@ -407,10 +407,9 @@ func ReconcileProjectedSummaryIn(sum *assistantwire.RolePipelineSummary, view as
 	}
 	if ProjectedWait(view, wait) {
 		sum.EffectiveState = assistantwire.RolePipelineEffectiveStateTaskWaiting
-		no := false
 		sum.AttentionState = assistantwire.RolePipelineAttentionStateAutoProcessing
-		sum.OwnerActionRequired = &no
-		sum.VisibleInDock = &no
+		sum.OwnerActionRequired = assistantwire.RolePipelineOwnerActionRequiredFalse
+		sum.VisibleInDock = assistantwire.RolePipelineVisibleInDockFalse
 		sum.Handler = &assistantwire.RolePipelineHandler{Kind: assistantwire.RolePipelineHandlerKindExternalWait}
 		sum.SuggestedActions = nil
 		sum.HumanReason = i18n.T(i18n.Lang(lang), "assistant-role_pipeline.reason_task_waiting")

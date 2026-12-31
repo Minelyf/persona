@@ -257,14 +257,13 @@ func TestReconcileClosesExactly(t *testing.T) {
 	}
 }
 
-func boolPtr(v bool) *bool { return &v }
-func intPtr(v int) *int    { return &v }
+func intPtr(v int) *int { return &v }
 
 func TestRatesZeroDenominatorAndLayers(t *testing.T) {
 	tasks := []TaskFacts{
-		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: boolPtr(true), QualityReworks: intPtr(0), AcceptanceCount: intPtr(1), Tokens: Tokens{In: 100, CacheWrite: 20, CacheRead: 880}},
-		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: boolPtr(false), QualityReworks: intPtr(1), UpgradeHandoffs: 1, UpgradeConcluded: 1, UpgradeFirstPassed: 1},
-		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: boolPtr(false), QualityReworks: intPtr(2)},
+		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: VerdictTrue, QualityReworks: intPtr(0), AcceptanceCount: intPtr(1), Tokens: Tokens{In: 100, CacheWrite: 20, CacheRead: 880}},
+		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: VerdictFalse, QualityReworks: intPtr(1), UpgradeHandoffs: 1, UpgradeConcluded: 1, UpgradeFirstPassed: 1},
+		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: VerdictFalse, QualityReworks: intPtr(2)},
 		// Window consumption without an in-window delivery stays out of the
 		// outcome denominators but still carries cache consumption.
 		{WindowDelivered: false, Tokens: Tokens{In: 50, CacheRead: 50}},
@@ -300,8 +299,8 @@ func TestRatesWindowDeliveryPartition(t *testing.T) {
 	// Outcome denominators count only window-delivered tasks; consumption
 	// still includes a task delivered outside the window but consumed inside.
 	tasks := []TaskFacts{
-		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: boolPtr(true), Tokens: Tokens{In: 10}},
-		{WindowDelivered: false, FirstAcceptanceExists: true, FirstPassed: boolPtr(false), QualityReworks: intPtr(9), Tokens: Tokens{In: 90}},
+		{WindowDelivered: true, FirstAcceptanceExists: true, FirstPassed: VerdictTrue, Tokens: Tokens{In: 10}},
+		{WindowDelivered: false, FirstAcceptanceExists: true, FirstPassed: VerdictFalse, QualityReworks: intPtr(9), Tokens: Tokens{In: 90}},
 	}
 	r := SummarizeRates(tasks)
 	if r.FirstPassRate.Denominator != 1 || r.ReworkRate.Denominator != 1 {

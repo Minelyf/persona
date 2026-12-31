@@ -1091,13 +1091,22 @@ export interface TerminalSessionItem {
 }
 
 /**
+ * Identifies one outbound hook contribution within its extension.
+ */
+export type OutboundContributionID = string & { readonly __brand: "OutboundContributionID" };
+/** A OutboundContributionID from its raw string. */
+export function outboundContributionID(raw: string): OutboundContributionID {
+  return raw as OutboundContributionID;
+}
+
+/**
  * A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub asks the program
  * to prepare candidate outbound text for the surfaces this item declares and to observe delivery. The hook never
  * sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is absent, times out or
  * returns invalid output. No permission scope is added; the owner installs and enables the extension as usual.
  */
 export interface OutboundItem {
-  id: string;
+  id: OutboundContributionID;
   /** Optional display name for the contribution; the extension id when absent. */
   name?: string;
   /**
@@ -1980,11 +1989,41 @@ export interface QuickActionSpec {
   requires_occurrence?: boolean;
 }
 
-export type QuickInputKind = "none" | "option" | "integer" | "text" | (string & {});
-export const QUICK_INPUT_KINDS = ["none", "option", "integer", "text"] as const;
+export type QuickInputKind = "none" | "option" | "integer" | "text";
+export const QUICK_INPUT_KINDS: readonly QuickInputKind[] = ["none", "option", "integer", "text"];
 
-export type QuickAudience = "full" | "answer" | (string & {});
-export const QUICK_AUDIENCES = ["full", "answer"] as const;
+/** A QuickInputKind this app does not know, kept as it came. */
+export interface UnknownQuickInputKind {
+  unknown: string;
+}
+
+/** A raw QuickInputKind: one this app knows, or UnknownQuickInputKind with the raw value. */
+export function parseQuickInputKind(raw: string): QuickInputKind | UnknownQuickInputKind {
+  const known = QUICK_INPUT_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownQuickInputKind = { unknown: raw };
+  return unknown;
+}
+
+export type QuickAudience = "full" | "answer";
+export const QUICK_AUDIENCES: readonly QuickAudience[] = ["full", "answer"];
+
+/** A QuickAudience this app does not know, kept as it came. */
+export interface UnknownQuickAudience {
+  unknown: string;
+}
+
+/** A raw QuickAudience: one this app knows, or UnknownQuickAudience with the raw value. */
+export function parseQuickAudience(raw: string): QuickAudience | UnknownQuickAudience {
+  const known = QUICK_AUDIENCES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownQuickAudience = { unknown: raw };
+  return unknown;
+}
 
 export type QuickSource = "watch" | "shortcut" | "notification" | (string & {});
 export const QUICK_SOURCES = ["watch", "shortcut", "notification"] as const;
@@ -2861,11 +2900,47 @@ export type QuickMode = "snapshot" | "prepare" | "execute" | "receipt" | (string
 export const QUICK_MODES = ["snapshot", "prepare", "execute", "receipt"] as const;
 
 /**
+ * Stable identifier for one selectable quick-action option.
+ */
+export type QuickOptionID = string & { readonly __brand: "QuickOptionID" };
+/** A QuickOptionID from its raw string. */
+export function quickOptionID(raw: string): QuickOptionID {
+  return raw as QuickOptionID;
+}
+
+/**
+ * Authenticated device identity filled by the manager for a quick action.
+ */
+export type QuickDeviceID = string & { readonly __brand: "QuickDeviceID" };
+/** A QuickDeviceID from its raw string. */
+export function quickDeviceID(raw: string): QuickDeviceID {
+  return raw as QuickDeviceID;
+}
+
+/**
+ * Stable identifier for one quick-action snapshot metric.
+ */
+export type QuickMetricID = string & { readonly __brand: "QuickMetricID" };
+/** A QuickMetricID from its raw string. */
+export function quickMetricID(raw: string): QuickMetricID {
+  return raw as QuickMetricID;
+}
+
+/**
+ * Durable receipt identifier for a quick-action operation.
+ */
+export type QuickReceiptID = string & { readonly __brand: "QuickReceiptID" };
+/** A QuickReceiptID from its raw string. */
+export function quickReceiptID(raw: string): QuickReceiptID {
+  return raw as QuickReceiptID;
+}
+
+/**
  * Exactly one value, matching the declaration's input_kind: option_id for `option`, integer for `integer`, text for
  * `text`; none sends no input.
  */
 export interface QuickInput {
-  option_id?: string;
+  option_id?: QuickOptionID;
   integer?: number;
   text?: string;
 }
@@ -2876,7 +2951,7 @@ export interface QuickInput {
  * space or manager.
  */
 export interface QuickCaller {
-  device_id: string;
+  device_id: QuickDeviceID;
   role: QuickAudience;
   source: QuickSource;
   /** Opaque current extension installation generation resolved by the manager; a reinstall changes it. */
@@ -2899,7 +2974,7 @@ export interface QuickSnapshot {
 }
 
 export interface QuickMetric {
-  id: string;
+  id: QuickMetricID;
   value: number;
   scale: number;
   goal?: number;
@@ -2907,7 +2982,7 @@ export interface QuickMetric {
 }
 
 export interface QuickOption {
-  id: string;
+  id: QuickOptionID;
   label: string;
 }
 
@@ -2927,15 +3002,30 @@ export interface QuickTicket {
  */
 export interface QuickReceipt {
   operation_id: QuickOperationID;
-  receipt_id: string;
+  receipt_id: QuickReceiptID;
   status: QuickReceiptStatus;
   duplicate: boolean;
   confirmed_at: string;
   message?: string;
 }
 
-export type QuickReceiptStatus = "received" | "committed" | "delivered" | "executed" | (string & {});
-export const QUICK_RECEIPT_STATUSES = ["received", "committed", "delivered", "executed"] as const;
+export type QuickReceiptStatus = "received" | "committed" | "delivered" | "executed";
+export const QUICK_RECEIPT_STATUSES: readonly QuickReceiptStatus[] = ["received", "committed", "delivered", "executed"];
+
+/** A QuickReceiptStatus this app does not know, kept as it came. */
+export interface UnknownQuickReceiptStatus {
+  unknown: string;
+}
+
+/** A raw QuickReceiptStatus: one this app knows, or UnknownQuickReceiptStatus with the raw value. */
+export function parseQuickReceiptStatus(raw: string): QuickReceiptStatus | UnknownQuickReceiptStatus {
+  const known = QUICK_RECEIPT_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownQuickReceiptStatus = { unknown: raw };
+  return unknown;
+}
 
 /**
  * Exactly the field for the requested mode: snapshot for snapshot, ticket for prepare, receipt for execute/receipt.
@@ -8449,8 +8539,23 @@ export function parseConnectorArchiveSenderType(raw: string): ConnectorArchiveSe
  * "human" identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be another
  * person). Omitted when unknown.
  */
-export type ConnectorArchiveAuthorType = "human" | "bot" | "app" | "agent_on_behalf" | (string & {});
-export const CONNECTOR_ARCHIVE_AUTHOR_TYPES = ["human", "bot", "app", "agent_on_behalf"] as const;
+export type ConnectorArchiveAuthorType = "human" | "bot" | "app" | "agent_on_behalf";
+export const CONNECTOR_ARCHIVE_AUTHOR_TYPES: readonly ConnectorArchiveAuthorType[] = ["human", "bot", "app", "agent_on_behalf"];
+
+/** A ConnectorArchiveAuthorType this app does not know, kept as it came. */
+export interface UnknownConnectorArchiveAuthorType {
+  unknown: string;
+}
+
+/** A raw ConnectorArchiveAuthorType: one this app knows, or UnknownConnectorArchiveAuthorType with the raw value. */
+export function parseConnectorArchiveAuthorType(raw: string): ConnectorArchiveAuthorType | UnknownConnectorArchiveAuthorType {
+  const known = CONNECTOR_ARCHIVE_AUTHOR_TYPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownConnectorArchiveAuthorType = { unknown: raw };
+  return unknown;
+}
 
 /**
  * history.chats: the conversations the connector can import the history of. Read-only.
@@ -8630,7 +8735,7 @@ export interface ConnectorKBItem {
   aliases?: string[];
   /** Only grows: an item handed over with a lower revision than the stored one does not replace it. */
   revision?: number;
-  body_state?: string;
+  body_state?: ConnectorKBBodyState;
   body_bytes?: number;
   body_fetched_at?: string;
   body_source_updated_at?: string;
@@ -8665,6 +8770,27 @@ export interface ConnectorKBItem {
   provenance?: Record<string, ConnectorKBProvenance>;
   /** The store's: the links the user removed, by list. A connector's is ignored. */
   excluded?: Record<string, string[]>;
+}
+
+/**
+ * Completeness state of a knowledge-base item's body.
+ */
+export type ConnectorKBBodyState = "complete" | "pending_sync" | "truncated" | "denied_permission" | "restricted_l4" | "unsupported_type" | "no_minutes" | "not_found" | "too_large";
+export const CONNECTOR_KBBODY_STATES: readonly ConnectorKBBodyState[] = ["complete", "pending_sync", "truncated", "denied_permission", "restricted_l4", "unsupported_type", "no_minutes", "not_found", "too_large"];
+
+/** A ConnectorKBBodyState this app does not know, kept as it came. */
+export interface UnknownConnectorKBBodyState {
+  unknown: string;
+}
+
+/** A raw ConnectorKBBodyState: one this app knows, or UnknownConnectorKBBodyState with the raw value. */
+export function parseConnectorKBBodyState(raw: string): ConnectorKBBodyState | UnknownConnectorKBBodyState {
+  const known = CONNECTOR_KBBODY_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownConnectorKBBodyState = { unknown: raw };
+  return unknown;
 }
 
 /**
@@ -8765,6 +8891,11 @@ export interface ConnectorLoginParams {
 }
 
 /**
+ * Opaque OAuth state generated by a connector. Free text, not a closed set.
+ */
+export type ConnectorPromptState = string;
+
+/**
  * Where a sign-in stands: the next step to fill in, a code or QR code to wait on, or done. error is what was wrong
  * with the values just given (the same step again).
  */
@@ -8777,7 +8908,7 @@ export interface ConnectorPrompt {
    */
   kind?: string;
   /** Opaque OAuth state generated by the connector. */
-  state?: string;
+  state?: ConnectorPromptState;
   expires_at?: string;
   url?: string;
   user_code?: string;
@@ -9249,13 +9380,70 @@ export interface ChannelModelOverride {
 }
 
 /**
+ * How a per-message channel target override routes the message.
+ */
+export type ChannelTargetOverrideKind = "main" | "new" | "conversation";
+export const CHANNEL_TARGET_OVERRIDE_KINDS: readonly ChannelTargetOverrideKind[] = ["main", "new", "conversation"];
+
+/** A ChannelTargetOverrideKind this app does not know, kept as it came. */
+export interface UnknownChannelTargetOverrideKind {
+  unknown: string;
+}
+
+/** A raw ChannelTargetOverrideKind: one this app knows, or UnknownChannelTargetOverrideKind with the raw value. */
+export function parseChannelTargetOverrideKind(raw: string): ChannelTargetOverrideKind | UnknownChannelTargetOverrideKind {
+  const known = CHANNEL_TARGET_OVERRIDE_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownChannelTargetOverrideKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Opaque target session identifier for a channel target override.
+ */
+export type ChannelSessionID = string & { readonly __brand: "ChannelSessionID" };
+/** A ChannelSessionID from its raw string. */
+export function channelSessionID(raw: string): ChannelSessionID {
+  return raw as ChannelSessionID;
+}
+
+/**
  * Optional per-message destination override for a channel message.
  */
 export interface ChannelTargetOverride {
-  kind: string;
+  kind: ChannelTargetOverrideKind;
   machine_id?: ChannelMachineID;
-  session_id?: string;
+  session_id?: ChannelSessionID;
   title?: string;
+}
+
+/**
+ * Opaque sender identifier for an opt-in private-DM visitor.
+ */
+export type ChannelGuestSenderID = string & { readonly __brand: "ChannelGuestSenderID" };
+/** A ChannelGuestSenderID from its raw string. */
+export function channelGuestSenderID(raw: string): ChannelGuestSenderID {
+  return raw as ChannelGuestSenderID;
+}
+
+/**
+ * Opaque chat identifier for an opt-in private-DM visitor.
+ */
+export type ChannelGuestChatID = string & { readonly __brand: "ChannelGuestChatID" };
+/** A ChannelGuestChatID from its raw string. */
+export function channelGuestChatID(raw: string): ChannelGuestChatID {
+  return raw as ChannelGuestChatID;
+}
+
+/**
+ * Opaque request identifier for an opt-in private-DM visitor message.
+ */
+export type ChannelGuestRequestID = string & { readonly __brand: "ChannelGuestRequestID" };
+/** A ChannelGuestRequestID from its raw string. */
+export function channelGuestRequestID(raw: string): ChannelGuestRequestID {
+  return raw as ChannelGuestRequestID;
 }
 
 /**
@@ -9264,14 +9452,14 @@ export interface ChannelTargetOverride {
  */
 export interface ChannelGuestIdentity {
   version: number;
-  sender_id: string;
-  chat_id: string;
+  sender_id: ChannelGuestSenderID;
+  chat_id: ChannelGuestChatID;
   /**
    * How the visitor request was triggered: an explicit agent prefix, a verified mention, or (version 2 with the
    * plain-DM opt-in enabled) an ordinary direct message.
    */
   trigger: string;
-  request_id: string;
+  request_id: ChannelGuestRequestID;
 }
 
 /**
@@ -9598,6 +9786,27 @@ export interface KBListResult {
   bodyless_only?: boolean;
 }
 
+/**
+ * Completeness state of a knowledge-base entry's body.
+ */
+export type KBBodyState = "complete" | "pending_sync" | "truncated" | "denied_permission" | "restricted_l4" | "unsupported_type" | "no_minutes" | "not_found" | "too_large";
+export const KBBODY_STATES: readonly KBBodyState[] = ["complete", "pending_sync", "truncated", "denied_permission", "restricted_l4", "unsupported_type", "no_minutes", "not_found", "too_large"];
+
+/** A KBBodyState this app does not know, kept as it came. */
+export interface UnknownKBBodyState {
+  unknown: string;
+}
+
+/** A raw KBBodyState: one this app knows, or UnknownKBBodyState with the raw value. */
+export function parseKBBodyState(raw: string): KBBodyState | UnknownKBBodyState {
+  const known = KBBODY_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownKBBodyState = { unknown: raw };
+  return unknown;
+}
+
 export interface KBEntry {
   kind: string;
   id: string;
@@ -9611,7 +9820,7 @@ export interface KBEntry {
   updated: string;
   /** When the KB first stored this item. Later sightings preserve this time. Omitted when unknown. */
   seen?: string;
-  body_state?: string;
+  body_state?: KBBodyState;
   body_bytes?: number;
   body_fetched_at?: string;
   body_source_updated_at?: string;
@@ -9755,9 +9964,30 @@ export interface KBGetResult {
   documents?: KBGetDocument[];
 }
 
+/**
+ * Lookup status for one requested document in kb.get.
+ */
+export type KBGetDocumentStatus = "ok" | "not_found" | "too_large";
+export const KBGET_DOCUMENT_STATUSES: readonly KBGetDocumentStatus[] = ["ok", "not_found", "too_large"];
+
+/** A KBGetDocumentStatus this app does not know, kept as it came. */
+export interface UnknownKBGetDocumentStatus {
+  unknown: string;
+}
+
+/** A raw KBGetDocumentStatus: one this app knows, or UnknownKBGetDocumentStatus with the raw value. */
+export function parseKBGetDocumentStatus(raw: string): KBGetDocumentStatus | UnknownKBGetDocumentStatus {
+  const known = KBGET_DOCUMENT_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownKBGetDocumentStatus = { unknown: raw };
+  return unknown;
+}
+
 export interface KBGetDocument {
   id: KBDocID;
-  status: string;
+  status: KBGetDocumentStatus;
   title?: string;
   revision?: number;
   body?: string;
@@ -10394,8 +10624,23 @@ export interface KBDayMessage {
  * human account, not necessarily the owner (in shared threads, issues, or PRs it may be another person). Omitted when
  * unknown.
  */
-export type KBAuthorType = "human" | "bot" | "app" | "agent_on_behalf" | (string & {});
-export const KBAUTHOR_TYPES = ["human", "bot", "app", "agent_on_behalf"] as const;
+export type KBAuthorType = "human" | "bot" | "app" | "agent_on_behalf";
+export const KBAUTHOR_TYPES: readonly KBAuthorType[] = ["human", "bot", "app", "agent_on_behalf"];
+
+/** A KBAuthorType this app does not know, kept as it came. */
+export interface UnknownKBAuthorType {
+  unknown: string;
+}
+
+/** A raw KBAuthorType: one this app knows, or UnknownKBAuthorType with the raw value. */
+export function parseKBAuthorType(raw: string): KBAuthorType | UnknownKBAuthorType {
+  const known = KBAUTHOR_TYPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownKBAuthorType = { unknown: raw };
+  return unknown;
+}
 
 /**
  * kb.search: lines that match, messages too unless messages is false.
@@ -13313,8 +13558,38 @@ export interface RecordOperation {
   data_b64?: string;
 }
 
+/**
+ * Idempotency request identifier for a structured records commit.
+ */
+export type RecordsRequestID = string & { readonly __brand: "RecordsRequestID" };
+/** A RecordsRequestID from its raw string. */
+export function recordsRequestID(raw: string): RecordsRequestID {
+  return raw as RecordsRequestID;
+}
+
+/**
+ * Commit progress state of a structured records batch.
+ */
+export type RecordsCommitState = "staging" | "committed";
+export const RECORDS_COMMIT_STATES: readonly RecordsCommitState[] = ["staging", "committed"];
+
+/** A RecordsCommitState this app does not know, kept as it came. */
+export interface UnknownRecordsCommitState {
+  unknown: string;
+}
+
+/** A raw RecordsCommitState: one this app knows, or UnknownRecordsCommitState with the raw value. */
+export function parseRecordsCommitState(raw: string): RecordsCommitState | UnknownRecordsCommitState {
+  const known = RECORDS_COMMIT_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownRecordsCommitState = { unknown: raw };
+  return unknown;
+}
+
 export interface RecordsCommitParams {
-  request_id: string;
+  request_id: RecordsRequestID;
   fingerprint: string;
   part_index: number;
   part_count: number;
@@ -13332,8 +13607,8 @@ export interface RecordCommitHead {
 }
 
 export interface RecordsCommitResult {
-  request_id: string;
-  state: string;
+  request_id: RecordsRequestID;
+  state: RecordsCommitState;
   next_part: number;
   heads?: RecordCommitHead[];
 }
@@ -17240,10 +17515,55 @@ export type OutboundSurface = "message" | "document" | (string & {});
 export const OUTBOUND_SURFACES = ["message", "document"] as const;
 
 /**
+ * The stable slot identifier as the hub knows it.
+ */
+export type OutboundSlotID = string & { readonly __brand: "OutboundSlotID" };
+/** A OutboundSlotID from its raw string. */
+export function outboundSlotID(raw: string): OutboundSlotID {
+  return raw as OutboundSlotID;
+}
+
+/**
  * The neutral structural category of one placeholder slot.
  */
-export type OutboundSlotKind = "entity_ref" | "mention" | "link" | (string & {});
-export const OUTBOUND_SLOT_KINDS = ["entity_ref", "mention", "link"] as const;
+export type OutboundSlotKind = "entity_ref" | "mention" | "link";
+export const OUTBOUND_SLOT_KINDS: readonly OutboundSlotKind[] = ["entity_ref", "mention", "link"];
+
+/** A OutboundSlotKind this app does not know, kept as it came. */
+export interface UnknownOutboundSlotKind {
+  unknown: string;
+}
+
+/** A raw OutboundSlotKind: one this app knows, or UnknownOutboundSlotKind with the raw value. */
+export function parseOutboundSlotKind(raw: string): OutboundSlotKind | UnknownOutboundSlotKind {
+  const known = OUTBOUND_SLOT_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownOutboundSlotKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * sent: a message was delivered; doc_write: a document was written.
+ */
+export type OutboundObserveKind = "sent" | "doc_write";
+export const OUTBOUND_OBSERVE_KINDS: readonly OutboundObserveKind[] = ["sent", "doc_write"];
+
+/** A OutboundObserveKind this app does not know, kept as it came. */
+export interface UnknownOutboundObserveKind {
+  unknown: string;
+}
+
+/** A raw OutboundObserveKind: one this app knows, or UnknownOutboundObserveKind with the raw value. */
+export function parseOutboundObserveKind(raw: string): OutboundObserveKind | UnknownOutboundObserveKind {
+  const known = OUTBOUND_OBSERVE_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownOutboundObserveKind = { unknown: raw };
+  return unknown;
+}
 
 /**
  * How advisory an annotation is. Neither value blocks sending; the hub decides what to surface.
@@ -17256,8 +17576,7 @@ export const OUTBOUND_SEVERITIES = ["soft", "info"] as const;
  * label, never the raw referenced value, mention target, URL or other sensitive payload.
  */
 export interface OutboundSlot {
-  /** The stable slot identifier as the hub knows it. */
-  id: string;
+  id: OutboundSlotID;
   kind: OutboundSlotKind;
   /** A short, non-sensitive display label for the slot. */
   label?: string;
@@ -17330,8 +17649,7 @@ export interface OutboundPrepareResult {
  */
 export interface OutboundObserveParams {
   surface: OutboundSurface;
-  /** sent: a message was delivered; doc_write: a document was written. */
-  kind: string;
+  kind: OutboundObserveKind;
   /** The neutral transport category. */
   channel?: string;
   /** A non-reversible hash of the sending account, never the account itself. */

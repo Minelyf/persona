@@ -78,7 +78,7 @@ type openChat struct {
 // openRow is what of a chat's row says that something happened in it.
 type openRow struct {
 	rev    int64
-	status string
+	status orcawire.SessionStatus
 }
 
 // watch is session.watch: somebody has the chat open from now on.

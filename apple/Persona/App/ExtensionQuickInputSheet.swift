@@ -26,8 +26,8 @@ import PersonaExtensionWire
         case ExtensionQuickInputKind.text:
             input = .init(text: raw)
         case ExtensionQuickInputKind.option:
-            guard options.contains(where: { $0.id == raw }) else { return nil }
-            input = .init(optionId: raw)
+            guard options.contains(where: { $0.id.rawValue == raw }) else { return nil }
+            input = .init(optionId: .init(raw))
         default:
             return nil
         }
@@ -71,7 +71,7 @@ struct ExtensionQuickInputSheet: View {
             List(selection: selection) {
                 Section("Choose an Option") {
                     ForEach(prompt.options, id: \.id) { option in
-                        Text(verbatim: option.label).tag(option.id)
+                        Text(verbatim: option.label).tag(option.id.rawValue)
                     }
                 }
             }

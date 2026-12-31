@@ -517,6 +517,14 @@ const (
 	TargetIncomparable  TargetStatus = "incomparable"
 )
 
+// LegacyBudgetStatus holds the retired budget_status wire value for historical records.
+// Unknown values keep their raw string on JSON round-trips.
+type LegacyBudgetStatus string
+
+// LegacyAttributionStatus holds the retired attribution_status wire value for historical records.
+// Unknown values keep their raw string on JSON round-trips.
+type LegacyAttributionStatus string
+
 // Reconciliation is the cycle-to-date result for one metric definition and one environment series.
 //
 // Current and NetChange are nil (omitted in JSON) when no usable current observation exists. The legacy attribution,
@@ -532,12 +540,12 @@ type Reconciliation struct {
 	ProgressRatio    *float64 `json:"progress_ratio,omitempty"`
 	ChangeRate       *float64 `json:"change_rate,omitempty"`
 
-	MeasurementTrust   MeasurementTrust `json:"measurement_trust"`
-	TargetStatus       TargetStatus     `json:"target_status"`
-	BudgetStatus       string           `json:"budget_status"`
-	BudgetAnomaly      string           `json:"budget_anomaly"`
-	ChangeSignificance string           `json:"change_significance"`
-	AttributionStatus  string           `json:"attribution_status"`
+	MeasurementTrust   MeasurementTrust        `json:"measurement_trust"`
+	TargetStatus       TargetStatus            `json:"target_status"`
+	BudgetStatus       LegacyBudgetStatus      `json:"budget_status"`
+	BudgetAnomaly      string                  `json:"budget_anomaly"`
+	ChangeSignificance string                  `json:"change_significance"`
+	AttributionStatus  LegacyAttributionStatus `json:"attribution_status"`
 
 	BaselineObservationID ObservationID `json:"baseline_observation_id,omitempty"`
 	CurrentObservationID  ObservationID `json:"current_observation_id,omitempty"`
@@ -634,7 +642,7 @@ type CycleKeyResult struct {
 	Next           string                  `json:"next,omitempty"`
 	Evidence       []KeyResultEvidenceLink `json:"evidence,omitempty"`
 	VerifiedCommit string                  `json:"verified_commit,omitempty"`
-	VerifiedAt     *time.Time              `json:"verified_at,omitempty"`
+	VerifiedAt     time.Time               `json:"verified_at,omitzero"`
 	MetricIDs      []MetricID              `json:"metric_ids,omitempty"`
 }
 
@@ -695,11 +703,6 @@ func (k CycleKeyResult) Validate(metricIDs map[MetricID]struct{}) error {
 	if k.VerifiedCommit != "" {
 		if utf8.RuneCountInString(k.VerifiedCommit) > KeyResultCommitMaxLength {
 			return fmt.Errorf("okr: key result %q verified_commit must be at most %d characters", label, KeyResultCommitMaxLength)
-		}
-	}
-	if k.VerifiedAt != nil {
-		if k.VerifiedAt.IsZero() {
-			return fmt.Errorf("okr: key result %q verified_at must be a real timestamp", label)
 		}
 	}
 	seenMetrics := map[MetricID]struct{}{}

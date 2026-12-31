@@ -217,7 +217,7 @@ func TestOrcaChatWorksOnBetweenQueuedTurns(t *testing.T) {
 			r.mu.Unlock()
 			q.Arrive()
 			q.End()
-			waitUntil(t, "the chat "+tc.ends, func() bool { return r.row(id).Status == tc.ends })
+			waitUntil(t, "the chat "+tc.ends, func() bool { return string(r.row(id).Status) == tc.ends })
 			if turn := r.row(id).RuntimeReadTurn; (turn == "") != tc.reads {
 				t.Fatalf("the finished turn to read is %q", turn)
 			}

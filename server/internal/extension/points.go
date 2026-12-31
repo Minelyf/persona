@@ -161,8 +161,12 @@ func checkShortcut(s ShortcutItem) error {
 		if s.UI != "" || len(s.Params) > 0 {
 			return fmt.Errorf("shortcut %s: a quick action has no page or legacy params", s.ID)
 		}
-		if !slices.Contains(wire.QuickInputKinds, q.InputKind) {
-			return fmt.Errorf("shortcut %s: quick input_kind is one of %s", s.ID, strings.Join(wire.QuickInputKinds, ", "))
+		if !q.InputKind.Valid() {
+			kinds := make([]string, len(wire.QuickInputKinds))
+			for i, k := range wire.QuickInputKinds {
+				kinds[i] = string(k)
+			}
+			return fmt.Errorf("shortcut %s: quick input_kind is one of %s", s.ID, strings.Join(kinds, ", "))
 		}
 		if q.Audience != wire.QuickAudienceFull && q.Audience != wire.QuickAudienceAnswer {
 			return fmt.Errorf("shortcut %s: quick audience is full or answer", s.ID)
@@ -1245,7 +1249,7 @@ var Points = map[string]Point{
 		if err := strict(raw, &item); err != nil {
 			return "", err
 		}
-		id := item.ID
+		id := string(item.ID)
 		if !idPattern.MatchString(id) {
 			return id, fmt.Errorf("outbound id %q: 1-32 chars of a-z0-9_- starting with a letter or digit", id)
 		}

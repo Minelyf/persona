@@ -160,19 +160,19 @@ const (
 )
 
 type JobSnapshot struct {
-	ApprovedAt *time.Time `json:"approved_at,omitempty"`
-	JobKey     string     `json:"job_key"`
-	State      JobState   `json:"state"`
-	ProgressAt *time.Time `json:"progress_at,omitempty"`
-	Cursor     string     `json:"cursor,omitempty"`
-	Done       *int64     `json:"done,omitempty"`
-	Processed  *int64     `json:"processed,omitempty"`
-	Total      *int64     `json:"total,omitempty"`
-	ResumeAt   *time.Time `json:"resume_at,omitempty"`
-	Since      *time.Time `json:"since,omitempty"`
-	ReasonCode string     `json:"reason_code,omitempty"`
-	Summary    string     `json:"summary,omitempty"`
-	ActionHint string     `json:"action_hint,omitempty"`
+	ApprovedAt time.Time `json:"approved_at,omitzero"`
+	JobKey     string    `json:"job_key"`
+	State      JobState  `json:"state"`
+	ProgressAt time.Time `json:"progress_at,omitzero"`
+	Cursor     string    `json:"cursor,omitempty"`
+	Done       *int64    `json:"done,omitempty"`
+	Processed  *int64    `json:"processed,omitempty"`
+	Total      *int64    `json:"total,omitempty"`
+	ResumeAt   time.Time `json:"resume_at,omitzero"`
+	Since      time.Time `json:"since,omitzero"`
+	ReasonCode string    `json:"reason_code,omitempty"`
+	Summary    string    `json:"summary,omitempty"`
+	ActionHint string    `json:"action_hint,omitempty"`
 	// Expected marks a user- or administrator-requested stop. It stays visible
 	// as paused state but is not an incident or a broken chain carrier.
 	Expected bool `json:"expected,omitempty"`

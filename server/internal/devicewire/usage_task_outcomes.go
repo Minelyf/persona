@@ -1,6 +1,9 @@
 package devicewire
 
-import "github.com/nwverse/persona/server/internal/wireids"
+import (
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
+)
 
 // Usage task outcomes (#33440) are the read-only task-dimension projection of
 // the same machine_usage source the usage pages read. The contract is
@@ -28,13 +31,150 @@ type UsageTaskFilters struct {
 	ProjectKey string            `json:"project_key,omitempty"`
 }
 
+// UsageTokenType is a reconciled token partition kind on the wire ("in", "cache_read", "cache_write", "out").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageTokenType string
+
+const (
+	UsageTokenTypeIn         UsageTokenType = "in"
+	UsageTokenTypeCacheRead  UsageTokenType = "cache_read"
+	UsageTokenTypeCacheWrite UsageTokenType = "cache_write"
+	UsageTokenTypeOut        UsageTokenType = "out"
+)
+
+// Valid reports whether t is one of the known reconciled token partition kinds.
+func (t UsageTokenType) Valid() bool {
+	switch t {
+	case UsageTokenTypeIn, UsageTokenTypeCacheRead, UsageTokenTypeCacheWrite, UsageTokenTypeOut:
+		return true
+	default:
+		return false
+	}
+}
+
+// UsageTaskType classifies a task in the usage outcomes wire projection ("unknown" until classified).
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageTaskType string
+
+const (
+	UsageTaskTypeUnknown UsageTaskType = "unknown"
+)
+
+// Valid reports whether t is a known UsageTaskType.
+func (t UsageTaskType) Valid() bool {
+	return t == UsageTaskTypeUnknown
+}
+
+// UsageTaskStatus classifies whether a task had an in-window delivery ("delivered" or "open").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageTaskStatus string
+
+const (
+	UsageTaskStatusOpen      UsageTaskStatus = "open"
+	UsageTaskStatusDelivered UsageTaskStatus = "delivered"
+)
+
+// Valid reports whether s is a known UsageTaskStatus.
+func (s UsageTaskStatus) Valid() bool {
+	return s == UsageTaskStatusOpen || s == UsageTaskStatusDelivered
+}
+
+// UsageAcceptanceState classifies the durable first-review acceptance state ("open", "accepted", "rework").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageAcceptanceState string
+
+const (
+	UsageAcceptanceOpen     UsageAcceptanceState = "open"
+	UsageAcceptanceAccepted UsageAcceptanceState = "accepted"
+	UsageAcceptanceRework   UsageAcceptanceState = "rework"
+)
+
+// Valid reports whether s is a known UsageAcceptanceState.
+func (s UsageAcceptanceState) Valid() bool {
+	switch s {
+	case UsageAcceptanceOpen, UsageAcceptanceAccepted, UsageAcceptanceRework:
+		return true
+	default:
+		return false
+	}
+}
+
+// UsageAttemptPhase classifies an attempt's phase in the task detail view ("initial").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageAttemptPhase string
+
+const (
+	UsageAttemptPhaseInitial UsageAttemptPhase = "initial"
+)
+
+// Valid reports whether p is a known UsageAttemptPhase.
+func (p UsageAttemptPhase) Valid() bool {
+	return p == UsageAttemptPhaseInitial
+}
+
+// UsageTaskEventKind classifies one durable task outcome event on the wire.
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageTaskEventKind string
+
+const (
+	UsageTaskEventRetry         UsageTaskEventKind = "retry"
+	UsageTaskEventUpgrade       UsageTaskEventKind = "upgrade"
+	UsageTaskEventHandoff       UsageTaskEventKind = "handoff"
+	UsageTaskEventAcceptance    UsageTaskEventKind = "acceptance"
+	UsageTaskEventQualityRework UsageTaskEventKind = "quality_rework"
+	UsageTaskEventDecision      UsageTaskEventKind = "decision"
+)
+
+// Valid reports whether k is a known UsageTaskEventKind.
+func (k UsageTaskEventKind) Valid() bool {
+	switch k {
+	case UsageTaskEventRetry, UsageTaskEventUpgrade, UsageTaskEventHandoff,
+		UsageTaskEventAcceptance, UsageTaskEventQualityRework, UsageTaskEventDecision:
+		return true
+	default:
+		return false
+	}
+}
+
+// UsageTaskEventDetail holds the allowlisted non-sensitive event detail attributes.
+// Using a named type preserves the exact JSON object wire shape while keeping the
+// contract field off raw map[string]any.
+type UsageTaskEventDetail map[string]any
+
+// UsageCoverageGapKind classifies a source coverage gap kind.
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageCoverageGapKind string
+
+const (
+	UsageCoverageGapServedModelMissing UsageCoverageGapKind = "served_model_missing"
+)
+
+// Valid reports whether k is a known UsageCoverageGapKind.
+func (k UsageCoverageGapKind) Valid() bool {
+	return k == UsageCoverageGapServedModelMissing
+}
+
+// UsageCoverageGapStatus classifies a source coverage gap status ("known_missing" or "unknown").
+// Unknown values keep their raw string on JSON round-trips and report Valid() == false.
+type UsageCoverageGapStatus string
+
+const (
+	UsageCoverageGapKnownMissing UsageCoverageGapStatus = "known_missing"
+	UsageCoverageGapUnknown      UsageCoverageGapStatus = "unknown"
+)
+
+// Valid reports whether s is a known UsageCoverageGapStatus.
+func (s UsageCoverageGapStatus) Valid() bool {
+	return s == UsageCoverageGapKnownMissing || s == UsageCoverageGapUnknown
+}
+
 // UsageTokenPartition is one token kind's source/attributed/unattributed split.
 type UsageTokenPartition struct {
-	TokenType    string `json:"token_type"`
-	SourceTotal  int64  `json:"source_total"`
-	Attributed   int64  `json:"attributed"`
-	Unattributed int64  `json:"unattributed"`
-	Diff         int64  `json:"diff"`
+	TokenType    UsageTokenType `json:"token_type"`
+	SourceTotal  int64          `json:"source_total"`
+	Attributed   int64          `json:"attributed"`
+	Unattributed int64          `json:"unattributed"`
+	Diff         int64          `json:"diff"`
 }
 
 // UsageReasonPartition aggregates one unattributed reason.
@@ -97,10 +237,10 @@ type UsageTaskModel struct {
 // are per independent quality hand-off (rework_escalated success events),
 // never message-delivery handoff_taken events.
 type UsageTaskOutcome struct {
-	// Review-derived fields are pointers so missing ledger evidence serializes
+	// Review-derived fields use tri-state/pointers so missing ledger evidence serializes
 	// as JSON null; a present ledger with zero verdicts serializes as 0.
-	FirstPass      *bool `json:"first_pass"`
-	QualityReworks *int  `json:"quality_reworks"`
+	FirstPass      proto.OptionalBool `json:"first_pass"`
+	QualityReworks *int               `json:"quality_reworks"`
 	// Retries is null until a durable same-route retry source exists;
 	// lifecycle reopens are not retries.
 	Retries *int `json:"retries"`
@@ -112,11 +252,11 @@ type UsageTaskOutcome struct {
 	// re-verification review; UpgradeFirstPassed counts those whose first
 	// review was accepted. Unresolved/ambiguous hand-offs are excluded from
 	// the rate denominator and counted separately.
-	UpgradeConcluded   int    `json:"upgrade_concluded"`
-	UpgradeFirstPassed int    `json:"upgrade_first_passed"`
-	UpgradeUnresolved  int    `json:"upgrade_unresolved"`
-	AcceptanceState    string `json:"acceptance_state"`
-	AcceptanceCount    *int   `json:"acceptance_count"`
+	UpgradeConcluded   int                  `json:"upgrade_concluded"`
+	UpgradeFirstPassed int                  `json:"upgrade_first_passed"`
+	UpgradeUnresolved  int                  `json:"upgrade_unresolved"`
+	AcceptanceState    UsageAcceptanceState `json:"acceptance_state"`
+	AcceptanceCount    *int                 `json:"acceptance_count"`
 }
 
 // UsageTaskMissingFields counts missing evidence fields for one task.
@@ -136,10 +276,10 @@ type UsageTask struct {
 	Title             string                 `json:"title"`
 	ProjectKey        string                 `json:"project_key,omitempty"`
 	ProjectName       string                 `json:"project_name,omitempty"`
-	TaskType          string                 `json:"task_type"`
+	TaskType          UsageTaskType          `json:"task_type"`
 	Complexity        string                 `json:"complexity"`
 	Nature            string                 `json:"nature"`
-	Status            string                 `json:"status"`             // delivered | open (lifecycle done_at, not acceptance)
+	Status            UsageTaskStatus        `json:"status"`             // delivered | open (lifecycle done_at, not acceptance)
 	FirstDeliveredAt  *string                `json:"first_delivered_at"` // null without a delivery review; never inferred from done_at
 	DispatchedAt      string                 `json:"dispatched_at,omitempty"`
 	DurationSeconds   *int64                 `json:"duration_seconds"`
@@ -190,13 +330,13 @@ type UsageTaskOutcomesReply struct {
 // UsageAttempt is one attempt/run projection in the detail view. Internal ids
 // and action keys are intentionally absent (contract v1.1 §8.6).
 type UsageAttempt struct {
-	Ordinal   int             `json:"ordinal"`
-	Phase     string          `json:"phase"`
-	StartedAt string          `json:"started_at"`
-	EndedAt   string          `json:"ended_at,omitempty"`
-	Machine   UsageMachineRef `json:"machine"`
-	Requests  int             `json:"requests"`
-	Tokens    UsageTokens     `json:"tokens"`
+	Ordinal   int               `json:"ordinal"`
+	Phase     UsageAttemptPhase `json:"phase"`
+	StartedAt string            `json:"started_at"`
+	EndedAt   string            `json:"ended_at,omitempty"`
+	Machine   UsageMachineRef   `json:"machine"`
+	Requests  int               `json:"requests"`
+	Tokens    UsageTokens       `json:"tokens"`
 	// ReportedModel is the dominant Agent-reported model among this attempt's
 	// attributed usage rows. It is evidence of the name the agent reported,
 	// never proof of the model the gateway served; Served stays null without a
@@ -257,9 +397,9 @@ type UsageCacheEvidence struct {
 
 // UsageTaskEvent is one durable task event relevant to outcomes.
 type UsageTaskEvent struct {
-	At     string         `json:"at"`
-	Kind   string         `json:"kind"`
-	Detail map[string]any `json:"detail,omitempty"`
+	At     string               `json:"at"`
+	Kind   UsageTaskEventKind   `json:"kind"`
+	Detail UsageTaskEventDetail `json:"detail,omitempty"`
 }
 
 // UsageDispatchAdvice is one real routing recommendation derived from
@@ -267,13 +407,13 @@ type UsageTaskEvent struct {
 // to the active dispatch that actually ran. It is evidence-only and never
 // fabricated: rows without a same-task pairing are omitted.
 type UsageDispatchAdvice struct {
-	At             string `json:"at"`
-	Mode           string `json:"mode"` // "shadow" | "live" | "active"
-	Tier           string `json:"tier,omitempty"`
-	SuggestedModel string `json:"suggested_model,omitempty"`
-	ActualModel    string `json:"actual_model,omitempty"`
-	Reason         string `json:"reason,omitempty"`  // safe summary, at most 160 runes
-	Matched        *bool  `json:"matched,omitempty"` // whether suggestion equalled actual at the paired moment
+	At             string             `json:"at"`
+	Mode           string             `json:"mode"` // "shadow" | "live" | "active"
+	Tier           string             `json:"tier,omitempty"`
+	SuggestedModel string             `json:"suggested_model,omitempty"`
+	ActualModel    string             `json:"actual_model,omitempty"`
+	Reason         string             `json:"reason,omitempty"` // safe summary, at most 160 runes
+	Matched        proto.OptionalBool `json:"matched,omitzero"` // whether suggestion equalled actual at the paired moment
 }
 
 // UsageTaskDetail is GET /api/v1/usage/task-outcomes/detail body.
@@ -303,16 +443,16 @@ type UsageTaskDetailReply struct {
 
 // UsageCoverageGap is one source coverage gap.
 type UsageCoverageGap struct {
-	Source            string           `json:"source"`
-	Kind              string           `json:"kind"`
-	Machine           UsageMachineRef  `json:"machine"`
-	ObservedRequests  *int             `json:"observed_requests"`
-	EstimatedRequests *int             `json:"estimated_requests"`
-	EstimateBasis     string           `json:"estimate_basis,omitempty"`
-	TokensObserved    *UsageTokens     `json:"tokens_observed"`
-	TokensEstimated   *UsageTokens     `json:"tokens_estimated"`
-	Status            string           `json:"status"` // known_missing | unknown
-	Samples           []UsageGapSample `json:"samples,omitempty"`
+	Source            string                 `json:"source"`
+	Kind              UsageCoverageGapKind   `json:"kind"`
+	Machine           UsageMachineRef        `json:"machine"`
+	ObservedRequests  *int                   `json:"observed_requests"`
+	EstimatedRequests *int                   `json:"estimated_requests"`
+	EstimateBasis     string                 `json:"estimate_basis,omitempty"`
+	TokensObserved    *UsageTokens           `json:"tokens_observed"`
+	TokensEstimated   *UsageTokens           `json:"tokens_estimated"`
+	Status            UsageCoverageGapStatus `json:"status"` // known_missing | unknown
+	Samples           []UsageGapSample       `json:"samples,omitempty"`
 }
 
 // UsageGapSample is a safe sample reference.

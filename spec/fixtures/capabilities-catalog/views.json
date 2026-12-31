@@ -24,7 +24,7 @@
               "categories": ["study-notes", "data"],
               "tier": "featured",
               "availability": {"state": "available"},
-              "effective": {"usable": true, "state": "ready", "next_action": "none"},
+              "effective": {"usable": true, "state": "ready", "next_action": "none", "provider_missing": false},
               "contributions": [{"point": "connectors", "count": 1}]
             },
             {

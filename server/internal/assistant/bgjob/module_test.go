@@ -207,7 +207,7 @@ func TestSupervisedJobsIncidentDelivery(t *testing.T) {
 		t.Fatal("stale delivery")
 	}
 	stamp := now.Add(166 * time.Minute)
-	f.snapshots[0].ProgressAt = &stamp
+	f.snapshots[0].ProgressAt = stamp
 	tick(166)
 	if f.j.AlertState != "stalled" {
 		t.Fatal("heartbeat reset stall")
@@ -275,7 +275,7 @@ func TestSupervisedJobsAvailability(t *testing.T) {
 		t.Fatal(f.wakes)
 	}
 	approved := now
-	f.snapshots[0].ApprovedAt = &approved
+	f.snapshots[0].ApprovedAt = approved
 	now = now.Add(time.Hour)
 	tick(false)
 	if len(f.wakes) != 2 {
@@ -323,7 +323,7 @@ func TestSupervisedJobsRestAndOverdue(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now()
 	resume := now.Add(3 * time.Hour)
-	f.snapshots = []w.JobSnapshot{{State: w.StateResting, JobKey: "logs", ResumeAt: &resume}}
+	f.snapshots = []w.JobSnapshot{{State: w.StateResting, JobKey: "logs", ResumeAt: resume}}
 	m.round(ctx, nil, now, false)
 	if len(f.wakes) != 0 || !f.j.NextPollAt.Equal(now.Add(5*time.Minute)) {
 		t.Fatal(f.j)
@@ -360,7 +360,7 @@ func TestSupervisedJobsRestRespectsSlowPolling(t *testing.T) {
 	now := time.Now()
 	for _, delay := range []time.Duration{time.Hour, 2 * time.Minute} {
 		resume := now.Add(delay)
-		f.snapshots = []w.JobSnapshot{{State: w.StateResting, JobKey: "logs", ResumeAt: &resume}}
+		f.snapshots = []w.JobSnapshot{{State: w.StateResting, JobKey: "logs", ResumeAt: resume}}
 		m.round(t.Context(), nil, now, false)
 		if want := now.Add(min(15*time.Minute, delay)); !f.j.NextPollAt.Equal(want) {
 			t.Fatalf("next poll %v, want %v", f.j.NextPollAt, want)

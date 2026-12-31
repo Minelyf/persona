@@ -494,7 +494,7 @@ func TestHubCompleterPropagatesDeadlineOverExtTest(t *testing.T) {
 func TestEngineMessageCapsWireSlots(t *testing.T) {
 	slots := make([]wire.OutboundSlot, maxWireSlots+15)
 	for i := range slots {
-		slots[i] = wire.OutboundSlot{ID: "r" + itoa(i+1), Kind: "entity_ref", Label: "item"}
+		slots[i] = wire.OutboundSlot{ID: wire.OutboundSlotID("r" + itoa(i+1)), Kind: wire.OutboundSlotKindEntityRef, Label: "item"}
 	}
 	m := engineMessage(wire.OutboundPrepareParams{
 		Text:  "check slots",

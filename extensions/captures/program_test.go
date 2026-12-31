@@ -73,7 +73,7 @@ func startProgram(t *testing.T, h *programHub, adjust func(*wire.InitializeParam
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
-		return h.records.RecordsCommit(t.Context(), ext.RecordBatch{RequestID: p.RequestID, Guards: p.Guards, Ops: p.Ops})
+		return h.records.RecordsCommit(t.Context(), ext.RecordBatch{RequestID: string(p.RequestID), Guards: p.Guards, Ops: p.Ops})
 	})
 	host.Answer("model.complete", func(raw json.RawMessage) (any, error) {
 		var p wire.ModelCompleteParams

@@ -116,7 +116,7 @@ func (h *memoryRecordHub) RecordsCommit(_ context.Context, batch ext.RecordBatch
 			Key: op.Key, Revision: revision, Seq: revision, SortKeyB64: sortKey, DataB64: data,
 		}
 	}
-	return wire.RecordsCommitResult{RequestID: batch.RequestID, State: "committed", NextPart: 1}, nil
+	return wire.RecordsCommitResult{RequestID: wire.RecordsRequestID(batch.RequestID), State: wire.RecordsCommitStateCommitted, NextPart: 1}, nil
 }
 
 func testRecordScope() Scope {

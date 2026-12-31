@@ -53,9 +53,9 @@ nonisolated struct HealthTellReceipt: Decodable, Sendable {
     var duplicate: Bool?
     var message: String {
         switch status {
-        case ExtensionQuickReceiptStatus.received: String(localized: "Received by Health")
-        case ExtensionQuickReceiptStatus.delivered: String(localized: "Delivered to Health")
-        case ExtensionQuickReceiptStatus.executed: String(localized: "Executed in Health")
+        case ExtensionQuickReceiptStatus.received.rawValue: String(localized: "Received by Health")
+        case ExtensionQuickReceiptStatus.delivered.rawValue: String(localized: "Delivered to Health")
+        case ExtensionQuickReceiptStatus.executed.rawValue: String(localized: "Executed in Health")
         default: String(localized: "Sent to Health")
         }
     }
@@ -97,7 +97,7 @@ nonisolated enum TellHealthFlow {
             do {
                 let receipt = try await quick.perform(extension: "health", shortcut: feature,
                                                       input: .init(text: text), operationID: operationID)
-                return HealthTellReceipt(id: receipt.receiptId, status: receipt.status, duplicate: receipt.duplicate)
+                return HealthTellReceipt(id: receipt.receiptId.rawValue, status: receipt.status.rawValue, duplicate: receipt.duplicate)
             } catch let error as ExtensionQuickError where error.kind == .uncertain {
                 throw TellHealthFailure.uncertain(error.localizedDescription)
             }

@@ -379,7 +379,7 @@ func TestQueuedModelAbandonsRefusedOrOfflinePick(t *testing.T) {
 		n.execution().Writes().Take(sidA)()
 		row := proto.Session{SessionID: sidA, Agent: "claude", Status: proto.StatusOffline}
 		n.decorateIn(&row, nil)
-		if q := row.PendingModelValue(); q == nil || q.Error != modelpool.ErrQueuedModelGone.Error() {
+		if q := row.PendingModelValue(); q == nil || string(q.Error) != modelpool.ErrQueuedModelGone.Error() {
 			t.Fatalf("offline queue = %+v", q)
 		}
 		if r := n.resumeWith(sidA, sendOpts{}); r.execution.Model == "opus" || r.launcher != "claude" {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,6 +52,6 @@ func TestInputPreviewTurnTime(t *testing.T) {
 		checkPreviewTime(t, NavigationUserInputs(rows, "", false, highlights, nil, nil).Inputs, want)
 		checkPreviewTime(t, NavigationUserInputs(rows, "", true, highlights, nil, nil).Inputs, "")
 	}
-	rows[0].Meta = json.RawMessage(`{"f":{"p":true,"a":1},"c":{"p":true}}`)
+	rows[0].Meta = logwire.NavigationMetaJSON(`{"f":{"p":true,"a":1},"c":{"p":true}}`)
 	checkPreviewTime(t, NavigationInputPreviews(rows[:1], refs, false), "")
 }

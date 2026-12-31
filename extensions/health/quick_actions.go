@@ -93,7 +93,7 @@ func quickInputHash(action string, input *wire.QuickInput) string {
 
 func quickReceipt(operation string, id, status string, at time.Time, duplicate bool) *wire.QuickReceipt {
 	return &wire.QuickReceipt{
-		OperationID: wire.QuickOperationID(operation), ReceiptID: id, Status: status,
+		OperationID: wire.QuickOperationID(operation), ReceiptID: wire.QuickReceiptID(id), Status: wire.QuickReceiptStatus(status),
 		Duplicate: duplicate, ConfirmedAt: at.UTC(),
 	}
 }
@@ -207,7 +207,7 @@ func (svc *service) quickWaterWrite(action string) ext.Shortcut {
 			}
 		}
 		command := intake.QuickWaterCommand{
-			Operation: operation, DeviceID: caller.DeviceID, Installation: caller.Installation,
+			Operation: operation, DeviceID: string(caller.DeviceID), Installation: caller.Installation,
 			InputHash: hash, Action: action, AmountML: amountML,
 		}
 		switch r.Quick.Mode {
@@ -225,7 +225,7 @@ func (svc *service) quickWaterWrite(action string) ext.Shortcut {
 			return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: quickReceipt(
 				rec.Operation, rec.ReceiptID, "committed", rec.ConfirmedAt, duplicate)}}, nil
 		case wire.QuickModeReceipt:
-			rec, err := current.QuickReceipt(ctx, operation, caller.DeviceID, caller.Installation)
+			rec, err := current.QuickReceipt(ctx, operation, string(caller.DeviceID), caller.Installation)
 			if err != nil {
 				return nil, healthQuickError(err)
 			}
@@ -253,7 +253,7 @@ func (svc *service) quickTellHealth(ctx context.Context, r *ext.ShortcutRequest)
 	}
 	operation := string(r.Quick.OperationID)
 	if r.Quick.Mode == wire.QuickModeReceipt {
-		tell, err := inbox.QuickReceipt(ctx, verified, caller.DeviceID, operation)
+		tell, err := inbox.QuickReceipt(ctx, verified, string(caller.DeviceID), operation)
 		if err != nil {
 			return nil, healthQuickError(err)
 		}
@@ -275,7 +275,7 @@ func (svc *service) quickTellHealth(ctx context.Context, r *ext.ShortcutRequest)
 	if r.Quick.Mode != wire.QuickModeExecute {
 		return nil, &ext.Error{Code: "invalid", Message: "unsupported tell mode"}
 	}
-	received, err := inbox.ReceiveQuick(ctx, verified, caller.DeviceID, req)
+	received, err := inbox.ReceiveQuick(ctx, verified, string(caller.DeviceID), req)
 	if err != nil {
 		return nil, healthQuickError(err)
 	}
@@ -312,7 +312,7 @@ func (svc *service) quickReminder(action string, reminderAction intake.ReminderA
 			return &wire.ShortcutResult{Quick: &wire.QuickResult{}}, nil
 		}
 		if r.Quick.Mode == wire.QuickModeReceipt {
-			rec, err := current.QuickReceipt(ctx, operation, caller.DeviceID, caller.Installation)
+			rec, err := current.QuickReceipt(ctx, operation, string(caller.DeviceID), caller.Installation)
 			if err != nil {
 				return nil, healthQuickError(err)
 			}
@@ -330,7 +330,7 @@ func (svc *service) quickReminder(action string, reminderAction intake.ReminderA
 			amountML = int(*r.Quick.Input.Integer)
 		}
 		rec, duplicate, err := current.ConsumeReminderQuick(ctx, intake.ReminderQuickCommand{
-			Ref: r.Quick.OccurrenceRef, Installation: caller.Installation, DeviceID: caller.DeviceID,
+			Ref: r.Quick.OccurrenceRef, Installation: caller.Installation, DeviceID: string(caller.DeviceID),
 			Operation: operation, InputHash: quickInputHash(action, r.Quick.Input),
 			Action: reminderAction, AmountML: amountML,
 		})

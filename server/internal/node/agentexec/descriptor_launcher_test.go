@@ -185,7 +185,7 @@ func TestTypedLaunchersAgentTypeAndDedup(t *testing.T) {
 	if len(got) != 6 {
 		t.Fatalf("got %d launchers, want 6 deduplicated: %+v", len(got), got)
 	}
-	wantType := []string{"omp", "claude", "codex", "codex", "traex", "claude"}
+	wantType := []agentexec.Family{agentexec.FamilyOmp, agentexec.FamilyClaude, agentexec.FamilyCodex, agentexec.FamilyCodex, agentexec.FamilyTraex, agentexec.FamilyClaude}
 	wantDriver := []bool{false, true, true, true, true, false}
 	for i, l := range got {
 		if l.AgentType != wantType[i] {

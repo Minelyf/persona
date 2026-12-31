@@ -44,7 +44,7 @@ type SessionsListReply struct {
 	// when the node did not attach it.
 	PersonaFilter *PersonaFilterCounts `json:"persona_filter,omitempty"`
 	// UpdateBusy is the legacy node_update_idle answer: the node itself says a commit would refuse now.
-	UpdateBusy *bool `json:"update_busy,omitempty"`
+	UpdateBusy proto.OptionalBool `json:"update_busy,omitzero"`
 	// SessionsPresent records that the reply carried a "sessions" member, even when its value is null. Nodes through
 	// v0.24 encode an empty inventory as null; that is a complete empty list, while a missing member means the list
 	// was not given and stays incomplete. It is not part of the wire.

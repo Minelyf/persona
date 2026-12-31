@@ -48,7 +48,7 @@ func (h *Manager) botGuestMessage(api botport.Client, set FeishuBotSettings, ev 
 		return
 	}
 	h.takeGuest(api, wire.ChannelMessage{ID: msg.MessageID, ChatID: msg.ChatID, TopicID: msg.ThreadID, TopicRoot: msg.RootID,
-		Guest: &wire.ChannelGuestIdentity{SenderID: sender}, Text: content.StripLeadingMentions(msg.Mentions, nil)},
+		Guest: &wire.ChannelGuestIdentity{SenderID: wire.ChannelGuestSenderID(sender)}, Text: content.StripLeadingMentions(msg.Mentions, nil)},
 		h.saveBotSettingsLocked, func(run func()) { run() })
 }
 
@@ -58,9 +58,9 @@ func (h *Manager) programGuest(m wire.ChannelMessage, hold *capabilitywire.Hold)
 	b := &h.bots
 	b.mu.Lock()
 	err := h.loadBotsLocked(context.Background())
-	why := b.set.guestAccess(m.Guest.SenderID, m.ChatID)
+	why := b.set.guestAccess(string(m.Guest.SenderID), m.ChatID)
 	if err == nil && why != "" {
-		b.noteGuestAskLocked(why, m.Guest.SenderID, m.ChatID)
+		b.noteGuestAskLocked(why, string(m.Guest.SenderID), m.ChatID)
 	}
 	b.mu.Unlock()
 	if err != nil || why != "" {
@@ -77,7 +77,7 @@ func (h *Manager) programGuest(m wire.ChannelMessage, hold *capabilitywire.Hold)
 // assistant, by start. An error means that it was not kept; a message that came before, or that the rules let nobody ask,
 // is over. api is nil when the bot is not the built-in's: the asker is told nothing then.
 func (h *Manager) takeGuest(api botport.Client, m wire.ChannelMessage, save func() error, start func(run func())) error {
-	text, sender := strings.TrimSpace(m.Text), m.Guest.SenderID
+	text, sender := strings.TrimSpace(m.Text), string(m.Guest.SenderID)
 	switch question, tooLong := botguard.GuestQuestion(text); {
 	case !question:
 		return nil
@@ -139,7 +139,7 @@ func (h *Manager) takeGuest(api botport.Client, m wire.ChannelMessage, save func
 func (h *Manager) runGuest(api botport.Client, m wire.ChannelMessage, turn assistantwire.FeishuGuestTurn) {
 	defer h.containPanic()
 	if api != nil {
-		turn.SenderName = h.guestName(api, m.Guest.SenderID)
+		turn.SenderName = h.guestName(api, string(m.Guest.SenderID))
 	}
 	if err := h.callAssistantWaiting(assistantwire.MethodFeishuGuest, turn, nil, time.Now().Add(inboundWait), 20*time.Second); err != nil {
 		h.finishGuest(string(turn.ID), "failed")

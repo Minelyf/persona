@@ -34,7 +34,7 @@ func TestJobsStatus(t *testing.T) {
 		}
 		return json.Unmarshal([]byte(`{"jobs":[{"job_key":"other","progress_at":123},{"job_key":"one","state":"running","done":2,"total":4,"cursor":"two","progress_at":"2026-01-01T00:00:00Z","extra":1}]}`), out)
 	}, &w.JobsStatusResult{})
-	if err != nil || s.Cursor != "two" || *s.Processed != 2 || *s.Total != 4 || s.ProgressAt == nil {
+	if err != nil || s.Cursor != "two" || *s.Processed != 2 || *s.Total != 4 || s.ProgressAt.IsZero() {
 		t.Fatal(s, err)
 	}
 	g := jobGate{busy: make(chan struct{}, 1)}

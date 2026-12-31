@@ -149,10 +149,10 @@ func (s *Service) handlePayload(ctx context.Context, payload []byte) ([]byte, er
 		// Explicit false plus the guest descriptor is what old hosts still reject safely (blueprint 5.4, T7).
 		msg.Guest = &wire.ChannelGuestIdentity{
 			Version:   2,
-			SenderID:  sender,
-			ChatID:    m.ChatID,
+			SenderID:  wire.ChannelGuestSenderID(sender),
+			ChatID:    wire.ChannelGuestChatID(m.ChatID),
 			Trigger:   "mention",
-			RequestID: m.MessageID,
+			RequestID: wire.ChannelGuestRequestID(m.MessageID),
 		}
 		if err := s.keepVisitor(ctx, who, msg); err != nil {
 			return nil, err

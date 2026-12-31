@@ -67,7 +67,7 @@ struct AskCard: View {
     /// that omit `OwnerAsk.link`/`OwnerAsk.links`.
     nonisolated static func linkTargets(_ ask: OwnerAsk, todo: TodoItem) -> [TodoCardLinkTarget] {
         let links: [TodoCardLink]? = if let own = ask.links, !own.isEmpty {
-            own.map { TodoCardLink(label: $0.label, url: $0.url, kind: $0.kind.map(TodoCardLinkKind.init(rawValue:))) }
+            own.map { TodoCardLink(label: $0.label, url: $0.url, kind: $0.kind.map { TodoCardLinkKind(rawValue: $0.rawValue) }) }
         } else if ask.home == OwnerAskHome.todo, ask.step == nil {
             todo.ask?.links
         } else {

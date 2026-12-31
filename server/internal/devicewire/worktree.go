@@ -11,7 +11,7 @@ import (
 // a host-generated branch and path, ParentWorkspaceID is independent of the Git source.
 type WorktreeCreateParams struct {
 	Composer          bool                  `json:"composer"`
-	Kind              string                `json:"kind"`
+	Kind              proto.PaneHostKind    `json:"kind"`
 	WorkspaceID       proto.PaneWorkspaceID `json:"workspace_id"`
 	Cwd               string                `json:"cwd"`
 	Branch            string                `json:"branch"`
@@ -23,7 +23,7 @@ type WorktreeCreateParams struct {
 	ForAgent bool `json:"for_agent"`
 	// OpenWorkspace defaults to true. A grouped herdr or Orca task sets false for a checkout whose Agent tab opens in the
 	// task's shared workspace instead (#4786).
-	OpenWorkspace *bool `json:"open_workspace,omitempty"`
+	OpenWorkspace proto.OptionalBool `json:"open_workspace,omitzero"`
 	// WorkspaceKey identifies a fixed-path checkout, independently of the worker launch.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 }

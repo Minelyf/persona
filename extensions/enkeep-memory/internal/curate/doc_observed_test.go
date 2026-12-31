@@ -55,7 +55,7 @@ func (d docSpec) state() string {
 }
 
 func (d docSpec) entry() wire.KBEntry {
-	return wire.KBEntry{Kind: "docs", ID: d.id, Name: d.id, Updated: d.updated, Seen: d.seen, BodyFetchedAt: d.fetched, Revision: d.revision, BodyState: d.state(), BodyBytes: len(d.content)}
+	return wire.KBEntry{Kind: "docs", ID: d.id, Name: d.id, Updated: d.updated, Seen: d.seen, BodyFetchedAt: d.fetched, Revision: d.revision, BodyState: wire.KBBodyState(d.state()), BodyBytes: len(d.content)}
 }
 
 func docKB(specs ...docSpec) *syntheticKB {

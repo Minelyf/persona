@@ -263,6 +263,27 @@ export interface OwnerAskOption {
 }
 
 /**
+ * Optional link kind for an external http(s) link attached to an owner ask.
+ */
+export type OwnerAskLinkKind = "preview" | "recording" | "report" | "dashboard" | "diff";
+export const OWNER_ASK_LINK_KINDS: readonly OwnerAskLinkKind[] = ["preview", "recording", "report", "dashboard", "diff"];
+
+/** A OwnerAskLinkKind this app does not know, kept as it came. */
+export interface UnknownOwnerAskLinkKind {
+  unknown: string;
+}
+
+/** A raw OwnerAskLinkKind: one this app knows, or UnknownOwnerAskLinkKind with the raw value. */
+export function parseOwnerAskLinkKind(raw: string): OwnerAskLinkKind | UnknownOwnerAskLinkKind {
+  const known = OWNER_ASK_LINK_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownOwnerAskLinkKind = { unknown: raw };
+  return unknown;
+}
+
+/**
  * One validated external http(s) link attached to an owner ask.
  */
 export interface OwnerAskLink {
@@ -271,7 +292,7 @@ export interface OwnerAskLink {
   /** Validated http(s) URL. */
   url: string;
   /** Optional link kind (preview, recording, report, dashboard, diff). */
-  kind?: string;
+  kind?: OwnerAskLinkKind;
 }
 
 /**

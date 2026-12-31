@@ -78,22 +78,32 @@ func assertEffective(t *testing.T, item assistantwire.CapabilityCatalogItem, sta
 
 func assertProviderMissing(t *testing.T, item assistantwire.CapabilityCatalogItem, want bool) {
 	t.Helper()
-	if item.Effective == nil || item.Effective.ProviderMissing == nil || *item.Effective.ProviderMissing != want {
+	wantState := assistantwire.CapabilityProviderMissingFalse
+	if want {
+		wantState = assistantwire.CapabilityProviderMissingTrue
+	}
+	if item.Effective == nil || item.Effective.ProviderMissing != wantState {
 		t.Fatalf("%s provider_missing = %+v, want explicit %v", item.Ref, item.Effective, want)
 	}
 }
 
 func TestCapabilityEffectiveProviderMissingJSONAlwaysExplicit(t *testing.T) {
-	for _, want := range []bool{true, false} {
+	for _, tc := range []struct {
+		want  bool
+		value assistantwire.CapabilityProviderMissing
+	}{
+		{true, assistantwire.CapabilityProviderMissingTrue},
+		{false, assistantwire.CapabilityProviderMissingFalse},
+	} {
 		item := capabilityDetail(t, NewCapabilities("assistant", Input{}, []ModuleState{
 			NewModuleState(manifestFor(t, "health"), true, true, false, false),
 		}, nil, i18n.En), "extension", "health").Item
-		item.Effective.ProviderMissing = &want
+		item.Effective.ProviderMissing = tc.value
 		raw, err := json.Marshal(item.Effective)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(raw, []byte(`"provider_missing":`+strconv.FormatBool(want))) {
+		if !bytes.Contains(raw, []byte(`"provider_missing":`+strconv.FormatBool(tc.want))) {
 			t.Fatalf("provider_missing omitted or wrong in %s", raw)
 		}
 	}

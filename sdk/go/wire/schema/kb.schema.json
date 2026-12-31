@@ -145,6 +145,12 @@
       },
       "required": ["items", "tags", "total"]
     },
+    "KBBodyState": {
+      "description": "Completeness state of a knowledge-base entry's body.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["complete", "pending_sync", "truncated", "denied_permission", "restricted_l4", "unsupported_type", "no_minutes", "not_found", "too_large"]
+    },
     "KBEntry": {
       "type": "object",
       "properties": {
@@ -157,7 +163,7 @@
         "tags": {"type": "array", "items": {"type": "string"}},
         "updated": {"type": "string", "format": "date-time"},
         "seen": {"type": "string", "format": "date-time", "description": "When the KB first stored this item. Later sightings preserve this time. Omitted when unknown."},
-        "body_state": {"type": "string", "enum": ["complete", "pending_sync", "truncated", "denied_permission", "restricted_l4", "unsupported_type", "no_minutes", "not_found", "too_large"]},
+        "body_state": {"$ref": "#/$defs/KBBodyState"},
         "body_bytes": {"type": "integer", "minimum": 0},
         "body_fetched_at": {"type": "string", "format": "date-time"},
         "body_source_updated_at": {"type": "string", "format": "date-time"},
@@ -251,11 +257,17 @@
       },
       "required": ["detail"]
     },
+    "KBGetDocumentStatus": {
+      "description": "Lookup status for one requested document in kb.get.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["ok", "not_found", "too_large"]
+    },
     "KBGetDocument": {
       "type": "object",
       "properties": {
         "id": {"$ref": "#/$defs/KBDocID"},
-        "status": {"type": "string", "enum": ["ok", "not_found", "too_large"]},
+        "status": {"$ref": "#/$defs/KBGetDocumentStatus"},
         "title": {"type": "string"},
         "revision": {"type": "integer", "x-go-type": "int64"},
         "body": {"type": "string"}
@@ -698,6 +710,7 @@
     "KBAuthorType": {
       "description": "Verified author class of an archived record: \"human\", \"bot\", \"app\", or \"agent_on_behalf\". \"human\" identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be another person). Omitted when unknown.",
       "type": "string",
+      "x-enum": "closed",
       "enum": ["human", "bot", "app", "agent_on_behalf"]
     },
     "KBSearchParams": {

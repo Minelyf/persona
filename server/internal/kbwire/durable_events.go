@@ -18,6 +18,21 @@ type (
 	EventConsumer  string
 )
 
+// DurableSourceKind classifies the archived material a DurableSourceRef locates.
+// Empty means an immutable chat archive segment ("chat"). Unknown values keep their
+// raw string on JSON round-trips and report Valid() == false.
+type DurableSourceKind string
+
+// Valid reports whether k is a known DurableSourceKind (including "" for legacy chat refs).
+func (k DurableSourceKind) Valid() bool {
+	switch k {
+	case "", DurableSourceChat, SourceRemember, SourceSummary:
+		return true
+	default:
+		return false
+	}
+}
+
 // DurableSourceRef locates the archived material at a particular revision.
 // A day is an archive segment in the zone used when the event was committed;
 // an empty day refers to the chat's source metadata. Digest verifies the
@@ -33,7 +48,7 @@ type DurableSourceRef struct {
 	Digest     string        `json:"digest"`
 	ObservedAt time.Time     `json:"observed_at"`
 	// Kind distinguishes chat archive segments, owner remembers, and user-edited summaries. Empty means chat.
-	Kind string `json:"kind,omitempty"`
+	Kind DurableSourceKind `json:"kind,omitempty"`
 	// DocID and Revision locate a memory_remember document. Chat refs leave them empty.
 	DocID    DocID `json:"doc_id,omitempty"`
 	Revision int64 `json:"revision,omitempty"`
@@ -47,11 +62,11 @@ func (r DurableSourceRef) Equal(other DurableSourceRef) bool {
 
 const (
 	// DurableSourceChat is the original immutable chat archive segment kind.
-	DurableSourceChat = "chat"
+	DurableSourceChat DurableSourceKind = "chat"
 	// SourceRemember is an explicit owner memory document. Its revision increases with each user-visible edit.
-	SourceRemember = "memory_remember"
+	SourceRemember DurableSourceKind = "memory_remember"
 	// SourceSummary is a retained project, chat or person summary.
-	SourceSummary = "kb_summary"
+	SourceSummary DurableSourceKind = "kb_summary"
 )
 
 type SourceEventKind string

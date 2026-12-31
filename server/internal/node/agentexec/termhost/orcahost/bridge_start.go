@@ -346,7 +346,7 @@ func orcaStartErr(err error, agent string) error {
 
 // orcaStartRow is the row of a chat Persona starts, as it stands until Orca lists it.
 func orcaStartRow(persona, agent string, p orcaStartParams, tree *orcart.Worktree, now time.Time) *orcawire.SessionRow {
-	status := proto.StatusIdle
+	status := orcawire.SessionStatus(proto.StatusIdle)
 	if strings.TrimSpace(p.Prompt) != "" || len(p.Images) > 0 {
 		status = proto.StatusWorking
 	}

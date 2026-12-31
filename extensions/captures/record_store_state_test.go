@@ -249,7 +249,7 @@ func (h *statefulRecordHub) RecordsCommit(_ context.Context, batch ext.RecordBat
 	if h.commitState != "" {
 		state = h.commitState
 	}
-	result := wire.RecordsCommitResult{RequestID: batch.RequestID, State: state, NextPart: 1}
+	result := wire.RecordsCommitResult{RequestID: wire.RecordsRequestID(batch.RequestID), State: wire.RecordsCommitState(state), NextPart: 1}
 	if state != "committed" {
 		return result, nil
 	}

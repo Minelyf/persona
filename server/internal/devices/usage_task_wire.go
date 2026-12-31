@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/usageattrib"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -19,14 +20,14 @@ func (d *Devices) taskWireFromFacts(f usageattrib.TaskFacts, agg *taskUsageAgg, 
 	// rework, or delivered outside the window but consumed inside it stays
 	// "open" in this window's partition; the lifecycle done_at alone is not a
 	// delivery.
-	status := "open"
+	status := devicewire.UsageTaskStatusOpen
 	if f.WindowDelivered {
-		status = "delivered"
+		status = devicewire.UsageTaskStatusDelivered
 	}
 	tw := devicewire.UsageTask{
 		TodoID:          f.TodoID,
 		Title:           f.Title,
-		TaskType:        "unknown", // classification arrives with the dispatch/plan slice
+		TaskType:        devicewire.UsageTaskTypeUnknown, // classification arrives with the dispatch/plan slice
 		Complexity:      "unknown",
 		Nature:          "unknown", // drill marker is not yet a durable field here
 		Status:          status,
@@ -40,7 +41,7 @@ func (d *Devices) taskWireFromFacts(f usageattrib.TaskFacts, agg *taskUsageAgg, 
 		FamilyTokens:      tokToWire(f.FamilyTokens),
 		Models:            []devicewire.UsageTaskModel{},
 		Outcome: devicewire.UsageTaskOutcome{
-			FirstPass:          f.FirstPassed,
+			FirstPass:          verdictToOptionalBool(f.FirstPassed),
 			QualityReworks:     f.QualityReworks,
 			Retries:            f.Retries,
 			Upgrades:           f.UpgradeHandoffs,
@@ -95,16 +96,27 @@ func (d *Devices) taskWireFromFacts(f usageattrib.TaskFacts, agg *taskUsageAgg, 
 	return tw
 }
 
-func acceptanceState(exists bool, passed *bool) string {
-	if !exists || passed == nil {
+func verdictToOptionalBool(v usageattrib.VerdictTriState) proto.OptionalBool {
+	switch v {
+	case usageattrib.VerdictTrue:
+		return proto.BoolTrue
+	case usageattrib.VerdictFalse:
+		return proto.BoolFalse
+	default:
+		return proto.BoolUnset
+	}
+}
+
+func acceptanceState(exists bool, passed usageattrib.VerdictTriState) devicewire.UsageAcceptanceState {
+	if !exists || passed == usageattrib.VerdictUnset {
 		// No verdict in the durable ledger: state is unknown/open, distinct
 		// from a measured first rework.
-		return "open"
+		return devicewire.UsageAcceptanceOpen
 	}
-	if *passed {
-		return "accepted"
+	if passed == usageattrib.VerdictTrue {
+		return devicewire.UsageAcceptanceAccepted
 	}
-	return "rework"
+	return devicewire.UsageAcceptanceRework
 }
 
 func modelToWire(m *modelAgg) devicewire.UsageTaskModel {
@@ -319,7 +331,7 @@ func (d *Devices) attemptsFromBindings(todoID string, bindings []usageattrib.Bin
 			}
 		}
 		out = append(out, devicewire.UsageAttempt{
-			Ordinal: a.ordinal, Phase: "initial",
+			Ordinal: a.ordinal, Phase: devicewire.UsageAttemptPhaseInitial,
 			StartedAt: usageattrib.RFC3339(a.start), EndedAt: usageattrib.RFC3339(a.end),
 			Machine: machine, Requests: a.tokens.Requests, Tokens: tokToWire(a.tokens),
 			ReportedModel: dominantReportedModel(a.models),
@@ -392,7 +404,7 @@ func eventsForTask(todoID string, b taskFactsBundle) []devicewire.UsageTaskEvent
 		if !ok {
 			continue
 		}
-		detail := map[string]any{}
+		detail := devicewire.UsageTaskEventDetail{}
 		for k, v := range e.Detail {
 			if eventDetailAllowlist[k] {
 				detail[k] = v
@@ -402,7 +414,7 @@ func eventsForTask(todoID string, b taskFactsBundle) []devicewire.UsageTaskEvent
 		// the work event payload. Attach a cleaned, bounded summary only when a
 		// unique matching review is provable; never duplicate the ledger as a
 		// second event row and never invent a summary.
-		if summary := eventSummaryFor(kind, e, reviews); summary != "" {
+		if summary := eventSummaryFor(string(kind), e, reviews); summary != "" {
 			detail["summary"] = summary
 		}
 		if len(detail) == 0 {
@@ -418,25 +430,25 @@ func eventsForTask(todoID string, b taskFactsBundle) []devicewire.UsageTaskEvent
 // wireEventKind maps storage work-event kinds to the contract's stable event
 // vocabulary (usage-contract.md §4). Unknown/internal kinds are omitted rather
 // than leaked under an unsupported name.
-func wireEventKind(kind string, detail map[string]any) (string, bool) {
+func wireEventKind(kind string, detail map[string]any) (devicewire.UsageTaskEventKind, bool) {
 	switch kind {
 	case "todo_reopened":
-		return "retry", true
+		return devicewire.UsageTaskEventRetry, true
 	case "rework_escalated":
-		return "upgrade", true
+		return devicewire.UsageTaskEventUpgrade, true
 	case "handoff_taken", "handoff_dropped":
-		return "handoff", true
+		return devicewire.UsageTaskEventHandoff, true
 	case "task_reviewed":
 		switch v, _ := detail["verdict"].(string); v {
 		case "accepted":
-			return "acceptance", true
+			return devicewire.UsageTaskEventAcceptance, true
 		case "rework":
-			return "quality_rework", true
+			return devicewire.UsageTaskEventQualityRework, true
 		default:
 			// Other review verdicts (parked / needs_user / cancelled / ...) are
 			// owner/supervisor decisions, not quality reworks. The contract's
 			// stable vocabulary has "decision" for exactly these.
-			return "decision", true
+			return devicewire.UsageTaskEventDecision, true
 		}
 	default:
 		return "", false
@@ -499,8 +511,8 @@ func (d *Devices) buildCoverageGaps(ctx context.Context, q usageTaskQuery, from,
 	}
 	if agyUnknown {
 		out.Gaps = append(out.Gaps, devicewire.UsageCoverageGap{
-			Source: "native_agy", Kind: "served_model_missing",
-			Status: "known_missing", EstimateBasis: "stored_agy_step_rows_without_correlation",
+			Source: "native_agy", Kind: devicewire.UsageCoverageGapServedModelMissing,
+			Status: devicewire.UsageCoverageGapKnownMissing, EstimateBasis: "stored_agy_step_rows_without_correlation",
 		})
 	}
 	return out, nil

@@ -177,7 +177,7 @@ func TestJobsExtensionStallAndRest(t *testing.T) {
 			want = w.AlertStateRestingOverdue
 			resume := now.Add(time.Minute)
 			f.snapshots[0].State = state
-			f.snapshots[0].ResumeAt = &resume
+			f.snapshots[0].ResumeAt = resume
 		}
 		m.round(t.Context(), nil, now, false)
 		m.round(t.Context(), nil, now.Add(17*time.Minute), false)

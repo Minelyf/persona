@@ -23,25 +23,34 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// PaneHostKind classifies the terminal host that owns a PaneRef.
+type PaneHostKind = proto.PaneHostKind
+
+// PaneID is a host-local opaque terminal pane identifier.
+type PaneID string
+
+// String returns the pane identifier as a plain string.
+func (id PaneID) String() string { return string(id) }
+
 // PaneKindHerdr is the canonical host kind for a classic herdr pane. An empty
 // PaneRef.Kind means the same pane, so Canonical normalizes it to this value.
-const PaneKindHerdr = "herdr"
+const PaneKindHerdr PaneHostKind = proto.PaneHostKindHerdr
 
 // PaneRef identifies one pane of one terminal host without importing host.
 // Kind is the host kind (host.Herdr, host.Orca, ...); an empty Kind means a
 // classic herdr pane whose id is bare. ID is the host-local pane id.
 type PaneRef struct {
-	Kind string
-	ID   string
+	Kind PaneHostKind
+	ID   PaneID
 }
 
 // String is the stored form: bare for herdr/empty kind, "<kind>:<id>" otherwise,
 // matching host.PaneRef.String.
 func (p PaneRef) String() string {
 	if p.Kind == "" || p.Kind == PaneKindHerdr {
-		return p.ID
+		return string(p.ID)
 	}
-	return p.Kind + ":" + p.ID
+	return string(p.Kind) + ":" + string(p.ID)
 }
 
 // Canonical returns the identity used for arbitration grouping, cache writes
@@ -55,7 +64,7 @@ func (p PaneRef) Canonical() PaneRef {
 }
 
 // valid reports whether the reference names a pane.
-func (p PaneRef) valid() bool { return strings.TrimSpace(p.ID) != "" }
+func (p PaneRef) valid() bool { return strings.TrimSpace(string(p.ID)) != "" }
 
 // TerminalState is the closed lifecycle vocabulary a detector can classify a
 // pane into. Its values are exactly the proto status words (proto.StatusWorking

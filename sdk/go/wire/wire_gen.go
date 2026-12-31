@@ -1074,13 +1074,19 @@ type TerminalSessionItem struct {
 	MaxSessions int `json:"max_sessions,omitempty"`
 }
 
+// OutboundContributionID: identifies one outbound hook contribution within its extension.
+type OutboundContributionID string
+
+// String returns the ID as it is on the wire.
+func (v OutboundContributionID) String() string { return string(v) }
+
 // OutboundItem: A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub
 // asks the program to prepare candidate outbound text for the surfaces this item declares and to observe delivery.
 // The hook never sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is
 // absent, times out or returns invalid output. No permission scope is added; the owner installs and enables the
 // extension as usual.
 type OutboundItem struct {
-	ID string `json:"id"`
+	ID OutboundContributionID `json:"id"`
 	// Optional display name for the contribution; the extension id when absent.
 	Name string `json:"name,omitempty"`
 	// The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is OutboundSurface
@@ -1864,9 +1870,9 @@ type ShortcutItem struct {
 // validation. `requires_occurrence` demands a live, single-choice notification occurrence for notification-source
 // calls.
 type QuickActionSpec struct {
-	InputKind string   `json:"input_kind"`
-	Audience  string   `json:"audience"`
-	Sources   []string `json:"sources"`
+	InputKind QuickInputKind `json:"input_kind"`
+	Audience  QuickAudience  `json:"audience"`
+	Sources   []string       `json:"sources"`
 	// integer input only; inclusive.
 	Min *int `json:"min,omitempty"`
 	// integer input only; inclusive.
@@ -1876,25 +1882,49 @@ type QuickActionSpec struct {
 	RequiresOccurrence bool `json:"requires_occurrence,omitempty"`
 }
 
-// Values of QuickInputKind.
+// QuickInputKind is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type QuickInputKind string
+
 const (
-	QuickInputKindNone    = "none"
-	QuickInputKindOption  = "option"
-	QuickInputKindInteger = "integer"
-	QuickInputKindText    = "text"
+	QuickInputKindNone    QuickInputKind = "none"
+	QuickInputKindOption  QuickInputKind = "option"
+	QuickInputKindInteger QuickInputKind = "integer"
+	QuickInputKindText    QuickInputKind = "text"
 )
 
 // QuickInputKinds are the values of QuickInputKind, in order.
-var QuickInputKinds = []string{"none", "option", "integer", "text"}
+var QuickInputKinds = []QuickInputKind{QuickInputKindNone, QuickInputKindOption, QuickInputKindInteger, QuickInputKindText}
 
-// Values of QuickAudience.
+// Valid reports whether v is one of QuickInputKinds.
+func (v QuickInputKind) Valid() bool {
+	switch v {
+	case QuickInputKindNone, QuickInputKindOption, QuickInputKindInteger, QuickInputKindText:
+		return true
+	}
+	return false
+}
+
+// QuickAudience is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type QuickAudience string
+
 const (
-	QuickAudienceFull   = "full"
-	QuickAudienceAnswer = "answer"
+	QuickAudienceFull   QuickAudience = "full"
+	QuickAudienceAnswer QuickAudience = "answer"
 )
 
 // QuickAudiences are the values of QuickAudience, in order.
-var QuickAudiences = []string{"full", "answer"}
+var QuickAudiences = []QuickAudience{QuickAudienceFull, QuickAudienceAnswer}
+
+// Valid reports whether v is one of QuickAudiences.
+func (v QuickAudience) Valid() bool {
+	switch v {
+	case QuickAudienceFull, QuickAudienceAnswer:
+		return true
+	}
+	return false
+}
 
 // Values of QuickSource.
 const (
@@ -2820,21 +2850,45 @@ const (
 // QuickModes are the values of QuickMode, in order.
 var QuickModes = []string{"snapshot", "prepare", "execute", "receipt"}
 
+// QuickOptionID: stable identifier for one selectable quick-action option.
+type QuickOptionID string
+
+// String returns the ID as it is on the wire.
+func (v QuickOptionID) String() string { return string(v) }
+
+// QuickDeviceID: authenticated device identity filled by the manager for a quick action.
+type QuickDeviceID string
+
+// String returns the ID as it is on the wire.
+func (v QuickDeviceID) String() string { return string(v) }
+
+// QuickMetricID: stable identifier for one quick-action snapshot metric.
+type QuickMetricID string
+
+// String returns the ID as it is on the wire.
+func (v QuickMetricID) String() string { return string(v) }
+
+// QuickReceiptID: durable receipt identifier for a quick-action operation.
+type QuickReceiptID string
+
+// String returns the ID as it is on the wire.
+func (v QuickReceiptID) String() string { return string(v) }
+
 // QuickInput: exactly one value, matching the declaration's input_kind: option_id for `option`, integer for
 // `integer`, text for `text`; none sends no input.
 type QuickInput struct {
-	OptionID string `json:"option_id,omitempty"`
-	Integer  *int64 `json:"integer,omitempty"`
-	Text     string `json:"text,omitempty"`
+	OptionID QuickOptionID `json:"option_id,omitempty"`
+	Integer  *int64        `json:"integer,omitempty"`
+	Text     string        `json:"text,omitempty"`
 }
 
 // QuickCaller: authenticated execution truth filled by the manager and never accepted from a client: the device
 // identity, its role and the derived entry source. Extensions may use it for ownership and audit, never for choosing
 // a conversation, space or manager.
 type QuickCaller struct {
-	DeviceID string `json:"device_id"`
-	Role     string `json:"role"`
-	Source   string `json:"source"`
+	DeviceID QuickDeviceID `json:"device_id"`
+	Role     QuickAudience `json:"role"`
+	Source   string        `json:"source"`
 	// Opaque current extension installation generation resolved by the manager; a reinstall changes it.
 	Installation string `json:"installation"`
 	// The authenticated hub/owner partition resolved by the manager.
@@ -2853,16 +2907,16 @@ type QuickSnapshot struct {
 }
 
 type QuickMetric struct {
-	ID    string `json:"id"`
-	Value int64  `json:"value"`
-	Scale int    `json:"scale"`
-	Goal  *int64 `json:"goal,omitempty"`
-	Unit  string `json:"unit"`
+	ID    QuickMetricID `json:"id"`
+	Value int64         `json:"value"`
+	Scale int           `json:"scale"`
+	Goal  *int64        `json:"goal,omitempty"`
+	Unit  string        `json:"unit"`
 }
 
 type QuickOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID    QuickOptionID `json:"id"`
+	Label string        `json:"label"`
 }
 
 // QuickTicket: A short-lived manager-issued execution permit bound to this device, action, operation id and prepared
@@ -2877,24 +2931,36 @@ type QuickTicket struct {
 // A retry with the same operation and input returns the original receipt with duplicate=true; different input
 // conflicts.
 type QuickReceipt struct {
-	OperationID QuickOperationID `json:"operation_id"`
-	ReceiptID   string           `json:"receipt_id"`
-	Status      string           `json:"status"`
-	Duplicate   bool             `json:"duplicate"`
-	ConfirmedAt time.Time        `json:"confirmed_at"`
-	Message     string           `json:"message,omitempty"`
+	OperationID QuickOperationID   `json:"operation_id"`
+	ReceiptID   QuickReceiptID     `json:"receipt_id"`
+	Status      QuickReceiptStatus `json:"status"`
+	Duplicate   bool               `json:"duplicate"`
+	ConfirmedAt time.Time          `json:"confirmed_at"`
+	Message     string             `json:"message,omitempty"`
 }
 
-// Values of QuickReceiptStatus.
+// QuickReceiptStatus is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type QuickReceiptStatus string
+
 const (
-	QuickReceiptStatusReceived  = "received"
-	QuickReceiptStatusCommitted = "committed"
-	QuickReceiptStatusDelivered = "delivered"
-	QuickReceiptStatusExecuted  = "executed"
+	QuickReceiptStatusReceived  QuickReceiptStatus = "received"
+	QuickReceiptStatusCommitted QuickReceiptStatus = "committed"
+	QuickReceiptStatusDelivered QuickReceiptStatus = "delivered"
+	QuickReceiptStatusExecuted  QuickReceiptStatus = "executed"
 )
 
 // QuickReceiptStatuses are the values of QuickReceiptStatus, in order.
-var QuickReceiptStatuses = []string{"received", "committed", "delivered", "executed"}
+var QuickReceiptStatuses = []QuickReceiptStatus{QuickReceiptStatusReceived, QuickReceiptStatusCommitted, QuickReceiptStatusDelivered, QuickReceiptStatusExecuted}
+
+// Valid reports whether v is one of QuickReceiptStatuses.
+func (v QuickReceiptStatus) Valid() bool {
+	switch v {
+	case QuickReceiptStatusReceived, QuickReceiptStatusCommitted, QuickReceiptStatusDelivered, QuickReceiptStatusExecuted:
+		return true
+	}
+	return false
+}
 
 // QuickResult: exactly the field for the requested mode: snapshot for snapshot, ticket for prepare, receipt for
 // execute/receipt.
@@ -8205,7 +8271,7 @@ type ConnectorArchiveMessage struct {
 	// "agent_on_behalf". "human" identifies a human account, not necessarily the owner (in shared threads, issues, or
 	// PRs it may be another person). Omit when not known for certain; never default to "human". "agent_on_behalf" is
 	// reserved for the platform's own sent-as-user ledger.
-	AuthorType string `json:"author_type,omitempty"`
+	AuthorType ConnectorArchiveAuthorType `json:"author_type,omitempty"`
 	// The owner is mentioned by name in it (an @-mention of the owner, or the owner's display names): the program
 	// decides, on archive.changes batches and history pages alike. An @all alone is mentioned_all.
 	Mentioned bool `json:"mentioned,omitempty"`
@@ -8276,15 +8342,27 @@ func (v ConnectorArchiveSenderType) Valid() bool {
 // ConnectorArchiveAuthorType: verified author class of an archived comment, review, or message: "human", "bot",
 // "app", or "agent_on_behalf". "human" identifies a human account, not necessarily the owner (in shared threads,
 // issues, or PRs it may be another person). Omitted when unknown.
+// A value this side does not know keeps its raw string and is not Valid.
+type ConnectorArchiveAuthorType string
+
 const (
-	ConnectorArchiveAuthorTypeHuman         = "human"
-	ConnectorArchiveAuthorTypeBot           = "bot"
-	ConnectorArchiveAuthorTypeApp           = "app"
-	ConnectorArchiveAuthorTypeAgentOnBehalf = "agent_on_behalf"
+	ConnectorArchiveAuthorTypeHuman         ConnectorArchiveAuthorType = "human"
+	ConnectorArchiveAuthorTypeBot           ConnectorArchiveAuthorType = "bot"
+	ConnectorArchiveAuthorTypeApp           ConnectorArchiveAuthorType = "app"
+	ConnectorArchiveAuthorTypeAgentOnBehalf ConnectorArchiveAuthorType = "agent_on_behalf"
 )
 
 // ConnectorArchiveAuthorTypes are the values of ConnectorArchiveAuthorType, in order.
-var ConnectorArchiveAuthorTypes = []string{"human", "bot", "app", "agent_on_behalf"}
+var ConnectorArchiveAuthorTypes = []ConnectorArchiveAuthorType{ConnectorArchiveAuthorTypeHuman, ConnectorArchiveAuthorTypeBot, ConnectorArchiveAuthorTypeApp, ConnectorArchiveAuthorTypeAgentOnBehalf}
+
+// Valid reports whether v is one of ConnectorArchiveAuthorTypes.
+func (v ConnectorArchiveAuthorType) Valid() bool {
+	switch v {
+	case ConnectorArchiveAuthorTypeHuman, ConnectorArchiveAuthorTypeBot, ConnectorArchiveAuthorTypeApp, ConnectorArchiveAuthorTypeAgentOnBehalf:
+		return true
+	}
+	return false
+}
 
 // ConnectorHistoryChats: history.chats: the conversations the connector can import the history of. Read-only.
 type ConnectorHistoryChats struct {
@@ -8433,12 +8511,12 @@ type ConnectorKBItem struct {
 	// Other ids other sources store the same content under (a wiki node token).
 	Aliases []string `json:"aliases,omitempty"`
 	// Only grows: an item handed over with a lower revision than the stored one does not replace it.
-	Revision            int       `json:"revision,omitempty"`
-	BodyState           string    `json:"body_state,omitempty"`
-	BodyBytes           int       `json:"body_bytes,omitempty"`
-	BodyFetchedAt       time.Time `json:"body_fetched_at,omitzero"`
-	BodySourceUpdatedAt time.Time `json:"body_source_updated_at,omitzero"`
-	BodyHash            string    `json:"body_hash,omitempty"`
+	Revision            int                  `json:"revision,omitempty"`
+	BodyState           ConnectorKBBodyState `json:"body_state,omitempty"`
+	BodyBytes           int                  `json:"body_bytes,omitempty"`
+	BodyFetchedAt       time.Time            `json:"body_fetched_at,omitzero"`
+	BodySourceUpdatedAt time.Time            `json:"body_source_updated_at,omitzero"`
+	BodyHash            string               `json:"body_hash,omitempty"`
 	// The item's text (a document as Markdown, a meeting's transcript), bounded by the source.
 	Content string `json:"content,omitempty"`
 	// The document's summary, as kb.get shows it.
@@ -8467,6 +8545,34 @@ type ConnectorKBItem struct {
 	Provenance map[string]ConnectorKBProvenance `json:"provenance,omitempty"`
 	// The store's: the links the user removed, by list. A connector's is ignored.
 	Excluded map[string][]string `json:"excluded,omitempty"`
+}
+
+// ConnectorKBBodyState: completeness state of a knowledge-base item's body.
+// A value this side does not know keeps its raw string and is not Valid.
+type ConnectorKBBodyState string
+
+const (
+	ConnectorKBBodyStateComplete         ConnectorKBBodyState = "complete"
+	ConnectorKBBodyStatePendingSync      ConnectorKBBodyState = "pending_sync"
+	ConnectorKBBodyStateTruncated        ConnectorKBBodyState = "truncated"
+	ConnectorKBBodyStateDeniedPermission ConnectorKBBodyState = "denied_permission"
+	ConnectorKBBodyStateRestrictedL4     ConnectorKBBodyState = "restricted_l4"
+	ConnectorKBBodyStateUnsupportedType  ConnectorKBBodyState = "unsupported_type"
+	ConnectorKBBodyStateNoMinutes        ConnectorKBBodyState = "no_minutes"
+	ConnectorKBBodyStateNotFound         ConnectorKBBodyState = "not_found"
+	ConnectorKBBodyStateTooLarge         ConnectorKBBodyState = "too_large"
+)
+
+// ConnectorKBBodyStates are the values of ConnectorKBBodyState, in order.
+var ConnectorKBBodyStates = []ConnectorKBBodyState{ConnectorKBBodyStateComplete, ConnectorKBBodyStatePendingSync, ConnectorKBBodyStateTruncated, ConnectorKBBodyStateDeniedPermission, ConnectorKBBodyStateRestrictedL4, ConnectorKBBodyStateUnsupportedType, ConnectorKBBodyStateNoMinutes, ConnectorKBBodyStateNotFound, ConnectorKBBodyStateTooLarge}
+
+// Valid reports whether v is one of ConnectorKBBodyStates.
+func (v ConnectorKBBodyState) Valid() bool {
+	switch v {
+	case ConnectorKBBodyStateComplete, ConnectorKBBodyStatePendingSync, ConnectorKBBodyStateTruncated, ConnectorKBBodyStateDeniedPermission, ConnectorKBBodyStateRestrictedL4, ConnectorKBBodyStateUnsupportedType, ConnectorKBBodyStateNoMinutes, ConnectorKBBodyStateNotFound, ConnectorKBBodyStateTooLarge:
+		return true
+	}
+	return false
 }
 
 // ConnectorKBSourceRef: one place a knowledge-base item was read from.
@@ -8552,6 +8658,10 @@ type ConnectorLoginParams struct {
 	Values      map[string]string `json:"values,omitempty"`
 }
 
+// ConnectorPromptState: opaque OAuth state generated by a connector.
+// It is free text, not a closed set of values.
+type ConnectorPromptState string
+
 // ConnectorPrompt: where a sign-in stands: the next step to fill in, a code or QR code to wait on, or done. error is
 // what was wrong with the values just given (the same step again).
 type ConnectorPrompt struct {
@@ -8561,10 +8671,10 @@ type ConnectorPrompt struct {
 	// fixed redirect URI.
 	Kind string `json:"kind,omitempty"`
 	// Opaque OAuth state generated by the connector.
-	State     string    `json:"state,omitempty"`
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
-	URL       string    `json:"url,omitempty"`
-	UserCode  string    `json:"user_code,omitempty"`
+	State     ConnectorPromptState `json:"state,omitempty"`
+	ExpiresAt time.Time            `json:"expires_at,omitzero"`
+	URL       string               `json:"url,omitempty"`
+	UserCode  string               `json:"user_code,omitempty"`
 	// Seconds between asks of a device_code, qr or oauth2 step.
 	Interval int              `json:"interval,omitempty"`
 	Qr       *ConnectorQRCode `json:"qr,omitempty"`
@@ -8955,24 +9065,70 @@ type ChannelModelOverride struct {
 	Channel  string `json:"channel,omitempty"`
 }
 
+// ChannelTargetOverrideKind: how a per-message channel target override routes the message.
+// A value this side does not know keeps its raw string and is not Valid.
+type ChannelTargetOverrideKind string
+
+const (
+	ChannelTargetOverrideKindMain         ChannelTargetOverrideKind = "main"
+	ChannelTargetOverrideKindNew          ChannelTargetOverrideKind = "new"
+	ChannelTargetOverrideKindConversation ChannelTargetOverrideKind = "conversation"
+)
+
+// ChannelTargetOverrideKinds are the values of ChannelTargetOverrideKind, in order.
+var ChannelTargetOverrideKinds = []ChannelTargetOverrideKind{ChannelTargetOverrideKindMain, ChannelTargetOverrideKindNew, ChannelTargetOverrideKindConversation}
+
+// Valid reports whether v is one of ChannelTargetOverrideKinds.
+func (v ChannelTargetOverrideKind) Valid() bool {
+	switch v {
+	case ChannelTargetOverrideKindMain, ChannelTargetOverrideKindNew, ChannelTargetOverrideKindConversation:
+		return true
+	}
+	return false
+}
+
+// ChannelSessionID: opaque target session identifier for a channel target override.
+type ChannelSessionID string
+
+// String returns the ID as it is on the wire.
+func (v ChannelSessionID) String() string { return string(v) }
+
 // ChannelTargetOverride: optional per-message destination override for a channel message.
 type ChannelTargetOverride struct {
-	Kind      string           `json:"kind"`
-	MachineID ChannelMachineID `json:"machine_id,omitempty"`
-	SessionID string           `json:"session_id,omitempty"`
-	Title     string           `json:"title,omitempty"`
+	Kind      ChannelTargetOverrideKind `json:"kind"`
+	MachineID ChannelMachineID          `json:"machine_id,omitempty"`
+	SessionID ChannelSessionID          `json:"session_id,omitempty"`
+	Title     string                    `json:"title,omitempty"`
 }
+
+// ChannelGuestSenderID: opaque sender identifier for an opt-in private-DM visitor.
+type ChannelGuestSenderID string
+
+// String returns the ID as it is on the wire.
+func (v ChannelGuestSenderID) String() string { return string(v) }
+
+// ChannelGuestChatID: opaque chat identifier for an opt-in private-DM visitor.
+type ChannelGuestChatID string
+
+// String returns the ID as it is on the wire.
+func (v ChannelGuestChatID) String() string { return string(v) }
+
+// ChannelGuestRequestID: opaque request identifier for an opt-in private-DM visitor message.
+type ChannelGuestRequestID string
+
+// String returns the ID as it is on the wire.
+func (v ChannelGuestRequestID) String() string { return string(v) }
 
 // ChannelGuestIdentity: an opt-in private-DM visitor identity reported by larkx. The manager verifies it against
 // saved policy; it grants no owner authority on the ordinary receive path.
 type ChannelGuestIdentity struct {
-	Version  int    `json:"version"`
-	SenderID string `json:"sender_id"`
-	ChatID   string `json:"chat_id"`
+	Version  int                  `json:"version"`
+	SenderID ChannelGuestSenderID `json:"sender_id"`
+	ChatID   ChannelGuestChatID   `json:"chat_id"`
 	// How the visitor request was triggered: an explicit agent prefix, a verified mention, or (version 2 with the
 	// plain-DM opt-in enabled) an ordinary direct message.
-	Trigger   string `json:"trigger"`
-	RequestID string `json:"request_id"`
+	Trigger   string                `json:"trigger"`
+	RequestID ChannelGuestRequestID `json:"request_id"`
 }
 
 // ChannelBlob: A picture or a file.
@@ -9285,6 +9441,34 @@ type KBListResult struct {
 	BodylessOnly bool `json:"bodyless_only,omitempty"`
 }
 
+// KBBodyState: completeness state of a knowledge-base entry's body.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBBodyState string
+
+const (
+	KBBodyStateComplete         KBBodyState = "complete"
+	KBBodyStatePendingSync      KBBodyState = "pending_sync"
+	KBBodyStateTruncated        KBBodyState = "truncated"
+	KBBodyStateDeniedPermission KBBodyState = "denied_permission"
+	KBBodyStateRestrictedL4     KBBodyState = "restricted_l4"
+	KBBodyStateUnsupportedType  KBBodyState = "unsupported_type"
+	KBBodyStateNoMinutes        KBBodyState = "no_minutes"
+	KBBodyStateNotFound         KBBodyState = "not_found"
+	KBBodyStateTooLarge         KBBodyState = "too_large"
+)
+
+// KBBodyStates are the values of KBBodyState, in order.
+var KBBodyStates = []KBBodyState{KBBodyStateComplete, KBBodyStatePendingSync, KBBodyStateTruncated, KBBodyStateDeniedPermission, KBBodyStateRestrictedL4, KBBodyStateUnsupportedType, KBBodyStateNoMinutes, KBBodyStateNotFound, KBBodyStateTooLarge}
+
+// Valid reports whether v is one of KBBodyStates.
+func (v KBBodyState) Valid() bool {
+	switch v {
+	case KBBodyStateComplete, KBBodyStatePendingSync, KBBodyStateTruncated, KBBodyStateDeniedPermission, KBBodyStateRestrictedL4, KBBodyStateUnsupportedType, KBBodyStateNoMinutes, KBBodyStateNotFound, KBBodyStateTooLarge:
+		return true
+	}
+	return false
+}
+
 type KBEntry struct {
 	Kind    string `json:"kind"`
 	ID      string `json:"id"`
@@ -9297,11 +9481,11 @@ type KBEntry struct {
 	Tags      []string  `json:"tags,omitempty"`
 	Updated   time.Time `json:"updated"`
 	// When the KB first stored this item. Later sightings preserve this time. Omitted when unknown.
-	Seen                time.Time `json:"seen,omitzero"`
-	BodyState           string    `json:"body_state,omitempty"`
-	BodyBytes           int       `json:"body_bytes,omitempty"`
-	BodyFetchedAt       time.Time `json:"body_fetched_at,omitzero"`
-	BodySourceUpdatedAt time.Time `json:"body_source_updated_at,omitzero"`
+	Seen                time.Time   `json:"seen,omitzero"`
+	BodyState           KBBodyState `json:"body_state,omitempty"`
+	BodyBytes           int         `json:"body_bytes,omitempty"`
+	BodyFetchedAt       time.Time   `json:"body_fetched_at,omitzero"`
+	BodySourceUpdatedAt time.Time   `json:"body_source_updated_at,omitzero"`
 	// When the entity was last modified on disk (for recordings: meta.updated, advancing when minutes or summary are
 	// rewritten; for controlled docs: last write time). Absent when unset or from an older hub.
 	ModifiedAt time.Time `json:"modified_at,omitzero"`
@@ -9425,12 +9609,34 @@ type KBGetResult struct {
 	Documents []KBGetDocument `json:"documents,omitempty"`
 }
 
+// KBGetDocumentStatus: lookup status for one requested document in kb.get.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBGetDocumentStatus string
+
+const (
+	KBGetDocumentStatusOk       KBGetDocumentStatus = "ok"
+	KBGetDocumentStatusNotFound KBGetDocumentStatus = "not_found"
+	KBGetDocumentStatusTooLarge KBGetDocumentStatus = "too_large"
+)
+
+// KBGetDocumentStatuses are the values of KBGetDocumentStatus, in order.
+var KBGetDocumentStatuses = []KBGetDocumentStatus{KBGetDocumentStatusOk, KBGetDocumentStatusNotFound, KBGetDocumentStatusTooLarge}
+
+// Valid reports whether v is one of KBGetDocumentStatuses.
+func (v KBGetDocumentStatus) Valid() bool {
+	switch v {
+	case KBGetDocumentStatusOk, KBGetDocumentStatusNotFound, KBGetDocumentStatusTooLarge:
+		return true
+	}
+	return false
+}
+
 type KBGetDocument struct {
-	ID       KBDocID `json:"id"`
-	Status   string  `json:"status"`
-	Title    string  `json:"title,omitempty"`
-	Revision int64   `json:"revision,omitempty"`
-	Body     string  `json:"body,omitempty"`
+	ID       KBDocID             `json:"id"`
+	Status   KBGetDocumentStatus `json:"status"`
+	Title    string              `json:"title,omitempty"`
+	Revision int64               `json:"revision,omitempty"`
+	Body     string              `json:"body,omitempty"`
 }
 
 type KBDetail struct {
@@ -10013,21 +10219,33 @@ type KBDayMessage struct {
 	// the action. When sent_origin is not "available", owner-account records cannot exclude "agent_on_behalf" and omit
 	// author_type rather than claiming "human" (callers needing verified owner-account author_type must read with
 	// sent.read). Omitted when not known for certain; never default to "human".
-	AuthorType string `json:"author_type,omitempty"`
+	AuthorType KBAuthorType `json:"author_type,omitempty"`
 }
 
 // KBAuthorType: verified author class of an archived record: "human", "bot", "app", or "agent_on_behalf". "human"
 // identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be another person).
 // Omitted when unknown.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBAuthorType string
+
 const (
-	KBAuthorTypeHuman         = "human"
-	KBAuthorTypeBot           = "bot"
-	KBAuthorTypeApp           = "app"
-	KBAuthorTypeAgentOnBehalf = "agent_on_behalf"
+	KBAuthorTypeHuman         KBAuthorType = "human"
+	KBAuthorTypeBot           KBAuthorType = "bot"
+	KBAuthorTypeApp           KBAuthorType = "app"
+	KBAuthorTypeAgentOnBehalf KBAuthorType = "agent_on_behalf"
 )
 
 // KBAuthorTypes are the values of KBAuthorType, in order.
-var KBAuthorTypes = []string{"human", "bot", "app", "agent_on_behalf"}
+var KBAuthorTypes = []KBAuthorType{KBAuthorTypeHuman, KBAuthorTypeBot, KBAuthorTypeApp, KBAuthorTypeAgentOnBehalf}
+
+// Valid reports whether v is one of KBAuthorTypes.
+func (v KBAuthorType) Valid() bool {
+	switch v {
+	case KBAuthorTypeHuman, KBAuthorTypeBot, KBAuthorTypeApp, KBAuthorTypeAgentOnBehalf:
+		return true
+	}
+	return false
+}
 
 // KBSearchParams: kb.search: lines that match, messages too unless messages is false.
 type KBSearchParams struct {
@@ -12974,8 +13192,35 @@ type RecordOperation struct {
 	DataB64          *string `json:"data_b64,omitempty"`
 }
 
+// RecordsRequestID: idempotency request identifier for a structured records commit.
+type RecordsRequestID string
+
+// String returns the ID as it is on the wire.
+func (v RecordsRequestID) String() string { return string(v) }
+
+// RecordsCommitState: commit progress state of a structured records batch.
+// A value this side does not know keeps its raw string and is not Valid.
+type RecordsCommitState string
+
+const (
+	RecordsCommitStateStaging   RecordsCommitState = "staging"
+	RecordsCommitStateCommitted RecordsCommitState = "committed"
+)
+
+// RecordsCommitStates are the values of RecordsCommitState, in order.
+var RecordsCommitStates = []RecordsCommitState{RecordsCommitStateStaging, RecordsCommitStateCommitted}
+
+// Valid reports whether v is one of RecordsCommitStates.
+func (v RecordsCommitState) Valid() bool {
+	switch v {
+	case RecordsCommitStateStaging, RecordsCommitStateCommitted:
+		return true
+	}
+	return false
+}
+
 type RecordsCommitParams struct {
-	RequestID   string            `json:"request_id"`
+	RequestID   RecordsRequestID  `json:"request_id"`
 	Fingerprint string            `json:"fingerprint"`
 	PartIndex   int               `json:"part_index"`
 	PartCount   int               `json:"part_count"`
@@ -12993,8 +13238,8 @@ type RecordCommitHead struct {
 }
 
 type RecordsCommitResult struct {
-	RequestID string             `json:"request_id"`
-	State     string             `json:"state"`
+	RequestID RecordsRequestID   `json:"request_id"`
+	State     RecordsCommitState `json:"state"`
 	NextPart  int                `json:"next_part"`
 	Heads     []RecordCommitHead `json:"heads,omitempty"`
 }
@@ -13915,9 +14160,9 @@ type MemoryEntry struct {
 	SourceRefs  []string `json:"source_refs,omitempty"`
 	Observation bool     `json:"observation,omitempty"`
 	// RFC 3339 timestamp.
-	UpdatedAt       string `json:"updated_at,omitempty"`
-	SpeakerVerified *bool  `json:"speaker_verified,omitempty"`
-	Topic           string `json:"topic,omitempty"`
+	UpdatedAt       string                `json:"updated_at,omitempty"`
+	SpeakerVerified MemorySpeakerVerified `json:"speaker_verified,omitzero"`
+	Topic           string                `json:"topic,omitempty"`
 	// Optional applicability location (where the entry's rule or fact holds): the wide-to-narrow line of system, space,
 	// project/workspace and task places, with the three-way mode limited / any / unstated. Left out: the extension
 	// states no location condition and the hub's current behavior is unchanged. A malformed block or an unknown enum is
@@ -13934,6 +14179,65 @@ type MemoryEntry struct {
 	// validation, including a block whose other fields have a JSON type error, keeps an unresolvable close constraint
 	// with any invalid ref cleared so the entry hides when applicability filtering is on.
 	When *MemoryWhen `json:"when,omitempty"`
+}
+
+// MemorySpeakerVerified: whether the speaker attribution of the memory entry was verified.
+// It has three values: MemorySpeakerVerifiedDefault (absent from the JSON), MemorySpeakerVerifiedTrue and
+// MemorySpeakerVerifiedFalse.
+type MemorySpeakerVerified uint8
+
+const (
+	// MemorySpeakerVerifiedDefault: absent.
+	MemorySpeakerVerifiedDefault MemorySpeakerVerified = iota
+	// MemorySpeakerVerifiedTrue: true.
+	MemorySpeakerVerifiedTrue
+	// MemorySpeakerVerifiedFalse: false.
+	MemorySpeakerVerifiedFalse
+)
+
+// IsZero reports MemorySpeakerVerifiedDefault, which omitzero leaves out of the JSON.
+func (v MemorySpeakerVerified) IsZero() bool { return v == MemorySpeakerVerifiedDefault }
+
+// Or is the boolean v says, or absent when v is the default.
+func (v MemorySpeakerVerified) Or(absent bool) bool {
+	switch v {
+	case MemorySpeakerVerifiedTrue:
+		return true
+	case MemorySpeakerVerifiedFalse:
+		return false
+	}
+	return absent
+}
+
+// MarshalJSON writes true or false; MemorySpeakerVerifiedDefault is null (a field tagged omitzero leaves it out
+// instead).
+func (v MemorySpeakerVerified) MarshalJSON() ([]byte, error) {
+	switch v {
+	case MemorySpeakerVerifiedDefault:
+		return []byte("null"), nil
+	case MemorySpeakerVerifiedTrue:
+		return []byte("true"), nil
+	case MemorySpeakerVerifiedFalse:
+		return []byte("false"), nil
+	}
+	return nil, errors.New("MemorySpeakerVerified: not one of its three values")
+}
+
+// UnmarshalJSON reads true or false, and null as absent; anything else fails.
+func (v *MemorySpeakerVerified) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*v = MemorySpeakerVerifiedDefault
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*v = MemorySpeakerVerifiedFalse
+	if b {
+		*v = MemorySpeakerVerifiedTrue
+	}
+	return nil
 }
 
 // MemoryApplicabilityMode: the three-way value of one applicability dimension. limited: the entry names the places,
@@ -16759,15 +17063,54 @@ const (
 // OutboundSurfaces are the values of OutboundSurface, in order.
 var OutboundSurfaces = []string{"message", "document"}
 
+// OutboundSlotID: the stable slot identifier as the hub knows it.
+type OutboundSlotID string
+
+// String returns the ID as it is on the wire.
+func (v OutboundSlotID) String() string { return string(v) }
+
 // OutboundSlotKind: the neutral structural category of one placeholder slot.
+// A value this side does not know keeps its raw string and is not Valid.
+type OutboundSlotKind string
+
 const (
-	OutboundSlotKindEntityRef = "entity_ref"
-	OutboundSlotKindMention   = "mention"
-	OutboundSlotKindLink      = "link"
+	OutboundSlotKindEntityRef OutboundSlotKind = "entity_ref"
+	OutboundSlotKindMention   OutboundSlotKind = "mention"
+	OutboundSlotKindLink      OutboundSlotKind = "link"
 )
 
 // OutboundSlotKinds are the values of OutboundSlotKind, in order.
-var OutboundSlotKinds = []string{"entity_ref", "mention", "link"}
+var OutboundSlotKinds = []OutboundSlotKind{OutboundSlotKindEntityRef, OutboundSlotKindMention, OutboundSlotKindLink}
+
+// Valid reports whether v is one of OutboundSlotKinds.
+func (v OutboundSlotKind) Valid() bool {
+	switch v {
+	case OutboundSlotKindEntityRef, OutboundSlotKindMention, OutboundSlotKindLink:
+		return true
+	}
+	return false
+}
+
+// OutboundObserveKind: sent: a message was delivered; doc_write: a document was written.
+// A value this side does not know keeps its raw string and is not Valid.
+type OutboundObserveKind string
+
+const (
+	OutboundObserveKindSent     OutboundObserveKind = "sent"
+	OutboundObserveKindDocWrite OutboundObserveKind = "doc_write"
+)
+
+// OutboundObserveKinds are the values of OutboundObserveKind, in order.
+var OutboundObserveKinds = []OutboundObserveKind{OutboundObserveKindSent, OutboundObserveKindDocWrite}
+
+// Valid reports whether v is one of OutboundObserveKinds.
+func (v OutboundObserveKind) Valid() bool {
+	switch v {
+	case OutboundObserveKindSent, OutboundObserveKindDocWrite:
+		return true
+	}
+	return false
+}
 
 // OutboundSeverity: how advisory an annotation is. Neither value blocks sending; the hub decides what to surface.
 const (
@@ -16781,9 +17124,8 @@ var OutboundSeverities = []string{"soft", "info"}
 // OutboundSlot: metadata about one placeholder slot in text. It carries only the slot identity, structural kind and a
 // short display label, never the raw referenced value, mention target, URL or other sensitive payload.
 type OutboundSlot struct {
-	// The stable slot identifier as the hub knows it.
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
+	ID   OutboundSlotID   `json:"id"`
+	Kind OutboundSlotKind `json:"kind"`
 	// A short, non-sensitive display label for the slot.
 	Label string `json:"label,omitempty"`
 }
@@ -16846,9 +17188,8 @@ type OutboundPrepareResult struct {
 // OutboundObserveParams: A best-effort delivery observation. It carries only non-sensitive, non-reversible metadata;
 // the provider must not use it to send anything.
 type OutboundObserveParams struct {
-	Surface string `json:"surface"`
-	// sent: a message was delivered; doc_write: a document was written.
-	Kind string `json:"kind"`
+	Surface string              `json:"surface"`
+	Kind    OutboundObserveKind `json:"kind"`
 	// The neutral transport category.
 	Channel string `json:"channel,omitempty"`
 	// A non-reversible hash of the sending account, never the account itself.

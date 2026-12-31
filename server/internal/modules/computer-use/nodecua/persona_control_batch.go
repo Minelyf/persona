@@ -612,7 +612,7 @@ func controlBatchResolveTarget(step proto.ControlBatchStep, tree *proto.PersonaC
 	var matches []int
 	for i := range tree.Elements {
 		e := &tree.Elements[i]
-		if role != "" && !controlBatchRoleMatches(e.Role, role) {
+		if role != "" && !controlBatchRoleMatches(string(e.Role), role) {
 			continue
 		}
 		if title != "" && !strings.Contains(strings.ToLower(e.Title), title) {
@@ -643,7 +643,7 @@ func controlBatchRoleMatches(role, want string) bool {
 }
 
 func controlBatchQueryMatches(e *proto.PersonaControlElement, query string) bool {
-	for _, field := range []string{e.Title, e.Identifier, e.Help, e.Role} {
+	for _, field := range []string{e.Title, e.Identifier, e.Help, string(e.Role)} {
 		if strings.Contains(strings.ToLower(field), query) {
 			return true
 		}

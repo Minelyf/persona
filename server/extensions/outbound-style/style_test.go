@@ -114,7 +114,7 @@ func TestPrepareIgnoresOtherSurfaces(t *testing.T) {
 func TestObserveCountsSentMessagesBounded(t *testing.T) {
 	h := &styleHandler{stats: newStats()}
 	ev := func(surface, kind, channel string) wire.OutboundObserveParams {
-		return wire.OutboundObserveParams{Surface: surface, Kind: kind, Channel: channel, Timestamp: time.Now()}
+		return wire.OutboundObserveParams{Surface: surface, Kind: wire.OutboundObserveKind(kind), Channel: channel, Timestamp: time.Now()}
 	}
 	if err := h.Observe(context.Background(), ev("message", "sent", "im")); err != nil {
 		t.Fatal(err)

@@ -152,7 +152,7 @@ func handleCompactDeliveryEvent(s *Service, machine string, params json.RawMessa
 		s.progressMade(machine, sid, now)
 		return
 	}
-	detail, ctx := agentdelivery.CompactDeliveryFailureDetail(ev.Error), context.Background()
+	detail, ctx := agentdelivery.CompactDeliveryFailureDetail(string(ev.Error)), context.Background()
 	matched := false
 	for _, origin := range matchingParkedHandoffs(s, ctx, machine, sid, msgID) {
 		s.tasks.reviews.acquire(origin.ID)

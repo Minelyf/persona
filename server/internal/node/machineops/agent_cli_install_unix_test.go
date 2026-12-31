@@ -125,7 +125,7 @@ func TestAgentCLIInstallCodexMissingPrereqsGivesActionableError(t *testing.T) {
 		t.Fatalf("Status codex: %v", err)
 	}
 	got := rep.CLIs[0]
-	if got.State != proto.AgentCLIStateFailed || !strings.Contains(got.Error, "Node.js (npm)") {
+	if got.State != proto.AgentCLIStateFailed || !strings.Contains(string(got.Error), "Node.js (npm)") {
 		t.Fatalf("codex failed state = %+v, want actionable npm prerequisite error", got)
 	}
 }
@@ -229,7 +229,7 @@ func TestAgentCLIInstallPiMissingPrereqsGivesActionableError(t *testing.T) {
 		t.Fatalf("Status pi: %v", err)
 	}
 	got := rep.CLIs[0]
-	if got.State != proto.AgentCLIStateFailed || !strings.Contains(got.Error, "Node.js (npm)") {
+	if got.State != proto.AgentCLIStateFailed || !strings.Contains(string(got.Error), "Node.js (npm)") {
 		t.Fatalf("pi failed state = %+v, want actionable npm prerequisite error", got)
 	}
 }

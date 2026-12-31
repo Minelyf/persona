@@ -87,8 +87,7 @@ func TestMemorySceneSpeakerAndLegacy(t *testing.T) {
 	if !ok || e.record.Topic != "topic" || e.Guarded("") != w.Text {
 		t.Fatal(e)
 	}
-	no := false
-	w.SpeakerVerified = &no
+	w.SpeakerVerified = wire.MemorySpeakerVerifiedFalse
 	e, ok, _ = FromWire(w)
 	if !ok || !strings.Contains(e.Guarded(""), "来源未标说话人") || !strings.Contains(e.Guarded("English"), "Verify with the user") || !strings.Contains(e.Guarded("日本語"), "発言者") {
 		t.Fatal(e.Guarded(""))
@@ -100,7 +99,6 @@ func TestMemorySceneSpeakerAndLegacy(t *testing.T) {
 }
 
 func TestSceneRecallOverflowsStayReachable(t *testing.T) {
-	no := false
 	scene := NewScene("team", "work", []string{"demo"}, "").WithQuery("roadmap")
 	req := scene.Request(true)
 	if req.Space != "team" || req.Domain != "work" || req.Query != "roadmap" || len(req.Projects) != 1 || strings.Join(req.Layers, ",") != "domain_principle,stance" {
@@ -112,7 +110,7 @@ func TestSceneRecallOverflowsStayReachable(t *testing.T) {
 		{ID: "hidden", Status: "active", Text: "roadmap personal", Domain: "health"},
 		{ID: "core", Status: "active", Text: strings.Repeat("a", 3900), Standing: true},
 	}}})
-	live, ok, _ := FromWire(wire.MemoryEntry{ID: "stance", Status: "active", Text: "check assumptions", Layer: "stance", Domain: "work", Topic: "roadmap", SpeakerVerified: &no})
+	live, ok, _ := FromWire(wire.MemoryEntry{ID: "stance", Status: "active", Text: "check assumptions", Layer: "stance", Domain: "work", Topic: "roadmap", SpeakerVerified: wire.MemorySpeakerVerifiedFalse})
 	if !ok {
 		t.Fatal("invalid fixture")
 	}
@@ -135,14 +133,13 @@ func TestSceneRecallOverflowsStayReachable(t *testing.T) {
 }
 
 func TestStandingPinRechecksScopeAndSpeaker(t *testing.T) {
-	no := false
-	original, _, _ := FromWire(wire.MemoryEntry{ID: "rule", Status: "active", Standing: true, Domain: "work", Text: "first", SpeakerVerified: &no})
+	original, _, _ := FromWire(wire.MemoryEntry{ID: "rule", Status: "active", Standing: true, Domain: "work", Text: "first", SpeakerVerified: wire.MemorySpeakerVerifiedFalse})
 	var pins Pins
 	v := pins.Open("machine", "session", "")
 	turn := v.Begin()
 	_, snap := turn.Select([]Entry{original})
 	turn.Remember(snap, []proto.AssistantEntry{original.Assistant("")})
-	same, _, _ := FromWire(wire.MemoryEntry{ID: "rule", Status: "active", Standing: true, Domain: "work", Text: "first", SpeakerVerified: &no})
+	same, _, _ := FromWire(wire.MemoryEntry{ID: "rule", Status: "active", Standing: true, Domain: "work", Text: "first", SpeakerVerified: wire.MemorySpeakerVerifiedFalse})
 	got := pins.Open("machine", "session", "").Select([]Entry{same})
 	if len(got) != 1 || got[0].record.Text != "first" || got[0].Guarded("en") == got[0].record.Text {
 		t.Fatal(got)
@@ -195,8 +192,7 @@ func TestMemorySceneOwnsFilterAndSourceData(t *testing.T) {
 	request := scene.Request(false)
 	request.Projects[0] = "other"
 	request.Layers[0] = "fact"
-	verified := false
-	w := wire.MemoryEntry{ID: "a", Status: "active", Text: "example", Domain: "work", Layer: "stance", Subjects: []string{"project:demo"}, SpeakerVerified: &verified}
+	w := wire.MemoryEntry{ID: "a", Status: "active", Text: "example", Domain: "work", Layer: "stance", Subjects: []string{"project:demo"}, SpeakerVerified: wire.MemorySpeakerVerifiedFalse}
 	w.Where = &wire.MemoryWhere{Mode: "limited", Places: []wire.MemoryPlaceRef{{Kind: "project", ID: "demo"}}}
 	e, ok, _ := FromWire(w)
 	projected := e.Assistant("en")
@@ -206,7 +202,7 @@ func TestMemorySceneOwnsFilterAndSourceData(t *testing.T) {
 		t.Fatal("projection changed cached scope")
 	}
 	w.Subjects[0] = "project:other"
-	verified = true
+	w.SpeakerVerified = wire.MemorySpeakerVerifiedTrue
 	if !ok || !scene.Includes(e) || e.Guarded("en") == w.Text {
 		t.Fatal("mutated scene or attribution")
 	}

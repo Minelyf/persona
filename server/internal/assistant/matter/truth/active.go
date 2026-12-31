@@ -19,8 +19,10 @@ func AgentLive(session proto.Session, now time.Time, settle time.Duration) bool 
 	if runtime.SilentRow(session) || runtime.UpstreamRow(session) {
 		return false
 	}
-	// Match ParkPresence's execution evidence even before native turn verification.
-	if dispatchguard.Executing(session) || session.QueuedRelayed > 0 || session.Compaction.Running() {
+	// Match ParkPresence's execution evidence and active non-stalled background work
+	// (including passive shell waits where Executing permits explicit parking) even
+	// before native foreground turn verification.
+	if dispatchguard.Executing(session) || runtime.LiveBackgroundWork(session) || session.QueuedRelayed > 0 || session.Compaction.Running() {
 		return true
 	}
 	if runtime.UnverifiedAgyTurn(session) {

@@ -97,6 +97,7 @@
   "next_start": "Start the server. Persona then waits for it and connects {machine} again. Starting may use the provider's credits.",
   "next_reconnect": "The server is running; only the connection is missing. Reconnect {machine}.",
   "next_link": "The server is running but Persona Link on {machine} didn't connect. Check that it starts with the system, then try again.",
+  "next_connect": "The server is running but Persona couldn't connect to {machine}. Check that it has finished starting and that its connection settings are still right, then try again.",
   "next_wait": "Nothing to do. Persona is bringing {machine} back.",
   "next_stopping": "The server is shutting down. It can be started once it has stopped.",
   "next_check": "The server's power state is unknown. Check again, or look in the provider's console.",

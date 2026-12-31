@@ -31,6 +31,31 @@ func BackgroundRunning(session proto.Session) bool {
 	return false
 }
 
+// LiveBackgroundWork reports whether session has active, non-stalled background work
+// (a running subagent or workflow, a non-shell blocking background task such as a monitor,
+// or a blocking shell without a stall onset).
+func LiveBackgroundWork(session proto.Session) bool {
+	for _, agent := range session.Subagents {
+		if agent.Running {
+			return true
+		}
+	}
+	for _, workflow := range session.Workflows {
+		if workflow.Running {
+			return true
+		}
+	}
+	for task := range session.BlockingBackground() {
+		if task.EndedAt != nil || task.Status != "" {
+			continue
+		}
+		if task.Kind != proto.BackgroundTaskKindShell || session.BackgroundStalledSince == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // SessionActive reports observed current work, never mere session existence or an unreleased to-do link.
 func SessionActive(session proto.Session) bool {
 	state := session.State
@@ -146,8 +171,16 @@ func AgyTerminalSession(c proto.Session) bool {
 }
 
 // UnverifiedAgyTurn reports a terminal-hosted Antigravity session whose active turn is not yet natively verified.
+// Active, non-stalled background work is natively evidenced from the transcript or companion rather than an
+// unverified terminal status, so a session kept working by live background work is not masked as unknown.
 func UnverifiedAgyTurn(c proto.Session) bool {
-	return AgyTerminalSession(c) && !c.NativeTurnVerified && (c.State == proto.StateWorking || c.State == proto.StateUnread)
+	if !AgyTerminalSession(c) || c.NativeTurnVerified {
+		return false
+	}
+	if c.State == proto.StateWorking && (c.BackgroundWorking || LiveBackgroundWork(c)) {
+		return false
+	}
+	return c.State == proto.StateWorking || c.State == proto.StateUnread
 }
 
 // AgentsListState is c's state as agents_list filters and sorts it: a silentRow or upstreamRow is

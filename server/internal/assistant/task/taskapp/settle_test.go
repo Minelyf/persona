@@ -861,6 +861,12 @@ func TestTaskAgentSettledWithLeftOverShells(t *testing.T) {
 		{"stalled shell, downgraded", with(bg(proto.StateUnread, started), func(c *proto.Session) { c.BackgroundStalledSince = stalled }), true, true},
 		{"stalled shell, raw row", with(bg("", started), func(c *proto.Session) { c.BackgroundStalledSince = stalled }), true, true},
 		{"a running shell", bg(proto.StateWorking, started), false, false},
+		{"unverified agy pane with active background shell", with(bg(proto.StateWorking, started), func(c *proto.Session) {
+			c.Agent, c.PaneID = "agy", "w1:p1"
+		}), false, false},
+		{"unverified agy pane with stalled background shell", with(bg(proto.StateUnread, started), func(c *proto.Session) {
+			c.Agent, c.PaneID, c.BackgroundStalledSince = "agy", "w1:p1", stalled
+		}), true, true},
 		{"a moved shell", bg(proto.StateWorking, moved), false, true},
 		{"a waiting shell", with(bg(proto.StateWorking, started), func(c *proto.Session) { c.BackgroundWaiting = true }), false, true},
 		{"a moved shell beside a running one", bg(proto.StateWorking, moved, started), false, false},

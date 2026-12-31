@@ -81,6 +81,50 @@ func TestAgentLiveRejectsStoppedRows(t *testing.T) {
 	}
 }
 
+func TestAgentLiveAgyTerminalBackgroundShellStates(t *testing.T) {
+	now := time.Now()
+	shell := proto.BackgroundTask{
+		ID:        "conv/task-1",
+		Kind:      proto.BackgroundTaskKindShell,
+		Command:   "pnpm typecheck",
+		StartedAt: now.Add(-20 * time.Second),
+	}
+	for name, c := range map[string]proto.Session{
+		"active background shell": {
+			Agent: "agy", PaneID: "w1:p1", Status: proto.StatusDone, State: proto.StateWorking,
+			BackgroundWorking: true, Background: []proto.BackgroundTask{shell}, UpdatedAt: now,
+		},
+		"waiting non-stalled background shell": {
+			Agent: "agy", PaneID: "w1:p1", Status: proto.StatusDone, State: proto.StateWorking,
+			BackgroundWorking: true, BackgroundWaiting: true, Background: []proto.BackgroundTask{shell}, UpdatedAt: now,
+		},
+		"waiting shell on raw unread agy row": {
+			Agent: "agy", PaneID: "w1:p1", Status: proto.StatusDone, State: proto.StateUnread,
+			BackgroundWaiting: true, Background: []proto.BackgroundTask{shell}, UpdatedAt: now,
+		},
+	} {
+		c.SessionID = "agy-w1-p1"
+		if !AgentLive(c, now, 30*time.Minute) {
+			t.Errorf("%s: active non-stalled background shell triggered unattended", name)
+		}
+	}
+	// Active non-waiting shell still blocks parking, staying consistent with AgentLive.
+	active := proto.Session{
+		SessionID: "agy-w1-p1", Agent: "agy", PaneID: "w1:p1", Status: proto.StatusDone, State: proto.StateWorking,
+		BackgroundWorking: true, Background: []proto.BackgroundTask{shell}, UpdatedAt: now,
+	}
+	if _, busy := taskapp.ParkPresence([]proto.Session{active}, active.SessionID, nil); !busy {
+		t.Fatal("active non-stalled background shell must still block parking")
+	}
+	// Genuinely stopped unverified agy terminal row without background work stays unattended.
+	stopped := proto.Session{
+		SessionID: "agy-w1-p1", Agent: "agy", PaneID: "w1:p1", Status: proto.StatusDone, State: proto.StateUnread, UpdatedAt: now,
+	}
+	if AgentLive(stopped, now, 30*time.Minute) {
+		t.Fatal("stopped unverified agy row without background work must not count as live")
+	}
+}
+
 func TestStartupGraceActive(t *testing.T) {
 	base := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

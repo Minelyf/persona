@@ -632,7 +632,7 @@ func (r *agyPaneRow) merge() {
 	if caps := r.drivenByHost(); caps != nil {
 		caps.QueueEdit, caps.QueueSendNow = proto.Bool(false), proto.Bool(true)
 	}
-	preview, listed := r.mergeCompanion(facts)
+	preview, compAt, listed := r.mergeCompanion()
 	if s.Capabilities != nil && s.Capabilities.Send && n.runtimes.agyPaneRenameConn(r.conversation, n.agyRootKnownFor(r.conversation), n.agyDataRoot()) != nil {
 		s.Capabilities.Rename = proto.Bool(true)
 	}
@@ -642,8 +642,7 @@ func (r *agyPaneRow) merge() {
 		// (agyscreenerror.go), read once for that input.
 		turn := u.Turn()
 		n.agyReadScreenError(r.id, r.a.PaneID, r.conversation, s.Status, turn, u.completeRead, now)
-		var screenErrs int64
-		turn, screenErrs = n.agyTurnScreenError(r.conversation, turn)
+		turn, screenErrs := n.agyTurnScreenError(r.conversation, turn)
 		u.SetTurn(turn)
 		// Rev changes whenever the transcript does (its size): the apps pull new items from the light revs event, which
 		// carries only changed rows (proto.Session.Rev, revsChanged). A pane whose transcript is not on this computer
@@ -668,6 +667,8 @@ func (r *agyPaneRow) merge() {
 		s.LastText = preview.Text()
 	}
 	if listed {
+		agy.MergeNewerBackground(s, compAt, u.ModTime(), u.background)
+		n.agyRuntimeTaskLogs(s, r.conversation, facts)
 		n.resolveAgyContextIn(s, r.conversation, facts)
 	} else {
 		n.mergeAgyTranscriptIn(s, r.conversation, facts)
@@ -685,18 +686,17 @@ func (r *agyPaneRow) merge() {
 }
 
 // mergeCompanion fills the row with what the companion lists for the same conversation, whose own row goes.
-func (r *agyPaneRow) mergeCompanion(facts *agyRound) (preview agyPreview, listed bool) {
+func (r *agyPaneRow) mergeCompanion() (preview agyPreview, updatedAt time.Time, listed bool) {
 	if r.runtimeID == "" {
-		return preview, false
+		return preview, time.Time{}, false
 	}
 	r.covers = r.runtimeID
 	row, preview, listed := r.n.runtimes.agyPaneRuntimeRow(r.runtimeID)
 	if !listed {
-		return agyPreview{}, false
+		return agyPreview{}, time.Time{}, false
 	}
 	agy.FillFromCompanion(&r.s, &row)
-	r.n.agyRuntimeTaskLogs(&r.s, r.conversation, facts)
-	return preview, true
+	return preview, row.UpdatedAt, true
 }
 
 func (r *agyPaneRow) decorated() {

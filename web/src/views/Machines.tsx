@@ -4,6 +4,7 @@
 // (docs/server/machines.md), and the quota cards (UsagePanel). "Add computer" (feature machines_add) adds one from here,
 // and a computer waiting to be confirmed (trust pending) says so on its card.
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { flushSync } from "react-dom";
 import { storedValue, storeValue } from "../lib/compatibility";
 import { lazyPage } from "../lib/lazy-page";
 import { useScrollMemory } from "../lib/scroll-memory";
@@ -13,7 +14,7 @@ import { t as tr } from "../i18n";
 import { canAddComputer, isPending, machineErrorText, neverConnected } from "../lib/add-computer";
 import { api, enc, errorText } from "../lib/api";
 import { readinessChanged } from "../lib/readiness";
-import { bindingOf, stateWord, useCloudStore, vendorLabel } from "../lib/cloud-hosts";
+import { bindingOf, readBinding, stateWord, useCloudStore, vendorLabel } from "../lib/cloud-hosts";
 import type { CloudBinding } from "../lib/extension-wire";
 import "./machines/machine-views.css";
 import { ENGINE_SECTION_ID } from "./machines/engine-anchor";
@@ -39,6 +40,7 @@ import { Button, cx, EASE, IconButton, Loading, Menu, Pill, toast, useMenu } fro
 import { askConfirm } from "../ui/confirm";
 import { Icon } from "../ui/icons";
 import { NARROW, useMedia } from "../ui/media-query";
+import { returnFocus } from "../ui/overlay";
 import { Empty } from "./assistant/empty";
 import { lazyDialog, lazyOverlay } from "./LazyOverlay";
 import type { PendingComputer } from "./machines/AddComputer";
@@ -201,11 +203,30 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   }, []);
 
   // a rented computer may be powered off, where asking it to reconnect does nothing: its sheet has what brings it back
-  const cloudBindings = useRef(cloud);
-  cloudBindings.current = cloud;
-  const bringBack = useCallback((id: string) => {
-    if (bindingOf(cloudBindings.current, id)) openAlert(id, "offline");
-    else void reconnect(id);
+  // Each computer asks once at a time and is freed by its own end. The ref also stops a press before the card is drawn busy.
+  const asking = useRef(new Set<string>());
+  const [reconnecting, setReconnecting] = useState<ReadonlySet<string>>(new Set());
+  // A busy button is disabled, which takes the focus off it. The last one pressed gets it back once it is free, unless the
+  // focus was moved meanwhile. That comes before the sheet opens, which gives the focus back to where it found it.
+  const lastPressed = useRef<HTMLElement | null>(null);
+  const bringBack = useCallback(async (id: string, button: HTMLElement) => {
+    if (asking.current.has(id)) return;
+    asking.current.add(id);
+    if (document.activeElement === button) lastPressed.current = button;
+    setReconnecting(new Set(asking.current));
+    let bound = false;
+    try {
+      bound = !!(await readBinding(id));
+      if (!bound) await reconnect(id);
+    } finally {
+      asking.current.delete(id);
+      flushSync(() => setReconnecting(new Set(asking.current)));
+      if (lastPressed.current === button) {
+        lastPressed.current = null;
+        returnFocus(button, button);
+      }
+    }
+    if (bound) openAlert(id, "offline");
   }, [openAlert, reconnect]);
 
   // It is mine / Not mine for a computer waiting to be confirmed; the hub's next machines push shows the result.
@@ -388,6 +409,7 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 route={routeText(m, machines)}
                 canAdd={canAdd}
                 answering={answering === m.id}
+                reconnecting={reconnecting.has(m.id)}
                 onReconnect={bringBack}
                 onAnswer={answer}
                 onAddAgain={addAgain}
@@ -450,7 +472,8 @@ type CardProps = {
   route: string;
   canAdd: boolean;
   answering: boolean;
-  onReconnect: (id: string) => void;
+  reconnecting: boolean;
+  onReconnect: (id: string, button: HTMLElement) => void;
   onAnswer: (m: { id: string; name: string }, what: "confirm" | "reject") => Promise<void>;
   onAddAgain: (again: PendingComputer) => void;
   /** Its manager's name when that manager is offline (several managers): why it is offline, and no Reconnect. */
@@ -476,7 +499,7 @@ type AgentsKnown = "yes" | "loading" | "failed";
 // One computer's card. It is memoized and gets its own computer's agents as numbers: a change to another computer's
 // agents leaves its props as they were, so it (and its Spark, MachineDeploy) does not render again. Nor does a
 // machines push that only moved last_seen on (sameCard).
-const MachineCard = memo(function MachineCard({ m, onlyComputer, index, metrics: mm, hub, route, canAdd, answering, onReconnect, onAnswer, onAddAgain, managerOffline, hostedManagers, agents, working, needsYou, waitingSid, known, launcherIssues, onAlert, cloud }: CardProps) {
+const MachineCard = memo(function MachineCard({ m, onlyComputer, index, metrics: mm, hub, route, canAdd, answering, reconnecting, onReconnect, onAnswer, onAddAgain, managerOffline, hostedManagers, agents, working, needsYou, waitingSid, known, launcherIssues, onAlert, cloud }: CardProps) {
   const detail = { name: "machine" as const, mid: m.id };
   const waiting: Route = waitingSid ? { name: "session", mid: m.id, sid: waitingSid } : detail;
   const deployment = machineDeployment(m);
@@ -534,7 +557,7 @@ const MachineCard = memo(function MachineCard({ m, onlyComputer, index, metrics:
         </div>
         {!m.online && !expectedDisconnect && !pending && !managerOffline && (
           /* host-owned offline machine reconnect control */
-          <Button tone="secondary" icon="retry" onClick={() => onReconnect(m.id)}>
+          <Button tone="secondary" icon="retry" busy={reconnecting} onClick={(e) => onReconnect(m.id, e.currentTarget)}>
             {t("machines.reconnect")}
           </Button>
         )}

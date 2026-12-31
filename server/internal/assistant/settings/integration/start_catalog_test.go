@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	publishingtest "github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -89,6 +90,9 @@ func (launchCatalogDevices) NodeAnnounced(_, capability string) bool {
 }
 
 func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
+	if _, ok := builtinext.LookupProgram(webpublishadapt.ID); !ok {
+		t.Skip("web-publishing built-in is retired in this build")
+	}
 	const machine, space = "server", "catalog-work"
 	ctx := t.Context()
 	store := publishingtest.Database(t)

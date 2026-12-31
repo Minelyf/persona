@@ -164,11 +164,28 @@ func TestMarketHandoffWaitsForAPermissionTheBuiltinGained(t *testing.T) {
 	for _, id := range []string{"second-opinion", "weekly-review"} {
 		t.Run(id, func(t *testing.T) {
 			ctx := t.Context()
-			h, current, market, rec := realAutoHandoffHub(t, id, true)
-			store := h.store.(*marketTestStore)
-			raw, err := os.ReadFile(filepath.Join("../../extensions", id, "manifest.json"))
+			raw, err := os.ReadFile(filepath.Join("../modules/all/retired_manifests", id+".json"))
 			if err != nil {
 				t.Fatal(err)
+			}
+			h, _, _ := marketHub(t)
+			h.SyncModules(moduleswitch.Set{})
+			store := &marketTestStore{extensionStore: newExtensionStore()}
+			h.store = store
+			h.opts.Store = store
+			marketRaw, err := os.ReadFile(filepath.Join("../../../extensions", id, "persona-extension.json"))
+			if err != nil {
+				t.Fatalf("read market manifest %s: %v", id, err)
+			}
+			market, err := extension.Parse(marketRaw)
+			if err != nil {
+				t.Fatalf("parse market manifest %s: %v", id, err)
+			}
+			key := newMarketKey(t)
+			useOfficialMarket(t, "github:example/plugins", key.text)
+			rec := extension.MarketRecord{
+				ID: "official", Spec: extension.Official.Spec,
+				Signature: extension.MarketSignature{State: extension.SigSigned, KeyID: keyIDText(t, key.text)},
 			}
 			var older map[string]any
 			if err := json.Unmarshal(raw, &older); err != nil {
@@ -187,19 +204,18 @@ func TestMarketHandoffWaitsForAPermissionTheBuiltinGained(t *testing.T) {
 			start := func(manifest []byte) *extension.Registry {
 				return restartWithBuiltin(t, h, id, builtinext.StandardExtension{Module: id, Subcommand: id, Manifest: manifest, AutoHandoff: true})
 			}
-			store.mu.Lock()
-			delete(store.rows, id)
-			store.mu.Unlock()
 			reg := start(olderRaw)
 			if err := reg.SetEnabled(ctx, id, true, "test"); err != nil {
 				t.Fatal(err)
 			}
 			saved := reg.SnapshotExact(id).Record
+			var currentManifest struct{ Version string }
+			_ = json.Unmarshal(raw, &currentManifest)
 
 			reg = start(raw)
 			p := reg.SnapshotExact(id)
 			if p.PendingBuiltin == nil || !p.Record.Enabled || p.Problem != "" || !p.Record.UpdatedAt.Equal(saved.UpdatedAt) ||
-				p.Record.Version != current.Record.Version {
+				p.Record.Version != currentManifest.Version {
 				t.Fatalf("not running on the older grant: pending=%v record=%+v problem=%q", p.PendingBuiltin != nil, p.Record, p.Problem)
 			}
 			d := h.extensions.detail(ctx, p)

@@ -172,8 +172,10 @@ func moduleRoot(test *testing.T, program string) string {
 	wd, err := os.Getwd()
 	Check(test, err)
 	for dir := wd; ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "extensions", program)); err == nil {
-			return dir
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, "..", "extensions", program)); err == nil {
+				return dir
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -181,7 +183,7 @@ func moduleRoot(test *testing.T, program string) string {
 		}
 	}
 	test.Fatalf("module root not found: searched for %s under %s and every parent directory",
-		filepath.Join("extensions", program), wd)
+		filepath.Join("..", "extensions", program), wd)
 	return ""
 }
 

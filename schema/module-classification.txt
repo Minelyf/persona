@@ -56,23 +56,13 @@ module outbound-style
 module proposal-brief
 module captures
 # Module roots, standard extensions and portable driver clients.
-go server/extensions/briefing briefing
-go server/extensions/cache-monitor cache-monitor
-go server/extensions/deepseek-speech deepseek-speech
 go server/extensions/engines-extra/... engines-extra
 go server/extensions/github/... github
 go server/extensions/imessage/... imessage
 go server/extensions/knowledge-history/... knowledge-history
 go server/extensions/lark/... lark
 go server/extensions/mail/... mail
-go server/extensions/openai-speech openai-speech
-go server/extensions/outbound-style/... outbound-style
-go server/extensions/proposal-brief/... proposal-brief
 go server/extensions/recording/... recording
-go server/extensions/second-opinion second-opinion
-go server/extensions/volc/... volc
-go server/extensions/web-publishing web-publishing
-go server/extensions/weekly-review weekly-review
 go server/internal/modules/*/... *
 go server/internal/node/agentexec/bridgehub core
 go server/internal/modules/all core
@@ -91,9 +81,6 @@ go sdk/go/kbdoc core
 go sdk/go/mailwire core
 go sdk/go/textfmt core
 go sdk/go/wire core
-go server/cmd/briefing briefing
-go server/cmd/deepseek-speech deepseek-speech
-go server/cmd/openai-speech openai-speech
 go server/cmd/password-wasm core
 go server/cmd/persona-carrier core
 go server/cmd/persona-hub core
@@ -103,11 +90,7 @@ go server/cmd/persona-memory-eval core
 go server/cmd/persona-node core
 go server/cmd/persona-sandbox-init core
 go server/cmd/personad core
-go server/cmd/second-opinion second-opinion
 go server/cmd/voicelint core
-go server/cmd/volc volc
-go server/cmd/web-publishing web-publishing
-go server/cmd/weekly-review weekly-review
 go server/internal/acceptloop core
 go server/internal/actionbatch core
 go server/internal/agentdesc core

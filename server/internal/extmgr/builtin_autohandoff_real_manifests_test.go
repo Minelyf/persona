@@ -19,21 +19,11 @@ import (
 // extensions/<id>/persona-extension.json through the real market-upgrade
 // predicates.
 var autohandoffMarketIDs = []string{
-	"briefing",
-	"cache-monitor",
-	"deepseek-speech",
 	githubHandoffID,
 	imessageExtensionID,
 	"knowledge-history",
 	mailID,
-	"openai-speech",
-	"outbound-style",
-	"proposal-brief",
 	"recording",
-	"second-opinion",
-	"volc",
-	"web-publishing",
-	"weekly-review",
 }
 
 // autohandoffConsentOnly lists the packages whose published manifest asks for
@@ -47,8 +37,6 @@ var autohandoffConsentOnly = map[string]bool{
 	// projected empty; the standalone node package asks for machines:read and
 	// the node's files/macOS-privacy permissions through normal consent.
 	imessageExtensionID: true,
-	// The market package adds assistant tools absent from the built-in grant.
-	"weekly-review": true,
 }
 
 // realAutoHandoffHub registers one real standard built-in with the requested

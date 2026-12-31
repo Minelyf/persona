@@ -4,7 +4,7 @@ For owners with a DeepSeek API key: one key covers hub meeting transcription, di
 
 Who it serves: everyday owners who already use DeepSeek and want one key for transcription, read-aloud and calls without configuring a cascade of services. The form stays short (API Key, read-aloud voice, call chat model); the chat address, separate chat key, request headers, extra request parameters and the pause/window tuning live under **Advanced**.
 
-Code: `server/extensions/deepseek-speech` owns the manifest, trilingual translations, HTTP/WebSocket handlers, VAD chunking and unit tests. `server/cmd/deepseek-speech` packages the same program independently. `server/internal/modules/all/deepseek_speech.go` registers it as a built-in standard extension (`builtinext.RegisterStandard`), gated by `!persona_without_deepseek_speech && !persona_core_only`. `server/internal/extmgr/voice_extension.go` hands its settings and key to the built-in voice extension, and `server/internal/modules/voice/deepseek_wire.go` builds the call upstream.
+Code: `extensions/deepseek-speech` owns the standalone manifest, trilingual translations, HTTP/WebSocket handlers, VAD chunking and unit tests (the bundled copy was retired in #51770). `server/internal/extmgr/voice_extension.go` hands its settings and key to the built-in voice extension, and `server/internal/modules/voice/deepseek_wire.go` builds the call upstream.
 
 ## Setting it up
 
@@ -24,7 +24,7 @@ A fresh host registers the built-in extension switched off (`EnabledByDefault: f
 | `speech` | `deepseek` | Reading meeting answers aloud |
 | `ui` (`extension_page`) | `status` | **Connection and Test**: last outcome for recognition and synthesis plus **Test Connection** |
 
-The built-in program is `personad deepseek-speech` (and `persona-manager deepseek-speech`), speaking extension protocol 1 via `sdk/go/ext` and serving HTTP on its Unix socket. The standalone binary (`server/cmd/deepseek-speech`) runs the same program.
+The standalone program in `extensions/deepseek-speech` speaks extension protocol 1 via `sdk/go/ext` and serves HTTP on its Unix socket.
 
 ### Configuration fields
 
@@ -112,7 +112,7 @@ The provider appears in the call model list alongside Volcengine and other provi
 
 ## Tests
 
-- `server/extensions/deepseek-speech`: unit and WebSocket tests against local `httptest` mock endpoints covering form defaults and clamping, WAV encoding, ASR multipart and response parsing, error classification without leaking the key, TTS request shape and PCM streaming, billing-character limits, VAD splitting, max utterance window, `flush`, `seek`, `end`, replay windows and retries, `settings.check`, and the `status` page.
+- `extensions/deepseek-speech`: unit and WebSocket tests against local `httptest` mock endpoints covering form defaults and clamping, WAV encoding, ASR multipart and response parsing, error classification without leaking the key, TTS request shape and PCM streaming, billing-character limits, VAD splitting, max utterance window, `flush`, `seek`, `end`, replay windows and retries, `settings.check`, and the `status` page.
 - `server/internal/extmgr`: manifest and trilingual locale checks, module switch gating, default-off registration, the no-key setup state, and `PERSONA_VOICE_DEEPSEEK_CONFIG` handing the extension's settings and key to the voice extension.
 - `server/internal/modules/voice`: the provider built from `PERSONA_VOICE_DEEPSEEK_CONFIG` has the expected fields and appears in the model list next to Volcengine.
 - `server/internal/modules/all`: `TestDeepSeekSpeechStandardRegistration` and `TestEverySeamFollowsTheSwitch` verify build-tag registration and runtime module switch gating.

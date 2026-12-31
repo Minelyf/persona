@@ -13,11 +13,15 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 func TestWebPublishingLegacySwitchThroughAssistant(test *testing.T) {
 	const id = "web-publishing"
+	if _, ok := builtinext.LookupProgram(id); !ok {
+		test.Skip("web-publishing built-in is retired in this build")
+	}
 	ctx := test.Context()
 	service, _, store, _ := startBuiltinSettings(test, db.ModuleSwitch{Disabled: []string{id}}, settings.BuiltinModuleAliases())
 	check := func(method, body string, enabled bool) {

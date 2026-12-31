@@ -1,4 +1,4 @@
-//go:build !persona_without_recording && !persona_without_openai_speech && !persona_without_task_workspace && !persona_core_only
+//go:build !persona_without_recording && !persona_without_task_workspace && !persona_core_only
 
 package all
 

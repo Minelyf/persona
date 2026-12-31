@@ -19,21 +19,11 @@ import (
 // U3-1) opted the first 14 in, and Wave C6 (#36339) adds recording now that
 // extensions/recording/ ships as a standalone official package.
 var publishedAutoHandoffExtensions = []string{
-	"briefing",
-	"cache-monitor",
-	"deepseek-speech",
 	"github",
 	"imessage",
 	"knowledge-history",
 	"mail",
-	"openai-speech",
-	"outbound-style",
-	"proposal-brief",
 	"recording",
-	"second-opinion",
-	"volc",
-	"web-publishing",
-	"weekly-review",
 }
 
 // githubCILogHost is the one network destination the approved GitHub A2

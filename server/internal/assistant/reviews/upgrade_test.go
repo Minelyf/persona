@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	weeklyreview "github.com/nwverse/persona/server/extensions/weekly-review"
 	"github.com/nwverse/persona/server/internal/assistant/appointments"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -26,16 +28,82 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 )
 
+var (
+	weeklyTestManifestOnce sync.Once
+	weeklyTestManifestData []byte
+	weeklyTestLocales      map[string][]byte
+	weeklyTestBinPath      string
+	weeklyTestBuildErr     error
+)
+
+func ensureWeeklyTestProgram() error {
+	weeklyTestManifestOnce.Do(func() {
+		extDir, err := filepath.Abs("../../../../extensions/weekly-review")
+		if err != nil {
+			weeklyTestBuildErr = err
+			return
+		}
+		tmpDir, err := os.MkdirTemp("", "weekly-review-test-*")
+		if err != nil {
+			weeklyTestBuildErr = err
+			return
+		}
+		bin := filepath.Join(tmpDir, WeeklyID)
+		args := []string{"build"}
+		if raceEnabled {
+			args = append(args, "-race")
+		}
+		cmd := exec.Command("go", append(args, "-o", bin, ".")...)
+		cmd.Dir = extDir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			weeklyTestBuildErr = fmt.Errorf("build extensions/weekly-review: %w: %s", err, out)
+			return
+		}
+		weeklyTestBinPath = bin
+		// Use the frozen retired manifest for built-in registry simulation so legacy grant parity holds.
+		manifest, err := os.ReadFile("../../modules/all/retired_manifests/weekly-review.json")
+		if err != nil {
+			weeklyTestBuildErr = err
+			return
+		}
+		weeklyTestManifestData = manifest
+		weeklyTestLocales = map[string][]byte{}
+		for _, lang := range []string{"en", "zh-Hans", "ja"} {
+			raw, err := os.ReadFile(filepath.Join(extDir, extension.L10nDir, lang+".json"))
+			if err != nil {
+				weeklyTestBuildErr = err
+				return
+			}
+			weeklyTestLocales[lang] = raw
+		}
+	})
+	return weeklyTestBuildErr
+}
+
+func runWeeklyTestChild(ctx context.Context, _ string) error {
+	if err := ensureWeeklyTestProgram(); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, weeklyTestBinPath)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = os.Environ()
+	return cmd.Run()
+}
+
 func TestMain(main *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == WeeklyID {
-		if err := weeklyreview.Run(context.Background(), "dev"); err != nil {
+		if err := runWeeklyTestChild(context.Background(), "dev"); err != nil {
 			panic(err)
 		}
 		return
 	}
 	extension.Official = extension.OfficialMarket{}
 	digestNow = func() time.Time { return time.Date(2026, time.October, 24, 20, 0, 0, 0, time.UTC) }
-	builtinext.RegisterStandard(builtinext.StandardExtension{Module: WeeklyID, Subcommand: WeeklyID, Manifest: weeklyreview.Manifest, Locales: weeklyreview.Locales, Run: weeklyreview.Run})
+	if err := ensureWeeklyTestProgram(); err != nil {
+		panic(err)
+	}
+	builtinext.RegisterStandard(builtinext.StandardExtension{Module: WeeklyID, Subcommand: WeeklyID, Manifest: weeklyTestManifestData, Locales: weeklyTestLocales, Run: runWeeklyTestChild})
 	os.Exit(dbtest.Main(main))
 }
 
@@ -80,7 +148,7 @@ func putLegacy(test *testing.T, database *db.DB, key string, value any) {
 func weeklyRegistry(test *testing.T, database *db.DB) *extension.Registry {
 	test.Helper()
 	registry := extension.NewRegistry(test.TempDir(), database, nil, 0)
-	manifest, err := extension.Parse(weeklyreview.Manifest)
+	manifest, err := extension.Parse(weeklyTestManifestData)
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -220,7 +288,7 @@ func TestWeeklyUpgradeNameCollision(test *testing.T) {
 			database := reviewDatabase(test)
 			putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`{"id":"2026-W40","state":"ready"}`))
 			row := extension.Record{ID: collision.id, StorageID: collision.storageID, Aliases: collision.aliases,
-				Source: extension.SourceInstalled, Manifest: weeklyreview.Manifest, InstalledAt: time.Now().UTC(),
+				Source: extension.SourceInstalled, Manifest: weeklyTestManifestData, InstalledAt: time.Now().UTC(),
 				BuiltinPredecessor: collision.predecessor, Origin: "market:other/" + collision.id, MarketKey: "untrusted"}
 			if err := database.PutExtension(ctx, row); err != nil {
 				test.Fatal(err)
@@ -247,7 +315,7 @@ func TestWeeklyUpgradeVerifiedPredecessor(test *testing.T) {
 	previous := extension.Official
 	test.Cleanup(func() { extension.Official = previous })
 	extension.Official = extension.OfficialMarket{SigningKey: "trusted"}
-	row := extension.Record{ID: WeeklyID, Source: extension.SourceInstalled, Manifest: weeklyreview.Manifest,
+	row := extension.Record{ID: WeeklyID, Source: extension.SourceInstalled, Manifest: weeklyTestManifestData,
 		InstalledAt: time.Now().UTC(), BuiltinPredecessor: true, Origin: "market:catalog/" + WeeklyID, MarketKey: "trusted"}
 	if err := database.PutExtension(ctx, row); err != nil {
 		test.Fatal(err)

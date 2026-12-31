@@ -37,6 +37,9 @@ func monitorManifest(test *testing.T) []byte {
 
 func monitorManager(test *testing.T, saved db.ModuleSwitch) *Manager {
 	test.Helper()
+	if _, ok := builtinext.LookupProgram(monitorID); !ok {
+		test.Skip("cache-monitor built-in is retired in this build")
+	}
 	store := isolatedExtensionStore(test)
 	lease, err := store.AcquireManagerWriterLease(test.Context(), "usage-test", 5*time.Minute)
 	if err != nil || lease == nil {

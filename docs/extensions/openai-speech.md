@@ -4,7 +4,7 @@ For owners who run a local speech server (such as Whisper, Speaches, Kokoro, or 
 
 Who it serves: everyday owners and self-hosters who want to connect local or OpenAI-compatible speech services without locking into a single hosted vendor. Primary settings stay concise (server URL, model, voice, and read-aloud toggle); language hint and pause/window tuning live under **Advanced**.
 
-Code: `server/extensions/openai-speech` owns the manifest, trilingual translations, HTTP/WebSocket handlers, VAD chunking, and unit tests. `server/cmd/openai-speech` packages the same program independently. `server/internal/modules/all/openai_speech.go` registers it as a built-in standard extension (`builtinext.RegisterStandard`), gated by `!persona_without_openai_speech && !persona_core_only`.
+Code: `extensions/openai-speech` owns the standalone manifest, trilingual translations, HTTP/WebSocket handlers, VAD chunking, and unit tests (the bundled copy was retired in #51770).
 
 ## Setting it up
 
@@ -26,7 +26,7 @@ A fresh host registers the built-in extension switched off (`EnabledByDefault: f
 | `speech` | `openai` | Reading meeting answers aloud |
 | `ui` (`extension_page`) | `status` | **Connection and Test**: last outcome for recognition and synthesis plus **Test Connection** |
 
-The built-in program is `personad openai-speech` (and `persona-manager openai-speech`), speaking extension protocol 1 via `sdk/go/ext` and serving HTTP on its Unix socket. The standalone binary (`server/cmd/openai-speech`) runs the same program.
+The standalone program in `extensions/openai-speech` speaks extension protocol 1 via `sdk/go/ext` and serves HTTP on its Unix socket.
 
 ### Configuration fields
 
@@ -78,7 +78,7 @@ The `speech` contribution `openai` serves protocol 1:
 
 ## Tests
 
-- `server/extensions/openai-speech`: unit and WebSocket tests against local `httptest` mock endpoints covering URL normalization, WAV encoding, keyless and keyed requests, glossary prompt, language hint, live VAD splitting, max utterance window splitting, `flush`, `seek`, `end`, replay windows and retries, TTS streaming and WAV stripping, HTTP error classification, `settings.check`, and the `status` page.
+- `extensions/openai-speech`: unit and WebSocket tests against local `httptest` mock endpoints covering URL normalization, WAV encoding, keyless and keyed requests, glossary prompt, language hint, live VAD splitting, max utterance window splitting, `flush`, `seek`, `end`, replay windows and retries, TTS streaming and WAV stripping, HTTP error classification, `settings.check`, and the `status` page.
 - `server/internal/extmgr`: `TestNoOpenAISpeechWithoutItsModule`, `TestOpenAISpeechManifestAndLocales`, and `TestOpenAISpeechSetupAndSpeechRelay` verify manifest parsing, trilingual locales, module switch gating, default-off registration, keyless `settings.check`, `/transcription/openai/info`, and relayed `/speech/openai/speak`.
 - `server/internal/modules/all`: `TestOpenAISpeechStandardRegistration` and `TestEverySeamFollowsTheSwitch` verify build-tag registration and runtime module switch gating.
 - Web unit tests in `web/src/modules/voice/chat/VoiceCall.test.tsx` and `web/src/modules/recording/meetings/MeetingsPage.test.tsx` verify the secondary Settings navigation action on speech setup offers.

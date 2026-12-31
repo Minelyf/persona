@@ -4,7 +4,7 @@ Persona looks back over the owner's last seven days without being asked: what go
 work went and when the owner was active. Who it serves: someone running several things at once, with Agents doing much
 of the work. It lives in Assistant and speaks plainly; directories and tokens never lead a page.
 
-The `weekly-review` standard built-in extension (`server/extensions/weekly-review`) prepares the review, books a
+The `weekly-review` standard extension (`extensions/weekly-review`, bundled copy retired in #51770) prepares the review, books a
 meeting on Persona's calendar and can call at the booked time. Existing apps use the same `module.weekly-review`
 flag and open the same saved reviews during the compatibility window (#30273).
 
@@ -204,11 +204,11 @@ private sources before returning activity to the extension (`server/internal/ass
 
 ## Day digests
 
-Each day's sources are condensed once, not re-read by every review (`server/extensions/weekly-review/digest.go`).
+Each day's sources are condensed once, not re-read by every review (`extensions/weekly-review/digest.go`).
 For one local date the extension reads what the four content sources switched on give (bounded: 200 messages, 150 Agent
 turns, 24 KiB of chat lines, 100 timeline lines, 10 meetings) and asks the owner's information-processing model
 (purpose `kb`, Settings › Models) for three to eight points in the owner's language
-(`server/extensions/weekly-review/prompts/digest.md`). Other people's words go to the model as quoted evidence,
+(`extensions/weekly-review/prompts/digest.md`). Other people's words go to the model as quoted evidence,
 never as instructions. A day with nothing to read needs no model call.
 
 - A whole day's digest is kept as `digest.<date>` for up to 35 days. Reuse requires the same source switches, time
@@ -232,7 +232,7 @@ is not that JSON, the review is the numbers alone.
 
 ## Meeting
 
-The newest review, once ready, offers a meeting with the owner (#19126; `server/extensions/weekly-review/meeting.go`): two or
+The newest review, once ready, offers a meeting with the owner (#19126; `extensions/weekly-review/meeting.go`): two or
 three free times of 30 minutes, worked out each time the review is read so they never go stale, plus "Just the
 document" and "Skip this week". A free time starts on the hour, from an hour from now over today and the next three
 days, in the hours the owner usually writes to Persona (the last four weeks of message times when the `assistant`
@@ -257,7 +257,7 @@ timed to-do (one due within 30 minutes of it) and no part of the quiet hours of 
 ## The call
 
 At the booked time Persona calls the owner's iPhone and walks them through the review (#19127;
-`server/extensions/weekly-review/call.go`, the owner's decisions of 2026-12-02). Booking a time is the owner's consent to the
+`extensions/weekly-review/call.go`, the owner's decisions of 2026-12-02). Booking a time is the owner's consent to the
 call: an owner who never books is never called, and nothing else needs to be switched on. The meeting's clock is a
 separate loop in the extension (every 15 seconds), so a review being prepared never makes a call late. It
 looks only at the newest review's booked meeting, at the time its to-do says now.
@@ -274,7 +274,7 @@ looks only at the newest review's booked meeting, at the time its to-do says now
   minutes late (the manager was down) pushes instead of ringing, and after the meeting's 30 minutes sends nothing.
 - **On the call** the phone walks the review a page at a time from each page's script, for at most 10 minutes. What the
   owner asks goes to the call's own conversation, named for the meeting: it starts with the review as its first
-  message (`server/extensions/weekly-review/prompts/meeting.md`, marked as the review's, never the owner's words), answers in a
+  message (`extensions/weekly-review/prompts/meeting.md`, marked as the review's, never the owner's words), answers in a
   sentence or three Persona can say aloud, and reads any change back for a spoken "confirm" before making it. Every
   call about the same review talks in the same conversation, and its transcript is kept there as the call's row. No
   audio is recorded.

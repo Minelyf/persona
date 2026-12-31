@@ -1,4 +1,4 @@
-//go:build !persona_core_only && persona_without_briefing && persona_without_knowledge_history && persona_without_second_opinion && persona_without_web_publishing
+//go:build !persona_core_only && persona_without_knowledge_history
 
 package all
 

@@ -81,7 +81,7 @@ Failed, TimedOut, http, run = smoke.Failed, smoke.TimedOut, smoke.http, smoke.ru
 RECORDING_ID = "6f1c2a3b-0000-4000-8000-00000000e2e1"
 SERVER = {
     "voice": {"extensions": ["voice"], "routes": ["/api/v1/extensions/voice/-/assistant-data"]},
-    "volc": {"extensions": ["volc"], "routes": ["/api/v1/extensions/volc/-/assistant-data"]},
+    "volc": {},
     # Legacy built-in server/internal/modules/health was retired (#42426); live Health runs through the
     # claimed standalone extensions/health package while Core keeps permanent read-only history routes.
     "health": {},

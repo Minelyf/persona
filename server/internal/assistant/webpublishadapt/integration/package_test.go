@@ -1,5 +1,3 @@
-//go:build persona_core_only || persona_without_web_publishing
-
 package integration_test
 
 import (

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"reflect"
 	"runtime"
 	"slices"
 	"testing"
@@ -178,14 +177,12 @@ func TestOutboundProviderPrepareUnknownCodeHasNoHint(t *testing.T) {
 func TestOutboundHintsFromManifests(t *testing.T) {
 	cases := []struct {
 		id       string
-		server   string
 		market   string
 		surfaces []string
 		hints    map[string]string
 	}{
 		{
 			id:       "outbound-style",
-			server:   "../../../extensions/outbound-style/manifest.json",
 			market:   "../../../../extensions/outbound-style/persona-extension.json",
 			surfaces: []string{"message"},
 			hints: map[string]string{
@@ -195,7 +192,6 @@ func TestOutboundHintsFromManifests(t *testing.T) {
 		},
 		{
 			id:       "proposal-brief",
-			server:   "../../../extensions/proposal-brief/manifest.json",
 			market:   "../../../../extensions/proposal-brief/persona-extension.json",
 			surfaces: []string{"document"},
 			hints: map[string]string{
@@ -205,13 +201,13 @@ func TestOutboundHintsFromManifests(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
-			serverRaw, err := os.ReadFile(tc.server)
+			marketRaw, err := os.ReadFile(tc.market)
 			if err != nil {
-				t.Fatalf("read bundled manifest: %v", err)
+				t.Fatalf("read market manifest: %v", err)
 			}
-			m, err := extension.Parse(serverRaw)
+			m, err := extension.Parse(marketRaw)
 			if err != nil {
-				t.Fatalf("bundled manifest must validate: %v", err)
+				t.Fatalf("market manifest must validate: %v", err)
 			}
 			items := (&extension.Extension{Manifest: m}).OutboundItems()
 			if len(items) != 1 {
@@ -228,21 +224,6 @@ func TestOutboundHintsFromManifests(t *testing.T) {
 				if want, ok := tc.hints[declared.Code]; !ok || declared.Hint != want {
 					t.Fatalf("declaration %+v does not match %v", declared, tc.hints)
 				}
-			}
-
-			// The market source manifest derives the packaged one; compare the
-			// outbound declaration so the two copies cannot drift.
-			marketRaw, err := os.ReadFile(tc.market)
-			if err != nil {
-				t.Fatalf("read market manifest: %v", err)
-			}
-			mm, err := extension.Parse(marketRaw)
-			if err != nil {
-				t.Fatalf("market manifest must validate: %v", err)
-			}
-			marketItems := (&extension.Extension{Manifest: mm}).OutboundItems()
-			if !reflect.DeepEqual(marketItems, items) {
-				t.Fatalf("market and bundled outbound items differ:\nmarket=%+v\nbundled=%+v", marketItems, items)
 			}
 
 			// End-to-end binding through the provider adapter for a real code.
@@ -276,7 +257,7 @@ func TestOutboundHintsInstalledOrAbsent(t *testing.T) {
 		t.Fatalf("absent build must list no outbound contributors, got %+v", got)
 	}
 
-	raw, err := os.ReadFile("../../../extensions/proposal-brief/manifest.json")
+	raw, err := os.ReadFile("../../../../extensions/proposal-brief/persona-extension.json")
 	if err != nil {
 		t.Fatal(err)
 	}

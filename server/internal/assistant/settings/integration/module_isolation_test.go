@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -19,6 +20,12 @@ func TestModuleDamagedInstallationPostgres(t *testing.T) {
 	ctx := t.Context()
 	const broken = "second-opinion"
 	const healthy = "cache-monitor"
+	if _, ok := builtinext.LookupProgram(broken); !ok {
+		t.Skip("second-opinion built-in is retired in this build")
+	}
+	if _, ok := builtinext.LookupProgram(healthy); !ok {
+		t.Skip("cache-monitor built-in is retired in this build")
+	}
 	aliases := []string{broken, healthy}
 	service, _, store, stop := startBuiltinSettings(t, db.ModuleSwitch{}, aliases)
 	// Fresh built-ins are memory-only. Make the first valid owner switch so this test can corrupt a real

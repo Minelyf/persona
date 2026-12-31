@@ -7,7 +7,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A bot whose folder a rule of its computer's blocks is handled in the app it runs in alone (#51007, docs/protocol/protocol.md "A
@@ -104,7 +103,7 @@ func (d *Devices) heldEndedByBlock(machine string) (sessions []string) {
 }
 
 // refuseBlockedBot refuses a call about such a chat, before anything of it goes to the node or is kept to go later. One about a session that
-// nobody is given as nobody knows whose it is (withholds) is answered as for one that is not there.
+// nobody is given as nobody knows whose it is is answered as for one that is not there (refuseUnknownOwner).
 func (m *Machine) refuseBlockedBot(ctx context.Context, method string, params any) error {
 	if !proto.RefusedForBlockedBot(method) || !m.blocksFolder(ctx, "") {
 		return nil
@@ -112,8 +111,10 @@ func (m *Machine) refuseBlockedBot(ctx context.Context, method string, params an
 	if slices.ContainsFunc(proto.SessionsOfCall(params), func(session string) bool { return m.blockedBotChat(ctx, session) }) {
 		return proto.BotBlockedRefusal(i18n.T(i18n.From(ctx), "rpc-errors.bot_blocked"))
 	}
-	if slices.ContainsFunc(proto.SessionsOfCall(params), func(session string) bool { return m.withholds(ctx, session) }) {
-		return &rpc.Error{Code: proto.CodeNotFound, Message: i18n.T(i18n.From(ctx), "assistant-session_review.no_session")}
+	for _, session := range proto.SessionsOfCall(params) {
+		if err := m.refuseUnknownOwner(ctx, session); err != nil {
+			return err
+		}
 	}
 	return nil
 }

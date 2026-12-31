@@ -6,10 +6,12 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcawire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -49,6 +51,87 @@ func AboutChats(ctx context.Context, method string, raw json.RawMessage, path fu
 	return nil, err, err != nil
 }
 
+// blockedChats are the chats that the book at path has as a bot's which is blocked, or which work in a blocked folder, by the ids
+// they can be listed by, and whose they are. The agent's own is what a chat is listed by from its transcript when Orca does not list it, as
+// while Orca does not run. The bot is marked as blocked when its own folder is, since the manager may not know that folder.
+func blockedChats(path string, blocks func(folder string) bool) map[string]proto.BotRef {
+	book, living, blocked := OpenBook(path).byOrca, map[string]string{}, map[string]proto.BotRef{}
+	for _, e := range book {
+		if e.Home {
+			living[firstOf(string(e.BotID), e.Bot)] = e.Cwd
+		}
+	}
+	for _, e := range book {
+		bot := firstOf(string(e.BotID), e.Bot)
+		if bot == "" {
+			continue
+		}
+		whole := living[bot] != "" && blocks(living[bot])
+		if !whole && (e.Cwd == "" || !blocks(e.Cwd)) {
+			continue
+		}
+		for _, session := range sessionsOf(e) {
+			blocked[session] = proto.BotRef{ID: proto.BotID(e.BotID), Name: e.Bot, Blocked: whole}
+		}
+	}
+	return blocked
+}
+
+// sessionsOf are the ids that the chat e can be listed by: its Persona session, and its agent's own session where that is another.
+func sessionsOf(e *Entry) []string {
+	if e.Provider == "" || e.Provider == e.Persona {
+		return []string{e.Persona}
+	}
+	return []string{e.Persona, e.Provider}
+}
+
+// ofBlockedBot is whose chat s is, as blocked has it: by the id that it is listed by, or by its Codex thread, since one in a Codex home of
+// its own is listed by an id made of both.
+func ofBlockedBot(blocked map[string]proto.BotRef, s *proto.Session) (proto.BotRef, bool) {
+	bot, ok := blocked[s.SessionID]
+	if !ok && s.SourceThreadID != "" {
+		bot, ok = blocked[s.SourceThreadID]
+	}
+	return bot, ok
+}
+
+// MarkBots puts on list, the sessions of the computer, whose chats they are. Of a blocked bot's the book tells it by the session's id, with
+// or without Orca: the manager keeps their words back by it, and the state of a task that has one goes on. The rest is
+// orcahost.LinkBotRuns'.
+func MarkBots(list []proto.Session, path func() string, homes *orcahost.BotHomes, dirs BlockedFolders) {
+	if dirs.BlocksAgents() {
+		blocked := blockedChats(path(), dirs.AgentPathBlocked)
+		for i := range list {
+			s := &list[i]
+			if bot, ok := ofBlockedBot(blocked, s); ok && !s.Assistant && !s.IsBot() {
+				s.SetBot(&bot)
+				s.Asks, s.AsksRead = "", true // as any chat of a bot's
+			}
+		}
+	}
+	orcahost.LinkBotRuns(list, homes)
+}
+
+// Told is answer, what the computer says to a call, without the chats that the book at path has as a blocked bot's when it is about many
+// sessions: their history, or a search through what they say. While no folder is blocked it looks at nothing.
+func Told(answer any, path func() string, dirs BlockedFolders) any {
+	switch told := answer.(type) {
+	case historywire.Answer:
+		if dirs.BlocksAgents() {
+			blocked := blockedChats(path(), dirs.AgentPathBlocked)
+			told.Rows = slices.DeleteFunc(slices.Clone(told.Rows), func(row historywire.Row) bool { _, is := ofBlockedBot(blocked, &row.Session); return is })
+		}
+		return told
+	case devicewire.SessionsSearchReply:
+		if dirs.BlocksAgents() {
+			blocked := blockedChats(path(), dirs.AgentPathBlocked)
+			told.Sessions = slices.DeleteFunc(slices.Clone(told.Sessions), func(s devicewire.SearchSession) bool { _, is := blocked[s.SessionID.String()]; return is })
+		}
+		return told
+	}
+	return answer
+}
+
 // chatsOfBots says of sessions what the book at path has: which are a bot's chat, closed ones and earlier Home Chats too, and which were
 // seen to be nobody's (Entry.Nobodys). It goes by the session's id and the bot's. Any other is not known: one that the book does not
 // have, one whose bot it has by its name alone, and one that it has without a word on whose it is, or in a bot's own folder.
@@ -67,15 +150,16 @@ func chatsOfBots(path string, sessions []wireids.SessionID) proto.SessionsBots {
 		return slices.ContainsFunc(slices.Collect(maps.Values(living)), func(home string) bool { return orcahost.UnderBot(e.Cwd, home) })
 	}
 	for _, e := range book {
-		switch {
-		case !asked[e.Persona]:
-		case e.BotID != "":
-			got.Chats = append(got.Chats, proto.SessionOfBot{SessionID: wireids.SessionID(e.Persona), Bot: proto.BotRef{ID: proto.BotID(e.BotID), Name: e.Bot},
-				Folder: e.Cwd, Home: living[e.BotID]})
-		case e.Nobodys && e.Bot == "" && !atHome(e):
-			got.Nobodys = append(got.Nobodys, wireids.SessionID(e.Persona))
-		default:
-			got.Unknown = append(got.Unknown, wireids.SessionID(e.Persona))
+		for _, session := range sessionsOf(e) {
+			switch id := wireids.SessionID(session); {
+			case !asked[session]:
+			case e.BotID != "":
+				got.Chats = append(got.Chats, proto.SessionOfBot{SessionID: id, Bot: proto.BotRef{ID: proto.BotID(e.BotID), Name: e.Bot}, Folder: e.Cwd, Home: living[e.BotID]})
+			case e.Nobodys && e.Bot == "" && !atHome(e):
+				got.Nobodys = append(got.Nobodys, id)
+			default:
+				got.Unknown = append(got.Unknown, id)
+			}
 		}
 	}
 	return got

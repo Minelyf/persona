@@ -97,11 +97,11 @@ func Snapshot(s proto.Session) proto.Session {
 }
 
 // keptBot is whose chat s is, as what is kept of s says it: a row made of that has to be told from any other session's when the bot's
-// folder is blocked. Which chat is the bot's open Home Chat is for its computer to say.
+// folder is blocked. Which chat is the bot's open Home Chat is for its computer to say, and whether it is blocked for the rules of now.
 func keptBot(s proto.Session) *proto.BotRef {
 	bot := s.Bot().Clone()
 	if bot != nil {
-		bot.Home = false
+		bot.Home, bot.Blocked = false, false
 	}
 	return bot
 }

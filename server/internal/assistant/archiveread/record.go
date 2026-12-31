@@ -26,6 +26,9 @@ type record struct {
 	ClosedAt time.Time `json:"closed_at,omitempty"`
 	// Source records who or what last changed this archive state.
 	Source *proto.ArchiveSource `json:"source,omitempty"`
+	// Orca: the chat was kept from Orca at first, which Session no longer says: it is as the session was listed when the record was last
+	// written, and its computer may list it from its transcript by then (OfOrca).
+	Orca bool `json:"orca,omitempty"`
 	// wrote is the archive's write that last changed the record (the archive book's writes), kept in memory only: 0
 	// for a record as loaded, written before anything this process read.
 	wrote uint64
@@ -120,6 +123,22 @@ func ArchiveBusy(s proto.Session) bool {
 
 // OfBot reports whether the record says that its session is a bot's chat.
 func (r record) OfBot() bool { return r.Session.Hierarchy != nil && r.Session.Hierarchy.Bot != nil }
+
+// OfOrca: the chat was kept from Orca, by this record or one that it took the place of.
+func (r record) OfOrca() bool {
+	return r.Orca || r.Session.SourceKind == proto.SourceRuntime && r.Session.SourceInstanceID == proto.EngineOrca
+}
+
+// Replaces has r, which takes the place of old, still say whose chat it is and that it is from Orca, where the row that it was made of
+// does not.
+func (r *record) Replaces(old record) {
+	r.Orca = r.Orca || old.OfOrca() && !r.OfOrca()
+	if old.OfBot() && !r.OfBot() {
+		session := r.Session.Expand()
+		session.SetBot(old.Session.Hierarchy.Bot)
+		r.Session = KeepSession(session)
+	}
+}
 
 // SplitTail splits keys by their records' Archived flag, preserving key order: restored first, archived second.
 func SplitTail(records map[string]Record, keys []string) (restored, archived []string) {

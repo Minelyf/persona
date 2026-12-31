@@ -399,6 +399,8 @@ type heldNode struct {
 	bots    map[string]proto.Session // those of them that are a bot's chats
 	// whose answers proto.MethodSessionsBots; nil: an older node, which does not know it.
 	whose func(asked []wireids.SessionID) (proto.SessionsBots, error)
+	// says is what it answers to any other method named there.
+	says map[string]any
 	// items are what session.items answers, by session; reads counts those calls. itemsGate, when set, holds a read
 	// until it is closed (reading is told when one waits there); itemsErr fails the next read.
 	items     map[string][]proto.Item
@@ -450,6 +452,9 @@ func (n *heldNode) dial(context.Context) (net.Conn, error) {
 				return nil, err
 			}
 			return n.whose(req.Sessions)
+		}
+		if answer, ok := n.says[method]; ok {
+			return answer, nil
 		}
 		switch method {
 		case "node.info":

@@ -3278,3 +3278,15 @@ message by what it says and when, not by its place or number, and let one in dou
 - A counter that says "somebody learned more since I looked" must move for everybody who learns, not for all but one.
 - A field added to a type inside `Session` needs its line in `proto/session_wire.go` too. Without it every row silently
   takes the slow encoder. `go test ./internal/proto` says so, the tests of the package that sets the field do not.
+
+## A row says how a session is listed now, not where it came from (#51692)
+
+- A chat of Orca's is listed by the bridge at first and from its agent's transcript later, with the same id: Orca does not run, or
+  closed it a week ago. A rule that read the row's source and its bot mark let such a chat out of a blocked folder. Hold a rule about
+  a session against what is kept of its id (`devices.Withholds`), and use the row only for what is true of the row.
+- `keep_sessions` exempts a session from the folder rules in every list that a computer makes, its history and its full-text search
+  too. A new call that answers about several sessions has to go through the same rule on the manager.
+- An archive record is written anew from the row of now. What only the first record knew has to be carried over (`Record.Replaces`).
+- A sweep that finds nothing proves nothing about a source that the made-up data does not have. The stand-in agent wrote no
+  transcript, and a sandbox below the system's temporary folder has no Codex home for the node. Check first that each sample is told
+  while no rule is set.

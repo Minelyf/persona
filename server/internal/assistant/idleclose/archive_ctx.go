@@ -150,12 +150,14 @@ func NormalizeLoadedArchiveTitles(records map[string]archiveread.Record) {
 	}
 }
 
-// StampArchiveWrites stamps write sequence n onto every record that changed compared to prev.
+// StampArchiveWrites stamps write sequence n onto every record that changed compared to prev, and has it keep whose chat it is and where
+// it came from (Replaces): every write goes through here.
 func StampArchiveWrites(prev, next map[string]archiveread.Record, n uint64) {
 	for key, rec := range next {
 		if old, ok := prev[key]; !ok || old.Archived != rec.Archived ||
 			!old.ChangedAt.Equal(rec.ChangedAt) || !old.ClosedAt.Equal(rec.ClosedAt) ||
 			!old.Source.Equal(rec.Source) {
+			rec.Replaces(old)
 			rec.StampWrite(n)
 			next[key] = rec
 		}

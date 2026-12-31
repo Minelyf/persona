@@ -2,11 +2,14 @@ package devices
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -153,7 +156,9 @@ func (m *Machine) noteBotChats(list []proto.Session) {
 			if bot.Home {
 				home = list[i].Cwd
 			}
-			c.put(list[i].SessionID, botChat{Bot: *bot, Folder: list[i].Cwd, Seen: now}, home)
+			chat := botChat{Bot: *bot, Folder: list[i].Cwd, Seen: now}
+			chat.Bot.Blocked = false // that is for the rules of now to say
+			c.put(list[i].SessionID, chat, home)
 		}
 	}
 	changed := c.changed
@@ -285,23 +290,79 @@ func (d *Devices) UnknownOwners(id string) func(session, folder string) bool {
 	}
 }
 
-// withholds: session is one that the archive has from the computer's Orca, and that nobody is given (UnknownOwners). While the archive has
-// not been read, any that nobody has said it of may be, but for those that the computer lists.
-func (m *Machine) withholds(ctx context.Context, session string) bool {
-	archived, c := m.d.opts.ArchivedRow, m.knownBotChats(ctx)
-	c.mu.Lock()
-	unknown := c.unknown(session)
-	c.mu.Unlock()
-	if archived == nil || !unknown {
-		return false
+// Withholds says of a row of a session of the computer id whether nobody is given it, by what is known here of the session itself and by
+// the row: it is a chat of a blocked bot's, or of an unknown owner (ofUnknownOwner). The row need not say either. A chat that Orca no longer
+// lists is listed from its transcript for as long as a task or a direction has it (SetKeep), like a session of no app's and of nobody's. It
+// is nil while no folder is blocked.
+func (d *Devices) Withholds(id string) func(row *proto.Session) bool {
+	m, ctx := d.machineByID(id), context.Background()
+	if m == nil || !m.blocksFolder(ctx, "") {
+		return nil
 	}
-	row, ok, read := archived(m.cfg.ID, session)
+	owners := d.UnknownOwners(id)
+	return func(row *proto.Session) bool {
+		if row.Assistant {
+			return false
+		}
+		// The computer says that the bot is blocked where that cannot be seen here (orca.MarkBots).
+		if bot := row.Bot(); bot != nil && (bot.Blocked || row.Cwd != "" && m.blocksFolder(ctx, row.Cwd)) || m.blockedBotChat(ctx, row.SessionID) {
+			return true
+		}
+		unknown, _ := m.ofUnknownOwner(ctx, owners, row, true)
+		return unknown
+	}
+}
+
+// ofUnknownOwner: the archive has the session of row from the computer's Orca, in a folder that is blocked, by the archive or by the row,
+// and nobody has said whose chat it is. As long as the archive has not been read (sure is false) any session that nobody has said it of may
+// be one: of those that the computer lists, the ones in a blocked folder.
+func (m *Machine) ofUnknownOwner(ctx context.Context, owners func(session, folder string) bool, row *proto.Session, listed bool) (is, sure bool) {
+	archived, session := m.d.opts.ArchivedRow, row.SessionID
+	if archived == nil || owners == nil || !owners(session, "") {
+		return false, true // or it is known
+	}
+	kept, ok, read := archived(m.cfg.ID, session)
 	if !read {
-		_, listed := m.session(session)
-		return !listed
+		return !listed || row.Cwd != "" && m.blocksFolder(ctx, row.Cwd), false
 	}
-	owners := m.d.UnknownOwners(m.cfg.ID)
-	return ok && row.FromOrca() && owners != nil && owners(session, row.Cwd)
+	return ok && kept.FromOrca() && (owners(session, kept.Cwd) || row.Cwd != "" && owners(session, row.Cwd)), true
+}
+
+// refuseUnknownOwner refuses a call about session when it is ofUnknownOwner, as for one that is not there: nobody has said that it is a
+// bot's. One that the computer lists is to be asked for again as long as the archive has not been read.
+func (m *Machine) refuseUnknownOwner(ctx context.Context, session string) error {
+	row, listed := m.session(session)
+	row.SessionID = session
+	switch is, sure := m.ofUnknownOwner(ctx, m.d.UnknownOwners(m.cfg.ID), &row, listed); {
+	case !is:
+		return nil
+	case listed && !sure:
+		return wireError(apierr.ErrReconnecting)
+	}
+	return &rpc.Error{Code: proto.CodeNotFound, Message: i18n.T(i18n.From(ctx), "assistant-session_review.no_session")}
+}
+
+// historyTold is page, what the computer answered to sessions.history, without the rows that nobody is given.
+func (m *Machine) historyTold(page json.RawMessage) json.RawMessage {
+	withheld := m.d.Withholds(m.cfg.ID)
+	if withheld == nil {
+		return page
+	}
+	var fields map[string]json.RawMessage
+	var rows []json.RawMessage
+	if json.Unmarshal(page, &fields) != nil || json.Unmarshal(fields["rows"], &rows) != nil {
+		return page
+	}
+	told := slices.DeleteFunc(slices.Clone(rows), func(raw json.RawMessage) bool {
+		var row proto.Session
+		return json.Unmarshal(raw, &row) == nil && withheld(&row)
+	})
+	if len(told) == len(rows) {
+		return page
+	}
+	fields["rows"], _ = json.Marshal(told)
+	page, _ = json.Marshal(fields)
+	return page
 }
 
 // askBotChats has the computer asked about what is kept here, until it has answered about each session that nobody has said it of
@@ -351,8 +412,9 @@ func (m *Machine) askBotChats(anew bool) {
 // botChatsPause is how long after an answer the computer is asked again at the earliest.
 const botChatsPause = 2 * time.Second
 
-// unansweredBotChats are the sessions to ask the computer about, those that something is kept of here, and the connection to ask on: none
-// when it is away, or when no folder is blocked there.
+// unansweredBotChats are the sessions to ask the computer about, those that something is kept of here or that it goes on listing (SetKeep),
+// of which it is not known whose chat they are or where that bot lives, and the connection to ask on: none when it is away, or when no
+// folder is blocked there.
 func (m *Machine) unansweredBotChats(ctx context.Context) (peer *rpc.Peer, sessions []wireids.SessionID) {
 	c := &m.botChats
 	c.mu.Lock()
@@ -371,13 +433,15 @@ func (m *Machine) unansweredBotChats(ctx context.Context) (peer *rpc.Peer, sessi
 	}
 	m.d.heldLoad(ctx) // a manager that has just started
 	held, asked := m.d.heldSessions(m.cfg.ID), map[string]bool{}
+	listed, _ := m.d.keptOn(m.cfg.ID) // whatever the rules say, and an older computer does not say of a row from a transcript whose it is
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.peer != peer {
 		c.peer, c.answered = peer, nil
 	}
-	for _, session := range slices.Concat(c.kept, held) {
-		if !asked[session] && !c.answered[session] && c.book.Chats[session].Bot == (proto.BotRef{}) {
+	for _, session := range slices.Concat(c.kept, held, listed) {
+		bot := c.book.Chats[session].Bot
+		if !asked[session] && !c.answered[session] && (bot == (proto.BotRef{}) || c.book.Homes[bot.ID] == "") {
 			asked[session], sessions = true, append(sessions, wireids.SessionID(session))
 		}
 	}

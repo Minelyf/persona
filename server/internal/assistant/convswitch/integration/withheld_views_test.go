@@ -53,8 +53,11 @@ func TestAgentsListWithoutAnUnknownOwner(t *testing.T) {
 type unknownTask struct {
 	task, machine, id, folder string
 	archived, listed, bare    bool // bare: the row has no words of its own
-	state, told               string
-	closed                    bool
+	// transcript: the computer lists it from its transcript, and the row says neither that it is from Orca nor whose it is. known: it is
+	// known as a bot's chat, and the archive has no record of it.
+	transcript, known bool
+	state, told       string
+	closed            bool
 }
 
 // tasksOfUnknownOwners is a manager with tasks, whose first answers are still to come: a rule blocks /bots/helper on the computer box unless
@@ -79,6 +82,7 @@ func tasksOfUnknownOwners(t *testing.T, blocked bool, tasks ...unknownTask) (b f
 	store, now := repositorystore.New(database), time.Now().UTC().Truncate(time.Millisecond)
 	records, lists := map[string]archiveread.Record{}, map[string][]proto.Session{"box": nil, "remote": nil}
 	words = map[string]string{}
+	var orcas, known []string
 	for _, c := range tasks {
 		word := func(of string) string { return "SECRET " + of + " " + c.task + "." }
 		row := proto.Session{MachineID: c.machine, SessionID: c.id, SourceKind: proto.SourceRuntime, SourceInstanceID: proto.EngineOrca, Agent: "claude", Cwd: c.folder, State: c.state,
@@ -88,11 +92,20 @@ func tasksOfUnknownOwners(t *testing.T, blocked bool, tasks ...unknownTask) (b f
 			row.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: word("wait"), Line: word("line"), TurnAt: now.Add(-3 * time.Hour),
 				Closeout: &proto.Closeout{Status: proto.CloseoutNotDone, Waiting: word("waiting"), Missing: word("missing")}}
 		}
-		if c.listed {
-			lists[c.machine] = append(lists[c.machine], row)
+		if c.listed || c.transcript {
+			now := row
+			if c.transcript {
+				now.SourceKind, now.SourceInstanceID = "", ""
+				orcas = append(orcas, c.id)
+			}
+			lists[c.machine] = append(lists[c.machine], now)
 			row = archiveread.Snapshot(row)
 		}
-		records[archiveread.RuntimeListID(c.machine, c.id)] = archiveread.Record{Session: archiveread.KeepSession(row), Archived: c.archived, ChangedAt: now.Add(time.Minute)}
+		if c.known {
+			known = append(known, c.id)
+		} else {
+			records[archiveread.RuntimeListID(c.machine, c.id)] = archiveread.Record{Session: archiveread.KeepSession(row), Archived: c.archived, ChangedAt: now.Add(time.Minute)}
+		}
 		id := "todo_" + c.task
 		words[id] = word(c.told)
 		if err := database.CreateTodo(t.Context(), db.TodoRow{ID: id, Title: "A task", CreatedAt: now.Add(-4 * time.Hour), UpdatedAt: now.Add(-3 * time.Hour)}); err != nil {
@@ -124,7 +137,7 @@ func tasksOfUnknownOwners(t *testing.T, blocked bool, tasks ...unknownTask) (b f
 		raw, _ := json.Marshal(rows)
 		return string(archive) + string(raw)
 	}
-	devs = &ruledDevices{lookupTestDevices: &lookupTestDevices{Devices: devices.New(devices.Options{}), rows: lists}}
+	devs = &ruledDevices{orcas: orcas, known: known, lookupTestDevices: &lookupTestDevices{Devices: devices.New(devices.Options{}), rows: lists}}
 	if blocked {
 		devs.set(proto.AgentDirBlock)
 	}
@@ -143,7 +156,8 @@ func (b fleetLookupBus) read(t *testing.T, method, path, body string) string {
 }
 
 // Tasks go on with the sessions that nobody is given, and say no word of them: neither of a row that only the archive has, an old one with all
-// that a row had then too, nor of one that the list of a computer still has from before, nor what the link of a run keeps of its chat's title,
+// that a row had then too, nor of one that the list of a computer still has from before, nor of one that it lists from its transcript, a
+// known bot's too, nor what the link of a run keeps of its chat's title,
 // also of one that no longer works for its task. The direction that has one says none either, and the assistant is given none. That holds for the first answers of a manager and for the lists it has answered before. Which
 // tasks there are, how they stand and how many are the same. The words are back as soon as the owners are known to be nobody or the rule is
 // lifted, as nothing of them is changed where it is kept. The same session on another computer, and one in another folder, are told all the while.
@@ -157,6 +171,9 @@ func TestTasksOfUnknownOwners(t *testing.T) {
 		unknownTask{task: "bare", machine: "box", id: "bare", folder: "/bots/helper", bare: true, state: proto.StateWorking, told: "link"},
 		unknownTask{task: "closed", machine: "box", id: "closed", folder: "/bots/helper", archived: true, state: proto.StateIdle, told: "link", closed: true},
 		unknownTask{task: "left", machine: "box", id: "left", folder: "/bots/helper", listed: true, state: proto.StateWorking, told: "link", closed: true},
+		unknownTask{task: "relisted", machine: "box", id: "relisted", folder: "/bots/helper", archived: true, transcript: true, state: proto.StateIdle, told: "link"},
+		unknownTask{task: "relisted-back", machine: "box", id: "relisted-back", folder: "/bots/helper", transcript: true, state: proto.StateWorking, told: "activity"},
+		unknownTask{task: "bots", machine: "box", id: "bots", folder: "/bots/helper", transcript: true, known: true, state: proto.StateWorking, told: "activity"},
 		unknownTask{task: "elsewhere", machine: "remote", id: "back", folder: "/bots/helper", state: proto.StateNeedsYou, told: "asks"},
 		unknownTask{task: "site", machine: "box", id: "site", folder: "/work/site", state: proto.StateNeedsYou, told: "asks"},
 	)
@@ -234,15 +251,15 @@ func TestTasksOfUnknownOwners(t *testing.T) {
 		how()
 		b.svc.HiddenAgentDirsChanged("box") // as the devices say it
 	}
-	all := []string{"asks", "back", "works", "listed", "listed-archived", "bare", "closed", "left"}
+	all := []string{"asks", "back", "works", "listed", "listed-archived", "bare", "closed", "left", "relisted", "relisted-back", "bots"}
 	look("the first answers")
-	change(func() { devs.nobodys("asks", "listed", "closed") })
-	look("some are seen to be nobody's", "asks", "listed", "closed")
+	change(func() { devs.nobodys("asks", "listed", "closed", "relisted-back") })
+	look("some are seen to be nobody's", "asks", "listed", "closed", "relisted-back")
 	change(func() { devs.nobodys() })
 	look("which is taken back")
 	change(func() { devs.set("") })
 	look("lifted", all...)
-	for _, id := range []string{"back", "listed", "left", "site"} { // the tree has the one that is left by itself: it still works, but not for a task
+	for _, id := range []string{"back", "listed", "left", "site", "relisted-back", "bots"} { // the tree has the one that is left by itself: it still works, but not for a task
 		read(http.MethodPut, "/api/v1/assistant/sessions/box/"+id+"/direction", `{"direction":"lead"}`)
 	}
 	filed = true

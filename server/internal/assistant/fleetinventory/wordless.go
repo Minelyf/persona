@@ -48,6 +48,7 @@ func wordless(row proto.Session) proto.Session {
 	row.Hierarchy = with(row.Hierarchy, func(h *proto.SessionHierarchy) {
 		h.ActivitySummary, h.ActivityOriginal, h.CurrentBranch, h.ContextBreakdown = "", "", "", nil
 		h.BackgroundEnded = each(h.BackgroundEnded, wordlessTask)
+		h.Bot = with(h.Bot, func(b *proto.BotRef) { b.Blocked = false }) // no row that is told has that mark
 		h.ArchiveSource = with(h.ArchiveSource, func(s *proto.ArchiveSource) { s.Reason = "" })
 		h.View = with(h.View, func(v *agentviewwire.AgentView) {
 			v.Reason = with(v.Reason, func(r *agentviewwire.AgentReason) { r.Question, r.Args = "", nil })

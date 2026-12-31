@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -90,6 +92,11 @@ func (d *Devices) contentSearchSources(params devicewire.SessionsSearchParams) [
 		out = append(out, contentSearchSource{id: m.cfg.ID, name: m.name(), online: online, ask: func(ctx context.Context) (devicewire.SessionsSearchReply, error) {
 			var reply devicewire.SessionsSearchReply
 			err := m.call(ctx, devicewire.MethodSessionsSearch, params, &reply)
+			if withheld := d.Withholds(m.cfg.ID); withheld != nil {
+				reply.Sessions = slices.DeleteFunc(reply.Sessions, func(s devicewire.SearchSession) bool {
+					return withheld(&proto.Session{SessionID: s.SessionID.String(), Cwd: s.Cwd})
+				})
+			}
 			return reply, err
 		}})
 	}

@@ -581,6 +581,27 @@ func TestRouteLeaseClearedOnDisconnectNotPlannedSwitch(t *testing.T) {
 	}
 }
 
+func TestRapidStaleRouteNotDelivered(t *testing.T) {
+	keys := rapid.SampledFrom([]string{`"delivered"`, `"DELIVERED"`, `"Delivered"`, `"deliv\u0065red"`, `"\u0044elivered"`})
+	values := rapid.SampledFrom([]string{`"none"`, `"unknown"`, `null`, `""`, `"NONE"`})
+	rapid.Check(t, func(rt *rapid.T) {
+		// Model the ordered members before encoding. A map would erase duplicate keys.
+		outcomes := rapid.SliceOfN(values, 0, 4).Draw(rt, "outcomes")
+		want := len(outcomes) == 1 && outcomes[0] == `"none"`
+		var members []string
+		for _, outcome := range outcomes {
+			members = append(members, keys.Draw(rt, "key")+":"+outcome)
+		}
+		at := rapid.IntRange(0, len(members)).Draw(rt, "metadata position")
+		members = slices.Insert(members, at, `"detail":{"delivered":"none"}`)
+		data := json.RawMessage("{" + strings.Join(members, ",") + "}")
+		err := &rpc.Error{Code: proto.CodeStaleRoute, Data: data}
+		if got := isStaleRouteNotDelivered(err); got != want {
+			rt.Fatalf("isStaleRouteNotDelivered(%s) = %t, want %t", data, got, want)
+		}
+	})
+}
+
 func TestRouteEpochFencingAndSingleReroute(t *testing.T) {
 	caps := []string{nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing}
 	r1 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-1", Live: true, Loaded: true}
@@ -725,6 +746,7 @@ func TestRouteEpochFencingAndSingleReroute(t *testing.T) {
 			{"stale_route delivered unknown", &rpc.Error{Code: proto.CodeStaleRoute, Message: "unclear", Data: json.RawMessage(`{"delivered":"unknown"}`)}},
 			{"unknown then none", stale(`{"delivered":"unknown","delivered":"none"}`)},
 			{"none then null", stale(`{"delivered":"none","delivered":null}`)},
+			{"null then none under escaped key", stale(`{"delivered":null,"deliv\u0065red":"none"}`)},
 			{"case variant", stale(`{"Delivered":"unknown","delivered":"none"}`)},
 			{"repeated none", stale(`{"delivered":"none","delivered":"none"}`)},
 			{"stale_route missing delivered", &rpc.Error{Code: proto.CodeStaleRoute, Message: "no data"}},

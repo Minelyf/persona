@@ -373,3 +373,27 @@ func TestOwnedFinalWait(t *testing.T) {
 		t.Fatal("admission retained after reap")
 	}
 }
+
+// A replacement can cancel the attempt before its supervisor gets scheduled.
+// The start check must still observe the attempt, even when it would allow it.
+func TestOwnedCanceledStartupChecksBeforeSpawn(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s := spec(t, "quit")
+	s.Startup = true
+	var checked, issued bool
+	s.Check = func(run context.Context) error {
+		checked = errors.Is(run.Err(), context.Canceled)
+		return nil
+	}
+	s.StartEnv = func() []string {
+		issued = true
+		return nil
+	}
+	p := Start(ctx, s)
+	defer p.Stop()
+	awaitSignal(t, p.done)
+	if !checked || issued {
+		t.Fatalf("canceled startup: checked=%v issued credentials=%v", checked, issued)
+	}
+}

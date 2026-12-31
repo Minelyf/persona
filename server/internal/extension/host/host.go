@@ -1237,6 +1237,11 @@ func (p *Proc) runOnce(ctx context.Context, onReset func()) (wasUp bool, _ error
 			return false, err
 		}
 	}
+	// A replacement may cancel this attempt before Check can record its
+	// decision. Honor cancellation before spawn asks for credentials.
+	if err := runCtx.Err(); err != nil {
+		return false, err
+	}
 	var out io.Reader
 	var err error
 	ch, out, err = p.spawn(runCtx)
@@ -1742,6 +1747,7 @@ func writerOf(ch *child) io.Writer {
 var overdueRuns sync.Map // *child -> extension ID
 
 func (p *Proc) waitForPreviousRun(ctx context.Context) error {
+	var waitErr error
 	overdueRuns.Range(func(key, value any) bool {
 		if value == p.spec.ID {
 			p.set(StateError, i18n.T(i18n.En, "extension-status.cleanup_pending"))
@@ -1749,12 +1755,13 @@ func (p *Proc) waitForPreviousRun(ctx context.Context) error {
 			case <-key.(*child).released:
 				p.set(StateStarting, "")
 			case <-ctx.Done():
+				waitErr = ctx.Err()
 				return false
 			}
 		}
 		return true
 	})
-	return ctx.Err()
+	return waitErr
 }
 
 // The original supervisor owns the admission hold. Stop can already report

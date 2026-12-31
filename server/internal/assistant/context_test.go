@@ -539,13 +539,11 @@ func (d *usageDevs) UsageAccounts(context.Context) []proto.UsageAccount {
 	return d.accounts
 }
 
-// The snapshot reads the accounts once per read and fills the line in at the message's own time, one Antigravity
-// allowance in one row (#44062); a slow usage refresh never holds the read up: the last accounts stay, folded as well.
+// A timed-out refresh keeps the live snapshot's Claude quota and single folded Antigravity row (#44062).
 func TestSnapshotQuotaFromDevices(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub()
-		f.ownModels = true // The fake model server's accept loop would keep the clock from advancing.
-		f.settings = &Settings{Zone: timezone.Named("UTC")}
+		f.settings, f.ownModels = &Settings{Zone: timezone.Named("UTC")}, true // Keep the model server's accept loop out of the bubble.
 		s := newStorelessService(t, f)
 		resets := time.Now().Add(3 * time.Hour)
 		devs := &usageDevs{fakeDevices: &fakeDevices{}, accounts: append(snapshottest.AntigravityUsage(time.Now(), resets), proto.UsageAccount{
@@ -557,8 +555,7 @@ func TestSnapshotQuotaFromDevices(t *testing.T) {
 			if d := time.Since(start); d != wantWait {
 				t.Fatalf("%s: waited %v for the usage accounts, want %v", read, d, wantWait)
 			}
-			got := s.contextSnapshot(context.Background(), "", false, nil)
-			if !strings.Contains(got, "Claude 5h 50%, resets ") || strings.Count(got, "Antigravity") != 1 {
+			if got := s.contextSnapshot(context.Background(), "", false, nil); !strings.Contains(got, "Claude 5h 50%, resets ") || strings.Count(got, "Antigravity") != 1 {
 				t.Fatalf("%s: want Claude and one Antigravity row:\n%s", read, got)
 			}
 		}

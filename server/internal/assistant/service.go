@@ -855,7 +855,8 @@ func New(o Options) *Service {
 	}
 	s.fleet.telemetry = tooltelemetry.New(s.id, func() tooltelemetry.Database { return tooltelemetry.DatabaseOf(s.store()) }, s.logf).WithToolBudgets(func(ctx context.Context) toolbudget.Settings { return s.settings(ctx).ToolBudgets })
 	s.prefs.mcpLanguage = s.toolLanguage(context.Background())
-	s.commandGate = commandgate.New(commandGateHost{s}, s.mcpChanges.Notify)
+	gateHost := commandGateHost{s}
+	s.commandGate = commandgate.New(gateHost, s.mcpChanges.Notify).WithRejectionNotice(gateHost.notifyPolicyRejected)
 	// The kept old keys too while a rotation keeps them (keyrotate.go).
 	s.models().SetModelsSecret(secretkey.NewWithFallback(o.SecretKey))
 	convpins.ArchiveRoutes(s.handle, validSessionID, func(ctx context.Context, id string, on bool) error {

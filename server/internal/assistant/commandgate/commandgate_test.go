@@ -219,12 +219,7 @@ type fakeGateHost struct {
 	file         string
 	invalidated  int
 	invalidateFn func(context.Context) error
-	noticeFn     func(context.Context, string) bool
 	logs         []string
-}
-
-func (h *fakeGateHost) NotifyPolicyRejected(ctx context.Context, id string) bool {
-	return h.noticeFn == nil || h.noticeFn(ctx, id)
 }
 
 func (h *fakeGateHost) ConfigFile() string { return h.file }
@@ -255,7 +250,7 @@ func TestRejectedPolicyNotice(t *testing.T) {
 	c := New(host)
 	want := c.Policy()
 	var ids []string
-	host.noticeFn = func(ctx context.Context, id string) bool {
+	c.WithRejectionNotice(func(ctx context.Context, id string) bool {
 		if !c.syncMu.TryLock() {
 			t.Fatal("notice under sync lock")
 		}
@@ -269,7 +264,7 @@ func TestRejectedPolicyNotice(t *testing.T) {
 		}
 		ids = append(ids, id)
 		return true
-	}
+	})
 	const invalid = `{"assistant":{"command_gate":{"rules":[{"action":"confirm","regex":"["}]}}}`
 	for i, raw := range []string{invalid, `{"assistant":`, `{"assistant":`} {
 		write(raw)
@@ -300,13 +295,13 @@ func TestRejectedPolicyNoticeRetry(t *testing.T) {
 	host := &fakeGateHost{file: filepath.Join(t.TempDir(), "manager.json")}
 	c := New(host)
 	var attempts []string
-	host.noticeFn = func(ctx context.Context, id string) bool {
+	c.WithRejectionNotice(func(ctx context.Context, id string) bool {
 		attempts = append(attempts, id)
 		if len(attempts) == 1 {
 			c.Sync(ctx, true) // A reentrant refresh must not duplicate the write.
 		}
 		return false
-	}
+	})
 	if err := os.WriteFile(host.file, []byte(`{"assistant":`), 0o600); err != nil {
 		t.Fatal(err)
 	}

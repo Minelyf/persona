@@ -54,7 +54,7 @@ func (h commandGateHost) ConfigFile() string { return h.s.repositoryConfig }
 func (h commandGateHost) ReadPolicy(file string) (proto.CommandGatePolicy, error) {
 	return ownconfig.ReadCommandGatePolicy(file, maxSupervisionBatchMinutes)
 }
-func (h commandGateHost) NotifyPolicyRejected(ctx context.Context, id string) bool {
+func (h commandGateHost) notifyPolicyRejected(ctx context.Context, id string) bool {
 	cfg, ok := h.s.savedSettings(ctx)
 	if !ok || cfg.Main == "" || h.s.conversationIDAvailable(ctx, cfg.Main) != nil {
 		return false

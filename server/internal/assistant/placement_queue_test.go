@@ -1392,6 +1392,48 @@ func TestPlacementSlowCandidateSkipsBlockedTerminal(t *testing.T) {
 	})
 }
 
+func TestPlacementSlowCandidateGateRefusalContinuesFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newPlacementTestEnv(t)
+		enableSlowCandidate(e, 250, 45, 0)
+		e.s.devs = placementHerdrDevices{e.d}
+		hub := e.f.Hub.(*fakeHub)
+		hub.mu.Lock()
+		for i := range hub.devices {
+			if hub.devices[i].ID == "linux-idle" {
+				hub.devices[i].Engine = proto.EngineHerdr
+			}
+		}
+		hub.mu.Unlock()
+		var mu sync.Mutex
+		checks := 0
+		hub.answerNode("herdr.server.status", func(machine string, _ json.RawMessage) (any, error) {
+			if machine != "linux-idle" {
+				return map[string]bool{"known": true, "running": true}, nil
+			}
+			mu.Lock()
+			checks++
+			n := checks
+			mu.Unlock()
+			if n == 1 {
+				// The read-only probe is inconclusive, so the candidate stays eligible.
+				return nil, errors.New("node busy")
+			}
+			return map[string]bool{"known": true, "running": false, "start_blocked": true}, nil
+		})
+		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
+		e.s.sweepPendingPlacement(context.Background())
+		synctest.Wait()
+		p := fallbackStartedOn(t, e, planID, "hub-1")
+		if hits := placementAuditHitKeys(t, p.Tasks[0].Placement, "linux-idle"); !slices.Contains(hits, placementHerdrUnavailable) {
+			t.Fatalf("linux-idle audit hits = %v, want %s", hits, placementHerdrUnavailable)
+		}
+		if n := e.s.placementSched.cooldowns.Len(); n != 0 {
+			t.Fatalf("cooldowns = %d, want 0 after a confirmed gate refusal", n)
+		}
+	})
+}
+
 func TestPlacementSlowCandidateHerdrProbeHonorsStage1Deadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newPlacementTestEnv(t)

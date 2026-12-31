@@ -469,7 +469,9 @@ describe("the main chat's opt-in disclosure", () => {
     tree = { directions: [{ ...SECRETARY, running: true, counts: { ...counts(1, 2), user_check: 1 } }] };
     await renderSidebar();
     const row = mainChatRow();
-    expect(row.querySelector("[data-persona-orbit]")?.classList.contains("busy-motion")).toBe(true);
+    const orbit = row.querySelector("[data-persona-orbit]");
+    expect(orbit?.getAttribute("data-shape")).toBe("bg");
+    expect(orbit?.getAttribute("data-state")).toBe("bg_working");
     expect(row.textContent).toContain(`${t("sidebar.leader_needs_you", { count: 2 })} · ${t("sidebar.leader_user_check", { count: 1 })}`);
     expect(row.querySelector("time")).toBeNull();
 

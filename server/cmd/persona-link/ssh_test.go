@@ -245,6 +245,13 @@ func TestPairAndSSHCommands(t *testing.T) {
 		t.Fatalf("canonical SSH message = %q, want %q", testRep.Message, want)
 	}
 	successJSON := append([]byte(nil), f.out.Bytes()...)
+	f.out.Reset()
+	if err := sshCmd(f.env, []string{"--test"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "经 SSH 连上了 " + testRep.Target + " 上的 Persona 服务器。\n"; f.out.String() != want {
+		t.Fatalf("terminal SSH message = %q, want %q", f.out, want)
+	}
 	for _, language := range []string{"en", "ja", "fr"} {
 		t.Setenv("PERSONA_LANG", language)
 		f.out.Reset()

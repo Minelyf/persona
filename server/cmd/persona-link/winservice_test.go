@@ -131,7 +131,7 @@ func TestInstallOnWindows(t *testing.T) {
 	}
 	out := f.out.String()
 	for _, want := range []string{"装好了 " + f.binPath(), "装好了 " + f.nodeBin(), "装好了计划任务「Persona Link」",
-		"常驻 node 和 persona-link退出了几秒内重启", "连上了：「家里」"} {
+		"Persona 后台服务和 persona-link退出了几秒内重启", "连上了：「家里」"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -216,7 +216,7 @@ func TestInstallOnWindowsWithoutTheNode(t *testing.T) {
 		t.Fatalf("task %s (%v)", x, err)
 	}
 	out := f.out.String()
-	for _, want := range []string{"常驻 node 没装好：没有 " + f.nodeBin(), "--personad", "还没配对"} {
+	for _, want := range []string{"Persona 后台服务没装好：没有 " + f.nodeBin(), "--personad", "还没配对"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

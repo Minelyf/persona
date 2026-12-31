@@ -27,7 +27,7 @@ func TestPairListenPrintsOnlyTheLinkOnStdout(t *testing.T) {
 	if err != nil || strings.Contains(out, "\n") || strings.Join(addrs, " ") != "hub-reachable.example.com:18663 [2001:db8::7]:9" || fp == "" || code == "" {
 		t.Fatalf("stdout %q: %v", out, err)
 	}
-	for _, want := range []string{"让 hub 来连", "监听 :18663", "电脑 › 添加电脑 › hub 来连", "10 分钟内有效", "只对 hub 放行 TCP 18663",
+	for _, want := range []string{"Persona 服务器来连", "监听 :18663", "电脑 › 添加电脑 › 服务器主动连接", "10 分钟内有效", "只对 Persona 服务器放行 TCP 18663",
 		"persona-link install --listen"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
@@ -58,14 +58,14 @@ func mustRead(t *testing.T, p string) string {
 
 func TestModeCommand(t *testing.T) {
 	f := newFakeEnv(t)
-	if err := modeCmd(f.env, nil); err != nil || !strings.Contains(f.out.String(), "模式：我去连 hub（主动）") {
+	if err := modeCmd(f.env, nil); err != nil || !strings.Contains(f.out.String(), "模式：这台电脑连接 Persona 服务器（主动）") {
 		t.Fatalf("%v %s", err, f.out)
 	}
 	f.out.Reset()
 	if err := modeCmd(f.env, []string{"passive", "--listen", "18700"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"改好了：让 hub 来连（被动），监听 :18700", "persona-link pair --listen", "只对 hub 放行 TCP 18700"} {
+	for _, want := range []string{"改好了：Persona 服务器来连（被动），监听 :18700", "persona-link pair --listen", "只对 Persona 服务器放行 TCP 18700"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, f.out)
 		}
@@ -75,7 +75,7 @@ func TestModeCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.out.Reset()
-	if err := modeCmd(f.env, []string{"active"}); err != nil || !strings.Contains(f.out.String(), "改好了：我去连 hub（主动）。") ||
+	if err := modeCmd(f.env, []string{"active"}); err != nil || !strings.Contains(f.out.String(), "改好了：这台电脑连接 Persona 服务器（主动）。") ||
 		strings.Contains(f.out.String(), "还没配对") {
 		t.Fatalf("%v %s", err, f.out)
 	}
@@ -121,14 +121,14 @@ func TestPassiveStatus(t *testing.T) {
 		t.Fatalf("listening is fine in passive mode: %v\n%s", err, f.out)
 	}
 	out := f.out.String()
-	for _, want := range []string{"模式：让 hub 来连（被动），监听 :18663\n", "链路：在监听，等 hub 连进来\n", "hub「家里」（1 天 2 小时前配对）\n",
-		"上一次 hub 连进来：3 分钟前，来自 192.0.2.10\n", "这台电脑：hub 上的「example-workstation」\n", "连接器指纹：", "  · [fd00::10]:18663\n",
+	for _, want := range []string{"模式：Persona 服务器来连（被动），监听 :18663\n", "链路：在监听，等 Persona 服务器连进来\n", "Persona 服务器「家里」（1 天 2 小时前配对）\n",
+		"上一次 Persona 服务器连进来：3 分钟前，来自 192.0.2.10\n", "这台电脑：Persona 服务器上的「example-workstation」\n", "连接器指纹：", "  · [fd00::10]:18663\n",
 		"后台服务：没装（persona-link install）", "进程：pid 77"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "主动模式也配对过") || strings.Contains(out, "还没有 hub 来配对") {
+	if strings.Contains(out, "主动模式也配对过") || strings.Contains(out, "还没有 Persona 服务器来配对") {
 		t.Errorf("output:\n%s", out)
 	}
 	since := f.now().Add(-time.Minute)
@@ -144,7 +144,7 @@ func TestPassiveStatus(t *testing.T) {
 	}
 	f.out.Reset()
 	_ = status(f.env, nil)
-	if !strings.Contains(f.out.String(), "链路：已连接 · hub 从 192.0.2.10 连进来 · 已连 1 分钟\n") || !strings.Contains(f.out.String(), "本机 node：在线") {
+	if !strings.Contains(f.out.String(), "链路：已连接 · Persona 服务器从 192.0.2.10 连进来 · 已连 1 分钟\n") || !strings.Contains(f.out.String(), "这台电脑上的 Persona：在线") {
 		t.Fatalf("%s", f.out)
 	}
 	// Cannot listen: not fine, and why.
@@ -169,8 +169,8 @@ func TestInstallPassive(t *testing.T) {
 		t.Fatalf("%v\n%s", err, f.out)
 	}
 	out := f.out.String()
-	for _, want := range []string{"等它开始监听…", "在监听 :18663，等 hub 来配对。", "电脑 › 添加电脑 › hub 来连",
-		"persona://connector?addr=workstation.example.com%3A18663&fp=", "只对 hub 放行 TCP 18663"} {
+	for _, want := range []string{"等它开始监听…", "在监听 :18663，等 Persona 服务器来配对。", "电脑 › 添加电脑 › 服务器主动连接",
+		"persona://connector?addr=workstation.example.com%3A18663&fp=", "只对 Persona 服务器放行 TCP 18663"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -196,8 +196,8 @@ func TestInstallPassive(t *testing.T) {
 	if err := install(f.env, []string{"--listen"}); err != nil {
 		t.Fatal(err)
 	}
-	if out := f.out.String(); strings.Contains(out, "persona://connector") || !strings.Contains(out, "已经和 hub「家里」配对过") ||
-		!strings.Contains(out, "在监听 :18663，等 hub「家里」连进来。") {
+	if out := f.out.String(); strings.Contains(out, "persona://connector") || !strings.Contains(out, "已经和 Persona 服务器「家里」配对过") ||
+		!strings.Contains(out, "在监听 :18663，等 Persona 服务器「家里」连进来。") {
 		t.Fatalf("output:\n%s", out)
 	}
 	if err := install(f.env, []string{"--listen", "--pair", "x"}); err == nil {
@@ -257,7 +257,7 @@ func TestInstallSetsUpTheNodeToo(t *testing.T) {
 	}
 	calls := strings.Join(f.calls, "\n")
 	if !strings.Contains(calls, "enable --now personad-node.service") || !strings.Contains(calls, "restart persona-link.service") ||
-		!strings.Contains(f.out.String(), "装好了常驻 node 的服务") || !strings.Contains(f.out.String(), "本机 node 在线") {
+		!strings.Contains(f.out.String(), "装好了 Persona 后台服务") || !strings.Contains(f.out.String(), "这台电脑上的 Persona 在线") {
 		t.Fatalf("calls %q\n%s", f.calls, f.out)
 	}
 	f.calls = nil
@@ -322,7 +322,7 @@ func TestDiscover(t *testing.T) {
 		}
 		return []foundHub{{HubID: "h1", Name: "家里", Addresses: []string{"https://[fd00::10]:18662"}}}, nil
 	}
-	if err := discover(f.env, []string{"--wait", "1.5"}); err != nil || f.out.String() != "hub「家里」 · https://[fd00::10]:18662\n" {
+	if err := discover(f.env, []string{"--wait", "1.5"}); err != nil || f.out.String() != "Persona 服务器「家里」 · https://[fd00::10]:18662\n" {
 		t.Fatalf("%v %q", err, f.out)
 	}
 	browseHubs = func(context.Context, time.Duration) ([]foundHub, error) { return nil, nil }

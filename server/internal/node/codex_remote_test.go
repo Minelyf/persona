@@ -8,11 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -574,13 +571,7 @@ func TestCodexRemoteRequestIDsAndRestartGeneration(t *testing.T) {
 func TestCodexDiscoverySpacesAliasesAndRememberedHomes(t *testing.T) {
 	n := remoteTestNode(t)
 	home := filepath.Join(t.TempDir(), "profile with spaces")
-	if err := os.MkdirAll(home, 0700); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(home, alias); err != nil {
-		t.Fatal(err)
-	}
+	alias := codexapptest.LinkHome(t, home)
 	p, ok := codexProcessArgs(123, []string{"/Applications/Sample App.app/bin/codex", "app-server"}, "CODEX_HOME="+home+" OTHER_VAR=x")
 	if !ok || p.home != home {
 		t.Fatalf("profile parse: %+v", p)
@@ -599,185 +590,58 @@ func TestCodexDiscoverySpacesAliasesAndRememberedHomes(t *testing.T) {
 	}
 }
 
-func registryControlSocket(t *testing.T) (*Node, string, string, *net.UnixListener) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix home symlink fixture")
-	}
+func socketRegistry(t *testing.T) codexapptest.SocketRegistry {
 	n := remoteTestNode(t)
 	home := canonicalCodexHome(shortTempDir(t), n.home)
-	alias := filepath.Join(n.home, "linked")
-	if err := os.Symlink(home, alias); err != nil {
-		t.Fatal(err)
+	f := &remoteFixture{home: home, threads: []string{remoteRaw}}
+	return codexapptest.SocketRegistry{
+		Home: home, Serve: f.serve, Count: f.count, Connections: f.conns, Wait: waitFor,
+		Configure: n.configureCodex, Discover: n.discoverCodex, Inventory: n.codexInventory, Attach: n.attachCodexServers,
+		Register: func() string { return n.registerCodex(home, remoteRaw, "") },
+		Process: func(endpoint string) {
+			n.codices.scan = func() []codexProcess { return []codexProcess{{home: home, endpoint: endpoint}} }
+		},
+		Owner: func(id, endpoint string) bool {
+			owner, thread, err := n.codexOwner(id)
+			return err == nil && thread.joined && owner == n.readyStartRemote(home, endpoint)
+		},
+		Remote: func(id string) <-chan struct{} {
+			if c := remoteOf(n, id); c != nil {
+				return c.done
+			}
+			return nil
+		},
+		Ready: func(id, endpoint string) bool {
+			c := n.readyStartRemote(home, endpoint)
+			return c != nil && c.spec.ID == id
+		},
+		Close: func(id string) { remoteOf(n, id).close() },
 	}
-	endpoint := codexhome.ControlEndpoint(home)
-	socket := strings.TrimPrefix(endpoint, "unix://")
-	if err := os.Mkdir(filepath.Dir(socket), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return n, home, alias, listenCodexControlSocket(t, socket)
 }
 
 func TestCodexRegistryControlSocketAlias(t *testing.T) {
-	n, home, alias, ln := registryControlSocket(t)
-	endpoint := codexhome.ControlEndpoint(home)
-	f := &remoteFixture{home: home, threads: []string{remoteRaw}}
-	server := &http.Server{Handler: http.HandlerFunc(f.serve)}
-	go server.Serve(ln)
-	defer server.Close()
-
-	saved := proto.CodexServer{ID: "work", Name: "Work", Home: alias, Endpoint: codexhome.ControlEndpoint(alias)}
-	id := n.registerCodex(home, remoteRaw, "")
-	cfg := proto.CodexConfig{Servers: []proto.CodexServer{saved}, Joined: map[string]string{id: saved.ID}}
-	for range 2 {
-		n.configureCodex(cfg)
-		n.discoverCodex()
-		got := n.codexInventory()
-		n.attachCodexServers(t.Context(), got.Servers)
-		waitFor(t, "all registered connections initialized", func() bool { return f.count("initialize") >= len(got.Servers) })
-		if open, accepted := f.conns(); open != 1 || accepted != 1 {
-			t.Fatalf("one control socket has %d open connections, %d accepted, %d registry entries", open, accepted, len(got.Servers))
-		}
-		want := proto.CodexServer{ID: saved.ID, Name: saved.Name, Home: home, Endpoint: endpoint}
-		if !slices.Equal(got.Servers, []proto.CodexServer{want}) || got.Joined[id] != saved.ID {
-			t.Fatalf("servers = %+v, joined = %v", got.Servers, got.Joined)
-		}
-	}
-	waitFor(t, "one owner on the control route", func() bool {
-		owner, thread, err := n.codexOwner(id)
-		return err == nil && thread.joined && owner == n.readyStartRemote(home, endpoint)
-	})
-	n.readyStartRemote(home, endpoint).close()
+	codexapptest.CheckControlSocketAlias(t, socketRegistry(t))
 }
 
 func TestCodexRegistryLateControlAlias(t *testing.T) {
-	n, home, alias, ln := registryControlSocket(t)
-	f := &remoteFixture{home: home, threads: []string{remoteRaw}}
-	server := &http.Server{Handler: http.HandlerFunc(f.serve)}
-	go server.Serve(ln)
-	defer server.Close()
-	n.configureCodex(proto.CodexConfig{Homes: []string{home}})
-	n.discoverCodex()
-	before := n.codexInventory().Servers
-	if len(before) != 1 {
-		t.Fatalf("discovered servers = %+v", before)
-	}
-	n.attachCodexServers(t.Context(), before)
-	waitFor(t, "discovered route ready", func() bool { return n.readyStartRemote(home, before[0].Endpoint) != nil })
-	old := remoteOf(n, before[0].ID)
-	named := proto.CodexServer{ID: "work", Home: home, Endpoint: codexhome.ControlEndpoint(alias)}
-	n.configureCodex(proto.CodexConfig{Servers: []proto.CodexServer{named}})
-	select {
-	case <-old.done:
-	default:
-		t.Fatal("superseded discovery still connected")
-	}
-	n.attachCodexServers(t.Context(), before) // a stale snapshot must not reattach the retired ID
-	if remoteOf(n, before[0].ID) != nil {
-		t.Fatal("stale inventory reopened the discovered route")
-	}
-	n.attachCodexServers(t.Context(), n.codexInventory().Servers)
-	waitFor(t, "named route ready", func() bool {
-		c := n.readyStartRemote(home, before[0].Endpoint)
-		return c != nil && c.spec.ID == named.ID
-	})
-	remoteOf(n, named.ID).close()
+	codexapptest.CheckLateControlAlias(t, socketRegistry(t))
 }
 
 func TestCodexRegistrySocketBoundaries(t *testing.T) {
-	n, home, alias, ln := registryControlSocket(t)
-	endpoint := codexhome.ControlEndpoint(home)
-	socket := ln.Addr().String()
-	other := filepath.Join(home, "other.sock")
-	listenCodexControlSocket(t, other)
-	untrusted := filepath.Join(home, "untrusted.sock")
-	if err := os.Symlink(socket, untrusted); err != nil {
-		t.Fatal(err)
-	}
-	otherHome := canonicalCodexHome(shortTempDir(t), n.home)
-	n.configureCodex(proto.CodexConfig{Servers: []proto.CodexServer{
-		{ID: "different-home", Home: otherHome, Endpoint: endpoint},
-		{ID: "different-socket", Home: home, Endpoint: "unix://" + other},
-		{ID: "untrusted", Home: home, Endpoint: "unix://" + untrusted},
-	}})
-	n.configureCodex(proto.CodexConfig{Homes: []string{home}})
-	n.discoverCodex()
-	got := n.codexInventory()
-	if len(got.Servers) != 4 || got.Servers[3].Home != home || got.Servers[3].Endpoint != endpoint {
-		t.Fatalf("expected one additional control route for this home, got %+v", got.Servers)
-	}
-	if _, _, err := codexdaemon.ValidateEndpoint(got.Servers[2].Endpoint); err == nil {
-		t.Fatal("registry bypassed socket symlink validation")
-	}
-	n.codices.scan = func() []codexProcess {
-		return []codexProcess{{home: home, endpoint: codexhome.ControlEndpoint(alias)}}
-	}
-
-	// The hub can return both an older discovery and a named server after local discovery ran.
-	named := proto.CodexServer{ID: "work", Home: home, Endpoint: endpoint}
-	previous := proto.CodexServer{ID: "discovered-old", Home: home, Endpoint: codexhome.ControlEndpoint(alias)}
-	cfg := proto.CodexConfig{Servers: []proto.CodexServer{previous, named},
-		Joined: map[string]string{remoteRaw: previous.ID, remoteOther: got.Servers[3].ID}}
-	for range 2 {
-		n.configureCodex(cfg)
-		n.discoverCodex()
-		got = n.codexInventory()
-		if len(got.Servers) != 4 || got.Servers[3] != named || got.Joined[remoteRaw] != named.ID || got.Joined[remoteOther] != named.ID {
-			t.Fatalf("servers = %+v, joined = %v", got.Servers, got.Joined)
-		}
-	}
-	second := proto.CodexServer{ID: "second", Home: home, Endpoint: codexhome.ControlEndpoint(alias)}
-	n.configureCodex(proto.CodexConfig{Servers: []proto.CodexServer{second}, Joined: map[string]string{remoteOther: second.ID}})
-	got = n.codexInventory()
-	if len(got.Servers) != 5 || got.Joined[remoteRaw] != named.ID || got.Joined[remoteOther] != second.ID {
-		t.Fatal("combined two explicit instance IDs or moved their joins")
-	}
+	codexapptest.CheckSocketBoundaries(t, socketRegistry(t))
 }
 
 func TestCodexRemotePrivateUnixWebSocket(t *testing.T) {
 	n := remoteTestNode(t)
 	home := t.TempDir()
-	// A Unix socket path must fit sun_path (104 bytes on macOS); TempDir under /var/folders with this test's name does not.
-	// On Windows /tmp is \tmp on the current drive: no absolute path, and not this user's alone (#32723).
-	dir := shortTempDir(t)
-	if makePrivateDir != nil { // Windows: %TEMP% may grant others too, and the node takes only a socket of this user's alone
-		dir = filepath.Join(dir, "s")
-		if err := makePrivateDir(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	socket := filepath.Join(dir, "server.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Chmod(socket, 0600)
 	f := &remoteFixture{home: home, threads: []string{remoteRaw}}
-	server := &http.Server{Handler: http.HandlerFunc(f.serve)}
-	go server.Serve(ln)
-	defer server.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	n.ensureCodexRemote(ctx, proto.CodexServer{ID: "unix", Home: canonicalCodexHome(home, n.home), Endpoint: "unix://" + socket})
-	waitFor(t, "Unix WebSocket handshake", func() bool {
-		id := n.registerCodex(home, remoteRaw, "")
-		_, _, err := n.codexOwner(id)
-		return err == nil
+	codexapptest.CheckPrivateSocket(t, makePrivateDir, f.serve, f.count, func(endpoint string) {
+		connectFixtureEndpoint(t, n, home, "unix", endpoint)
+		waitFor(t, "Unix WebSocket handshake", func() bool {
+			_, _, err := n.codexOwner(n.registerCodex(home, remoteRaw, ""))
+			return err == nil
+		})
 	})
-	n.codices.mu.Lock()
-	c := n.codices.remotes["unix"]
-	n.codices.mu.Unlock()
-	defer c.close()
-	if f.count("initialize") != 1 || f.count("thread/resume") != 0 {
-		t.Fatal("Unix transport did not initialize exactly once")
-	}
-	// Windows has no mode bits: codexdaemon.PrivateSocket reads the access list there, which chmod leaves.
-	if runtime.GOOS != "windows" {
-		_ = os.Chmod(socket, 0666)
-		if _, _, err := codexdaemon.ValidateEndpoint("unix://" + socket); err == nil {
-			t.Fatal("accepted insecure socket")
-		}
-	}
 	for _, endpoint := range []string{"ws://example.com:80", "ws://127.0.0.1:80/?token=secret", "ws://user:pass@127.0.0.1:80"} {
 		if _, _, err := codexdaemon.ValidateEndpoint(endpoint); err == nil {
 			t.Fatalf("accepted unsafe endpoint %q", endpoint)

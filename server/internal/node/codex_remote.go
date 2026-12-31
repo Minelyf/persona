@@ -194,7 +194,7 @@ func (n *Node) ensureCodexRemote(ctx context.Context, spec proto.CodexServer) {
 		return
 	}
 	// The hub's inventory may have replaced this discovery since the attach loop took its snapshot.
-	if discoveredControlServer(spec) && !slices.Contains(r.config.Servers, spec) {
+	if codexhome.DiscoveredControlServer(spec) && !slices.Contains(r.config.Servers, spec) {
 		r.mu.Unlock()
 		return
 	}

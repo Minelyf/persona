@@ -163,6 +163,17 @@ const terminalBlockedReason = "not available in this computer's terminal: its sh
 const terminalReviewBlockedReason = "open this launcher's terminal on the computer and complete the requested review, then start an Agent again. " +
 	"Persona cannot approve, trust, select or dismiss that prompt for you"
 
+// Keep sources only for retained endpoints. Published health snapshots still own the previous map.
+func (r *LauncherHealth) replaceEndpoints(eps []assistantwire.EndpointHealth) {
+	sources := make(map[proto.WireProtocol]string, len(eps))
+	for _, ep := range eps {
+		if source := r.endpointSources[ep.Protocol]; source != "" {
+			sources[ep.Protocol] = source
+		}
+	}
+	r.Endpoints, r.endpointSources = eps, sources
+}
+
 func upsertEndpointHealth(eps []assistantwire.EndpointHealth, ep assistantwire.EndpointHealth) []assistantwire.EndpointHealth {
 	out := slices.Clone(eps)
 	if i := findEndpointIndex(out, ep.Protocol); i >= 0 {
@@ -622,7 +633,8 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		if (r.Ok || kind != ErrKindUsageLimit) && otherUsageLimited {
 			rec.LimitModels, rec.LimitResets, rec.ResetsAt = old.LimitModels, old.LimitResets, old.ResetsAt
 		}
-		rec.Endpoints = upsertEndpointHealth(keepEndpoints, ep)
+		rec.replaceEndpoints(upsertEndpointHealth(keepEndpoints, ep))
+		rec.endpointSources[ep.Protocol] = r.Source
 		aggregateEndpoints(rec, launcher)
 	} else if r.Ok {
 		rec.terminalReviewReplies = nil

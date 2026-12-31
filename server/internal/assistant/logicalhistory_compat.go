@@ -74,7 +74,7 @@ func (s *Service) durableHistory() *durablehistory.Component {
 			list, err := s.sessions(ctx, machine)
 			return list, err == nil
 		},
-		LogicalConversation: s.historyLogicalConversation,
+		LogicalConversation: s.HistoryLogicalConversation,
 		ObserveLogical: func(ctx context.Context, machine, sid, previous, history string, end int, revision int64) error {
 			logical, ok := s.store().(logicalhistory.LogicalConversationStore)
 			if !ok {

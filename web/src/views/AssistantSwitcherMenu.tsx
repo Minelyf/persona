@@ -1,6 +1,7 @@
 // Click-only switcher content: roster rows, appearance, other hubs and the shared Menu. The eager owner keeps all dialog state.
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../i18n";
+import { isDesktopApp } from "../lib/desktop-runtime";
 import { withUse } from "../lib/ui-placement-activation";
 import { managerHostName, managerOrder, switcherLine, switcherManagers, type Manager, type ManagerList } from "../lib/managers";
 import { navigate } from "../lib/router";
@@ -196,7 +197,7 @@ function SidebarMenu(props: SidebarProps) {
       { key: "settings", label: t("sidebar.nav_settings"), icon: "gear" as const, divider: otherHubs.length > 0 || (hasAssistant && !showAppearance), onSelect: () => navigate({ name: "settings" }) },
     ]),
     // disconnect stays reachable from the shell
-    { key: "logout", label: t("sidebar.disconnect"), icon: "logout", danger: true, divider: settingsRow, onSelect: onDisconnect },
+    { key: "logout", label: t(isDesktopApp() ? "sidebar.disconnect_app" : "sidebar.disconnect"), icon: "logout", danger: true, divider: settingsRow, onSelect: onDisconnect },
   ];
   return (
     <Menu anchor={anchor} onClose={onClose} beforeBackClose={beforeBackClose} width={hasAssistant ? ASSISTANT_MENU_WIDTH.roster : ASSISTANT_MENU_WIDTH.product} header={groupRows ? undefined : hasAssistant ? t("sidebar.assistants") : t("sidebar.appearance")} items={items} />

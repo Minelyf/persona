@@ -174,8 +174,8 @@ func (h *autoCompactHost) AuditWaits(ctx context.Context, machine, sid, summary 
 }
 
 func (h *autoCompactHost) AuditConversation(ctx context.Context, machine, sid string) (*db.LogicalConversation, error) {
-	return h.s.historyLogicalConversation(ctx, machine, sid)
+	return h.s.HistoryLogicalConversation(ctx, machine, sid)
 }
 func (h *autoCompactHost) AuditRead(ctx context.Context, machine, method string, params, out any) error {
-	return h.s.physicalHistoryCall(withLiveHistoryRead(ctx), machine, method, params, out)
+	return h.s.PhysicalHistoryCall(withLiveHistoryRead(ctx), machine, method, params, out)
 }

@@ -64,8 +64,11 @@ class MathMarkdownTest {
     }
 
     @Test fun mermaidLoadsWithTheFirstDiagramOnly() {
-        val render = generateSequence(File("").absoluteFile) { it.parentFile }
-            .map { File(it, "core/designsystem/src/main/assets/render") }.first { it.isDirectory }
+        val repoRoot = generateSequence(File("").absoluteFile) { it.parentFile }
+            .first { File(it, "spec/render/mermaid.min.js.gz").isFile }
+        val render = File(repoRoot, "android/core/designsystem/src/main/assets/render")
+        assertTrue(render.isDirectory)
+        assertTrue(File(repoRoot, "spec/render/mermaid.min.js.gz").isFile)
         // Formulas never wait for its 5.5 MB: the page has no script tag for it, renderMermaid adds one before drawing.
         assertFalse(Regex("<script[^>]*mermaid").containsMatchIn(File(render, "render.html").readText()))
         val js = File(render, "render.js").readText()

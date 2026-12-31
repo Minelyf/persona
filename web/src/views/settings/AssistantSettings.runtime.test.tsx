@@ -82,6 +82,14 @@ describe("Settings › Assistant › Runs on (audit item 80)", () => {
     expect(tool()).toBeNull();
   });
 
+  it("shows the active segment's report while the main route still names the old computer", async () => {
+    assistant = { ...assistant, main_machine_id: "mac" };
+    execution = () => json({ session_id: "main-1", machine_id: "mac", state: "running", source: "runtime", proxy: "devbox-linux" });
+    await render();
+    expect(place()?.textContent).toBe("Via devbox-linux");
+    expect(tool()).toBeNull();
+  });
+
   it("adds nothing when the hub does not report it, or reports another conversation or route", async () => {
     await render();
     expect(place()).toBeNull();

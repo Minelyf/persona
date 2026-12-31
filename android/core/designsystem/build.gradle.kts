@@ -1,7 +1,43 @@
+import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+
 plugins {
     id("persona.android.library")
     id("persona.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+@CacheableTask
+abstract class ExtractSharedMermaidAsset : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val archive: RegularFileProperty
+
+    @get:Input
+    abstract val expectedSha256: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun extract() {
+        val data = GZIPInputStream(archive.get().asFile.inputStream().buffered()).use { it.readBytes() }
+        val actual = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+        val expected = expectedSha256.get()
+        check(actual == expected) {
+            "Shared Mermaid bundle SHA-256 mismatch: expected $expected, got $actual"
+        }
+        val dest = outputDir.get().file("render/mermaid.min.js").asFile
+        dest.parentFile.mkdirs()
+        dest.writeBytes(data)
+    }
+}
+
+val extractSharedMermaidAsset = tasks.register<ExtractSharedMermaidAsset>("extractSharedMermaidAsset") {
+    archive.set(rootProject.layout.projectDirectory.file("../spec/render/mermaid.min.js.gz"))
+    // Keep in sync with scripts/release/check_bundle_privacy.py PUBLIC_JS_SHA256["mermaid.min.js"].
+    expectedSha256.set("336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3")
+    outputDir.set(layout.buildDirectory.dir("generated/mermaidAssets"))
 }
 
 android {
@@ -18,6 +54,12 @@ android {
                 )
             }
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(extractSharedMermaidAsset) { it.outputDir }
     }
 }
 

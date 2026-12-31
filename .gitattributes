@@ -1,7 +1,9 @@
-# Retained third-party notices keep their exact upstream bytes and checksums.
+# Retained third-party notices and vendored archives keep their exact upstream bytes and checksums.
 harmony/native/ssh/licenses/** -text -whitespace
 harmony/entry/src/main/resources/rawfile/native-ssh-licenses.html -text -whitespace
 native/app-core/licenses/** -text -whitespace
+spec/render/mermaid.min.js.gz -text -whitespace
+spec/render/mermaid-LICENSE.txt -text -whitespace
 
 # Bash reads the native build scripts, and the Ghostty patches apply with --fuzz=0 to LF sources: keep them LF in
 # Windows checkouts too, where Git for Windows' core.autocrlf=true would turn them into CRLF and break the Android build.

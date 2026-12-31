@@ -346,9 +346,13 @@ class PinnedPublicJSTests(unittest.TestCase):
                     return error.code, output.getvalue()
             return 0, output.getvalue()
 
+    def shared_mermaid_bytes(self):
+        archive = Path(cbp.pc.ROOT) / "spec/render" / (self.filename + ".gz")
+        return gzip.decompress(archive.read_bytes())
+
     def test_only_the_exact_resource_name_and_bytes_are_verified(self):
-        resource = Path(cbp.pc.ROOT) / "apple/Persona/Resources/Render" / self.filename
-        data = resource.read_bytes()
+        resource = Path("Render") / self.filename
+        data = self.shared_mermaid_bytes()
         self.assertTrue(cbp.verified_public_js(resource, data))
         self.assertFalse(cbp.verified_public_js("another.js", data))
         self.assertFalse(cbp.verified_public_js(resource, data + b" "))
@@ -439,8 +443,7 @@ class PinnedPublicJSTests(unittest.TestCase):
             self.assertNotEqual(fields, list(cbp.texts(str(path))))
 
     def test_actual_mermaid_resource_regression_and_complete_word_detection(self):
-        resource = Path(cbp.pc.ROOT) / "apple/Persona/Resources/Render" / self.filename
-        data = resource.read_bytes()
+        data = self.shared_mermaid_bytes()
         code, output = self.scan(data, words=("ouch",), pin=cbp.PUBLIC_JS_SHA256[self.filename])
         self.assertEqual(code, 0, output)
         code, output = self.scan(data, words=("ouch",), pin="0" * 64)

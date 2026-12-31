@@ -1096,14 +1096,15 @@ function lookUpCardSessions(force = false) {
 }
 
 /** The row of a waiting card's chat, read now: what this page has of it, or has asked for, is from before (lib/bot-blocked.ts).
- *  Undefined when the hub has none, when the read failed, and when a list said something newer meanwhile. */
-export function readCardRow(mid: string, sid: string): Promise<Session | undefined> {
+ *  Null when the hub answers that it has none. Undefined when nothing is known: the read failed or was refused, its answer is not about
+ *  this chat, or a list said something newer meanwhile. */
+export function readCardRow(mid: string, sid: string): Promise<Session | null | undefined> {
   const id = cardIdentity(mid, sid);
   cardRowVersions.set(id, (cardRowVersions.get(id) ?? 0) + 1);
   return lookUpCardSession(id, mid, sid);
 }
 
-async function lookUpCardSession(id: string, mid: string, sid: string): Promise<Session | undefined> {
+async function lookUpCardSession(id: string, mid: string, sid: string): Promise<Session | null | undefined> {
   const generation = cardGeneration;
   const version = cardRowVersions.get(id) ?? 0;
   const current = () => generation === cardGeneration && version === (cardRowVersions.get(id) ?? 0);
@@ -1120,7 +1121,7 @@ async function lookUpCardSession(id: string, mid: string, sid: string): Promise<
     if (row) {
       rememberSessionRow(row);
     }
-    return row;
+    return row ?? (page?.sessions?.length === 0 ? null : undefined);
   } catch {
     if (!current()) return;
     const tries = (cardRetries.get(id)?.tries ?? 0) + 1;

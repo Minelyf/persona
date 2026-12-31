@@ -157,104 +157,30 @@ func TestTaskScopeInvestigationDeadlockBreakAndEstimateDueGuard(t *testing.T) {
 		}
 
 		// 2. #12648 RED LINE: piggybacking expect_minutes / estimate_due or any other forbidden field is HARD-REFUSED.
+		withExtraField := func(field string, value any) map[string]any {
+			return map[string]any{
+				"todo_id":   todo.ID,
+				"change":    "Add P0 remediation criterion",
+				"why":       "Align done_when",
+				"done_when": []string{"Audit report delivered", p0Finding.Next},
+				field:       value,
+			}
+		}
+		laterDue := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
 		for _, tc := range []struct {
 			name string
 			args map[string]any
 			want string
 		}{
-			{
-				name: "piggyback_expect_minutes_positive",
-				args: map[string]any{
-					"todo_id":        todo.ID,
-					"change":         "Add P0 remediation criterion and extend estimate",
-					"why":            "Need more time and align done_when",
-					"done_when":      []string{"Audit report delivered", p0Finding.Next},
-					"expect_minutes": 120,
-				},
-				want: "estimate_due",
-			},
-			{
-				name: "piggyback_expect_minutes_zero",
-				args: map[string]any{
-					"todo_id":        todo.ID,
-					"change":         "Add P0 remediation criterion with explicit expect_minutes",
-					"why":            "Align done_when",
-					"done_when":      []string{"Audit report delivered", p0Finding.Next},
-					"expect_minutes": 0,
-				},
-				want: "estimate_due",
-			},
-			{
-				name: "piggyback_estimate_due_field",
-				args: map[string]any{
-					"todo_id":      todo.ID,
-					"change":       "Add P0 remediation criterion and push estimate_due",
-					"why":          "Align done_when",
-					"done_when":    []string{"Audit report delivered", p0Finding.Next},
-					"estimate_due": time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339),
-				},
-				want: "estimate_due",
-			},
-			{
-				name: "piggyback_case_variant_expect_minutes_zero",
-				args: map[string]any{
-					"todo_id":        todo.ID,
-					"change":         "Add P0 remediation criterion with mixed-case expect_minutes",
-					"why":            "Align done_when",
-					"done_when":      []string{"Audit report delivered", p0Finding.Next},
-					"Expect_Minutes": 0,
-				},
-				want: "estimate_due",
-			},
-			{
-				name: "piggyback_case_variant_expect_minutes_null",
-				args: map[string]any{
-					"todo_id":        todo.ID,
-					"change":         "Add P0 remediation criterion with uppercase null expect_minutes",
-					"why":            "Align done_when",
-					"done_when":      []string{"Audit report delivered", p0Finding.Next},
-					"EXPECT_MINUTES": nil,
-				},
-				want: "estimate_due",
-			},
-			{
-				name: "piggyback_case_variant_estimate_due_field",
-				args: map[string]any{
-					"todo_id":      todo.ID,
-					"change":       "Add P0 remediation criterion with mixed-case estimate_due",
-					"why":          "Align done_when",
-					"done_when":    []string{"Audit report delivered", p0Finding.Next},
-					"Estimate_Due": time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339),
-				},
-				want: "estimate_due",
-			},
-			{
-				name: "estimate_only_no_done_when",
-				args: scopeArgs(todo.ID),
-				want: "estimate_due",
-			},
-			{
-				name: "piggyback_work_mode",
-				args: map[string]any{
-					"todo_id":   todo.ID,
-					"change":    "Add P0 criterion and change work_mode",
-					"why":       "Align done_when",
-					"done_when": []string{"Audit report delivered", p0Finding.Next},
-					"work_mode": "execute",
-				},
-				want: "only done_when",
-			},
-			{
-				name: "piggyback_completion_mode",
-				args: map[string]any{
-					"todo_id":         todo.ID,
-					"change":          "Add P0 criterion and change completion_mode",
-					"why":             "Align done_when",
-					"done_when":       []string{"Audit report delivered", p0Finding.Next},
-					"completion_mode": "ready",
-				},
-				want: "only done_when",
-			},
+			{"piggyback_expect_minutes_positive", withExtraField("expect_minutes", 120), "estimate_due"},
+			{"piggyback_expect_minutes_zero", withExtraField("expect_minutes", 0), "estimate_due"},
+			{"piggyback_estimate_due_field", withExtraField("estimate_due", laterDue), "estimate_due"},
+			{"piggyback_case_variant_expect_minutes_zero", withExtraField("Expect_Minutes", 0), "estimate_due"},
+			{"piggyback_case_variant_expect_minutes_null", withExtraField("EXPECT_MINUTES", nil), "estimate_due"},
+			{"piggyback_case_variant_estimate_due_field", withExtraField("Estimate_Due", laterDue), "estimate_due"},
+			{"estimate_only_no_done_when", scopeArgs(todo.ID), "estimate_due"},
+			{"piggyback_work_mode", withExtraField("work_mode", "execute"), "only done_when"},
+			{"piggyback_completion_mode", withExtraField("completion_mode", "ready"), "only done_when"},
 			{
 				name: "no_done_when_prose_only",
 				args: map[string]any{

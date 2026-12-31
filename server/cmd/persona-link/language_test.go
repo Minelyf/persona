@@ -54,14 +54,14 @@ func TestStatusTerminalLanguagesAndChineseGolden(t *testing.T) {
 				t.Fatal("an unpaired, stopped link is unhealthy")
 			}
 			want := languageText(tc.want,
-				"模式：我去连 hub（主动）\n"+
-					"链路：还没配对。在 hub 机器上运行 personad hub pair --machine <这台的 id> --add，再在这里 persona-link pair '<链接>'\n"+
+				"模式：这台电脑连接 Persona 服务器（主动）\n"+
+					"链路：还没配对。在 Persona 服务器上运行 personad hub pair --machine <这台电脑的 id> --add，再在这台电脑上运行 persona-link pair '<链接>'\n"+
 					"后台服务：没装（persona-link install）\n",
-				"Mode: Connect to the hub (active)\n"+
-					"Link: not paired yet. On the hub, run personad hub pair --machine <this computer's id> --add, then run persona-link pair '<link>' here\n"+
+				"Mode: Connect to the Persona server (active)\n"+
+					"Link: not paired yet. On the Persona server, run personad hub pair --machine <this computer's id> --add, then run persona-link pair '<link>' here\n"+
 					"Background service: not installed (persona-link install)\n",
-				"モード：hub に接続（アクティブ）\n"+
-					"リンク：まだペアリングしていません。hub で personad hub pair --machine <このコンピューターの id> --add を実行し、ここで persona-link pair '<リンク>' を実行してください\n"+
+				"モード：Persona サーバーに接続（アクティブ）\n"+
+					"リンク：まだペアリングしていません。Persona サーバーで personad hub pair --machine <このコンピューターの id> --add を実行し、ここで persona-link pair '<リンク>' を実行してください\n"+
 					"バックグラウンドサービス：未インストール（persona-link install）\n")
 			want += languageText(tc.want,
 				"日志："+f.logPath()+"（persona-link logs -f）\n",
@@ -79,7 +79,7 @@ func TestStatusUsesLANGWhenPersonaLangIsUnset(t *testing.T) {
 	setTerminalLanguage(t, "")
 	t.Setenv("LANG", "en_US.UTF-8")
 	_ = status(f.env, nil)
-	if strings.Contains(f.out.String(), "模式：") || !strings.HasPrefix(f.out.String(), "Mode: Connect to the hub (active)\n") {
+	if strings.Contains(f.out.String(), "模式：") || !strings.HasPrefix(f.out.String(), "Mode: Connect to the Persona server (active)\n") {
 		t.Fatalf("LANG did not select English:\n%s", f.out)
 	}
 }
@@ -94,11 +94,11 @@ func TestUninstallTerminalLanguagesAndChineseGolden(t *testing.T) {
 			}
 			want := languageText(tc.want,
 				"没装 systemd 用户服务（"+f.unitPath()+" 不存在）。\n"+
-					"凭据还在 "+f.configPath()+"。这台不再连 hub 了：persona-link uninstall --purge，再在 App 的「设置 › 设备」里撤销它。\n",
+					"凭据还在 "+f.configPath()+"。要断开这台电脑与 Persona 服务器的连接，请运行 persona-link uninstall --purge，再在 App 的「设置 › 设备」里撤销它。\n",
 				"No systemd user service is installed ("+f.unitPath()+" does not exist).\n"+
-					"Credentials remain in "+f.configPath()+". To stop this computer from connecting to the hub, run persona-link uninstall --purge, then revoke it in the app under Settings › Devices.\n",
+					"Credentials remain in "+f.configPath()+". To stop this computer from connecting to the Persona server, run persona-link uninstall --purge, then revoke it in the app under Settings › Devices.\n",
 				"systemd ユーザーサービスはインストールされていません（"+f.unitPath()+" が存在しません）。\n"+
-					"認証情報は "+f.configPath()+" に残っています。このコンピューターを hub に接続しないようにするには、persona-link uninstall --purge を実行し、アプリの「設定 › デバイス」で取り消してください。\n")
+					"認証情報は "+f.configPath()+" に残っています。このコンピューターを Persona サーバーに接続しないようにするには、persona-link uninstall --purge を実行し、アプリの「設定 › デバイス」で取り消してください。\n")
 			if f.out.String() != want {
 				t.Fatalf("output:\n%s\nwant:\n%s", f.out, want)
 			}
@@ -116,9 +116,9 @@ func TestCommandTerminalLanguages(t *testing.T) {
 	}{
 		{
 			name: "mode", run: func(f *fakeEnv) error { return modeCmd(f.env, nil) },
-			zh: func(*fakeEnv) string { return "模式：我去连 hub（主动）\n" },
-			en: func(*fakeEnv) string { return "Mode: Connect to the hub (active)\n" },
-			ja: func(*fakeEnv) string { return "モード：hub に接続（アクティブ）\n" },
+			zh: func(*fakeEnv) string { return "模式：这台电脑连接 Persona 服务器（主动）\n" },
+			en: func(*fakeEnv) string { return "Mode: Connect to the Persona server (active)\n" },
+			ja: func(*fakeEnv) string { return "モード：Persona サーバーに接続（アクティブ）\n" },
 		},
 		{
 			name: "logs", run: func(f *fakeEnv) error { return logs(f.env, nil) },
@@ -139,25 +139,25 @@ func TestCommandTerminalLanguages(t *testing.T) {
 		{
 			name: "node status", run: func(f *fakeEnv) error { return nodeCmd(f.env, []string{"status"}) }, code: 1,
 			zh: func(f *fakeEnv) string {
-				return "常驻 node：服务没装（persona-link node install）\n没有 " + f.nodeBin() + "\n"
+				return "这台电脑上的 Persona：服务未安装（persona-link node install）\n没有 " + f.nodeBin() + "\n"
 			},
 			en: func(f *fakeEnv) string {
-				return "Resident node: service not installed (persona-link node install)\n" + f.nodeBin() + " is missing\n"
+				return "Persona on this computer: service not installed (persona-link node install)\n" + f.nodeBin() + " is missing\n"
 			},
 			ja: func(f *fakeEnv) string {
-				return "常駐 node：サービスは未インストールです（persona-link node install）\n" + f.nodeBin() + " がありません\n"
+				return "このコンピューターの Persona：未インストールです（persona-link node install）\n" + f.nodeBin() + " がありません\n"
 			},
 		},
 		{
 			name: "pair validation", run: func(f *fakeEnv) error { return pairCmd(f.env, []string{"--listen", "--ssh", "example.com"}) }, explainError: true, code: -1,
 			zh: func(*fakeEnv) string {
-				return "pair --listen 不要 --ssh：SSH 隧道只在主动模式（我去连 hub）下用\n"
+				return "pair --listen 不要 --ssh：SSH 隧道只在主动模式（这台电脑连接 Persona 服务器）下用\n"
 			},
 			en: func(*fakeEnv) string {
-				return "Do not use --ssh with pair --listen: SSH tunnels are only for active mode (this computer connects to the hub)\n"
+				return "Do not use --ssh with pair --listen: SSH tunnels are only for active mode (this computer connects to the Persona server)\n"
 			},
 			ja: func(*fakeEnv) string {
-				return "pair --listen には --ssh を指定しないでください。SSH トンネルはアクティブモード（このコンピューターから hub に接続）専用です\n"
+				return "pair --listen には --ssh を指定しないでください。SSH トンネルはアクティブモード（このコンピューターから Persona サーバーに接続）専用です\n"
 			},
 		},
 		{
@@ -208,9 +208,9 @@ func TestDiscoverTerminalLanguages(t *testing.T) {
 				t.Fatal("no hub is an unsuccessful discovery")
 			}
 			want := languageText(tc.want,
-				"3 秒内局域网里没听到 hub（mDNS；Docker 桥接网络里的 hub 听不到）。\n",
-				"No hub heard on the LAN within 3s (mDNS; a hub in Docker's bridge network cannot be heard).\n",
-				"3秒以内に LAN 内で hub を検出できませんでした（mDNS。Docker ブリッジネットワーク内の hub は検出できません）。\n")
+				"3 秒内未在局域网发现 Persona 服务器（mDNS）。无法发现 Docker 桥接网络里的服务器。\n",
+				"No Persona server found on the LAN within 3s (mDNS). Discovery can't reach servers on Docker's bridge network.\n",
+				"3秒以内に LAN 内で Persona サーバーを検出できませんでした（mDNS。Docker ブリッジネットワーク内の Persona サーバーは検出できません）。\n")
 			if f.out.String() != want {
 				t.Fatalf("output = %q, want %q", f.out, want)
 			}
@@ -263,6 +263,14 @@ func TestUsageTerminalLanguages(t *testing.T) {
 				"两种模式的配对各自留着，切回去不用重新配对",
 				"Each mode keeps its own pairing, so switching back does not require pairing again.",
 				"各モードのペアリングを保持するため、戻るときに再ペアリングは不要です。")
+			for _, literal := range []string{
+				languageText(tc.want, "Persona 服务器", "Persona server", "Persona サーバー"),
+				"personad hub pair", "persona-link node install", "node --attach", "--node-bin", "--personad", "--no-node",
+			} {
+				if !strings.Contains(got, literal) {
+					t.Errorf("usage in %s is missing %q", tc.env, literal)
+				}
+			}
 			if !strings.HasPrefix(got, header) || !strings.Contains(got, description) || strings.Contains(got, "link-cli.usage") {
 				t.Fatalf("usage in %s:\n%s", tc.env, got)
 			}
@@ -286,9 +294,9 @@ func TestWindowsPersonadErrorTerminalLanguages(t *testing.T) {
 				t.Fatal("persona-node was accepted for a Windows node")
 			}
 			want := languageText(tc.want,
-				node+" is not personad: on Windows the node runs personad (docs/operations/windows.md); give personad with --personad",
-				node+" is not personad: the Windows node runs personad (docs/operations/windows.md); provide personad with --personad",
-				node+" は personad ではありません。Windows の node には personad が必要です（docs/operations/windows.md）。--personad で personad を指定してください")
+				node+" 不是 personad。在 Windows 上，请用 --personad 指定 personad.exe（docs/operations/windows.md）。",
+				node+" isn't personad. On Windows, use --personad to specify personad.exe (docs/operations/windows.md).",
+				node+" は personad ではありません。Windows では --personad で personad.exe を指定してください（docs/operations/windows.md）。")
 			if got := explainLanguage(tc.want, err); got != want {
 				t.Fatalf("error = %q, want %q", got, want)
 			}
@@ -296,24 +304,24 @@ func TestWindowsPersonadErrorTerminalLanguages(t *testing.T) {
 	}
 }
 
-func TestLegacyEnglishMessagesStayEnglishInChinese(t *testing.T) {
+func TestChineseTerminalDiagnostics(t *testing.T) {
 	f := newFakeEnv(t)
 	setTerminalLanguage(t, "zh-Hans")
 	if got := explainLanguage(i18n.ZhHans, link.NewTextError("link-cli.supervise_not_windows", nil)); got != "supervise 只在 Windows 上用（计划任务里跑它，见 persona-link install）" {
 		t.Fatalf("supervise = %q", got)
 	}
 	path := filepath.Join(f.home, "persona-node")
-	want := path + " is not personad: on Windows the node runs personad (docs/operations/windows.md); give personad with --personad"
+	want := path + " 不是 personad。在 Windows 上，请用 --personad 指定 personad.exe（docs/operations/windows.md）。"
 	if got := explainLanguage(i18n.ZhHans, link.NewTextError("link-cli.windows_personad_required", nil, i18n.Args{"path": path, "program": "persona-node"})); got != want {
 		t.Fatalf("Windows personad error = %q, want %q", got, want)
 	}
 	for _, tc := range []struct{ key, want string }{
-		{"node_program_unknown", path + " does not say which program it is (node-update-check did not answer here): give personad or persona-node built for this computer"},
-		{"node_wrong_flag", path + " is persona-node, not personad: give it with --node-bin"},
+		{"node_program_unknown", "无法识别 " + path + "（node-update-check 没有响应）。请指定为这台电脑编译的 personad 或 persona-node。"},
+		{"node_wrong_flag", path + " 是 persona-node，不是 personad。请用 --node-bin 指定。"},
 		{"node_program_not_runnable", path + " does not run here"},
-		{"node_hub_requires_personad", "this computer runs a hub or a manager, whose node runs personad: " + path + " is persona-node; install personad (the install command with --hub, or the manager's install command)"},
-		{"node_switch_hint", "It runs personad. To have it run the device's own program (" + path + "): persona-link node switch"},
-		{"node_switch_pending", "A node switch did not finish: persona-link run (within half a minute), or the next node install or switch, puts the old service back."},
+		{"node_hub_requires_personad", "这台电脑运行着 Persona 服务器或助手，需要 personad。" + path + " 是 persona-node。请在安装命令中加上 --hub，或用助手的安装命令安装 personad。"},
+		{"node_switch_hint", "服务正在运行 personad。要改用这台电脑的专用程序（" + path + "），请运行 persona-link node switch。"},
+		{"node_switch_pending", "Persona 程序切换未完成。persona-link run 会在 30 秒内恢复原服务。下次运行 persona-link node install 或 persona-link node switch 时也会恢复。"},
 		{"node_status_runs", "It runs persona-node"},
 	} {
 		if got := explainLanguage(i18n.ZhHans, link.NewTextError("link-cli."+tc.key, nil, i18n.Args{"path": path, "program": "persona-node"})); got != tc.want {
@@ -488,5 +496,29 @@ func TestConfigErrorPresentationDoesNotChangeCanonicalBytes(t *testing.T) {
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		t.Fatal("an incomplete config is not a missing config")
+	}
+}
+
+func TestStatusServerLabelInTerminalLanguages(t *testing.T) {
+	for _, tc := range terminalLanguages {
+		t.Run(tc.name, func(t *testing.T) {
+			setTerminalLanguage(t, tc.env)
+			server := languageText(tc.want, "Persona 服务器", "Persona server", "Persona サーバー")
+			if got := hubText("", 0, "", true); got != server {
+				t.Errorf("unnamed server = %q, want %q", got, server)
+			}
+			for _, r := range []report{
+				{Paired: true},
+				{Mode: link.ModePassive, Passive: &passiveReport{Paired: true, HubID: "server-id"}},
+			} {
+				want := server
+				if r.Passive != nil {
+					want += " server-id"
+				}
+				if got := r.text(time.Time{}, ""); !strings.Contains(got, "\n"+want+"\n") {
+					t.Errorf("missing line %q in status:\n%s", want, got)
+				}
+			}
+		})
 	}
 }

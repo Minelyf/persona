@@ -280,7 +280,8 @@ func sshCmd(e *env, args []string) error {
 				rep.Server, rep.Target = strings.TrimSpace(server), strings.TrimSpace(target)
 			}
 			if err == nil {
-				rep.Message = i18n.T(i18n.Default, "link-cli.ssh_test_success", i18n.Args{"target": rep.Target})
+				// Keep the original --json message independent of terminal wording.
+				rep.Message = i18n.T(i18n.Default, "link-cli.ssh_test_success_json", i18n.Args{"target": rep.Target})
 			} else {
 				var se *link.SSHError
 				if errors.As(err, &se) {

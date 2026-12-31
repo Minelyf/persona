@@ -600,7 +600,7 @@ func TestNodeInstallRefusesPersonaNodeForAManager(t *testing.T) {
 		}
 		return "", nil
 	}
-	if err := nodeCmd(f.env, []string{"install", "--node-bin", from}); err == nil || !strings.Contains(err.Error(), "install personad") ||
+	if err := nodeCmd(f.env, []string{"install", "--node-bin", from}); err == nil || !strings.Contains(err.Error(), "安装 personad") ||
 		fileExists(f.personadBin()) || fileExists(f.nodeUnitPath()) {
 		t.Fatalf("%v", err)
 	}
@@ -804,7 +804,7 @@ func TestNodeBinIsWhatItSays(t *testing.T) {
 		}
 		return "", nil
 	}
-	if err := nodeCmd(f.env, []string{"install", "--node-bin", from}); err == nil || !strings.Contains(err.Error(), "does not say which program") ||
+	if err := nodeCmd(f.env, []string{"install", "--node-bin", from}); err == nil || !strings.Contains(err.Error(), "无法识别 "+from) ||
 		fileExists(f.personadBin()) || fileExists(f.personaNodeBin()) || fileExists(f.nodeUnitPath()) {
 		t.Fatalf("%v", err)
 	}
@@ -819,7 +819,7 @@ func TestNodeBinIsWhatItSays(t *testing.T) {
 	}
 	p := newFakeEnv(t)
 	built := updatetest.Program(t, "persona-node", "", "") // --personad reads the build info, running nothing
-	if err := nodeCmd(p.env, []string{"install", "--personad", built}); err == nil || !strings.Contains(err.Error(), "give it with --node-bin") ||
+	if err := nodeCmd(p.env, []string{"install", "--personad", built}); err == nil || !strings.Contains(err.Error(), "请用 --node-bin 指定") ||
 		fileExists(p.personadBin()) || fileExists(p.nodeUnitPath()) {
 		t.Fatalf("--personad persona-node: %v", err)
 	}
@@ -827,7 +827,7 @@ func TestNodeBinIsWhatItSays(t *testing.T) {
 	w := newFakeEnv(t)
 	w.goos = "windows"
 	w.onCommand = answers
-	if err := install(w.env, []string{"--node-bin", node}); err == nil || !strings.Contains(err.Error(), "is not personad") ||
+	if err := install(w.env, []string{"--node-bin", node}); err == nil || !strings.Contains(err.Error(), "不是 personad") ||
 		fileExists(filepath.Join(w.personaDir(), "bin", "personad.exe")) {
 		t.Fatalf("windows: %v", err)
 	}

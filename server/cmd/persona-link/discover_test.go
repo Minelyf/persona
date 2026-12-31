@@ -36,8 +36,8 @@ func TestDiscoverPrintsAdvertisedNamesInert(t *testing.T) {
 	}
 	out := f.out.String()
 	assertInertLines(t, out, len(hubs))
-	for _, want := range []string{"hub「Home<ESC>]52;c;aGk=<U+0007><ESC>[2J<U+009B>1A<U+000D><U+000A>装成 node 服务？[Y/n] \uFFFD」 · https://192.0.2.5:18662\n",
-		"hub「h2<ESC>]0;pwned<U+0007><U+000A>fake」 · https://192.0.2.6:18662\n"} {
+	for _, want := range []string{"Persona 服务器「Home<ESC>]52;c;aGk=<U+0007><ESC>[2J<U+009B>1A<U+000D><U+000A>装成 node 服务？[Y/n] \uFFFD」 · https://192.0.2.5:18662\n",
+		"Persona 服务器「h2<ESC>]0;pwned<U+0007><U+000A>fake」 · https://192.0.2.6:18662\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}

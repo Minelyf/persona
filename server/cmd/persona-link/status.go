@@ -228,7 +228,11 @@ func (r report) text(now time.Time, user string) string {
 		if live && st.State == "connected" {
 			mesh = st.MeshHubs
 		}
-		line("%s", terminalText("link-cli.hub_status", i18n.Args{"hub": hubText(r.HubName, mesh, r.HubID, live && st.State == "connected")}))
+		hub := hubText(r.HubName, mesh, r.HubID, live && st.State == "connected")
+		if r.HubName != "" || r.HubID != "" {
+			hub = terminalText("link-cli.hub_status", i18n.Args{"hub": hub})
+		}
+		line("%s", hub)
 		if live && st.State == "connected" {
 			switch st.Node {
 			case "online":
@@ -431,7 +435,7 @@ func (r report) passiveText(line func(string, ...any), now time.Time, live bool)
 		line("%s", terminalText("link-cli.pair_code_left", i18n.Args{"duration": duration(p.CodeExpires.Sub(now))}))
 	}
 	if paired {
-		hub := "hub" + passiveHubText(&link.Passive{HubID: p.HubID, HubName: p.HubName})
+		hub := terminalText("link-cli.server_label") + passiveHubText(&link.Passive{HubID: p.HubID, HubName: p.HubName})
 		if p.PairedAt != nil {
 			hub += terminalText("link-cli.paired_ago", i18n.Args{"ago": ago(now, *p.PairedAt)})
 		}
@@ -555,7 +559,7 @@ func hubText(name string, mesh int, id string, connected bool) string {
 	case id != "":
 		s = id
 	default:
-		s = "hub"
+		s = terminalText("link-cli.server_label")
 	}
 	switch {
 	case mesh > 1:

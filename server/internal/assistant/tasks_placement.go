@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -252,8 +253,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	t.NativePermission = ""
 	ctx = requestrole.WithVisitor(context.WithValue(ctx, placementTaskKey{}, t.TodoID), s.visitorTodo(ctx, t.TodoID)) // a visitor's to-do's Agent is theirs, whatever its node takes
-	if t.OwnerStep == ownerStepIrreversible && !t.OwnerStarted {
-		return "", "", i18n.Err("assistant-tasks.irreversible_plan_owner_start")
+	if err := gates.OwnerStartError(t.OwnerStep, t.OwnerStarted); err != nil {
+		return "", "", err
 	}
 	shareDel := t.shareDelegation
 	t.shareDelegation = nil

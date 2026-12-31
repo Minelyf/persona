@@ -4399,7 +4399,7 @@ Resident/Node and keep only genuinely process-scope, pre-construction tables as 
 parallel state machine for the same table; the hot-upgrade handover has exactly one authority per row.
 
 Lock order across the generations is `Node.mu -> assistant.Resident.mu -> assistant.Recoveries.mu -> assistant.Owner.mu`, with
-`Output.Order.mu -> Node.mu`, `Node.mu -> state.mu` and `titleMu -> switchShare.mu` elsewhere. The cross-generation
+`Output.Order.mu -> Node.mu` and `Node.mu -> state.mu` elsewhere; the lock of a book in `resident.Books` is a leaf. The cross-generation
 recovery chain (`assistant.Recovery`) is guarded by the shared `Recoveries.mu`, **not** by the `Node.mu` of the generation
 that spawned the worker: after an upgrade the adopted Node `b` can end the attempt while the old Node `a`'s handover waits
 on it, and holding `a.mu` does not exclude `b`. Its fields are private to `node/assistant`; wait with `Recoveries.Sending`.

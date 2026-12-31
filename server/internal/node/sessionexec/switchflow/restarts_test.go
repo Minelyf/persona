@@ -1,9 +1,8 @@
-package claude
+package switchflow
 
 import (
 	"errors"
 	"io"
-	"slices"
 	"testing"
 	"time"
 
@@ -15,46 +14,46 @@ import (
 func TestRestartsBackoff(t *testing.T) {
 	var r Restarts
 	now := time.Now()
-	proc := NewLiveProc(4101, "linux:4101", "", 0, nil)
+	proc := NewProcess(4101, "linux:4101", "", 0)
 	r.Set("x", proto.ModeBypass, now, proc)
-	if r.Take("x", now, ModeRestartMaxAge) != proto.ModeBypass {
+	if r.Take("x", now, RestartMaxAge) != proto.ModeBypass {
 		t.Fatal("not due")
 	}
-	if r.Take("x", now, ModeRestartMaxAge) != "" {
+	if r.Take("x", now, RestartMaxAge) != "" {
 		t.Fatal("taken twice")
 	}
 	r.Settle("x", proto.ModeBypass, ErrRestartLater, now)
-	if r.Take("x", now.Add(RestartRetry-time.Millisecond), ModeRestartMaxAge) != "" {
+	if r.Take("x", now.Add(RestartRetry-time.Millisecond), RestartMaxAge) != "" {
 		t.Fatal("tried again before its retry")
 	}
-	if r.Take("x", now.Add(RestartRetry), ModeRestartMaxAge) == "" {
+	if r.Take("x", now.Add(RestartRetry), RestartMaxAge) == "" {
 		t.Fatal("not tried again after its retry")
 	}
 	r.Settle("x", proto.ModeBypass, ErrRestartLater, now)
-	if r.Take("x", now.Add(RestartRetry), ModeRestartMaxAge) != "" {
+	if r.Take("x", now.Add(RestartRetry), RestartMaxAge) != "" {
 		t.Fatal("the second wait is not longer")
 	}
 	for range 10 {
 		now = now.Add(RestartMaxRetry)
-		r.Take("x", now, ModeRestartMaxAge)
+		r.Take("x", now, RestartMaxAge)
 		r.Settle("x", proto.ModeBypass, ErrRestartLater, now)
 	}
 	if ticket := r.Ticket("x"); ticket.delay != RestartMaxRetry {
 		t.Errorf("delay grew to %v", ticket.delay)
 	}
 	now = now.Add(RestartMaxRetry)
-	r.Take("x", now, ModeRestartMaxAge)
+	r.Take("x", now, RestartMaxAge)
 	r.Settle("x", proto.ModeBypass, errors.New("did not come up"), now)
 	if r.Ticket("x").mode != "" {
 		t.Error("a failed restart still waits")
 	}
-	r.Set("y", proto.ModeBypass, now.Add(-ModeRestartMaxAge-time.Minute), proc)
-	if r.Take("y", now, ModeRestartMaxAge) != "" || r.Ticket("y").mode != "" {
-		t.Errorf("a restart picked over %v ago still runs", ModeRestartMaxAge)
+	r.Set("y", proto.ModeBypass, now.Add(-RestartMaxAge-time.Minute), proc)
+	if r.Take("y", now, RestartMaxAge) != "" || r.Ticket("y").mode != "" {
+		t.Errorf("a restart picked over %v ago still runs", RestartMaxAge)
 	}
 	// Picked again for another process (#10296): bound to that one, waiting from now.
 	r.Set("z", proto.ModeBypass, now.Add(-time.Hour), proc)
-	other := NewLiveProc(4202, "linux:4202", "", 0, nil)
+	other := NewProcess(4202, "linux:4202", "", 0)
 	r.Set("z", proto.ModeBypass, now, other)
 	ticket := r.Ticket("z")
 	if ticket.proc.pid != 4202 || ticket.proc.start != "linux:4202" {
@@ -69,8 +68,8 @@ func TestRestartsBackoff(t *testing.T) {
 func TestRestartsSettleRejectsAWithdrawnTry(t *testing.T) {
 	var r Restarts
 	now := time.Now()
-	r.Set("x", proto.ModeBypass, now, NewLiveProc(4101, "linux:4101", "", 0, nil))
-	if r.Take("x", now, ModeRestartMaxAge) == "" {
+	r.Set("x", proto.ModeBypass, now, NewProcess(4101, "linux:4101", "", 0))
+	if r.Take("x", now, RestartMaxAge) == "" {
 		t.Fatal("the restart was not taken")
 	}
 	r.Drop("x")
@@ -100,8 +99,8 @@ func TestRestartFailureReasons(t *testing.T) {
 
 // Which process a restart was picked for decides whether it still stands (#10296).
 func TestRestartTicketGone(t *testing.T) {
-	host := RestartTicket{mode: proto.ModeBypass, proc: NewLiveProc(4101, "a", "", 0, nil)}
-	foreign := RestartTicket{mode: proto.ModeBypass, proc: NewLiveProc(0, "", "w1:p1", 7, nil)}
+	host := RestartTicket{mode: proto.ModeBypass, proc: NewProcess(4101, "a", "", 0)}
+	foreign := RestartTicket{mode: proto.ModeBypass, proc: NewProcess(0, "", "w1:p1", 7)}
 	for _, c := range []struct {
 		name      string
 		t         RestartTicket
@@ -128,10 +127,17 @@ func TestRestartTicketGone(t *testing.T) {
 	}
 }
 
-func TestDescendants(t *testing.T) {
-	got := Descendants(map[int]int{2: 1, 3: 2, 4: 2, 5: 9, 6: 6}, []int{1, 1, 0})
-	slices.Sort(got)
-	if !slices.Equal(got, []int{2, 3, 4}) {
-		t.Fatalf("below 1: %v", got)
+func TestProcessIdentityAndRestartGoneCode(t *testing.T) {
+	p := NewProcess(42, "start", "w1:p1", 7)
+	if !p.Known() || p.PID() != 42 || p.Start() != "start" || p.Pane() != "w1:p1" || p.PanePID() != 7 {
+		t.Fatalf("Process mismatch: %+v", p)
+	}
+	var empty Process
+	if empty.Known() {
+		t.Fatal("zero Process must be unknown")
+	}
+	gone := NewRestartGoneError("gone", "process_exited")
+	if gone.Error() != "gone" || gone.Code() != "process_exited" {
+		t.Fatalf("RestartGoneError mismatch: %+v", gone)
 	}
 }

@@ -238,7 +238,7 @@ func (n *Node) taskTerminalLocallyIdle(target devicewire.TaskTerminal, agent hos
 	st, mine := n.state.Get(id)
 	status := n.liveStatusIn(id, agent, time.Now(), nil)
 	if !mine || st.Pane() != pane || st.PendingSwitch() != nil || st.StopCause() != proto.StopUnknown ||
-		(status != proto.StatusDone && status != proto.StatusIdle) || n.restarting(id) || n.isAssistantSession(id) {
+		(status != proto.StatusDone && status != proto.StatusIdle) || n.switching().UnderWay(id) || n.isAssistantSession(id) {
 		return false
 	}
 	if r := n.starts.get(id); r != nil && r.ended.IsZero() {

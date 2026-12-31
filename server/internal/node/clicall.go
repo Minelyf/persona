@@ -1436,7 +1436,7 @@ func (n *Node) sessionBaseFacts(ctx context.Context, owner, id string) localext.
 	if a, ok := n.agent(id); ok {
 		f.PaneLive, f.PaneAgent, f.PaneCwd, f.PaneID = true, a.Agent, a.Cwd, a.PaneID
 	}
-	f.PendingSwitch = n.pendingSwitch(id) != nil
+	f.PendingSwitch = n.switching().Pending(id) != nil
 	if h, _, err := n.paneHost(f.PaneID); err == nil && h != nil {
 		f.PaneKind, f.PaneKindOK = h.Kind(), true
 	}

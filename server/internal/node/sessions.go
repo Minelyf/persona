@@ -156,7 +156,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 		out = append(out, s)
 		seen[s.SessionID] = true
 	}
-	for _, s := range n.switches().listed(seen) { // an agent moving to another launcher, between its two (switch_share.go)
+	for _, s := range n.books().Switches().Listed(seen) { // an agent moving to another launcher, between its two (sessionexec/switchflow/book.go)
 		n.decorateIn(&s, pass)
 		out = append(out, s)
 		seen[s.SessionID] = true
@@ -320,7 +320,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	reparentClaimedAgy(out, agyClaims, agyRuntimeIDs)
 	resolveCodexHierarchy(out)
 	// A conversation that moved between Claude Code and Codex is one row, the session running it now: the sessions it
-	// ran in before are left out (engine_switch.go).
+	// ran in before are left out (sessionexec/switchflow/move.go).
 	var earlier map[string]bool
 	if chains := n.state.EngineHistories(); chains != nil {
 		earlier = modelswitch.JoinStretches(out, chains)
@@ -590,7 +590,7 @@ func (n *Node) decorateIn(s *proto.Session, pass *listRound) {
 	st, hasState := n.decorateState(s, true)
 	if hasState {
 		s.Compaction = st.Compaction()
-		s.SetEngineHistory(st.EngineHistory()) // engine_switch.go
+		s.SetEngineHistory(st.EngineHistory()) // sessionexec/switchflow/move.go
 	}
 	pc, _ := n.ccPlugins.compaction(s.SessionID)
 	n.hooks.ApplyIdleCompaction(s, pc.Started, pc.Pid, pc.ProcStart, ccPluginCompactionTTL, func() { n.ccPlugins.endCompaction(s.SessionID, pc.Pid) }, func() bool { return n.claudeTranscriptOpen(s.SessionID, "", pass) }, processAlive, time.Now())
@@ -599,26 +599,7 @@ func (n *Node) decorateIn(s *proto.Session, pass *listRound) {
 	if hasState && st.TaskExecution() {
 		classifyTaskTurnFailure(s)
 	}
-	ps := s.PendingSwitchValue()
-	flight := s.Starting && ps != nil // a switch under way (switch_share.go listed): its own, as old as it is, until it ends
-	if hasState && !flight {
-		ps = st.PendingSwitch()
-	}
-	late := n.switches().lateOf(s.SessionID) // its thread looked for still: under way, as old as it is, until the look ends
-	if ps == nil {
-		ps = n.unrecordedSwitch(s.SessionID)
-	}
-	if late != nil && (ps == nil || ps.Agent == "") {
-		ps = late // a launcher of its engine picked meanwhile does not hide it
-	}
-	if ps != nil && !flight && late == nil && !n.switches().busy(s.SessionID) && time.Since(ps.At) > switchMaxAge {
-		ps = nil // dropped by the next message that would carry it out: not shown as waiting meanwhile
-	}
-	var model *proto.QueuedModel
-	if ps == nil {
-		model = n.queuedModelRow(s.SessionID)
-	}
-	s.SetPendingChanges(ps, model)
+	s.SetPendingChanges(n.switching().Waits(s, st, hasState))
 	if s.Launcher == "" {
 		s.Launcher = n.inferLauncher(s.SessionID)
 	}
@@ -635,7 +616,8 @@ func (n *Node) decorateIn(s *proto.Session, pass *listRound) {
 	if !s.AgentIntroduced() && s.IsAgentIntroduced() {
 		s.SetAgentIntroduced(true)
 	}
-	n.modeRestartRow(s) // mode_restart.go
+	n.terminalEdits().ProjectPermission(s)
+	n.switching().RestartRow(s)
 	n.ultraSwitches().Row(s, ultracodePort{n, pass})
 	n.terminalEdits().WakeEffortChange(s)
 	n.assistantRewindCaps(s, st, pass)

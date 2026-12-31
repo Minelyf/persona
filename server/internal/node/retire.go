@@ -204,7 +204,7 @@ func (n *Node) checkRetireRuntimeIdle(ctx context.Context, id string) error {
 }
 
 func (n *Node) retireRuntimeGuarded(ctx context.Context, h *runtimeConn, expectGen, _ uint64, id string, cause proto.StopCause, guard retireActivityGuard) (bool, string, error) {
-	if n.restarting(id) {
+	if n.switching().UnderWay(id) {
 		return false, "", refusal(notRetirable, "still starting", nil)
 	}
 	rctx, rcancel := context.WithCancel(ctx)
@@ -491,7 +491,7 @@ func (n *Node) closeExitedChecked(ctx context.Context, id string, before func() 
 	if !validID(id) {
 		return false, fmt.Errorf("invalid session id %q", id)
 	}
-	if err := n.switchingRefusal(id); err != nil {
+	if err := n.switching().Refusal(id); err != nil {
 		return false, err
 	}
 	unlock := n.execution().Writes().Take(id)
@@ -550,7 +550,7 @@ func (n *Node) resolveStopRuntime(ctx context.Context, id string) error {
 		return nil
 	}
 	if n.hasOwnSession(id) || n.agyPaneRow(id) ||
-		n.isAssistantSession(id) || n.runtimeAssistant(id) || n.externalCodex(id) || n.restarting(id) {
+		n.isAssistantSession(id) || n.runtimeAssistant(id) || n.externalCodex(id) || n.switching().UnderWay(id) {
 		return nil
 	}
 	if r := n.starts.get(id); r != nil && r.ended.IsZero() {
@@ -716,7 +716,7 @@ func (n *Node) stoppable(ctx context.Context, id string, retire bool) (unlock fu
 			if n.isAssistantSession(id) || n.runtimeAssistant(id) {
 				return no(notRetirable, "assistant conversations are not stopped")
 			}
-			if n.restarting(id) {
+			if n.switching().UnderWay(id) {
 				return no(notRetirable, "still starting")
 			}
 			if r := n.starts.get(id); r != nil && r.ended.IsZero() {
@@ -736,9 +736,9 @@ func (n *Node) stoppable(ctx context.Context, id string, retire bool) (unlock fu
 	case n.externalCodex(id) || h != nil || known || terminalOnly:
 		return no(noTerminal, "this session belongs to another tool")
 	}
-	if n.restarting(id) {
+	if n.switching().UnderWay(id) {
 		// Refused at once rather than after the lock below, which a message carrying out a launcher switch holds for
-		// minutes: stopping the agent it starts then would leave the switch for nothing (launcher_switch.go).
+		// minutes: stopping the agent it starts then would leave the switch for nothing (sessionexec/switchflow/launcher.go).
 		return no(notRetirable, "still starting")
 	}
 	unlock = n.execution().Writes().Take(id) // not while a message is on its way in (a send may be resuming it right now)
@@ -1108,7 +1108,7 @@ var codexResumeWait = 60 * time.Second
 
 // resumeCodex runs `<launcher words> resume <id> -- <message>` (through codex-start, like a new Codex, in the thread's
 // directory) in a new tab and waits until the engine shows that Codex in it. In a pane it was given (adoptedPane: a
-// switch between engines, engine_switch.go) it runs there once its shell is at rest.
+// switch between engines, sessionexec/switchflow/move.go) it runs there once its shell is at rest.
 func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string, st codexResume, argv []string, prompt, ws, tabName string) error {
 	if st.visitor {
 		if codexOnRemote(argv) || n.codexScriptRemote(st.launcher, argv) {
@@ -1175,7 +1175,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(localInvocation(n.bin, shellQuote)+" codex-start "+localShellQuote(file), shellQuote, shells...), shells...) // typedstart.go
 	if err != nil {
 		if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
-			return modelswitch.UnconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
+			return modelswitch.UnconfirmedStart(err) // a switch's message may be in it (sessionexec/switchflow/move.go)
 		}
 		return err // the tab is closed: no pane to bind
 	}
@@ -1227,7 +1227,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 			paneText, _ := n.readPane(context.WithoutCancel(ctx), pane, "recent-unwrapped", 30)
 			err := fmt.Errorf("Codex 没有在新标签页里接上会话 %s\n%s", id, lastLines(paneText, 12))
 			if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
-				return modelswitch.UnconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
+				return modelswitch.UnconfirmedStart(err) // a switch's message may be in it (sessionexec/switchflow/move.go)
 			}
 			return err
 		case <-time.After(500 * time.Millisecond):

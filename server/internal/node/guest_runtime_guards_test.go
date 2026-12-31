@@ -826,7 +826,7 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 		}
 	}
 
-	// P0-1 & P1-2: stopped Claude extension guest refused by runtimeStartOn, startOnce, retargetStopped, launcherModes, setUltracode.
+	// P0-1 & P1-2: stopped Claude extension guest refused by runtimeStartOn, startOnce, switchIdle, launcherModes, setUltracode.
 	stoppedGuestID := "22222222-3333-4444-5555-666666666666"
 	recordtest.Put(n.state, stoppedGuestID, recordtest.Row{Launcher: "claude", Cwd: guestDir, Guest: []string{"kb_search"}})
 	fr, h := dialBuiltinAgyForInbox(t, n, "builtin-r5-guards", map[string]any{
@@ -842,8 +842,8 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	if _, err := n.start(context.Background(), "", "claude", "hi", stoppedGuestID, "", proto.ModeBypass, "", "", "", "claude", modelExecution{}); err == nil {
 		t.Fatal("n.start allowed resuming a Claude guest session in terminal mode")
 	}
-	if err := n.retargetStopped(context.Background(), stoppedGuestID, "codex", "claude", "gpt-5"); err == nil {
-		t.Fatal("retargetStopped allowed mutating launcher/model of stopped Claude extension guest")
+	if err := n.switchIdle(context.Background(), stoppedGuestID, "codex", "claude", "gpt-5"); err == nil {
+		t.Fatal("session.switch allowed mutating launcher/model of stopped Claude extension guest")
 	}
 	if handled, _, err := n.launcherModes(context.Background(), stoppedGuestID, "codex", "claude", "gpt-5", "", ""); !handled || err == nil {
 		t.Fatalf("launcherModes(stopped guest) = (%v, %v), want handled+error", handled, err)

@@ -16,7 +16,7 @@ import { ReplyCardContext } from "./reply-card";
 
 export const REPLY_MODEL_ROW_BASE = "touch-hit -mx-1 inline-flex max-w-full min-w-0 items-center gap-1 rounded-chip px-1 text-submeta whitespace-nowrap text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink-2";
 
-const ReplyModelDetail = lazy(() => import("./ReplyModelDetail").then((m) => m.default), true);
+const ReplyModelDetail = lazy(() => import("./ReplyModelDetail"), true);
 
 /** What the label says: the answering model's name, the switch it followed, or that it was not the model picked. */
 export function replyModelText(model: ReplyModel): string {

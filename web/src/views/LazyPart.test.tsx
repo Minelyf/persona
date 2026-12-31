@@ -68,12 +68,29 @@ it("keeps a draft mounted, notifies once and still checks for a new build after 
 
 it("retries a default export without an online event, keeping passive failures quiet", async () => {
   const load = vi.fn(async () => ({ default: () => <div>Response</div> })).mockRejectedValueOnce(offline);
-  const Answer = lazy(() => load().then((m) => m.default));
+  const Answer = lazy(load);
   await act(async () => root.render(<Chat><Answer /></Chat>));
   expect(host.textContent).toBe("draft");
   await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_MS); });
   expect(host.textContent).toContain("Response");
   expect(toast).not.toHaveBeenCalled();
+});
+
+it("discards a rejected React lazy import before the next opening and shares a successful one", async () => {
+  const load = vi.fn(async () => () => <div>Ready</div>).mockRejectedValueOnce(offline);
+  const Details = lazy(load, true);
+  const open = () => act(async () => root.render(<Chat><Details /></Chat>));
+  const close = () => act(async () => root.render(<Chat>{null}</Chat>));
+  await open();
+  expect(toast).toHaveBeenCalledTimes(1);
+  await close();
+  await open();
+  expect(host.textContent).toContain("Ready");
+  await close();
+  await open();
+  expect(host.textContent).toContain("Ready");
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(toast).toHaveBeenCalledTimes(1);
 });
 
 it("does not bring a dismissed part back when the hub returns", async () => {

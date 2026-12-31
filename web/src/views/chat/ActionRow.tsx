@@ -1,7 +1,7 @@
 // One tool call in a work group (cindy's AgentActionRow): [status][verb][what it worked on][+N -N][›]. A command and
 // the like open in place (what went in, what came out, in full); an edit folds its diff under it, closed at first, and
 // a button on the row opens its whole change in the changes side panel (#32362); a read opens the file in the side panel.
-import { lazy, lazyPart, PartBoundary } from "../LazyPart";
+import { lazy, PartBoundary } from "../LazyPart";
 import { lazyPage } from "../../lib/lazy-page";
 import { Fragment, memo, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useExpanded } from "./expanded";
@@ -55,7 +55,7 @@ export function toolDurationLabel(s: ToolStep): string | null {
 
 // A plan or questions are drawn only once their step is opened (step-detail-kind.ts says which steps have one), so the
 // detail's chunk loads then, or as the pointer or focus reaches such a row: not on every first screen.
-const StepDetail = lazyPart(() => import("./StepDetail").then((m) => m.StepDetail), true);
+const StepDetail = lazyPage(() => import("./StepDetail").then((m) => m.StepDetail));
 // Likewise an edit's diff, and the colours of an output that has some.
 const DiffBlocks = lazyPage(() => import("./DiffBlocks").then((m) => m.DiffBlocks));
 const AnsiOutput = lazyPage(() => import("./AnsiOutput").then((m) => m.AnsiOutput));
@@ -670,7 +670,7 @@ function ActionRowView({
           {detail && (
             <div className="font-sans">
               <Suspense fallback={null}>
-                <StepDetail use={use} result={result} />
+                <PartBoundary requested><StepDetail use={use} result={result} /></PartBoundary>
               </Suspense>
             </div>
           )}

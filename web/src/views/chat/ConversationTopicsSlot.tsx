@@ -8,7 +8,7 @@ import { hubHas, useStore } from "../../lib/store";
 import type { DisplayLayout } from "../display-placement-edits";
 
 const CONVERSATION_TOPICS_FEATURE = "conversation_topics";
-const ConversationTopicsBar = lazy(() => import("./ConversationTopicsBar").then((m) => m.default));
+const ConversationTopicsBar = lazy(() => import("./ConversationTopicsBar"));
 
 export interface ConversationTopicsSlotProps {
   layout?: DisplayLayout;

@@ -9,7 +9,7 @@ import { Suspense, type ReactNode } from "react";
  *  where every link goes). `inverse`: the words lie on an ink-filled (chosen) row, so a link keeps the row's colour. */
 export type CardLinkOptions = { whole?: boolean; inverse?: boolean };
 
-const CardLinkParts = lazy(() => import("./card-link-parts").then((m) => m.default));
+const CardLinkParts = lazy(() => import("./card-link-parts"));
 
 /** Whether `text` may hold a web address: only words with "http://" or "https://" in them load the links' reading
  *  (an option with one lays its button under its words, Choice.tsx). */

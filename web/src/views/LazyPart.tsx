@@ -1,4 +1,4 @@
-import { Component, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { Component, createElement, lazy as reactLazy, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { t } from "../i18n";
 import { isChunkError, reloadForStaleChunk, reloadIfStaleBuild, staleBuild } from "../lib/chunk-recovery";
 import { reportBoundary } from "../lib/error-hook";
@@ -15,6 +15,7 @@ interface PartProps {
   afterPaint?: boolean;
   requested?: boolean;
   onUnavailable?: () => void;
+  resetLoader?: () => void;
 }
 
 /** Keep a failed import inside its own slot. Its caller still owns the pending Suspense fallback. */
@@ -44,6 +45,7 @@ export class PartBoundary extends Component<PartProps, { error: unknown }> {
     }
     // An action that requires a fresh gesture (microphone access) must not be replayed on reconnect.
     if (onUnavailable) return onUnavailable();
+    this.props.resetLoader?.();
     const retry = () => {
       this.stop?.();
       this.setState({ error: null });
@@ -72,8 +74,8 @@ export class PartBoundary extends Component<PartProps, { error: unknown }> {
 }
 
 /** A fragment of a mounted chat. Only an explicit request gets a notice, once while the part stays open. */
-export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>, requested: boolean | ((props: P) => boolean) = false, listed = true) {
-  const Part = lazyPage(load, { listed });
+export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>, requested: boolean | ((props: P) => boolean) = false) {
+  const Part = lazyPage(load);
   function LazyPart(props: P) {
     const notify = typeof requested === "function" ? requested(props) : requested;
     return <PartBoundary requested={notify}><Part {...props} /></PartBoundary>;
@@ -81,8 +83,16 @@ export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>
   return Object.assign(LazyPart, { preload: Part.preload, ready: Part.ready });
 }
 
-// React.lazy caches a rejection forever. Keep the lazy import visible to the UI placement checks and
-// outside the loadPages() registry, with a fresh attempt when the boundary remounts the part.
-export function lazy<P extends object>(load: () => Promise<ComponentType<P>>, requested = false) {
-  return lazyPart(load, requested, false);
+// Keep React.lazy's first-render suspension and shared success cache. It also caches rejections, so replace a
+// failed loader once the boundary catches it. A retry or a later opening then sees a fresh loader.
+export function lazy<P extends object>(load: () => Promise<ComponentType<P> | { default: ComponentType<P> }>, requested = false) {
+  const create = () => reactLazy(() => load().then((part) => "default" in part ? part : { default: part }));
+  let current = create();
+  const reset = () => { current = create(); };
+  function Content(props: P) {
+    return createElement(current, props);
+  }
+  return function LazyPart(props: P) {
+    return <PartBoundary requested={requested} resetLoader={reset}><Content {...props} /></PartBoundary>;
+  };
 }

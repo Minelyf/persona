@@ -89,7 +89,7 @@ const TurnMemoryInjections = lazy(() => loadTurnSources().then((m) => m.TurnMemo
 const RewindSlot = lazy(() => import("./RewindSlot").then((m) => m.RewindSlot));
 const SourceMessage = lazy(() => import("./SourceMessage").then((m) => m.SourceMessage));
 // botmux sessions as in Lark: only a botmux session's chat needs them
-const BotmuxPart = lazy(() => import("./BotmuxMessages").then((m) => m.default));
+const BotmuxPart = lazy(() => import("./BotmuxMessages"));
 // Out-of-band tool views (UI v12 route maps, etc.): lazy-loaded only when a turn carries Fold.tool_views or tool_result.tool_views
 const ToolViews = lazy(() => import("./ToolViews").then((m) => m.TurnToolViews));
 const InlineUserBubble = reactLazy(() => import("./InlineUserBubble").catch(() => ({ default: ({ render }: { render: () => ReactNode }) => render() })));

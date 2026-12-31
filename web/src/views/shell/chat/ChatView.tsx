@@ -136,14 +136,14 @@ import { chatAgents, chatTasks, chatTodoClosed, workspaceSubjectOf } from "../..
 import { useDirectionOutlineLab, useWorkspaceLab, workspaceLab } from "../../../lib/labs";
 import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../../lib/shell-entry";
-const ArchivedNotice = lazy(() => import("../../../ui/ArchivedNotice").then((m) => m.default));
-const TakeoverAction = lazy(() => import("../../chat/TakeoverAction").then((m) => m.default));
-const ClosedTaskNotice = lazy(() => import("../../chat/ClosedTaskNotice").then((m) => m.default));
+const ArchivedNotice = lazy(() => import("../../../ui/ArchivedNotice"));
+const TakeoverAction = lazy(() => import("../../chat/TakeoverAction"));
+const ClosedTaskNotice = lazy(() => import("../../chat/ClosedTaskNotice"));
 // Put in terminal on a reply's shell code blocks (ui/code-terminal.ts): its own chunk, loaded once one is drawn
 const PutInTerminal = lazy(() => import("../../chat/PutInTerminal").then((m) => m.PutInTerminal));
 // The first page refused while the chat's computer is updated (#35788): off the first screen, words and all. The
 // load-error notice and hint show it in their place, so they keep their conditions and Retry.
-const ItemsUpdatingNotice = lazy(() => import("../../chat/ItemsUpdatingNotice").then((m) => m.default));
+const ItemsUpdatingNotice = lazy(() => import("../../chat/ItemsUpdatingNotice"));
 // The policy module stays lazy (its projection is not first-screen code); once loaded, later mounts and session
 // switches compute their initial read policy during render instead of after an effect changed the fold key.
 let timelineReadPolicyCache: typeof import("../../../lib/timeline-policy").timelineReadPolicy | undefined;
@@ -374,30 +374,30 @@ const InboxBack = lazy(() => import("../../chat/InboxBack").then((m) => m.InboxB
 // the plan's pill and its flyout load once a plan wants it shown, off the first screen
 const PlanPill = lazy(() => import("../../chat/PlanCard").then((m) => m.PlanPill));
 // "Wrap up: <item>" over the main conversation's composer (#5932): with the hand-off card's chunk, not the first screen's
-const TaskDecision = lazy(() => import("../../assistant/TaskDecision").then((m) => m.default));
+const TaskDecision = lazy(() => import("../../assistant/TaskDecision"));
 // a chat that is nowhere (a stale or mistyped link): rare, so its notice and words are a chunk of their own
 const LazyNotFoundNotice = lazy(() => import("../../chat/NotFoundNotice").then((m) => m.NotFoundNotice));
 const SessionChangeStatus = lazy(() => import("../../chat/SessionChangeStatus").then((m) => m.SessionChangeStatus));
 // The direction question outline (#38708): placed in Interface layout (core/conversation.question-outline, hidden by
 // default) and with its Labs switch on, pinned above a direction's (or the main) conversation; closed, or empty until
 // the owner opens it, a slim bar reopens it. Otherwise this chunk is never loaded.
-const PinnedOutline = lazy(() => import("../../../pages/direction-outline/PinnedOutline").then((m) => m.default));
+const PinnedOutline = lazy(() => import("../../../pages/direction-outline/PinnedOutline"));
 const QueueAcceptance = lazyPart(() => import("../../chat/queue-entries").then((m) => m.QueueAcceptance));
 const ContextRestartNotice = lazyPart(() => import("./ContextRestartNotice").then((m) => m.ContextRestartNotice));
 const AutoFreshSegmentNotice = lazyPart(() => import("../../chat/AutoFreshSegmentNotice").then((m) => m.AutoFreshSegmentNotice));
 const CommandWaitingNotice = lazyPart(() => import("../../chat/CommandWaitingNotice").then((m) => m.CommandWaitingNotice));
 // a start stopped on its tab's shell question, answered from here (#10365): only then
-const ShellQuestion = lazy(() => import("../../ShellQuestionCard").then((m) => m.default));
+const ShellQuestion = lazy(() => import("../../ShellQuestionCard"));
 // only in a conversation that moved between Claude Code and Codex (#5054): its earlier sessions, read above the live one
-const EarlierStretches = lazy(() => import("../../chat/EarlierStretches").then((m) => m.default));
+const EarlierStretches = lazy(() => import("../../chat/EarlierStretches"));
 const BotmuxComposerNotes = lazy(() => import("../../chat/BotmuxMessages").then((m) => m.BotmuxComposerNotes));
 const CodexReadOnlyLine = lazy(() => import("../../chat/CodexReadOnlyLine").then((m) => m.CodexReadOnlyLine));
-const ReadOnlyAgentLine = lazy(() => import("./ReadOnlyAgentLine").then((m) => m.default));
+const ReadOnlyAgentLine = lazy(() => import("./ReadOnlyAgentLine"));
 const RunningStatusBar = lazy(() => import("./RunningStatusBar").then((m) => m.RunningStatusBar));
 const UltracodeLostNote = lazy(() => import("../../chat/UltracodeLostNote").then((m) => m.UltracodeLostNote));
 const ChatNavRail = lazy(() => import("../../chat/ChatNavRail").then((m) => m.ChatNavRail));
 const CommentMarks = reactLazy(() => import("../../chat/CommentMarks").then((m) => ({ default: m.CommentMarks })));
-const TranscriptWindowPager = lazy(() => import("../../chat/TranscriptWindowPager").then((m) => m.default));
+const TranscriptWindowPager = lazy(() => import("../../chat/TranscriptWindowPager"));
 // Recovery cards are rare: their rendering and words load only when the session actually carries a fallback record.
 const ModelFallbackCard = lazy(() => import("../../chat/ModelFallbackCard").then((m) => m.ModelFallbackCard));
 const AgyQuotaNotice = lazy(() => import("../../chat/AgyQuotaNotice").then((m) => m.AgyQuotaNotice));
@@ -411,7 +411,7 @@ const DeliveryBanner = lazyPart(() => import("../../chat/UndeliveredBubbles").th
 const AutoClassifierBanner = lazyPart(() => import("../../chat/AutoClassifierBanner").then((m) => m.AutoClassifierBanner));
 const BackgroundActivity = lazyDialog(() => import("../../chat/BackgroundActivity").then((m) => m.default));
 // In-place editing and read-only history branch viewer load lazily off the first screen (#18238).
-const RewindEditController = lazy(() => import("../../chat/RewindEditController").then((m) => m.default), true);
+const RewindEditController = lazy(() => import("../../chat/RewindEditController"), true);
 // Candidate checkpoint fork bar loads lazily only while the workspace_checkpoint_rewind Labs switch is on.
 const CheckpointForkBar = lazy(() => import("../../chat/CheckpointForkBar").then((m) => m.CheckpointForkBar));
 

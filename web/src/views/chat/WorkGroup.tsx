@@ -71,7 +71,7 @@ const ThinkingRow = lazy(() => import("./ThinkingRow").then((m) => m.ThinkingRow
 // A child session's card (#5120) the same way: drawn only once the work summary it sits in is opened.
 const ChildSessionCard = lazy(() => import("./ChildSessionCard").then((m) => m.ChildSessionCard));
 // A Codex visualization fragment (#10321) the same way: its runtime is a lazy chunk off the first screen.
-const VisualizationCard = lazy(() => import("./VisualizationCard").then((m) => m.default));
+const VisualizationCard = lazy(() => import("./VisualizationCard"));
 
 export interface WorkProps {
   mid: string;

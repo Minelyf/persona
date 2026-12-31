@@ -10,7 +10,7 @@ import { sourceSubtitle } from "../../lib/format";
 import type { Session } from "../../lib/types";
 import { claudeForkReason } from "./ClaudeTakeoverAction";
 
-const TakeoverAction = lazy(() => import("./TakeoverAction").then((m) => m.default));
+const TakeoverAction = lazy(() => import("./TakeoverAction"));
 
 export function CodexReadOnlyLine({
   session,

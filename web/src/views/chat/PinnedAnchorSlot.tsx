@@ -5,7 +5,7 @@ import { memo, Suspense, type ReactNode } from "react";
 import { useMessagePins, type MessagePin } from "../../lib/message-pin-store";
 import type { ReturnPosition } from "./PinnedAnchorBar";
 
-const PinnedAnchorBar = lazy(() => import("./PinnedAnchorBar").then((m) => m.default));
+const PinnedAnchorBar = lazy(() => import("./PinnedAnchorBar"));
 
 export interface PinnedAnchorSlotProps {
   mid: string;

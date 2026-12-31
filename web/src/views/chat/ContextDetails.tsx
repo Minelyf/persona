@@ -11,7 +11,7 @@ import { t } from "../../i18n";
 import { contextLabel, CONTEXT_ICONS } from "./ContextGroup";
 import { hasSystemEventSummary } from "./system-event-summary";
 
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 export type ContextLinkClick = (
   event: ReactMouseEvent<HTMLAnchorElement>,

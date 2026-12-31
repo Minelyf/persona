@@ -21,7 +21,7 @@ import { supervisionFallbackText } from "./supervision-prompt-text";
 import { supervisionTriggerLabel } from "./supervision-trigger";
 import { hasSystemEventSummary, splitSystemEventSummaries } from "./system-event-summary";
 
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 const FALLBACK_ORIGIN = /^Agent System Context Initialization$/i;
 

@@ -39,9 +39,9 @@ export const APIErrorDetails = lazyPage(() => import("./APIErrorDetails").then((
 export const RefusalNotice = lazyPart(() => import("./RefusalNotice").then((m) => m.RefusalNotice));
 export const RefusalUpdatesPausedLine = lazyPart(() => import("./RefusalUpdatesPausedLine").then((m) => m.RefusalUpdatesPausedLine));
 const RefusedTurnRecovery = lazy(() => import("./RefusalNotice").then((m) => m.RefusedTurnRecovery));
-const EmptyResponse = lazy(() => import("./EmptyResponse").then((m) => m.default));
+const EmptyResponse = lazy(() => import("./EmptyResponse"));
 const RecapDrawer = reactLazy(() => import("./RecapDrawer"));
-const SupervisionTrace = lazy(() => import("./SupervisionTrace").then((m) => m.default));
+const SupervisionTrace = lazy(() => import("./SupervisionTrace"));
 
 export interface LineProps {
   line: ChatLine;

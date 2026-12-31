@@ -17,7 +17,7 @@ import { progressOf, statusOf, TaskMark, useTaskLookup } from "../assistant/Task
 import { NeedsYouBody, taskStateLook } from "../assistant/TaskRows";
 import { TaskRowFrame, TaskRowLine } from "../assistant/TaskRowFrame";
 
-const RolePipelineMiniRail = lazy(() => import("../assistant/RolePipelineMiniRail").then((m) => m.default));
+const RolePipelineMiniRail = lazy(() => import("../assistant/RolePipelineMiniRail"));
 
 export function conversationTasks(todos: readonly Todo[], sid: string, manager: string, fallbackManager: string) {
   // taskInConversation also homes an expired todo_ask_* question in its asking conversation (#1617); the panel's

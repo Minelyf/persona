@@ -5,8 +5,8 @@ import { lazy } from "../LazyPart";
 import { Suspense } from "react";
 import { useStore } from "../../lib/store";
 
-const DirectionPipelineStrip = lazy(() => import("../assistant/DirectionPipelineStrip").then((m) => m.default));
-const RolePipelineRail = lazy(() => import("../assistant/RolePipelineRail").then((m) => m.default));
+const DirectionPipelineStrip = lazy(() => import("../assistant/DirectionPipelineStrip"));
+const RolePipelineRail = lazy(() => import("../assistant/RolePipelineRail"));
 
 export default function ChatPipelineSlot({ mid, sid, assistant, main, chrome, direction, manager }: {
   mid: string;

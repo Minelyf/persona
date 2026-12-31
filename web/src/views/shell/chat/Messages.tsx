@@ -23,7 +23,7 @@ import { useFullText } from "../../chat/FullText";
 import { t } from "../../../i18n";
 import { hasSystemEventSummary } from "../../chat/system-event-summary";
 
-const SystemEventSummaryText = lazy(() => import("../../chat/SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("../../chat/SystemEventSummaryCard"));
 
 export function MergedBubble({ msg, mid, sid, lineId }: { msg: UserMessage; mid: string; sid: string; lineId?: string }) {
   const parts = msg.parts ?? [msg.text];

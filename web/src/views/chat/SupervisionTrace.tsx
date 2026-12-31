@@ -4,7 +4,7 @@ import { isApprovalResult } from "../../lib/injected";
 import type { ChatLine, UserMessage } from "../../lib/turns";
 import type { LineProps } from "./Lines";
 
-const SupervisionInput = lazy(() => import("./SupervisionInput").then((m) => m.default));
+const SupervisionInput = lazy(() => import("./SupervisionInput"));
 
 function renderTraceInput(user: UserMessage, mid: string, sid: string) {
   if (!user.rawInput || user.promptHidden || user.sourceInTrace || isApprovalResult(user.injected)) return null;

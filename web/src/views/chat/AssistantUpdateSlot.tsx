@@ -4,7 +4,7 @@ import { currentRoster, managerHostMachine, managerOf, subscribeRoster } from ".
 import { getState, subscribe } from "../../lib/store";
 import type { Machine } from "../../lib/types";
 
-const Notice = lazy(() => import("./AssistantUpdateNotice").then((m) => m.default));
+const Notice = lazy(() => import("./AssistantUpdateNotice"));
 
 const deployPhase = (machine?: Machine) => machine?.deploy_phase || (machine?.deploying ? "updating" : undefined);
 

@@ -28,7 +28,7 @@ export function distinctReviewSources(reviews: readonly InternalCardReview[]): s
   return sources;
 }
 
-const LazyServerFoldExpanded = lazy(() => import("./ServerFoldExpanded").then((m) => m.default), true);
+const LazyServerFoldExpanded = lazy(() => import("./ServerFoldExpanded"), true);
 
 type BackgroundSummaryCategory = BackgroundFoldCategory | "auto_forward" | "auto_routed" | "auto_section";
 

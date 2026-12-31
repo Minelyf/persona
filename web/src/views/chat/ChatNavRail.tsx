@@ -16,7 +16,7 @@ import { buildTurnStarControl, type TurnStarControl } from "./timeline-star";
 import { useInputPreviews } from "./useInputPreviews";
 import { useUserInputs } from "./useUserInputs";
 
-const QuestionMarksHost = lazy(() => import("./QuestionMarksHost").then((m) => m.default));
+const QuestionMarksHost = lazy(() => import("./QuestionMarksHost"));
 const TimelineHighlightsDrawer = lazy(() => import("./TimelineHighlightsDrawer").then((m) => m.TimelineHighlightsDrawer), true);
 
 

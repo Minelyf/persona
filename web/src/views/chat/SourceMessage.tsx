@@ -50,9 +50,9 @@ export type SourceProps = {
 export const FADE = "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]";
 
 // Keep the scheduled-task disclosure and system-event summary card off the startup path.
-const ScheduledTaskMessage = lazy(() => import("./ScheduledTaskMessage").then((m) => m.default));
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard").then((m) => m.default));
-const SupervisionInput = lazy(() => import("./SupervisionInput").then((m) => m.default));
+const ScheduledTaskMessage = lazy(() => import("./ScheduledTaskMessage"));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
+const SupervisionInput = lazy(() => import("./SupervisionInput"));
 
 /** Opens the conversation a relayed message came from (#23779). The lookup happens on press, not on every store
  *  change: first a session row with that id on any computer (the page names its machine), then the assistant's own

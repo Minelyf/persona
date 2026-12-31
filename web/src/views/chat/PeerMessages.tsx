@@ -13,7 +13,7 @@ import { useFullText } from "./FullText";
 import { hasSystemEventSummary } from "./system-event-summary";
 import { keepLineBreaks } from "../shell/chat/Messages";
 
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard").then((m) => m.default));
+const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
 
 // Its words are Markdown like an answer: agents write Markdown, and the hub turns a teammate's JSON status notes into it.
 // A single line break stays one, as in the message it was (iOS: markdownSoftBreakMode(.lineBreak)).

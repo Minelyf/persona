@@ -1543,7 +1543,7 @@ func formatHealthCheckReport(h *oncallHealth, cfg extConfig, guidePath string) s
 	allChannelsReady := h.Bot.Channels.MessageReceive && h.Bot.Channels.BotAdded && h.Bot.Channels.CardCallback
 
 	setupStatus := "needs_config"
-	if effectiveAppID != "" && allChannelsReady {
+	if effectiveAppID != "" && h.Bot.Connected && allChannelsReady {
 		setupStatus = "ready"
 	}
 

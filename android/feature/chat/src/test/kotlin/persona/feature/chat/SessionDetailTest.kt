@@ -40,6 +40,20 @@ class SessionDetailTest {
         assertEquals(held.queued, merged.queued)
         assertEquals(held.efforts, merged.efforts)
     }
+    /** An open chat's held background tasks go once a summary says none blocks any more; its service stays (#33727). */
+    @Test fun summaryReportingNoBlockingTasksDropsTheHeldEndedOnes() {
+        val shell = BackgroundTask(id = "b1", kind = "shell", startedAt = "2026-11-17T10:00:00Z")
+        val service = BackgroundTask(id = "dev", kind = "shell", daemon = true)
+        val held = Session("demo", "task", state = "working", backgroundWorking = true, background = listOf(shell, service))
+        val idle = Session("demo", "task", state = "idle", waiting = false, backgroundTasksCount = 0)
+        assertEquals(listOf(service), sessionWithDetail(idle, held, null).background)
+        assertNull(sessionWithDetail(idle, held.copy(background = listOf(shell)), null).background)
+        val stillRunning = idle.copy(state = "working", backgroundWorking = true, backgroundCountHint = 1, backgroundTasksCount = 1)
+        assertEquals(listOf(shell, service), sessionWithDetail(stillRunning, held, null).background)
+        // A fresh complete read is the current list.
+        assertEquals(listOf(shell), sessionWithDetail(idle, held, null, Session("demo", "task", background = listOf(shell))).background)
+    }
+
     @Test fun summaryKeepsUndeliveredUntilACompleteRowClearsIt() {
         val kept = UndeliveredMessage("kept", "words", at = "2026-11-17T10:00:00Z", state = "waiting")
         val held = Session("demo", "task", undelivered = listOf(kept))

@@ -287,6 +287,18 @@ func TestTUIIdleWaitsWhileWaitingForModel(t *testing.T) {
 			t.Fatalf("the answer did not settle: %v", out)
 		}
 	})
+	t.Run("only redacted thinking written so far", func(t *testing.T) {
+		tr := NewTranslator()
+		feed(tr, `{"type":"user","message":{"content":"think"}}`,
+			`{"type":"assistant","timestamp":"2026-12-15T00:00:02Z","message":{"id":"a","content":[{"type":"redacted_thinking","data":"opaque"}]}}`)
+		if ev := tr.Idle(); ev != nil {
+			t.Fatalf("a reply with only redacted thinking settled as idle: %v", ev)
+		}
+		feed(tr, `{"type":"assistant","timestamp":"2026-12-15T00:00:20Z","message":{"id":"a","content":[{"type":"text","text":"answer"}]}}`)
+		if ev := tr.Idle(); len(ev) == 0 || ev[0]["type"] != "result" {
+			t.Fatalf("text did not clear the waiting state: %v", ev)
+		}
+	})
 	t.Run("only thinking written so far", func(t *testing.T) {
 		tr := NewTranslator()
 		feed(tr, `{"type":"user","message":{"content":"think"}}`,

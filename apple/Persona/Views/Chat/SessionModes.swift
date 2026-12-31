@@ -435,14 +435,33 @@ nonisolated enum SessionModes {
         switchesModel(s) && (s?.picksModelByModes != true || list != nil)
     }
 
+    /// Whether `s` is a Codex session (including Codex Desktop chats whose space is `codex_app`).
+    static func isCodexSession(_ s: Session?) -> Bool {
+        guard let s else { return false }
+        return s.isCodex || s.spaceKind == Launcher.codexAppSource
+    }
+
+    /// Copy shown when switching models on Codex sessions, where the pick applies to this chat's next turn only (#5575).
+    static var codexNextTurnNote: String { String(localized: "Applies to the next turn in this chat only") }
+
+    /// Scope note for model switches in `SessionModeBar` and `SessionTypedModelSheet`. Claude Code terminal sessions
+    /// persist `/model` as the default for new sessions; Codex sessions apply changes to this chat's next turn only.
+    static func modelNote(_ s: Session?) -> String? {
+        if s?.canEditStoppedClaudeModel == true { return nextStartNote }
+        if isCodexSession(s) { return codexNextTurnNote }
+        if let s, s.picksModelByModes && !s.isClaude { return nil }
+        return String(localized: "The model you pick also becomes the default for new sessions")
+    }
+
     /// Why the model cannot be switched right now (nil when it can): the node refuses the same cases. A session that
-    /// keeps a model picked while it works takes the pick for after its turn (`queuesModelNow`); a stopped Claude
-    /// terminal session saves its pick for next start (`canEditStoppedClaudeModel`).
+    /// keeps a model picked while it works takes the pick for after its turn (`queuesModelNow`); a Codex session
+    /// applies the picked model to its next turn without interrupting a running one (matching web `modelBusy`); a
+    /// stopped Claude terminal session saves its pick for next start (`canEditStoppedClaudeModel`).
     static func modelBusy(_ s: Session?) -> String? {
         if queuesModelNow(s) || s?.canEditStoppedClaudeModel == true { return nil }
         return switch s?.state {
-        case .working?: String(localized: "Working. Switch models after it stops.")
-        case .needsYou?: String(localized: "Waiting for your answer. Switch models after you reply.")
+        case .working?: isCodexSession(s) ? nil : String(localized: "Working. Switch models after it stops.")
+        case .needsYou?: isCodexSession(s) ? nil : String(localized: "Waiting for your answer. Switch models after you reply.")
         case .offline?: StateName.notRunning.text
         default: s?.starting == true ? String(localized: "Starting [Session Modes 087739]") : nil
         }
@@ -504,7 +523,9 @@ nonisolated enum SessionModes {
     /// failed, or it is the model that runs (an Antigravity effort variant of it: `waitingEffort`).
     @MainActor static func waitingModelID(_ s: Session?, list: [AgentModel]?) -> String? {
         guard let p = s?.pendingModel, p.error == nil else { return nil }
-        let id = list?.first(where: { $0.id.caseInsensitiveCompare(p.model) == .orderedSame })?.id ?? p.model
+        let id = list?.first(where: { $0.id == p.model })?.id
+            ?? list?.first(where: { $0.id.caseInsensitiveCompare(p.model) == .orderedSame })?.id
+            ?? p.model
         return id == PromptItems.runningModelID(s?.shownModel, list: list) ? nil : id
     }
 
@@ -771,10 +792,9 @@ struct SessionModeBar: View {
                             .disabled(busy != nil)
                             .accessibilityIdentifier("sessionModes.otherModel")
                         // A menu draws no section footers: the note is a row of its own (not tappable).
-                        Text(busy ?? SessionModes.queuedNote(session, list: list)
-                            ?? (session?.canEditStoppedClaudeModel == true
-                                ? SessionModes.nextStartNote
-                                : String(localized: "The model you pick also becomes the default for new sessions")))
+                        if let note = busy ?? SessionModes.queuedNote(session, list: list) ?? SessionModes.modelNote(session) {
+                            Text(note)
+                        }
                         QueuedModelKeep(key: key, session: session)
                     }
                 }
@@ -1088,7 +1108,8 @@ struct SessionModesMenu: View, Equatable {
                 // A pick that waits for the turn to end, or failed (#38346): a row of its own, as menus draw no footers.
                 // This menu lists its items from the button up, so Keep Current Model comes first to sit under the note.
                 if let note = SessionModes.queuedNote(session, list: list)
-                    ?? (session?.canEditStoppedClaudeModel == true ? SessionModes.nextStartNote : nil) {
+                    ?? (session?.canEditStoppedClaudeModel == true ? SessionModes.nextStartNote
+                        : SessionModes.isCodexSession(session) ? SessionModes.codexNextTurnNote : nil) {
                     QueuedModelKeep(key: key, session: session)
                     Text(note)
                 }
@@ -1261,9 +1282,7 @@ struct SessionTypedModelSheet: View {
         let list = RunningModelLists.shared.models(key, session)
         TypedModelSheet(machine: key.machineRef, launcher: SessionModes.launcher(session),
                         initial: PromptItems.unlistedModel(session?.shownModel, list: list) ?? "",
-                        note: session?.canEditStoppedClaudeModel == true
-                            ? SessionModes.nextStartNote
-                            : String(localized: "The model you pick also becomes the default for new sessions")) { id in
+                        note: SessionModes.modelNote(session)) { id in
             let keptEffort = SessionModes.keptEffort(current: session?.effort, targetID: id, list: list)
             // While it works, on a node that keeps the pick for after the turn (#38346).
             if let queued = SessionModes.queuedPick(model.session(key), model: id, effort: keptEffort, list: list) {

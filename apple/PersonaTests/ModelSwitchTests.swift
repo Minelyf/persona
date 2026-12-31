@@ -433,4 +433,65 @@ struct ModelSwitchTests {
         #expect(PromptItems.modelPick("default", running: "vendor/model-x") == .send("/model default"))
         #expect(PromptItems.modelPick("vendor/model-x", running: "vendor/model-x") == .keep)
     }
+
+    /// Codex Desktop (and Codex app-server) applies model changes to the next turn without interrupting an active turn,
+    /// so `modelBusy` stays nil while working or waiting for input, and still blocks offline or starting chats (#5575).
+    @Test func codexDesktopAllowsModelSwitchWhileActive() throws {
+        func codexDesktop(state: String = "idle", extra: String = "") throws -> Session {
+            try JSON.decoder.decode(Session.self, from: Data(
+                #"{"machine_id":"box","session_id":"s1","status":"\#(state == "working" ? "working" : state == "offline" ? "offline" : "idle")","state":"\#(state)","agent":"codex","source_kind":"codex_history","space_kind":"codex_app","agent_surface":"desktop","capabilities":{"read":true,"send":true,"model":true}\#(extra)}"#.utf8))
+        }
+        #expect(SessionModes.modelBusy(try codexDesktop(state: "idle")) == nil)
+        #expect(SessionModes.modelBusy(try codexDesktop(state: "working")) == nil)
+        #expect(SessionModes.modelBusy(try codexDesktop(state: "needs_you")) == nil)
+        #expect(SessionModes.modelBusy(try codexDesktop(state: "offline")) == StateName.notRunning.text)
+        #expect(SessionModes.modelBusy(try codexDesktop(state: "idle", extra: #","starting":true"#)) != nil)
+
+        // Codex space_kind alone or codex_app_server also stays switchable while active.
+        let spaceOnly = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s2","status":"working","state":"working","space_kind":"codex_app","capabilities":{"read":true,"send":true,"model":true}}"#.utf8))
+        #expect(SessionModes.modelBusy(spaceOnly) == nil)
+        let appServer = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s3","status":"working","state":"needs_you","source_kind":"codex_app_server","capabilities":{"read":true,"send":true,"model":true}}"#.utf8))
+        #expect(SessionModes.modelBusy(appServer) == nil)
+    }
+
+    /// Codex Desktop model pickers must not claim the pick becomes the default for new sessions; Claude Code terminals
+    /// keep their existing default-for-new-sessions copy, stopped Claude keeps next-start copy, and other runtimes omit
+    /// the misleading Claude default sentence (#5575).
+    @Test func modelNoteMatchesSessionScopeAndLocalization() throws {
+        let codexDesktop = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s1","status":"idle","state":"idle","agent":"codex","source_kind":"codex_history","space_kind":"codex_app","agent_surface":"desktop","capabilities":{"read":true,"send":true,"model":true}}"#.utf8))
+        #expect(SessionModes.modelNote(codexDesktop) == SessionModes.codexNextTurnNote)
+        #expect(SessionModes.modelNote(codexDesktop) != String(localized: "The model you pick also becomes the default for new sessions"))
+
+        let claudeLive = try session(#","agent":"claude""#)
+        #expect(SessionModes.modelNote(claudeLive) == String(localized: "The model you pick also becomes the default for new sessions"))
+
+        let claudeStopped = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s2","status":"offline","state":"offline","agent":"claude","pane_id":"p1","capabilities":{"read":true,"send":false,"terminal":true,"modes":true,"model":true}}"#.utf8))
+        #expect(claudeStopped.canEditStoppedClaudeModel)
+        #expect(SessionModes.modelNote(claudeStopped) == SessionModes.nextStartNote)
+
+        let agy = try queuing(state: "idle")
+        #expect(SessionModes.modelNote(agy) == nil)
+
+        // Verify en, zh-Hans, and ja translations exist in Localizable.xcstrings.
+        let catalogURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Shared/Localization/Localizable.xcstrings")
+        let data = try Data(contentsOf: catalogURL)
+        let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let strings = try #require(root["strings"] as? [String: Any])
+        let entry = try #require(strings["Applies to the next turn in this chat only"] as? [String: Any])
+        let localizations = try #require(entry["localizations"] as? [String: Any])
+        for locale in ["en", "zh-Hans", "ja"] {
+            let loc = try #require(localizations[locale] as? [String: Any])
+            let unit = try #require(loc["stringUnit"] as? [String: Any])
+            let value = try #require(unit["value"] as? String)
+            #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(unit["state"] as? String == "translated")
+        }
+    }
 }

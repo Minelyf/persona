@@ -6,12 +6,38 @@ permissions:
   contents: read
 jobs:
   runtimes:
-    name: Runtime integrations and TypeScript SDK
-    runs-on: persona-linux-heavy
+    name: Runtime integrations and TypeScript SDK (${{ matrix.shard }})
+    runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - shard: antigravity-1
+            runs-on: persona-linux-heavy
+            jobs: '1'
+            test_concurrency: '4'
+          - shard: antigravity-2
+            runs-on: persona-linux-heavy
+            jobs: '1'
+            test_concurrency: '4'
+          - shard: opencode-1
+            runs-on: persona-linux-fast
+            jobs: '1'
+            test_concurrency: '3'
+          - shard: opencode-2
+            runs-on: persona-linux-fast
+            jobs: '1'
+            test_concurrency: '3'
+          - shard: sdk-and-integrations
+            runs-on: persona-linux-heavy
+            jobs: '4'
+            test_concurrency: '3'
     env:
-      CI_RUNTIMES_JOBS: '3'
-      CI_RUNTIMES_TEST_CONCURRENCY: '3'
+      CI_RUNTIMES_SHARD: ${{ matrix.shard }}
+      CI_RUNTIMES_JOBS: ${{ matrix.jobs }}
+      CI_RUNTIMES_TEST_CONCURRENCY: ${{ matrix.test_concurrency }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,7 +48,8 @@ jobs:
           cache: npm
           cache-dependency-path: sdk/ts/package-lock.json
       - uses: oven-sh/setup-bun@v2
+        if: matrix.shard == 'sdk-and-integrations'
         with:
           bun-version: '1.4.2'
       - name: Runtime and SDK checks
-        run: scripts/ci/runtimes.sh
+        run: scripts/ci/runtimes.sh "$CI_RUNTIMES_SHARD"

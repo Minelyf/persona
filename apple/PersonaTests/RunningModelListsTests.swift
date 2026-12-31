@@ -88,4 +88,67 @@ import PersonaWire
         // A session that can't switch (Codex) has no list.
         #expect(lists.models(key, try session(#","agent":"codex""#)) == nil)
     }
+
+    /// Models that share a display name append their exact model ID so built-in Default entries and custom catalog
+    /// models (without `/` or sharing the same route prefix) stay distinct while sending the exact ID (#5575).
+    @Test func duplicateDisplayNamesShowExactModelID() {
+        let codexCatalog = [
+            AgentModel(id: "gpt-5.4", name: "GPT-5.4", isDefault: true),
+            AgentModel(id: "custom-gpt-5.4", name: "GPT-5.4"),
+            AgentModel(id: "codex-fast", name: "Internal Coder"),
+            AgentModel(id: "codex-deep", name: "Internal Coder"),
+            AgentModel(id: "team/model-a", name: "Team Pro (team)"),
+            AgentModel(id: "team/model-b", name: "Team Pro (team)"),
+            AgentModel(id: "gpt-5.4-mini", name: "GPT-5.4 Mini"),
+        ]
+        let rows = PromptItems.runningModels("custom-gpt-5.4", list: codexCatalog)
+        #expect(rows.map(\.id) == codexCatalog.map(\.id))
+        let names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
+        #expect(names["gpt-5.4"] == "GPT-5.4 · gpt-5.4")
+        #expect(names["custom-gpt-5.4"] == "GPT-5.4 · custom-gpt-5.4")
+        #expect(names["codex-fast"] == "Internal Coder · codex-fast")
+        #expect(names["codex-deep"] == "Internal Coder · codex-deep")
+        #expect(names["team/model-a"] == "Team Pro (team) · team/model-a")
+        #expect(names["team/model-b"] == "Team Pro (team) · team/model-b")
+        // Unique display names stay untouched.
+        #expect(names["gpt-5.4-mini"] == "GPT-5.4 Mini")
+        // Selection matches and dispatches the exact model ID.
+        #expect(PromptItems.runningModelID("custom-gpt-5.4", list: codexCatalog) == "custom-gpt-5.4")
+        #expect(PromptItems.runningModelID("gpt-5.4", list: codexCatalog) == "gpt-5.4")
+        #expect(SessionModes.modelPatch("custom-gpt-5.4", current: "gpt-5.4", list: codexCatalog) == "custom-gpt-5.4")
+    }
+
+    /// Collisions also cover raw IDs formatted to the same display name, case-only display name differences, exact-ID
+    /// rows without self-duplication, and unlisted running models matching a listed row's name (#5575).
+    @Test func duplicateDisplayNamesCoverFormattingCaseAndUnlistedCollisions() {
+        let formattedCollision = [
+            AgentModel(id: "gpt-5.4", name: "gpt-5.4", isDefault: true),
+            AgentModel(id: "vendor/gpt-5.4", name: "vendor/gpt-5.4"),
+        ]
+        let formattedNames = Dictionary(uniqueKeysWithValues: PromptItems.runningModels(nil, list: formattedCollision).map { ($0.id, $0.name) })
+        #expect(formattedNames["gpt-5.4"] == "GPT-5.4 · gpt-5.4")
+        #expect(formattedNames["vendor/gpt-5.4"] == "GPT-5.4 · vendor/gpt-5.4")
+
+        let formattedHyphenCollision = [
+            AgentModel(id: "custom-x", name: "custom-x"),
+            AgentModel(id: "team/custom-x", name: "Custom-X"),
+        ]
+        let formattedHyphenNames = Dictionary(uniqueKeysWithValues: PromptItems.runningModels(nil, list: formattedHyphenCollision).map { ($0.id, $0.name) })
+        #expect(formattedHyphenNames["custom-x"] == "Custom X · custom-x")
+        #expect(formattedHyphenNames["team/custom-x"] == "Custom X · team/custom-x")
+
+        let caseAndExact = [
+            AgentModel(id: "CustomX", name: "CustomX"),
+            AgentModel(id: "team/other-x", name: "customx"),
+        ]
+        let caseNames = Dictionary(uniqueKeysWithValues: PromptItems.runningModels(nil, list: caseAndExact).map { ($0.id, $0.name) })
+        #expect(caseNames["CustomX"] == "CustomX")
+        #expect(caseNames["team/other-x"] == "customx · team/other-x")
+
+        let unlistedList = [AgentModel(id: "team/other-y", name: "custom-y")]
+        let unlistedRows = PromptItems.runningModels("custom-y", list: unlistedList)
+        let unlistedNames = Dictionary(uniqueKeysWithValues: unlistedRows.map { ($0.id, $0.name) })
+        #expect(unlistedNames["team/other-y"] == "custom-y · team/other-y")
+        #expect(unlistedNames["custom-y"] == "custom-y")
+    }
 }

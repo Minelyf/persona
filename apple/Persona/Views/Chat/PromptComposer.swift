@@ -295,7 +295,9 @@ enum PromptItems {
         guard let list, !list.isEmpty else {
             return ["opus", "sonnet", "haiku"].first { m.lowercased().contains($0) } ?? m
         }
-        if let row = list.first(where: { $0.id.caseInsensitiveCompare(m) == .orderedSame }) { return row.id }
+        if let row = list.first(where: { $0.id == m }) ?? list.first(where: { $0.id.caseInsensitiveCompare(m) == .orderedSame }) {
+            return row.id
+        }
         let matches: (AgentModel) -> Bool = { row in
             row.resolved == m || (row.aliases ?? []).contains { $0.caseInsensitiveCompare(m) == .orderedSame }
         }
@@ -315,11 +317,32 @@ enum PromptItems {
     /// A running session's model menu: the launcher's list when it has been read (New Agent's rows for that launcher:
     /// Default, the agent's models with their versions, the IDs typed before, #3754), else the fixed aliases; then the
     /// model it runs when the menu doesn't name it, by its ID (the one ticked; a menu row has no room for a second line
-    /// saying it).
+    /// saying it). Rows that share a display name append their exact model ID so custom catalog entries stay distinct
+    /// from built-in or sibling models (#5575).
     static func runningModels(_ model: String?, list: [AgentModel]? = nil) -> [PromptModel] {
         let rows = list.flatMap { $0.isEmpty ? nil : $0.map { PromptModel(id: $0.id, name: menuName($0), tag: $0.detail ?? "") } }
-        return (rows ?? claudeModels)
+        let combined = (rows ?? claudeModels)
             + (unlistedModel(model, list: list).map { [PromptModel(id: $0, name: $0, tag: String(localized: "Current"))] } ?? [])
+        return disambiguatedModelRows(combined)
+    }
+
+    /// Distinguishes model menu rows that share the same display name (case-insensitively) by appending their exact
+    /// model ID, leaving unique names untouched and avoiding self-duplication when a row's name already equals its ID.
+    private static func disambiguatedModelRows(_ rows: [PromptModel]) -> [PromptModel] {
+        guard rows.count > 1 else { return rows }
+        var idsByName: [String: Set<String>] = [:]
+        idsByName.reserveCapacity(rows.count)
+        for row in rows {
+            let key = row.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            idsByName[key, default: []].insert(row.id)
+        }
+        guard idsByName.values.contains(where: { $0.count > 1 }) else { return rows }
+        return rows.map { row in
+            let trimmed = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = trimmed.lowercased()
+            guard (idsByName[key]?.count ?? 0) > 1, !row.id.isEmpty, trimmed != row.id else { return row }
+            return PromptModel(id: row.id, name: "\(trimmed) · \(row.id)", tag: row.tag)
+        }
     }
 
     /// A list row's name in a running session's menu: an alias says the version it stands for ("Opus" → "Opus 5.5",

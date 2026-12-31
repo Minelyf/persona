@@ -711,6 +711,27 @@ test('interrupt cancels every queued follow-up without applying its options', as
   assert.equal(received(record).some((m) => m.params?.modelId === 'queued-model'), false)
 })
 
+// A Send now that finds nothing queued means the caller holds a stale list: the runtime publishes its list again at once
+// instead of leaving phantom queued rows until some later change (#33727). Every push reports assistant pids, even when
+// the list line itself is unchanged, so their count shows the push.
+test('send-now on an empty queue publishes the session list again', async (t) => {
+  const features = ['prefer_running', 'resume_argv', 'handover', 'input', 'session_live', 'keep_sessions', 'assistant_pids']
+  const { n, start, replied } = await agyRuntime(t, { node: { features } })
+  const pid = await start('reply')
+  await until('turn settled', () => replied(pid, 'Finished.'), SLOW)
+  await until('pids reported', () => n.all('runtime.assistant_pids').length > 0, SLOW)
+  // Let the pushes the turn scheduled land before counting.
+  let settled = n.all('runtime.assistant_pids').length
+  for (;;) {
+    await delay(500)
+    const now = n.all('runtime.assistant_pids').length
+    if (now === settled) break
+    settled = now
+  }
+  await assert.rejects(n.peer.call('session.queue.send_now', { session_id: pid }), { code: 'nothing_queued' })
+  await until('list published again', () => n.all('runtime.assistant_pids').length > settled, 2_000)
+})
+
 test('permission cards use the runtime, session, kind and tool call key', async (t) => {
   const { n, start } = await agyRuntime(t)
   const pid = await start('ask')

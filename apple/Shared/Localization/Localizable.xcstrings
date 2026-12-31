@@ -39893,6 +39893,29 @@
       },
       "extractionState": "manual"
     },
+    "Applies to the next turn in this chat only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to the next turn in this chat only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットの次のターンにのみ適用されます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅对当前会话的下一轮生效"
+          }
+        }
+      }
+    },
     "Applies to this assistant. [Settings V2]": {
       "localizations": {
         "en": {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,13 +27,17 @@ type alertTopic struct {
 }
 
 var (
-	defaultLink    = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(?::[0-9]+)?/(?:alerts|incidents|alarms)/([a-zA-Z0-9_.:-]+)(?:[?#].*)?$`)
-	keywordID      = regexp.MustCompile(`(?i)(?:\b(?:alert|incident|alarm)|告警|障害)\s*#([A-Za-z0-9_.:-]+)(?:$|[\s\]])`)
-	validAlertID   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
-	alertIDLabel   = regexp.MustCompile(`(?i)(?:\b(?:incident|alert|alarm)[_ ]?id|告警(?:实例|事件)?\s*(?:ID|编号))[*\s]*[:：=][*\s]*([A-Za-z0-9_.:-]+)(?:$|[\s\])>&*?,;，；。#）])`)
-	alertLevel     = regexp.MustCompile(`(?i)(?:^|[\s【\[(]|(?:优先级|等级|severity|level)\s*[:：=]\s*)(P[0-4])\b`)
-	titleLevel     = regexp.MustCompile(`(?i)^\s*(?:\[已恢复\]\s*)?\[(warning|critical)\]`)
-	alertRecovered = regexp.MustCompile(`(?i)已恢复|告警恢复|恢复通知|\b(?:resolved|recovered)\b`)
+	defaultLink  = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(?::[0-9]+)?/(?:alerts|incidents|alarms)/([a-zA-Z0-9_.:-]+)(?:[?#].*)?$`)
+	keywordID    = regexp.MustCompile(`(?i)(?:\b(?:alert|incident|alarm)|告警|障害)\s*#([A-Za-z0-9_.:-]+)(?:$|[\s\]])`)
+	validAlertID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+	alertIDLabel = regexp.MustCompile(`(?i)(?:\b(?:incident|alert|alarm)[_ ]?id|告警(?:实例|事件)?\s*(?:ID|编号))[*\s]*[:：=][*\s]*([A-Za-z0-9_.:-]+)(?:$|[\s\])>&*?,;，；。#）])`)
+	alertLevel   = regexp.MustCompile(`(?i)(?:^|[\s【\[(]|(?:优先级|等级|severity|level)\s*[:：=]\s*)(P[0-4])\b`)
+	titleLevel   = regexp.MustCompile(`(?i)^\s*(?:\[已恢复\]\s*)?\[(warning|critical)\]`)
+	// Only an affirmative status or a recovery heading can close an incident.
+	alertRecovered    = regexp.MustCompile(`(?im)^[ \t]*(?:(?:status|状态|告警状态)[ \t]*[:：=][ \t]*)?[\[【]?(?:已恢复|告警恢复|恢复通知|resolved|recovered)(?:$|[\]】\s:：,，!！。])`)
+	recoveryStatement = regexp.MustCompile(`(?im)(?:已恢复(?:正常)?|\bis (?:now )?resolved|\bhas recovered)[.!。！ \t]*$`)
+	renderedCard      = regexp.MustCompile(`(?s)^<card(?: title=("(?:[^"\\]|\\.)*"))?(?: subtitle=("(?:[^"\\]|\\.)*"))?>\r?\n(.*)</card>$`)
+	cardLink          = regexp.MustCompile(`\]\((https://[^\s)]+)\)`)
 )
 
 // Only an explicit instance identifier can join cards. A rule or title can
@@ -67,11 +72,42 @@ func compileAlertPattern(key, pat string) (*regexp.Regexp, error) {
 
 func parseAlertCard(raw string) *alertTopic { return (alertMatcher{}).parse(raw) }
 
-func (m alertMatcher) parse(raw string) *alertTopic {
+// The CLI renders live interactive messages as a card with quoted attributes
+// and a Markdown body. Keep both forms on the same instance and policy checks.
+func decodeAlertCard(raw string) map[string]any {
+	if len(raw) > 1<<20 {
+		return nil
+	}
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "<card") {
+		fields := renderedCard.FindStringSubmatch(raw)
+		if fields == nil || strings.Contains(fields[3], "</card>") || strings.Contains(fields[3], "<card") {
+			return nil
+		}
+		card := map[string]any{"content": fields[3]}
+		for i, key := range []string{"title", "text"} {
+			if fields[i+1] != "" {
+				v, err := strconv.Unquote(fields[i+1])
+				if err != nil {
+					return nil
+				}
+				card[key] = v
+			}
+		}
+		return card
+	}
 	var card map[string]any
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.UseNumber()
-	if len(raw) > 1<<20 || !json.Valid([]byte(raw)) || d.Decode(&card) != nil {
+	if !json.Valid([]byte(raw)) || d.Decode(&card) != nil {
+		return nil
+	}
+	return card
+}
+
+func (m alertMatcher) parse(raw string) *alertTopic {
+	card := decodeAlertCard(raw)
+	if card == nil {
 		return nil
 	}
 	a := &alertTopic{Status: "firing"}
@@ -149,6 +185,9 @@ func (m alertMatcher) parse(raw string) *alertTopic {
 				checkLink(v)
 			} else {
 				match(keywordID, v)
+				for _, target := range cardLink.FindAllStringSubmatch(v, -1) {
+					checkLink(target[1])
+				}
 			}
 			// Feishu links can embed the target URL as an escaped parameter.
 			decoded, err := url.PathUnescape(v)
@@ -178,9 +217,14 @@ func (m alertMatcher) parse(raw string) *alertTopic {
 		return nil
 	}
 	a.Severity = nonEmpty(a.Severity, headerLevel)
-	text := strings.Join(parts, " ")
-	if !explicitState && alertRecovered.MatchString(text) {
+	text := strings.Join(parts, "\n")
+	if !explicitState && (alertRecovered.MatchString(text) || recoveryStatement.MatchString(text)) {
 		a.Status = "recovered"
+	}
+	// Rendering can omit machine-readable severity. Leave the receipt free
+	// for the structured history card rather than losing its escalation.
+	if a.Status == "firing" && a.Severity == "" && strings.HasPrefix(strings.TrimSpace(raw), "<card") {
+		return nil
 	}
 	a.Summary = truncRunesRaw(strings.Join(strings.Fields(text), " "), 400)
 	return a
@@ -233,7 +277,10 @@ func (s *oncallStore) RecordMentionedAlert(chatID, messageID, raw string, create
 }
 
 func (s *oncallStore) recordAlert(chatID, messageID, raw string, createdAt int64, manualMessageID string) (*alertTopic, error) {
-	a := s.matcher.parse(raw)
+	return s.recordAlertTopic(chatID, messageID, s.matcher.parse(raw), createdAt, manualMessageID)
+}
+
+func (s *oncallStore) recordAlertTopic(chatID, messageID string, a *alertTopic, createdAt int64, manualMessageID string) (*alertTopic, error) {
 	if a == nil || messageID == "" {
 		return nil, nil
 	}
@@ -337,13 +384,34 @@ func (s *oncallStore) claimAlert(chat, id string, now int64, cfg extConfig) (*al
 	return a, nil
 }
 
-func (s *oncallStore) pendingAlerts(chat string, since int64) ([]string, error) {
+const pendingAlertFilter = ` FROM oncall_alerts WHERE chat_id=? AND status='firing' AND case_id='' AND notified_message_id=''
+	AND ((severity IN ('P0','P1') AND ?) OR (severity='CRITICAL' AND ?) OR (severity='WARNING' AND ?))`
+
+// Resume history at the oldest outstanding notification so that a recovery
+// during downtime can cancel it before the first escalation.
+func (s *oncallStore) alertResumeTime(chat string, startup int64, cfg extConfig) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return startup, errAlertClosed
+	}
+	var first sql.NullInt64
+	err := s.db.QueryRow("SELECT MIN(updated_at)"+pendingAlertFilter, chat,
+		cfg.AlertPriorityAuto, cfg.AlertCriticalAuto, cfg.WarningDuration > 0 || cfg.WarningCount > 0).Scan(&first)
+	if first.Valid {
+		return min(startup, first.Int64/1000), err
+	}
+	return startup, err
+}
+
+func (s *oncallStore) pendingAlerts(chat string, cfg extConfig, since int64) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
 		return nil, errAlertClosed
 	}
-	rows, err := s.db.Query(`SELECT incident_id FROM oncall_alerts WHERE chat_id=? AND updated_at>=? AND status='firing' AND case_id='' AND notified_message_id='' AND severity IN ('WARNING','CRITICAL','P0','P1') ORDER BY updated_at`, chat, since)
+	rows, err := s.db.Query("SELECT incident_id"+pendingAlertFilter+" AND created_at>=? ORDER BY updated_at", chat,
+		cfg.AlertPriorityAuto, cfg.AlertCriticalAuto, cfg.WarningDuration > 0 || cfg.WarningCount > 0, since)
 	if err != nil {
 		return nil, err
 	}

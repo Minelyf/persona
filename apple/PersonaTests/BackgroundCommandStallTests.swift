@@ -41,6 +41,39 @@ struct BackgroundCommandStallTests {
         #expect(!Session.sameForItsPage(previous, recovered))
     }
 
+    /// A summary row that reports no blocking background work drops the ended blocking entries a kept full row still
+    /// lists, so no stale background wait stays pinned; services and anything the counts still cover stay (#33727).
+    @Test func aSummaryReportingNoBlockingTasksPrunesTheEndedOnes() throws {
+        let full = try session(#", "state":"working", "background_working":true, "background":["#
+            + #"{"id":"b1","kind":"shell","started_at":"2026-11-13T00:50:00Z"},"#
+            + #"{"id":"m1","kind":"monitor"},"#
+            + #"{"id":"a1","kind":"agent"},"#
+            + #"{"id":"w1","kind":"workflow","run_id":"wf-1"},"#
+            + #"{"id":"dev","kind":"shell","daemon":true}]"#)
+        #expect(full.background?.first(where: { $0.id == "dev" })?.isBlocking == false)
+        #expect(full.background?.first?.isBlocking == true)
+        let ids = { (fields: String) throws -> [String]? in
+            try session(#", "waiting":false"# + fields).preservingDetails(from: full).background?.map(\.id)
+        }
+        // Nothing blocking runs: only the service stays.
+        #expect(try ids(#", "state":"idle", "background_tasks_count":0"#) == ["dev"])
+        #expect(try ids(#", "state":"idle", "background_count":0"#) == ["dev"])
+        // No command or monitor runs, but delegated work still does: the agent and the workflow stay.
+        #expect(try ids(#", "state":"working", "background_working":true, "background_count":2, "background_tasks_count":0"#)
+                == ["a1", "w1", "dev"])
+        // Commands still run, or the row carries no counts: the list stays as it was.
+        #expect(try ids(#", "state":"working", "background_working":true, "background_count":5, "background_tasks_count":2"#)
+                == ["b1", "m1", "a1", "w1", "dev"])
+        #expect(try ids("") == ["b1", "m1", "a1", "w1", "dev"])
+        // Only blocking entries ended: the row keeps none.
+        var blockingOnly = full
+        blockingOnly.background = full.background?.filter(\.isBlocking)
+        #expect(try session(#", "waiting":false, "state":"idle", "background_tasks_count":0"#)
+            .preservingDetails(from: blockingOnly).background == nil)
+        // A complete row is the row: nothing kept to prune.
+        #expect(try session(#", "background":[{"id":"b2","kind":"shell"}]"#).preservingDetails(from: full).background?.map(\.id) == ["b2"])
+    }
+
     @Test func aStallAnnotatesOnlyWorkingBackgroundRows() throws {
         var row = try session(#", "state":"working", "background_working":true, "background_stalled_since":"2026-11-13T01:00:00Z""#)
         #expect(row.workingRowStalledSince == since)

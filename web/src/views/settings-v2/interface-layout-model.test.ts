@@ -19,6 +19,7 @@ import { projectMeetingAutoJoin } from "../settings/integrations/meeting-auto-jo
 import { tasksDetailToolbarPlacementBinding } from "../tasks/tasks-detail-toolbar-placements";
 import { tasksDirectionOkrPlacementBinding } from "../tasks/tasks-direction-okr-placements";
 import { agentsLaunchBarPlacementBinding } from "../agents/agents-launch-bar-placements";
+import { linkRoutingPlacementBinding } from "../link/link-routing-placements";
 import { WORKBENCH_REGIONS, isAdvancedItem, isAdvancedRegion } from "./interface-layout-catalog";
 import {
   applyOptimisticPlacementEdits,
@@ -538,6 +539,43 @@ describe("released action bindings in Interface layout", () => {
       siblingOrder.visibilityById,
     );
     expect(siblingOps.some((op) => op.op === "set_visibility")).toBe(false);
+  });
+
+  it("exposes core/link-routing in WORKBENCH_REGIONS aligned with linkRoutingPlacementBinding", () => {
+    const scope = uIPlacementScope("web:regular");
+    const region = WORKBENCH_REGIONS.find((r) => r.id === linkRoutingPlacementBinding.region);
+    expect(region).toBeDefined();
+    expect(region).toMatchObject({
+      domain: "chat",
+      scene: "chat",
+      containerKind: "ordered_pinned",
+      owner: "ui_placements",
+      clients: ["web"],
+      common: true,
+    });
+    expect(region?.limitConfig).toBeUndefined();
+    expect(supportsIcon(region!.icon)).toBe(true);
+    expect(supportsWorkbenchReorder(region!.id)).toBe(false);
+    expect(visibilityModesFor(region!, region!.items[0])).toEqual(["pinned", "hidden"]);
+    expect(visibilityModesFor(region!, region!.items[1])).toEqual(["pinned", "hidden"]);
+    expect(region!.items.map((item) => item.id)).toEqual(Object.keys(linkRoutingPlacementBinding.entries));
+    for (const item of region!.items) {
+      expect(item).toMatchObject({ unordered: true, neverInMenu: true, common: true });
+      expect(item.defaultVisibility).toBe(
+        linkRoutingPlacementBinding.entries[item.id as keyof typeof linkRoutingPlacementBinding.entries].defaultVisibility,
+      );
+      expect(supportsIcon(item.icon), item.id).toBe(true);
+    }
+
+    const resolved = resolveWorkbenchRegion(region!, undefined, scope, "regular");
+    expect(Object.fromEntries(resolved.items.map((entry) => [entry.item.id, entry.visibility]))).toEqual({
+      "core/link-routing.choose-machine": "hidden",
+      "core/link-routing.remember-rule": "hidden",
+    });
+    expect(reorderableOrderOf(resolved).order).toEqual([]);
+    expect(
+      withNavigationPreferences([resolved], [], false, undefined, false).visibleRegions.map((r) => r.region.id),
+    ).toEqual(["core/link-routing"]);
   });
 
   it("exposes core/agents.launch-bar in WORKBENCH_REGIONS aligned with agentsLaunchBarPlacementBinding", () => {

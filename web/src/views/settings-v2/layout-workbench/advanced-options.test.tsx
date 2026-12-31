@@ -39,8 +39,9 @@ const PROCESS = "core/message.process-blocks";
 const TASKS = "core/conversation.tasks";
 const TIMESTAMP = "core/navigation.conversation-row-timestamp";
 
-/** The agreed list, 127 controls. Every other control in the catalog is advanced. */
+/** The agreed list, 130 controls. Every other control in the catalog is advanced. */
 const COMMON: Record<string, string[]> = {
+  "core/link-routing": ["core/link-routing.choose-machine", "core/link-routing.remember-rule"],
   "core/navigation.sidebar-header":
     ["core/navigation.search-chats", "core/navigation.open-split", "core/navigation.theme", "core/navigation.fullscreen"],
   "core/navigation.sidebar-conversations":
@@ -190,12 +191,13 @@ describe("the marks", () => {
   // These need no page.
   beforeEach(() => { root = createRoot(host); });
 
-  it("are exactly the 128 agreed controls, each in its region", () => {
+  it("are exactly the 130 agreed controls, each in its region", () => {
     const marked = WORKBENCH_REGIONS.flatMap((region) => region.items.filter((item) => item.common).map((item) => `${region.id} ${item.id}`));
     expect(marked.sort()).toEqual(Object.entries(COMMON).flatMap(([region, ids]) => ids.map((id) => `${region} ${id}`)).sort());
-    expect(marked).toHaveLength(128);
-    // The sidebar's pages are not in the catalog: their region is marked instead, and no other is.
-    expect(WORKBENCH_REGIONS.filter((region) => region.common).map((region) => region.id)).toEqual(["core/navigation.sidebar-pages"]);
+    expect(marked).toHaveLength(130);
+    // The sidebar's pages are not in the catalog: their region is marked instead. Link routing keeps its picker
+    // controls discoverable in the simplified list too, so its region is marked as common alongside them.
+    expect(WORKBENCH_REGIONS.filter((region) => region.common).map((region) => region.id)).toEqual(["core/navigation.sidebar-pages", "core/link-routing"]);
   });
 
   it("make a control added without one advanced", () => {

@@ -2204,6 +2204,23 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     items: [],
   },
   {
+    id: "core/link-routing",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    common: true,
+    titleKey: "settings-ui-layout.slot_link_routing",
+    descKey: "settings-ui-layout.slot_link_routing_desc",
+    icon: "link",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/link-routing.choose-machine", titleKey: "settings-ui-layout.item_link_routing_choose_machine", descKey: "settings-ui-layout.item_link_routing_choose_machine_desc", icon: "machine", defaultVisibility: "hidden", neverInMenu: true, unordered: true, common: true },
+      { id: "core/link-routing.remember-rule", titleKey: "settings-ui-layout.item_link_routing_remember_rule", descKey: "settings-ui-layout.item_link_routing_remember_rule_desc", icon: "check", defaultVisibility: "hidden", neverInMenu: true, unordered: true, common: true },
+    ],
+  },
+  {
     id: "core/messages.workspace-toolbar",
     domain: "chat",
     scene: "messages",

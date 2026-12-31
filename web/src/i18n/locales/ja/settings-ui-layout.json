@@ -1987,5 +1987,11 @@
   "item_tasks_board_mode_desc": "タスクページにタスクワークスペース表示と切り替えを出します。",
   "item_web_preview_reload_desc": "その他メニューから文書を読み込み直します。",
   "item_web_preview_outline_desc": "見出しのある文書の目次を開きます。",
-  "item_web_preview_comments_desc": "文書のコメントを開きます。"
+  "item_web_preview_comments_desc": "文書のコメントを開きます。",
+  "slot_link_routing": "コンピューター間のリンクルーティング",
+  "slot_link_routing_desc": "Web リンクを各コンピューターのブラウザーまたはアプリ内リモートプレビューで開く方法を選びます。",
+  "item_link_routing_choose_machine": "開く場所のピッカー",
+  "item_link_routing_choose_machine_desc": "リンクを Option（Alt）クリックまたは右クリックするとピッカーが開きます。別のコンピューターを選び、そのブラウザーまたはアプリ内リモートプレビューで開けます。",
+  "item_link_routing_remember_rule": "ルールを記憶するチェックボックス",
+  "item_link_routing_remember_rule_desc": "ピッカーの「このルールを記憶する」チェックボックスをオンにすると選択が保存され、次回から同じリンクがそのコンピューターで開きます。"
 }

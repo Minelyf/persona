@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"encoding/json"
@@ -7,17 +7,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The reports the health page lists and deletes (docs/assistant/health.md"Checkup reports"): what is in reports/, an original with the
 // .md record the health conversation wrote beside it, or a record alone (a photo sent in a conversation has no original).
 
-const healthRecordExt = ".md"
+const HealthRecordExt = ".md"
+
+var uploadStamp = regexp.MustCompile(`-\d{8}-\d{6}(?:-\d+)?$`)
 
 // reportFiles reads dir's plain files; a part file still uploading (dot-named), a link or a folder is not a report.
 func reportFiles(dir string) (map[string]fs.FileInfo, error) {
@@ -42,8 +45,8 @@ func reportFiles(dir string) (map[string]fs.FileInfo, error) {
 	return files, nil
 }
 
-// listHealthReports lists dir's reports, the newest first; a missing dir has none.
-func listHealthReports(dir string) ([]proto.HealthReport, error) {
+// ListHealthReports lists dir's reports, the newest first; a missing dir has none.
+func ListHealthReports(dir string) ([]proto.HealthReport, error) {
 	files, err := reportFiles(dir)
 	if err != nil {
 		return nil, err
@@ -51,11 +54,11 @@ func listHealthReports(dir string) ([]proto.HealthReport, error) {
 	out := []proto.HealthReport{}
 	paired := map[string]bool{}
 	for name, info := range files {
-		if filepath.Ext(name) == healthRecordExt {
+		if filepath.Ext(name) == HealthRecordExt {
 			continue
 		}
-		r := proto.HealthReport{Name: name, Title: nodekit.HealthReportTitle(name), Path: filepath.Join(dir, name), Size: info.Size(), ModifiedAt: info.ModTime()}
-		record := strings.TrimSuffix(name, filepath.Ext(name)) + healthRecordExt
+		r := proto.HealthReport{Name: name, Title: healthReportTitle(name), Path: filepath.Join(dir, name), Size: info.Size(), ModifiedAt: info.ModTime()}
+		record := strings.TrimSuffix(name, filepath.Ext(name)) + HealthRecordExt
 		if _, ok := files[record]; ok {
 			r.RecordPath = filepath.Join(dir, record)
 			paired[record] = true
@@ -63,8 +66,8 @@ func listHealthReports(dir string) ([]proto.HealthReport, error) {
 		out = append(out, r)
 	}
 	for name, info := range files {
-		if filepath.Ext(name) == healthRecordExt && !paired[name] {
-			out = append(out, proto.HealthReport{Name: name, Title: nodekit.HealthReportTitle(name), RecordPath: filepath.Join(dir, name), Size: info.Size(), ModifiedAt: info.ModTime()})
+		if filepath.Ext(name) == HealthRecordExt && !paired[name] {
+			out = append(out, proto.HealthReport{Name: name, Title: healthReportTitle(name), RecordPath: filepath.Join(dir, name), Size: info.Size(), ModifiedAt: info.ModTime()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -76,10 +79,10 @@ func listHealthReports(dir string) ([]proto.HealthReport, error) {
 	return out, nil
 }
 
-// deleteHealthReport removes a report (a Name from the list): for good, not to a trash, because the point is that it is
+// DeleteHealthReport removes a report (a Name from the list): for good, not to a trash, because the point is that it is
 // gone. Its record goes with it, unless another original shares the stem. One already gone is not an error: another
 // device may have deleted it first. name is one file in dir, never a path.
-func deleteHealthReport(dir, name string) error {
+func DeleteHealthReport(dir, name string) error {
 	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, ".") {
 		return fmt.Errorf("bad report name")
 	}
@@ -94,16 +97,16 @@ func deleteHealthReport(dir, name string) error {
 		return nil
 	}
 	gone := []string{name}
-	if ext := filepath.Ext(name); ext != healthRecordExt {
+	if ext := filepath.Ext(name); ext != HealthRecordExt {
 		stem := strings.TrimSuffix(name, ext)
 		shared := false
 		for other := range files {
-			if other != name && filepath.Ext(other) != healthRecordExt && strings.TrimSuffix(other, filepath.Ext(other)) == stem {
+			if other != name && filepath.Ext(other) != HealthRecordExt && strings.TrimSuffix(other, filepath.Ext(other)) == stem {
 				shared = true
 			}
 		}
-		if _, ok := files[stem+healthRecordExt]; ok && !shared {
-			gone = append(gone, stem+healthRecordExt)
+		if _, ok := files[stem+HealthRecordExt]; ok && !shared {
+			gone = append(gone, stem+HealthRecordExt)
 		}
 	}
 	for _, f := range gone {
@@ -114,9 +117,35 @@ func deleteHealthReport(dir, name string) error {
 	return nil
 }
 
-// healthReportsCall serves health.reports.list and health.reports.delete, of the health space health_dir names (""
-// the built-in manager's; another's is echoed back: healthReportsDirOf).
-func (n *Node) healthReportsCall(method string, params json.RawMessage) (any, error) {
+// HealthReportsDir is where the built-in health space's reports are kept.
+func HealthReportsDir(home string) string {
+	return filepath.Join(identity.HealthDir(home), "reports")
+}
+
+// HealthReportsDirOf resolves another manager's health space directory. "" is
+// the built-in manager; other names are rejected.
+func HealthReportsDirOf(home, space string) (string, error) {
+	if space == "" {
+		return HealthReportsDir(home), nil
+	}
+	if space == identity.SpaceHealth || !identity.IsManagerDirName(space, identity.SpaceHealth) {
+		return "", fmt.Errorf("bad health space %q", space)
+	}
+	return filepath.Join(filepath.Dir(identity.HealthDir(home)), space, "reports"), nil
+}
+
+// healthReportTitle strips the upload timestamp suffix for display.
+func healthReportTitle(name string) string {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	if found := uploadStamp.FindStringSubmatch(stem); found != nil {
+		return strings.TrimSuffix(stem, found[0])
+	}
+	return stem
+}
+
+// ReportsCall serves health.reports.list and health.reports.delete for the health space named by health_dir (""
+// the built-in manager's; another manager's space is echoed back by HealthReportsDirOf).
+func ReportsCall(home string, logf func(string, ...any), method string, params json.RawMessage) (any, error) {
 	var p struct {
 		Name      string `json:"name"`
 		HealthDir string `json:"health_dir"`
@@ -126,21 +155,23 @@ func (n *Node) healthReportsCall(method string, params json.RawMessage) (any, er
 			return nil, fmt.Errorf("bad params: %w", err)
 		}
 	}
-	dir, err := healthReportsDirOf(n.home, p.HealthDir)
+	dir, err := HealthReportsDirOf(home, p.HealthDir)
 	if err != nil {
 		return nil, err
 	}
 	if method == "health.reports.list" {
-		list, err := listHealthReports(dir)
+		list, err := ListHealthReports(dir)
 		if err != nil {
 			return nil, err
 		}
 		return proto.HealthReports{Reports: list, HealthDir: p.HealthDir}, nil
 	}
-	if err := deleteHealthReport(dir, p.Name); err != nil {
+	if err := DeleteHealthReport(dir, p.Name); err != nil {
 		return nil, err
 	}
-	n.logger.Printf("health report deleted")
+	if logf != nil {
+		logf("health report deleted")
+	}
 	out := map[string]any{"ok": true}
 	if p.HealthDir != "" {
 		out["health_dir"] = p.HealthDir

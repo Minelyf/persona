@@ -2,6 +2,7 @@ package machineops
 
 import (
 	"context"
+	"encoding/json"
 
 	machineprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -53,4 +54,13 @@ func RunServiceAction(ctx context.Context, a proto.MachineServiceActionParams, r
 	default:
 		return proto.MachineServiceActionResult{}, &rpc.Error{Code: "bad_request", Message: "invalid service kind"}
 	}
+}
+
+// ServiceActionCall decodes machine.service_action and validates/runs it through the supplied runner.
+func ServiceActionCall(ctx context.Context, raw json.RawMessage, runner ServiceActionRunner) (any, error) {
+	var a proto.MachineServiceActionParams
+	if len(raw) == 0 || json.Unmarshal(raw, &a) != nil {
+		return nil, &rpc.Error{Code: "bad_request", Message: "invalid machine.service_action params"}
+	}
+	return RunServiceAction(ctx, a, runner)
 }

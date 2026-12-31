@@ -188,7 +188,7 @@ func TestPluginIMessageHandoff(t *testing.T) {
 	} else {
 		packageConnectorList(t, raw)
 	}
-	// Only shorten the lease after takeover is confirmed, so a loaded host cannot expire the run during startup.
+	// Only doctor.Shorten the lease after takeover is confirmed, so a loaded host cannot expire the run during startup.
 	if _, err := pluginCall(t, n, "plugin.node.renew", proto.PluginNodeRenew{
 		IDs: []proto.PluginNodeExtensionID{imessagewire.ID}, LeaseSeconds: 2,
 	}); err != nil {

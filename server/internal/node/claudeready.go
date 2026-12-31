@@ -18,7 +18,7 @@ import (
 
 // claudeStartWait is how long a new tab's shell may take to run claude: on a machine busy with a dozen agents,
 // loading ~/.zshrc took most of a minute (#1396). claudeReadyWait is how long claude then has to show its input box.
-// A node's claudeStart and claudeReady replace them when set (tests shorten both): fields, not package variables a
+// A node's claudeStart and claudeReady replace them when set (tests doctor.Shorten both): fields, not package variables a
 // test reassigns, since a start's goroutine reads them after the request that began it has returned (#4800).
 const claudeStartWait, claudeReadyWait = 3 * time.Minute, time.Minute
 

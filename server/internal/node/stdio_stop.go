@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 )
 
-// A variable so the standalone node test can shorten it.
+// A variable so the standalone node test can doctor.Shorten it.
 var hubSilence = hubwatch.DefaultSilence
 
 // watchHub runs w until ctx ends, checking ten times per silence, and ends the connection with hubwatch.ErrSilent once the

@@ -198,3 +198,48 @@ func TestCLIConfigDropsUnusedFields(t *testing.T) {
 		t.Fatal("dropped active routing fields")
 	}
 }
+
+func TestCLIIdentityControlsReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name, app, profile, info string
+		ready                    bool
+	}{
+		{"flat", "cli_demo", `{"appId":"cli_demo"}`, `{"ok":true,"data":{"open_id":"ou_bot"}}`, true},
+		{"nested", "cli_demo", `{"appId":"cli_demo"}`, `{"ok":true,"data":{"bot":{"open_id":"ou_bot"}}}`, true},
+		{"auto", "", `{"appId":"cli_demo"}`, `{"code":0,"bot":{"open_id":"ou_bot"}}`, true},
+		{"no bot", "cli_demo", `{"appId":"cli_demo"}`, `{"ok":true,"data":{}}`, false},
+		{"lookup failed", "cli_demo", `{"appId":"cli_demo"}`, `{"ok":false}`, false},
+		{"different app", "cli_demo", `{"appId":"cli_other"}`, `{"ok":true,"data":{"open_id":"ou_other"}}`, false},
+		{"no profile", "cli_demo", `{}`, `{"ok":true,"data":{"open_id":"ou_bot"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useCLIStub(t, `if [ "$1" = config ]; then echo '`+tc.profile+`'; else echo '`+tc.info+`'; fi`)
+			b := newFeishuBot(nil, extConfig{AppID: tc.app}, nil)
+			b.resolveBotIdentity(context.Background())
+			for _, stream := range []string{"im.message.receive_v1", "im.chat.member.bot.added_v1", "card.action.trigger"} {
+				b.setChannelReady(stream, true)
+			}
+			h := b.Health()
+			ready := strings.Contains(formatHealthCheckReport(h, b.cfg, ""), "setup_status=ready")
+			if ready != tc.ready || h.Bot.Connected != tc.ready || h.Bot.AppID != "cli_demo" {
+				t.Fatalf("wrong readiness: %+v", h.Bot)
+			}
+			if tc.ready {
+				if h.Bot.BotOpenID != "ou_bot" || h.Bot.LastError != "" {
+					t.Fatal(h.Bot)
+				}
+				return
+			}
+			if h.Bot.LastError == "" || h.Bot.BotOpenID != "" {
+				t.Fatal("identity failure lost on stream startup")
+			}
+			if _, err := b.larkAPI(context.Background(), "POST", "/example", nil, nil); err == nil {
+				t.Fatal("write allowed before verification")
+			}
+			useCLIStub(t, `if [ "$1" = config ]; then echo '{"appId":"cli_demo"}'; else echo '{"ok":true,"data":{"open_id":"ou_bot"}}'; fi`)
+			if !b.resolveBotIdentity(context.Background()) || !b.Status().Connected || b.Status().LastError != "" {
+				t.Fatal("valid retry did not restore health")
+			}
+		})
+	}
+}

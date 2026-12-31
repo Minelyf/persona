@@ -699,7 +699,7 @@ func (n *Node) closeNotices(ctx context.Context, pane, shown string, ansi bool) 
 	return shown, nil
 }
 
-// noticeSettle is how long Claude has to take a notice off the screen after Enter. Tests shorten it.
+// noticeSettle is how long Claude has to take a notice off the screen after Enter. Tests doctor.Shorten it.
 var noticeSettle = time.Second
 
 func draftMessage(draft string) string {

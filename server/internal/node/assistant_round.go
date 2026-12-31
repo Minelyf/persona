@@ -290,7 +290,7 @@ func (n *Node) letRetiredGo(p *nodeassistant.Process) {
 // (awaitRoundTurn) before it joins that process on the round's tools, as it did without the wait. The node's RPC carries
 // no deadline: the hub waits 90 s for an app's message to a working row (hub/send.go sendWait) and the manager's drain
 // 90 s (assistant/conversations.go drainRelays); after the wait come the settle second and the start (nodeassistant.StartWait),
-// and a message sent right behind this one waits for all of it on the typing lock. A variable so tests can shorten it.
+// and a message sent right behind this one waits for all of it on the typing lock. A variable so tests can doctor.Shorten it.
 var roundTurnWait = 30 * time.Second
 
 // awaitRoundTurn: a message that needs every tool came for p, a round's process: wait while p runs a turn (busy, a

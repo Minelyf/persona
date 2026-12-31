@@ -27,7 +27,7 @@ func AssistantsBusy() bool {
 }
 
 // keeperStopGrace is how long stopAndWait gives conversations to end on SIGTERM before it kills their process
-// groups; keeperKillWait bounds the wait after that SIGKILL. Variables so tests can shorten them.
+// groups; keeperKillWait bounds the wait after that SIGKILL. Variables so tests can doctor.Shorten them.
 var (
 	keeperStopGrace = 5 * time.Second
 	keeperKillWait  = 2 * time.Second

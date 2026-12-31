@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
@@ -581,7 +582,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		return nil, err
 	}
 	// A full disk, or processes or open files at their limit, would break the start: say so (machine_health.go).
-	if err := n.startHealthRefusal(ctx, p.Cwd); err != nil {
+	if err := machineops.StartRefusal(ctx, n.health.StartBlocking(ctx, p.Cwd, time.Now(), n.home, n.dir, n.logf)); err != nil {
 		return nil, err
 	}
 	// A launcher may append rules to the first message. Machine rules alone must never start a turn.

@@ -6049,7 +6049,11 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
 function getQueue(pid) {
   checkQueue(toAgyId(pid));
   const queue = queuedTurns.get(pid);
-  if (!queue?.length) throw new RpcError("Nothing is queued for the conversation", "nothing_queued");
+  if (!queue?.length) {
+    // A caller that still shows queued messages read a stale list: publish the empty queue now (#33727).
+    rt.sessionsChanged(0);
+    throw new RpcError("Nothing is queued for the conversation", "nothing_queued");
+  }
   return queue;
 }
 function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {

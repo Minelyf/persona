@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// codexGoalWait bounds how long the rollout has to show the goal after /goal went in; tests shorten it.
+// codexGoalWait bounds how long the rollout has to show the goal after /goal went in; tests doctor.Shorten it.
 var codexGoalWait = 15 * time.Second
 
 // codexGoalMinVersion is the first Codex whose TUI has /goal on by default (goals stable).

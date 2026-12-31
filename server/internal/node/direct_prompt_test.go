@@ -43,7 +43,7 @@ func TestDirectPromptPrepareTracksTheProfile(t *testing.T) {
 	prepare(params)
 	main := modelExecution{IsMain: true, SupervisionRole: assistantwire.SupervisionRoleMain, SupervisionInstructions: "the complete policy", StyleInstructions: testToneCard}
 	if n.preparedPrompt(cwd).direct || n.localSystemLayer(cwd, main) != nodeassistant.JoinInstructionRemainderAndPolicy(prompts.RenderGuidedSupervisionPointer(), testToneCard) {
-		t.Fatal("guided prepare must shorten the main policy without enabling direct tools")
+		t.Fatal("guided prepare must doctor.Shorten the main policy without enabling direct tools")
 	}
 	inbox, side, leader := main, main, main
 	inbox.Origin = originInbox

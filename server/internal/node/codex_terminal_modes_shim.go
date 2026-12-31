@@ -44,7 +44,7 @@ var codexModelArgsMinVersion = [3]int{0, 169, 0}
 
 var (
 	// codexSettingsWait bounds how long the rollout has to record a typed /model; codexSettingsLook is the pause between
-	// two looks at the rollout and the screen. Tests shorten both.
+	// two looks at the rollout and the screen. Tests doctor.Shorten both.
 	codexSettingsWait = 15 * time.Second
 	codexSettingsLook = 250 * time.Millisecond
 	// codexStartingRetry is the wait before the one retry a Codex that says it is still starting gets.

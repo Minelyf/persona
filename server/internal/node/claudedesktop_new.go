@@ -32,7 +32,7 @@ const claudeDesktopLauncher = desktop.DesktopLauncherName
 
 var (
 	// desktopSeedWait bounds the CLI writing the session; desktopImportWait the app importing it; desktopFirstSendWait
-	// the first message being delivered before the start is acknowledged. White-box tests shorten these.
+	// the first message being delivered before the start is acknowledged. White-box tests doctor.Shorten these.
 	desktopSeedWait      = 30 * time.Second
 	desktopImportWait    = 15 * time.Second
 	desktopFirstSendWait = 2 * time.Minute

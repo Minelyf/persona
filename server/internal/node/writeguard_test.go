@@ -92,7 +92,7 @@ func dirUpload(t *testing.T, n *Node, dir, cwd, conflict, name string, data []by
 	t.Helper()
 	call := func(method string, p map[string]any) (any, error) {
 		raw, _ := json.Marshal(p)
-		return n.uploadCall(method, raw)
+		return uploadCall(n, method, raw)
 	}
 	res, err := call("file.upload.begin", map[string]any{"name": name, "size": len(data), "dest": "dir", "dir": dir, "cwd": cwd, "conflict": conflict})
 	if err != nil {
@@ -224,20 +224,20 @@ func TestDirUploadNameTakenMeanwhile(t *testing.T) {
 	n, home := writeNode(t)
 	proj := filepath.Join(home, "proj")
 	raw, _ := json.Marshal(map[string]any{"name": "b.txt", "size": 3, "dest": "dir", "dir": proj})
-	res, err := n.uploadCall("file.upload.begin", raw)
+	res, err := uploadCall(n, "file.upload.begin", raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := res.(map[string]any)["upload_id"]
 	raw, _ = json.Marshal(map[string]any{"upload_id": id, "offset": 0, "data": []byte("new")})
-	if _, err := n.uploadCall("file.upload.chunk", raw); err != nil {
+	if _, err := uploadCall(n, "file.upload.chunk", raw); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(proj, "b.txt"), []byte("theirs"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ = json.Marshal(map[string]any{"upload_id": id})
-	if _, err := n.uploadCall("file.upload.end", raw); rpcCode(err) != proto.CodeExists {
+	if _, err := uploadCall(n, "file.upload.end", raw); rpcCode(err) != proto.CodeExists {
 		t.Fatalf("end: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(proj, "b.txt")); !bytes.Equal(b, []byte("theirs")) {
@@ -271,7 +271,7 @@ func TestDirUploadRefused(t *testing.T) {
 		t.Error("an unknown conflict policy was taken")
 	}
 	raw, _ := json.Marshal(map[string]any{"name": "big.bin", "size": proto.MaxDirUploadBytes + 1, "dest": "dir", "dir": "~/proj"})
-	if _, err := n.uploadCall("file.upload.begin", raw); rpcCode(err) != proto.CodeTooLarge {
+	if _, err := uploadCall(n, "file.upload.begin", raw); rpcCode(err) != proto.CodeTooLarge {
 		t.Fatalf("over the cap: %v", err)
 	}
 }

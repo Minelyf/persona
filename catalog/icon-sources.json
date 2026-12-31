@@ -276,15 +276,18 @@
   },
   "icons": {
     "feishu-oncall": {
-      "path": "assets/icon.svg",
+      "path": "assets/icon.png",
       "source_id": "feishu-oncall-original",
-      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/feishu-oncall/assets/icon.svg",
-      "sha256": "fcccc915419a39e0a7546b4b49943fbe36fa789232f0d4f3c056d6a6471cb466",
-      "format": "svg",
-      "width": 256,
-      "height": 256,
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/feishu-oncall/assets/icon-source.svg",
+      "sha256": "32df26bce38083a0385f7ab604c8168978d4a14467b040bb3bc0f9c93d860dce",
+      "format": "png",
+      "width": 512,
+      "height": 512,
       "trademark_owner": "None",
-      "usage": "Original notification bell for Feishu On-Call."
+      "usage": "Original notification bell for Feishu On-Call.",
+      "source_path": "assets/icon-source.svg",
+      "source_sha256": "fcccc915419a39e0a7546b4b49943fbe36fa789232f0d4f3c056d6a6471cb466",
+      "transformation": "Rasterized the original vector at 512 by 512 pixels with a transparent background."
     },
     "rsi-collect": {
       "path": "assets/icon.png",

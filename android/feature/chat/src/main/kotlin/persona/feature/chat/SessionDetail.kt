@@ -11,6 +11,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatActions
 import persona.core.contracts.api.SessionsRepository
 import persona.core.contracts.mergeUndeliveredMessages
+import persona.core.domain.models.summaryPrunedBackground
 
 /** A history seed is display-only and must never cross a conversation or enter the live metadata cache. */
 internal fun readOnlySessionMetadata(key: SessionKey, historyReadOnly: Boolean, seed: Session?): Session? =
@@ -60,7 +61,8 @@ internal fun sessionWithDetail(row: Session, previous: Session?, info: SessionIn
         queued = queuedSource?.queued,
         queuedRelayed = queuedSource?.queuedRelayed,
         withdrawnQueuedIds = row.withdrawnQueuedIds ?: if (read != null) read.withdrawnQueuedIds else held?.withdrawnQueuedIds,
-        background = row.background ?: if (read != null) read.background else held?.background,
+        // A held row's ended background tasks go when the summary's counts say so (#33727); a fresh complete read is current.
+        background = row.background ?: if (read != null) read.background else row.summaryPrunedBackground(held?.background),
         backgroundEnded = row.backgroundEnded ?: if (read != null) read.backgroundEnded else held?.backgroundEnded,
         subagents = row.subagents ?: if (read != null) read.subagents else held?.subagents,
         workflows = row.workflows ?: if (read != null) read.workflows else held?.workflows,

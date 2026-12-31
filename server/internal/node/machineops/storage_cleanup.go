@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -345,4 +346,13 @@ func makeStorageDirWritable(root string) {
 		}
 		return nil
 	})
+}
+
+// StorageCleanupCall decodes machine.storage.cleanup and runs the cleanup engine with the supplied host deps.
+func StorageCleanupCall(ctx context.Context, raw json.RawMessage, deps CleanupDeps) (any, error) {
+	var p proto.StorageCleanupParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, &rpc.Error{Code: StorageCodeBadRequest, Message: err.Error()}
+	}
+	return RunStorageCleanup(ctx, deps, p)
 }

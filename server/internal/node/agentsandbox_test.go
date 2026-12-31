@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"io"
 	"log"
 	"os"
@@ -507,7 +509,7 @@ func TestPaneStartOutsideTheSandboxIsRecorded(t *testing.T) {
 		if !ok || got.State != sandbox.AgentSkipped || !strings.Contains(got.Why, "「claude」") || !strings.Contains(got.Why, "personad launch") {
 			t.Fatalf("on: %+v %v", got, ok)
 		}
-		if c := checkAgentSandbox(n.dir); c.Status != DoctorWarn || !strings.Contains(c.Detail, paneStartWhere+"：跳过") {
+		if c := doctor.CheckAgentSandbox(n.dir, i18n.Default, agentSandboxOn, agentSandboxProbe, sandboxStatusPort); c.Status != doctor.DoctorWarn || !strings.Contains(c.Detail, paneStartWhere+"：跳过") {
 			t.Errorf("doctor: %+v", c)
 		}
 	}
@@ -522,7 +524,7 @@ func TestPaneStartOutsideTheSandboxIsRecorded(t *testing.T) {
 	if _, ok := all[paneStartWhere]; ok || all["launch claude"].State != sandbox.AgentActive {
 		t.Errorf("after a managed start: %+v", all)
 	}
-	if c := checkAgentSandbox(n.dir); c.Status != DoctorOK {
+	if c := doctor.CheckAgentSandbox(n.dir, i18n.Default, agentSandboxOn, agentSandboxProbe, sandboxStatusPort); c.Status != doctor.DoctorOK {
 		t.Errorf("doctor after a managed start: %+v", c)
 	}
 }

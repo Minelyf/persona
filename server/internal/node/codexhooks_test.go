@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,27 +36,27 @@ func TestCodexHooksListTrustDoctor(t *testing.T) {
 		loadError, warning, foreign, missingData, skipHooks, colocatedAdapter bool
 		want                                                                  string
 	}{
-		{name: "trusted", trust: "trusted", want: DoctorOK},
-		{name: "managed", trust: "managed", want: DoctorOK},
-		{name: "untrusted", trust: "untrusted", want: DoctorWarn},
-		{name: "modified", trust: "modified", want: DoctorWarn},
-		{name: "load errors", trust: "trusted", loadError: true, want: DoctorWarn},
-		{name: "warnings", trust: "trusted", warning: true, want: DoctorWarn},
-		{name: "foreign untrusted", trust: "untrusted", foreign: true, want: DoctorWarn},
-		{name: "disabled hooks", want: DoctorWarn},
-		{name: "older server", code: -32601, want: DoctorOK},
-		{name: "rpc failure", code: -32000, want: DoctorWarn},
-		{name: "malformed response", missingData: true, want: DoctorWarn},
-		{name: "claude-codex adapter", userAgent: claudeCodexUA, platformOs: "macos", foreign: true, skipHooks: true, want: DoctorOK},
-		{name: "native TERM_PROGRAM=claude-codex", userAgent: "persona/0.177.3 (Mac OS 27.2.1; arm64) claude-codex (persona; fixture)", platformOs: "macos", foreign: true, want: DoctorWarn},
-		{name: "non-string initialize metadata", userAgent: 123, platformOs: map[string]any{"name": "macos"}, foreign: true, want: DoctorWarn},
-		{name: "mismatched client name", userAgent: "codex-app/0.163.0-alpha.10.2 (macos; aarch64) claude-codex (codex-app; fixture)", platformOs: "macos", foreign: true, want: DoctorWarn},
-		{name: "mismatched client version", userAgent: "persona/0.163.0-alpha.10.2 (macos; aarch64) claude-codex (persona; other)", platformOs: "macos", foreign: true, want: DoctorWarn},
-		{name: "spoofed client name", userAgent: "claude-codex/0.177.3 (Mac OS 27.2.1; arm64) dumb (claude-codex; fixture)", platformOs: "macos", foreign: true, want: DoctorWarn},
-		{name: "originator suffix", userAgent: "persona/0.177.3 (macos; aarch64) claude-codex-extra (persona; fixture)", platformOs: "macos", foreign: true, want: DoctorWarn},
-		{name: "co-located native trusted", userAgent: nativeCodexUA, platformOs: "macos", trust: "trusted", colocatedAdapter: true, want: DoctorOK},
-		{name: "co-located native not loaded", userAgent: nativeCodexUA, platformOs: "macos", foreign: true, colocatedAdapter: true, want: DoctorWarn},
-		{name: "co-located native untrusted", userAgent: nativeCodexUA, platformOs: "macos", trust: "untrusted", colocatedAdapter: true, want: DoctorWarn},
+		{name: "trusted", trust: "trusted", want: doctor.DoctorOK},
+		{name: "managed", trust: "managed", want: doctor.DoctorOK},
+		{name: "untrusted", trust: "untrusted", want: doctor.DoctorWarn},
+		{name: "modified", trust: "modified", want: doctor.DoctorWarn},
+		{name: "load errors", trust: "trusted", loadError: true, want: doctor.DoctorWarn},
+		{name: "warnings", trust: "trusted", warning: true, want: doctor.DoctorWarn},
+		{name: "foreign untrusted", trust: "untrusted", foreign: true, want: doctor.DoctorWarn},
+		{name: "disabled hooks", want: doctor.DoctorWarn},
+		{name: "older server", code: -32601, want: doctor.DoctorOK},
+		{name: "rpc failure", code: -32000, want: doctor.DoctorWarn},
+		{name: "malformed response", missingData: true, want: doctor.DoctorWarn},
+		{name: "claude-codex adapter", userAgent: claudeCodexUA, platformOs: "macos", foreign: true, skipHooks: true, want: doctor.DoctorOK},
+		{name: "native TERM_PROGRAM=claude-codex", userAgent: "persona/0.177.3 (Mac OS 27.2.1; arm64) claude-codex (persona; fixture)", platformOs: "macos", foreign: true, want: doctor.DoctorWarn},
+		{name: "non-string initialize metadata", userAgent: 123, platformOs: map[string]any{"name": "macos"}, foreign: true, want: doctor.DoctorWarn},
+		{name: "mismatched client name", userAgent: "codex-app/0.163.0-alpha.10.2 (macos; aarch64) claude-codex (codex-app; fixture)", platformOs: "macos", foreign: true, want: doctor.DoctorWarn},
+		{name: "mismatched client version", userAgent: "persona/0.163.0-alpha.10.2 (macos; aarch64) claude-codex (persona; other)", platformOs: "macos", foreign: true, want: doctor.DoctorWarn},
+		{name: "spoofed client name", userAgent: "claude-codex/0.177.3 (Mac OS 27.2.1; arm64) dumb (claude-codex; fixture)", platformOs: "macos", foreign: true, want: doctor.DoctorWarn},
+		{name: "originator suffix", userAgent: "persona/0.177.3 (macos; aarch64) claude-codex-extra (persona; fixture)", platformOs: "macos", foreign: true, want: doctor.DoctorWarn},
+		{name: "co-located native trusted", userAgent: nativeCodexUA, platformOs: "macos", trust: "trusted", colocatedAdapter: true, want: doctor.DoctorOK},
+		{name: "co-located native not loaded", userAgent: nativeCodexUA, platformOs: "macos", foreign: true, colocatedAdapter: true, want: doctor.DoctorWarn},
+		{name: "co-located native untrusted", userAgent: nativeCodexUA, platformOs: "macos", trust: "untrusted", colocatedAdapter: true, want: doctor.DoctorWarn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := remoteTestNode(t)
@@ -125,7 +126,7 @@ func TestCodexHooksListTrustDoctor(t *testing.T) {
 			e.opts.CodexHooks = n.codexHooksCheckIn
 			for _, lang := range []i18n.Lang{"en", "zh-Hans", "ja"} {
 				e.opts.Lang = lang
-				rep := RunDoctor(context.Background(), e.opts)
+				rep := runDoctorTest(context.Background(), e.opts)
 				c := wantStatus(t, rep, "codex-hooks", tc.want, "")
 				if ((tc.foreign && !tc.skipHooks) || tc.name == "disabled hooks") && (len(c.Items) != 1 || c.Items[0] != i18n.T(lang, "node-doctor.codex_hooks_not_loaded", i18n.Args{"path": path})) {
 					t.Fatalf("missing hook loading warning: %+v", c)
@@ -133,7 +134,7 @@ func TestCodexHooksListTrustDoctor(t *testing.T) {
 				if tc.colocatedAdapter && tc.trust == "untrusted" && (len(c.Items) != 1 || c.Items[0] != i18n.T(lang, "node-doctor.codex_hooks_trust", i18n.Args{"path": path, "status": "untrusted"})) {
 					t.Fatalf("missing trust warning: %+v", c)
 				}
-				if c.Detail == "" || strings.Contains(c.Detail, "node-doctor.") || tc.want == DoctorWarn && (c.Hint == "" || len(c.Items) == 0) {
+				if c.Detail == "" || strings.Contains(c.Detail, "node-doctor.") || tc.want == doctor.DoctorWarn && (c.Hint == "" || len(c.Items) == 0) {
 					t.Fatalf("unlocalized or unactionable check: %+v", c)
 				}
 				if c.Detail != i18n.T(lang, "node-doctor.codex_hooks_ok") && c.Detail != i18n.T(lang, "node-doctor.codex_hooks_warn") {
@@ -156,7 +157,7 @@ func TestCodexHooksListTrustDoctor(t *testing.T) {
 				if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				wantStatus(t, RunDoctor(context.Background(), e.opts), "codex-hooks", DoctorWarn, "")
+				wantStatus(t, runDoctorTest(context.Background(), e.opts), "codex-hooks", doctor.DoctorWarn, "")
 			}
 			if got := f.count("hooks/list"); got != wantCalls {
 				t.Fatalf("hooks/list calls = %d, want %d", got, wantCalls)
@@ -180,13 +181,13 @@ func TestCodexHooksDoctorChecksEveryHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ok := n.codexHooksCheckIn(context.Background(), "en")
-	if !ok || c.Status != DoctorWarn || len(c.Items) != 1 || !strings.Contains(c.Items[0], other) {
+	if !ok || c.Status != doctor.DoctorWarn || len(c.Items) != 1 || !strings.Contains(c.Items[0], other) {
 		t.Fatalf("missing home: %+v", c)
 	}
 	if _, err := codexhooks.InstallHooks(filepath.Join(other, "hooks.json"), "personad codex-hook"); err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := n.codexHooksCheckIn(context.Background(), "en"); !ok || c.Status != DoctorOK {
+	if c, ok := n.codexHooksCheckIn(context.Background(), "en"); !ok || c.Status != doctor.DoctorOK {
 		t.Fatalf("installed homes: %+v", c)
 	}
 	release := make(chan struct{})
@@ -206,7 +207,7 @@ func TestCodexHooksDoctorChecksEveryHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	fallback := codexHooksCheckFromNode(filepath.Join(home, "missing.sock"), home)
-	if c, ok := fallback(context.Background(), "ja"); !ok || c.Status != DoctorWarn {
+	if c, ok := fallback(context.Background(), "ja"); !ok || c.Status != doctor.DoctorWarn {
 		t.Fatalf("offline doctor fallback: %+v, %v", c, ok)
 	}
 }
@@ -243,14 +244,14 @@ func TestCodexHooksDoctorReadsResidentNode(t *testing.T) {
 	check := codexHooksCheckFromNode(e.opts.NodeSock, t.TempDir())
 	for _, lang := range []i18n.Lang{"en", "zh-Hans", "ja"} {
 		c, ok := check(context.Background(), lang)
-		if !ok || c.Status != DoctorOK || c.Detail != i18n.T(lang, "node-doctor.codex_hooks_ok") {
+		if !ok || c.Status != doctor.DoctorOK || c.Detail != i18n.T(lang, "node-doctor.codex_hooks_ok") {
 			t.Fatalf("resident check: %+v, %v", c, ok)
 		}
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := check(context.Background(), "en"); !ok || c.Status != DoctorWarn {
+	if c, ok := check(context.Background(), "en"); !ok || c.Status != doctor.DoctorWarn {
 		t.Fatalf("resident missing hooks: %+v, %v", c, ok)
 	}
 }

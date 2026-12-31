@@ -237,7 +237,7 @@ type hooksOrchDoctorOptions struct {
 	InsideNode   bool
 }
 
-// HooksOrchDoctorCheck is the hooks doctor line the node converts to DoctorCheck.
+// HooksOrchDoctorCheck is the hooks doctor line the node converts to doctor.Check.
 type HooksOrchDoctorCheck = hooksOrchDoctorCheck
 
 type hooksOrchDoctorCheck struct {

@@ -25,7 +25,7 @@ import (
 // screen is not one to type into, the session is listed as needing the user, with why, instead of idle.
 
 // firstPromptWait is how long the transcript has to show the first message after it was typed; firstPromptRecover how
-// long Claude then has to show its input box again before the message is typed once more. Tests shorten both.
+// long Claude then has to show its input box again before the message is typed once more. Tests doctor.Shorten both.
 var firstPromptWait, firstPromptRecover = 15 * time.Second, 30 * time.Second
 
 // firstPromptTries is how many times the first message is typed at most.
@@ -86,7 +86,7 @@ func (n *Node) firstPrompt(ctx context.Context, pane, id, prompt string, a *host
 }
 
 // firstAfterDialogWait is how long a first message held back by a dialog waits for it to be answered;
-// firstAfterDialogPoll how often the pane is looked at meanwhile. Tests shorten both.
+// firstAfterDialogPoll how often the pane is looked at meanwhile. Tests doctor.Shorten both.
 var firstAfterDialogWait, firstAfterDialogPoll = 30 * time.Minute, time.Second
 
 // holdFirstForDialog lists the session as needing the user (lostDialogHeld) and, in the background, types its first

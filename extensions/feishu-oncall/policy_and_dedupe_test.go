@@ -694,3 +694,47 @@ func TestNonAtBotGroupMessageDoesNotPolluteProcessedEvents(t *testing.T) {
 		t.Fatalf("expected non-deduped dispatch with bot already in chat, got %+v", invRes)
 	}
 }
+
+func TestDirectGroupMentionRespectsPolicyBeforeHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		policy  mentionRouterPolicy
+		allowed bool
+	}{
+		{"group name", mentionRouterPolicy{BlockedChatKeywords: []string{"排障群"}}, false},
+		{"open ID", mentionRouterPolicy{IgnoreSenderIDs: []string{"ou_sender"}}, false},
+		{"user ID", mentionRouterPolicy{IgnoreSenderIDs: []string{"12345"}}, false},
+		{"display name", mentionRouterPolicy{IgnoreSenderNames: []string{"monitor"}}, false},
+		{"text", mentionRouterPolicy{IgnoreTextMarkers: []string{"ignore-me"}}, false},
+		{"allowed", mentionRouterPolicy{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := routingBot(t)
+			b.policyLoader = newMentionPolicyLoader(filepath.Join(t.TempDir(), "policy.json"))
+			if _, err := b.policyLoader.Save(tc.policy); err != nil {
+				t.Fatal(err)
+			}
+			b.putCachedUserName("ou_sender", "Monitor", false, userNameCacheTTL)
+			var calls []string
+			b.customLarkAPI = makeMockBotLarkAPI(&calls)
+			ev := map[string]any{
+				"sender_type": "user", "sender_id": "ou_sender", "sender_user_id": "12345",
+				"chat_id": "oc_demo", "chat_type": "group", "message_id": "om_demo", "content": "ignore-me",
+				"mentions": []any{map[string]any{"id": b.cfg.AppID}},
+			}
+			if err := b.HandleMessageEvent(context.Background(), ev); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, func() bool { st := b.Status(); return st.ActiveRuns == 0 && st.QueuedRuns == 0 })
+			sender := b.sender.(*fakeEventSender)
+			sender.mu.Lock()
+			defer sender.mu.Unlock()
+			if (len(sender.events) == 1) != tc.allowed || len(sender.events) > 1 {
+				t.Fatalf("got %d events", len(sender.events))
+			}
+			if !tc.allowed && strings.Contains(strings.Join(calls, " "), "im/v1/messages") {
+				t.Fatal("ignored message read history")
+			}
+		})
+	}
+}

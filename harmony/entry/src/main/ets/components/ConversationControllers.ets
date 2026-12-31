@@ -369,7 +369,7 @@ export async function runConversationQueueSendNow(
   const generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
   const admit = (): boolean => stillCurrent(generation, scope, target);
   setBusyTarget(busyKey);
-  let sent = false;
+  let sent = false, stale = false;
   try {
     await owner.repo().call(
       '/api/v1/sessions/' + encodeURIComponent(row.machine) + '/' + encodeURIComponent(row.session || row.id) + '/queue/send-now',
@@ -377,6 +377,8 @@ export async function runConversationQueueSendNow(
     );
     sent = true;
   } catch (error) {
+    // Nothing left to send: the queue shown is stale, so read the sessions again and its phantom rows clear (#33727).
+    stale = error instanceof HttpFailure && (error.code === 'nothing_queued' || error.code === 'send_now_unrecognized');
     if (stillCurrent(generation, scope, target)) {
       owner.reportError(error as Error);
       toastCenter.error(tr(owner.error || 'failed'));
@@ -384,7 +386,7 @@ export async function runConversationQueueSendNow(
   } finally {
     if (getBusyTarget() === busyKey) setBusyTarget('');
   }
-  if (sent && stillCurrent(generation, scope, target)) {
+  if ((sent || stale) && stillCurrent(generation, scope, target)) {
     try { await owner.refresh(); } catch (_) {}
   }
 }

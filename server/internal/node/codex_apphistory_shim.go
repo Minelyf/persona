@@ -31,7 +31,7 @@ import (
 // codexAppHistoryWait bounds one read of the history database; a long chat's turns stream in well under it.
 const codexAppHistoryWait = 30 * time.Second
 
-// codexAppHistoryLockWait bounds the wait for another writer of a chat's transcript (a variable: tests shorten it).
+// codexAppHistoryLockWait bounds the wait for another writer of a chat's transcript (a variable: tests doctor.Shorten it).
 var codexAppHistoryLockWait = codexAppHistoryWait
 
 // After a failed write the chat is not tried again for codexAppHistoryRetry while nothing changed, and for
@@ -39,7 +39,7 @@ var codexAppHistoryLockWait = codexAppHistoryWait
 // code cannot read must not cost a query a second). A change of the chat (updated_at_ms) is tried at once.
 const codexAppHistoryRetry = 5 * time.Minute
 
-var codexAppHistoryRetrySoon = 10 * time.Second // a variable: tests shorten it
+var codexAppHistoryRetrySoon = 10 * time.Second // a variable: tests doctor.Shorten it
 
 var codexAppHistoryFailed = struct {
 	sync.Mutex

@@ -1523,7 +1523,6 @@ func (n *Node) applyAgentSkills(_ context.Context, p nodeproto.AgentSkillsApply)
 }
 
 func init() {
-	nodeRequest("skills.import", (*Node).importSkill)
 	nodeRequest("skills.list", (*Node).skillsList)
 	nodeRPC(assistantwire.DeviceSkillInspect, (*Node).inspectSkillRPC)
 	nodeRPC(nodeproto.MethodAgentSkillsApply, (*Node).applyAgentSkills)

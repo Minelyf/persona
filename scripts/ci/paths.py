@@ -353,7 +353,7 @@ _BASE_FILTERS = {
     "core": ["native/app-core/**", "spec/fixtures/continuity/**", "spec/fixtures/sync-driver/**", "android/core/rustcore/src/main/kotlin/**", "apple/Packages/PersonaCore/**", "harmony/entry/src/main/ets/core/rustcore/**", "harmony/entry/src/main/ets/core/PersonaCore.ts",
                    "harmony/entry/src/main/cpp/types/libpersona_core/**", "harmony/tests/rustcore-*.test.mjs", "harmony/tests/core-host/**",
                    "scripts/ci/core.sh", ".github/workflows/core-test.yml"],
-    "runtimes": ["integrations/**", "sdk/ts/**", "schema/**", "spec/**", "scripts/ci/runtimes.sh", ".github/workflows/runtimes-test.yml"],
+    "runtimes": ["integrations/**", "sdk/ts/**", "schema/**", "spec/**", "scripts/ci/runtimes.sh", "scripts/ci/opencode-contract.mjs", ".github/workflows/runtimes-test.yml"],
     # The lane builds and loads the web client, drives the synthetic hub and compiles the shared bridge type. The hub
     # loads every module of mock_domains.DOMAINS as it starts.
     "desktop": ["desktop/**", "web/**", "scripts/mock/mock_hub.py", "scripts/mock/mock_domains.py",
@@ -555,12 +555,168 @@ def _git_fetch(*args, git_filter="blob:none"):
     )
 
 
+_DEFAULT_LOCAL_MIRROR = Path("/var/cache/persona-git/persona.git")
+
+
+def _alternate_object_dirs():
+    """Return resolved object directories listed in `.git/objects/info/alternates`."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--git-path", "objects/info/alternates"],
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        return []
+    alt_path = Path(result.stdout.strip())
+    if not alt_path.is_file():
+        return []
+    base_dir = alt_path.parent.parent  # .git/objects
+    dirs = []
+    for raw_line in alt_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if len(line) >= 2 and line[0] == '"' and line[-1] == '"':
+            line = line[1:-1]
+        candidate = Path(line)
+        if not candidate.is_absolute():
+            candidate = (base_dir / candidate).resolve()
+        if candidate.is_dir():
+            dirs.append(candidate)
+    return dirs
+
+
 def _has_alternates():
-    result = subprocess.run(["git", "rev-parse", "--git-path", "objects/info/alternates"], capture_output=True, text=True, timeout=30)
+    return bool(_alternate_object_dirs())
+
+
+def _is_bare_git_repo(path):
+    return (path / "HEAD").is_file() and (path / "objects").is_dir()
+
+
+def _is_shallow_repo(repo_path=None):
+    cmd = ["git"]
+    if repo_path is not None:
+        cmd.extend(["-C", str(repo_path)])
+    cmd.extend(["rev-parse", "--is-shallow-repository"])
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def _local_mirror_repo():
+    """Discover a local bare mirror repository on the runner, if available.
+
+    Prefers the bare repo owning any `.git/objects/info/alternates` entry (for example
+    `/var/cache/persona-git/persona.git/objects` -> `/var/cache/persona-git/persona.git`), then
+    falls back to `/var/cache/persona-git/persona.git` (or `PERSONA_GIT_MIRROR` when set).
+    Returns `(repo_path, is_alternate)` or `(None, False)`.
+    """
+    for obj_dir in _alternate_object_dirs():
+        if obj_dir.name == "objects" and _is_bare_git_repo(obj_dir.parent):
+            return obj_dir.parent, True
+    override = os.environ.get("PERSONA_GIT_MIRROR", "").strip()
+    candidates = [Path(override)] if override else [_DEFAULT_LOCAL_MIRROR]
+    for candidate in candidates:
+        if _is_bare_git_repo(candidate):
+            return candidate, False
+    return None, False
+
+
+def _mirror_has_commit(mirror_repo, oid):
+    result = subprocess.run(
+        ["git", "-C", str(mirror_repo), "cat-file", "-e", f"{oid}^{{commit}}"],
+        capture_output=True, timeout=30,
+    )
+    return result.returncode == 0
+
+
+def _commit_parents(oid):
+    result = subprocess.run(
+        ["git", "cat-file", "-p", oid],
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        return []
+    parents = []
+    for line in result.stdout.splitlines():
+        if not line:
+            break
+        if line.startswith("parent "):
+            parents.append(line.split()[1])
+    return parents
+
+
+def _prune_shallow_via_alternate_mirror(mirror_repo):
+    """Remove `.git/shallow` boundary commits whose parents are already present in a complete
+    local alternate mirror.
+
+    Because the mirror is mounted in `.git/objects/info/alternates` and is non-shallow, any
+    shallow graft commit whose parents already exist in the mirror has its full ancestry
+    locally readable with zero object copying or remote network round trips.
+    """
+    if _is_shallow_repo(mirror_repo):
+        return False
+    result = subprocess.run(["git", "rev-parse", "--git-path", "shallow"], capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         return False
-    alt_path = Path(result.stdout.strip())
-    return alt_path.is_file() and bool(alt_path.read_text(encoding="utf-8", errors="replace").strip())
+    shallow_path = Path(result.stdout.strip())
+    if not shallow_path.is_file():
+        return False
+    shallow_oids = shallow_path.read_text(encoding="utf-8", errors="replace").split()
+    if not shallow_oids:
+        return False
+    remaining = []
+    pruned = 0
+    for oid in shallow_oids:
+        parents = _commit_parents(oid)
+        if not parents:
+            # Root commit has no parent; keeping it in `.git/shallow` is redundant and falsely
+            # marks the repository/range as hitting a shallow boundary.
+            pruned += 1
+        elif all(_mirror_has_commit(mirror_repo, parent) for parent in parents):
+            pruned += 1
+        else:
+            remaining.append(oid)
+    if pruned == 0:
+        return False
+    if remaining:
+        shallow_path.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+    else:
+        shallow_path.unlink(missing_ok=True)
+    return True
+
+
+def _try_fetch_from_local_mirror(mirror_repo, *refspecs, unshallow=False):
+    """Fetch requested refs from a local bare mirror (fast local I/O, no GitHub round trips).
+
+    Never raises: if the mirror does not have a requested commit (e.g. PR-only commits or a few
+    seconds of mirror sync lag), returns False so the caller falls back to `origin`.
+    """
+    if not refspecs:
+        return False
+    cmd = ["git", "fetch", "--no-tags"]
+    if unshallow and _is_shallow_repo():
+        cmd.append("--unshallow")
+    cmd.append(str(mirror_repo))
+    cmd.extend(refspecs)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    return result.returncode == 0
+
+
+def _try_heal_history_via_mirror(mirror_repo, is_alternate, base_oid, base_ref):
+    """Use a local bare mirror to eliminate shallow boundaries backed by main/base history."""
+    if mirror_repo is None:
+        return
+    if is_alternate:
+        _prune_shallow_via_alternate_mirror(mirror_repo)
+        return
+    # Non-alternate local mirror: fetch main / base directly over local filesystem I/O.
+    refs = []
+    if base_oid and _mirror_has_commit(mirror_repo, base_oid):
+        refs.append(base_oid)
+    elif base_ref:
+        refs.append(_fetch_refspec(base_ref))
+    refs.append("+refs/heads/main:refs/remotes/origin/main")
+    _try_fetch_from_local_mirror(mirror_repo, *dict.fromkeys(refs), unshallow=True)
 
 
 def _is_promisor_repo():
@@ -618,15 +774,21 @@ def _default_fetch_filter():
 def ensure_base(base, *, full_range=False, fetch_origin_main=False):
     """Ensure `base` resolves locally and shares a merge-base with HEAD in a shallow/partial checkout.
 
-    Fetches only the targeted commit/branch (never all remote branches or tags). When `full_range` is True,
-    also deepens HEAD until every commit in `<base>..HEAD` is un-grafted so commit-message privacy scans and
-    ratchet ancestry checks see the complete branch history.
+    Fetches only the targeted commit/branch (never all remote branches or tags). When a local bare mirror is
+    available on the runner (discovered via `.git/objects/info/alternates` or `/var/cache/persona-git/persona.git`),
+    resolves `base`/`origin/main` and prunes main-backed shallow boundaries locally before falling back to `origin`.
+    When `full_range` is True, also deepens HEAD until every commit in `<base>..HEAD` is un-grafted so commit-message
+    privacy scans and ratchet ancestry checks see the complete branch history.
     """
     fetch_filter = _default_fetch_filter()
+    mirror_repo, mirror_is_alternate = _local_mirror_repo()
     head_oid = _commit_oid("HEAD")
     base_oid = _commit_oid(base)
     if base_oid is None:
         base_oid = _try_pin_origin_ref_locally(base)
+    if base_oid is None and mirror_repo is not None and not mirror_is_alternate:
+        if _try_fetch_from_local_mirror(mirror_repo, _fetch_refspec(base)):
+            base_oid = _commit_oid(base)
     if base_oid is None:
         _git_fetch("--depth=50", "origin", _fetch_refspec(base), git_filter=fetch_filter)
         base_oid = _commit_oid(base)
@@ -643,37 +805,36 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
         except subprocess.CalledProcessError:
             pass
 
+    if mirror_repo is not None and (not _has_merge_base(base_oid) or (full_range and _range_hits_shallow(base_oid))):
+        _try_heal_history_via_mirror(mirror_repo, mirror_is_alternate, base_oid, base)
+
     if not _has_merge_base(base_oid):
         # Deepen both ends in bounded steps before falling back to single-ref unshallow.
         for deepen in (50, 200):
             refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]
             _git_fetch(f"--deepen={deepen}", "origin", *refspecs, git_filter=fetch_filter)
+            if mirror_repo is not None and mirror_is_alternate:
+                _prune_shallow_via_alternate_mirror(mirror_repo)
             if _has_merge_base(base_oid):
                 break
         if not _has_merge_base(base_oid):
-            is_shallow = subprocess.run(
-                ["git", "rev-parse", "--is-shallow-repository"],
-                capture_output=True, text=True, timeout=30,
-            ).stdout.strip() == "true"
-            extra = ["--unshallow"] if is_shallow else []
+            extra = ["--unshallow"] if _is_shallow_repo() else []
             refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]
             _git_fetch(*extra, "origin", *refspecs, git_filter=fetch_filter)
 
     if full_range and _range_hits_shallow(base_oid):
         # For a shallow PR merge commit, `base..HEAD` can hit a shallow boundary on the second-parent chain
-        # when the PR branched >20 main commits back; deepen in larger single-round steps so one fetch
-        # usually closes the range instead of paying 2-3 sequential round trips.
+        # when the PR branched >20 main commits back; deepen in bounded steps (pruning any newly reached
+        # main commits already present in the local mirror) before falling back to unshallow.
         for deepen in (64, 256):
             if head_oid:
                 _git_fetch(f"--deepen={deepen}", "origin", head_oid, git_filter=fetch_filter)
+                if mirror_repo is not None and mirror_is_alternate:
+                    _prune_shallow_via_alternate_mirror(mirror_repo)
             if not _range_hits_shallow(base_oid):
                 break
         if _range_hits_shallow(base_oid):
-            is_shallow = subprocess.run(
-                ["git", "rev-parse", "--is-shallow-repository"],
-                capture_output=True, text=True, timeout=30,
-            ).stdout.strip() == "true"
-            extra = ["--unshallow"] if is_shallow else []
+            extra = ["--unshallow"] if _is_shallow_repo() else []
             refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]
             _git_fetch(*extra, "origin", *refspecs, git_filter=fetch_filter)
 

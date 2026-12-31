@@ -49,7 +49,7 @@ var (
 	p0SignalRe          = regexp.MustCompile(`(?i)critical|p0|紧急|线上故障`)
 	noReplyOnlyRe       = regexp.MustCompile(`(?i)^\s*\[?\s*NO_REPLY\s*\]?\s*$`)
 	atXMLTagRe          = regexp.MustCompile(`(?i)<at\s+[^>]*>([^<]*)</at>`)
-	appIDConfigRe       = regexp.MustCompile(`"appId"\s*:\s*"(cli_[A-Za-z0-9_-]{1,96})"`)
+	appIDConfigRe       = regexp.MustCompile(`^cli_[A-Za-z0-9_-]{1,96}$`)
 )
 
 const maxLarkResponseBytes = 8 << 20
@@ -217,6 +217,8 @@ type feishuBot struct {
 	botAddedReady         bool
 	cardReady             bool
 	lastError             string
+	identityError         string
+	checkingIdentity      bool
 	botAddedHint          string
 	cardHint              string
 	activeCount           int
@@ -328,6 +330,7 @@ func (b *feishuBot) Start(ctx context.Context) {
 	stopCh := make(chan struct{})
 	b.stopCh = stopCh
 	disableConsumers := b.disableConsumers
+	b.checkingIdentity = !disableConsumers
 	b.mu.Unlock()
 
 	runCtx, stop := context.WithCancel(ctx)
@@ -347,9 +350,22 @@ func (b *feishuBot) Start(ctx context.Context) {
 	// Each queue has one bounded consumer. A slow Feishu call must not block
 	// intake, report detection, or the heartbeat of another investigation.
 	go func() {
-		idCtx, cancel := context.WithTimeout(runCtx, 20*time.Second)
-		b.resolveBotIdentity(idCtx)
-		cancel()
+		// Never start consumers or replay deliveries under an unverified profile.
+		for {
+			idCtx, cancel := context.WithTimeout(runCtx, 20*time.Second)
+			verified := b.resolveBotIdentity(idCtx)
+			cancel()
+			if verified {
+				break
+			}
+			timer := time.NewTimer(30 * time.Second)
+			select {
+			case <-runCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
 		if runCtx.Err() != nil {
 			return
 		}
@@ -461,7 +477,7 @@ func (b *feishuBot) Status() oncallBotStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return oncallBotStatus{
-		Connected: b.msgReady,
+		Connected: b.msgReady && !b.checkingIdentity && b.identityError == "",
 		ExecMode:  "persona_managed",
 		BotName:   nonEmpty(b.botName, b.cfg.BotName),
 		AppID:     nonEmpty(b.appID, b.cfg.AppID),
@@ -475,7 +491,7 @@ func (b *feishuBot) Status() oncallBotStatus {
 		ActiveRuns:    b.activeCount,
 		QueuedRuns:    len(b.queue),
 		MaxConcurrent: b.cfg.MaxConcurrent,
-		LastError:     b.lastError,
+		LastError:     nonEmpty(b.identityError, b.lastError),
 	}
 }
 
@@ -503,29 +519,41 @@ func (b *feishuBot) Health() *oncallHealth {
 	}
 }
 
-func (b *feishuBot) resolveBotIdentity(ctx context.Context) {
-	bin := resolveLarkCliBin()
-	cmd := exec.CommandContext(ctx, bin, "config", "show", "--profile", b.cfg.LarkProfile)
+const botIdentityError = "Bot lookup failed. Check the CLI profile and bot permissions."
+
+func (b *feishuBot) resolveBotIdentity(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, resolveLarkCliBin(), "config", "show", "--profile", b.cfg.LarkProfile)
 	cmd.Env = buildLarkSubprocessEnv()
 	out := boundedOutput{max: maxLarkResponseBytes}
 	cmd.Stdout = &out
-	if err := cmd.Run(); err == nil {
-		if m := appIDConfigRe.FindStringSubmatch(out.buf.String()); len(m) > 1 && strings.TrimSpace(m[1]) != "" {
-			b.mu.Lock()
-			b.appID = strings.TrimSpace(m[1])
-			b.mu.Unlock()
+	var profile struct {
+		AppID string `json:"appId"`
+	}
+	var info map[string]any
+	var err error
+	if cmd.Run() == nil && json.Unmarshal(out.buf.Bytes(), &profile) == nil && appIDConfigRe.MatchString(profile.AppID) &&
+		(b.cfg.AppID == "" || profile.AppID == b.cfg.AppID) {
+		info, err = b.larkAPI(ctx, "GET", "/open-apis/bot/v3/info", nil, nil)
+		if bot, ok := info["bot"].(map[string]any); ok {
+			info = bot
 		}
 	}
-
-	data, err := b.larkAPI(ctx, "GET", "/open-apis/bot/v3/info", nil, nil)
+	openID, _ := info["open_id"].(string)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err != nil {
-		b.lastError = "Bot lookup failed. Check the CLI profile and bot permissions."
-		return
+	b.checkingIdentity = false
+	if err != nil || ctx.Err() != nil || !strings.HasPrefix(openID, "ou_") || len(openID) <= 3 || !userOpenIDSafeRe.MatchString(openID) {
+		b.appID, b.botOpenID, b.botName = b.cfg.AppID, "", b.cfg.BotName
+		b.identityError = botIdentityError
+		if profile.AppID != "" && b.cfg.AppID != "" && profile.AppID != b.cfg.AppID {
+			b.identityError = "The CLI profile does not match the configured bot application."
+		}
+		return false
 	}
-	b.botOpenID = strField(data, "open_id")
-	b.botName = nonEmpty(strField(data, "app_name"), b.cfg.BotName)
+	b.appID, b.botOpenID = profile.AppID, openID
+	b.botName = nonEmpty(strField(info, "app_name"), b.cfg.BotName)
+	b.identityError = ""
+	return true
 }
 
 func (b *feishuBot) runEventConsumerLoop(ctx context.Context, eventKey string) {
@@ -753,6 +781,17 @@ func (b *feishuBot) setConsumerError(eventKey string) {
 }
 
 func (b *feishuBot) larkAPI(ctx context.Context, method, apiPath string, params map[string]string, data map[string]any) (map[string]any, error) {
+	if apiPath != "/open-apis/bot/v3/info" {
+		b.mu.Lock()
+		identityError, checking := b.identityError, b.checkingIdentity
+		b.mu.Unlock()
+		if checking {
+			return nil, errLarkFailed
+		}
+		if identityError != "" {
+			return nil, errors.New(identityError)
+		}
+	}
 	if b.customLarkAPI != nil {
 		out, err := b.customLarkAPI(ctx, method, apiPath, params, data)
 		if err == nil && (method != "GET" || out != nil) {
@@ -2533,6 +2572,46 @@ func (b *feishuBot) HandleMessageEvent(ctx context.Context, raw map[string]any) 
 		if err == nil && addressed && matchedCase == nil && threadID != "" {
 			matchedCase, err = b.store.FindCaseByThread(chatID, threadID)
 		}
+		if err != nil {
+			log.Printf("[feishu-oncall] reply lookup failed: %v", err)
+			return
+		}
+		if !addressed && matchedCase == nil {
+			b.finishInbound(dedupeKey, false)
+			return
+		}
+		var policy *compiledMentionPolicy
+		if !isBotSender && !isP2P && b.policyLoader != nil {
+			policy = b.policyLoader.Load()
+			ignored, _ := policy.CheckTextIgnored(text)
+			senderIgnored, _ := policy.CheckSenderIgnored(senderOpenIDRaw, "")
+			userIgnored, _ := policy.CheckSenderIgnored(senderUserIDRaw, "")
+			if ignored || senderIgnored || userIgnored {
+				b.finishInbound(dedupeKey, false)
+				return
+			}
+		}
+		// Resolve display names before claiming a quoted alert or collecting history.
+		chatName := "私聊"
+		if !isP2P {
+			chatName, _ = b.lookupChat(ctx, chatID)
+			if blocked, _ := policy.CheckChatBlocked("", chatID, chatName); blocked {
+				b.finishInbound(dedupeKey, false)
+				return
+			}
+		}
+		senderName := peerBotName
+		if senderName == "" {
+			memberChatID := chatID
+			if isP2P {
+				memberChatID = ""
+			}
+			senderName = b.resolveUserName(ctx, memberChatID, senderOpenIDRaw)
+		}
+		if ignored, _ := policy.CheckSenderIgnored("", senderName); ignored {
+			b.finishInbound(dedupeKey, false)
+			return
+		}
 		var alert *alertTopic
 		delivered := false
 		defer func() {
@@ -2540,7 +2619,7 @@ func (b *feishuBot) HandleMessageEvent(ctx context.Context, raw map[string]any) 
 				_ = b.store.ReleaseAlertNotification(chatID, messageID)
 			}
 		}()
-		if err == nil && addressed && !isP2P && !isBotSender {
+		if addressed && !isP2P && !isBotSender {
 			if threadID == "" && b.incidentGroup(chatID) {
 				matchedCase, err = b.incidentCase(chatID)
 			} else if len(b.alertGroups[chatID]) > 0 {
@@ -2552,10 +2631,6 @@ func (b *feishuBot) HandleMessageEvent(ctx context.Context, raw map[string]any) 
 		}
 		if err != nil {
 			log.Printf("[feishu-oncall] reply lookup failed: %v", err)
-			return
-		}
-		if !addressed && matchedCase == nil {
-			b.finishInbound(dedupeKey, false)
 			return
 		}
 		if isBotSender {
@@ -2597,19 +2672,6 @@ func (b *feishuBot) HandleMessageEvent(ctx context.Context, raw map[string]any) 
 		// 2. List recent 5 cases in this chat for Main Agent routing decisions.
 		recentChatCases, _ := b.store.ListRecentCasesByChat(chatID, 5)
 
-		// 3. Resolve chat name and sender display name (batch-caching group members first).
-		chatName := "私聊"
-		if !isP2P {
-			chatName, _ = b.lookupChat(ctx, chatID)
-		}
-		senderName := peerBotName
-		if senderName == "" {
-			memberChatID := chatID
-			if isP2P {
-				memberChatID = ""
-			}
-			senderName = b.resolveUserName(ctx, memberChatID, senderOpenIDRaw)
-		}
 		if !isBotSender && senderOpenIDRaw != "" && senderUnionIDRaw != "" {
 			b.putCachedUserUnionID(senderOpenIDRaw, senderUnionIDRaw, userNameCacheTTL)
 		}

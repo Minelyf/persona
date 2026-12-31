@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	previewlocal "github.com/nwverse/persona/server/internal/node/preview/local"
 )
 
 func writeLaunch(t *testing.T, dir, body string) string {
@@ -150,7 +151,7 @@ func TestPreviewStartWithNoTerminalEngine(t *testing.T) {
 	writeLaunch(t, cwd, `{"configurations": [{"name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173}]}`)
 	paseoWorkspaceOn(n, "wks_1", cwd)
 	_, err := request(t, n, "preview.start", map[string]any{"cwd": cwd, "name": "web", "workspace": "wks_1", "kind": "paseo"})
-	if rpcCode(err) != codePreviewNoTerminal {
+	if rpcCode(err) != previewlocal.CodeNoTerminal {
 		t.Fatalf("no terminal engine: %v (code %q)", err, rpcCode(err))
 	}
 }

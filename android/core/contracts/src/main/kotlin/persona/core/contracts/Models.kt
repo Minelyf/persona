@@ -408,9 +408,15 @@ data class BackgroundTask(
     val status: String? = null,
     @WireTime @SerialName("ended_at") val endedAt: String? = null,
     @SerialName("exit_code") val exitCode: Int? = null,
+    /** A service it keeps running (a dev server, a watcher): it holds no queued message back and no summary row counts it. */
+    val daemon: Boolean = false,
 ) {
     /** A Workflow run: shown from [Session.workflows] where the hub sends them, never counted twice. */
     val isWorkflow: Boolean get() = kind == "workflow"
+    /** A subagent it delegated (the Agent tool), reported by an older runtime as a background entry. */
+    val isAgent: Boolean get() = kind == "agent"
+    /** Holds queued messages back and counts in a summary row's background counts (the hub's `BlockingBackground`). */
+    val isBlocking: Boolean get() = !daemon
 }
 
 /**

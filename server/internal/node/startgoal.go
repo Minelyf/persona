@@ -19,7 +19,7 @@ import (
 // the transcript (firstPrompt), while the agent works: Claude Code runs it at once even mid-turn. A goal never fails a
 // start: Claude is up, and the work goes on either way. A new Codex takes Codex's own /goal (codex_start_goal.go).
 
-// goalVerdictWait bounds how long the screen has to show what Claude Code said to /goal; tests shorten it.
+// goalVerdictWait bounds how long the screen has to show what Claude Code said to /goal; tests doctor.Shorten it.
 var goalVerdictWait = 5 * time.Second
 
 const goalVerdictPoll = 200 * time.Millisecond

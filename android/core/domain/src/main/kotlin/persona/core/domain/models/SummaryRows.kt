@@ -1,5 +1,6 @@
 package persona.core.domain.models
 
+import persona.core.contracts.BackgroundTask
 import persona.core.contracts.Session
 
 /**
@@ -9,7 +10,8 @@ import persona.core.contracts.Session
  * launcher switch, the queued `pending_model` and the other chat-only details. Without them the model pill would read
  * "Following the default" while the hub runs the chat's own pick on its launcher, or lose a model picked while it works.
  * A complete row, or no row held, is taken as it is; what the summary does carry (the model, the effort, `model_pick`,
- * a new `pending_model`) is the summary's.
+ * a new `pending_model`) is the summary's. Background tasks the summary's counts say have ended go
+ * ([summaryPrunedBackground]).
  */
 fun Session.keepingDetails(old: Session?): Session {
     if (waiting == null || old == null || old.unlisted || old.key != key) return this
@@ -23,7 +25,7 @@ fun Session.keepingDetails(old: Session?): Session {
         serviceTier = serviceTier ?: old.serviceTier,
         serviceTiers = serviceTiers.ifEmpty { old.serviceTiers },
         ultracode = ultracode ?: old.ultracode,
-        background = background ?: old.background,
+        background = background ?: summaryPrunedBackground(old.background),
         subagents = subagents ?: old.subagents,
         workflows = workflows ?: old.workflows,
         queued = queued ?: old.queued,
@@ -51,4 +53,23 @@ fun Session.keepingDetails(old: Session?): Session {
         channels = channels.ifEmpty { old.channels },
         guest = guest || old.guest,
     )
+}
+
+/**
+ * The [background] tasks a row held before listed, as summary row [this]'s counts leave them (#33727; iOS
+ * `summaryPrunedBackground`, the web's `pruneSummaryBackground`). When the counts say no blocking task runs any more,
+ * the blocking entries have ended and would pin a stale background wait; services ([BackgroundTask.daemon]) stay.
+ * With no running background command left, only the delegated agents and workflows its other counts still cover stay.
+ * Other counts, or a complete row, keep the list as it was.
+ */
+fun Session.summaryPrunedBackground(background: List<BackgroundTask>?): List<BackgroundTask>? {
+    if (waiting == null || background.isNullOrEmpty()) return background
+    val noBlockingTasks = (backgroundCountHint ?: 0) == 0 && backgroundWorking != true && !backgroundWaiting
+    val kept = when {
+        backgroundTasksCount == 0 && noBlockingTasks -> background.filter { !it.isBlocking }
+        backgroundTasksCount == 0 -> background.filter { !it.isBlocking || it.isWorkflow || it.isAgent }
+        backgroundCountHint == 0 && noBlockingTasks -> background.filter { !it.isBlocking }
+        else -> return background
+    }
+    return kept.ifEmpty { null }
 }

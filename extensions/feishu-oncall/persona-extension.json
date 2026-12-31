@@ -3,7 +3,7 @@
   "id": "feishu-oncall",
   "name": "Feishu On-Call",
   "version": "0.1.0",
-  "description": "Route Feishu incidents to Persona, review evidence and deliver follow-up cards.",
+  "description": "接收飞书群里的告警和 @ 求助，按问题跟进排障进度。排查完成后，可将结论和关键证据以卡片形式发回原群。",
   "permissions": {
     "hub": [
       "assistant.events"
@@ -976,7 +976,7 @@
     }
   },
   "publisher": "nwverse",
-  "icon": "assets/icon.svg",
+  "icon": "assets/icon.png",
   "tags": [
     "Feishu",
     "On-call",

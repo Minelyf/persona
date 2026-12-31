@@ -133,6 +133,16 @@ func (b *feishuBot) pollAlerts(ctx context.Context, chat string, start, end int6
 // observed item timestamps and evaluates pendingAlerts up to the ingested horizon
 // so recovery drains across ticks instead of stalling indefinitely.
 func (b *feishuBot) pollAlertsWindow(ctx context.Context, chat string, start, end int64) (int64, bool, error) {
+	startup := b.createdAt.Unix()
+	// Zero marks the first tick. A later page can land on the exact startup
+	// second and must continue forward rather than rewinding again.
+	if start == 0 {
+		resume, err := b.store.alertResumeTime(chat, startup, b.cfg)
+		if err != nil {
+			return start, false, err
+		}
+		start = resume
+	}
 	params := map[string]string{"container_id_type": "chat", "container_id": chat, "sort_type": "ByCreateTimeAsc",
 		"page_size": "50", "start_time": strconv.FormatInt(start, 10), "end_time": strconv.FormatInt(end, 10)}
 	seenTokens := map[string]bool{}
@@ -169,7 +179,22 @@ func (b *feishuBot) pollAlertsWindow(ctx context.Context, chat string, start, en
 				continue
 			}
 			body, _ := m["body"].(map[string]any)
-			if _, err := b.store.recordAlert(chat, strField(m, "message_id"), strField(body, "content"), ms, ""); err != nil {
+			topic := b.store.matcher.parse(strField(body, "content"))
+			if topic == nil {
+				continue
+			}
+			// Backfill only known incidents. Rewinding for one delayed warning
+			// must not page the owner for unrelated historical cards.
+			if start < startup && ms > 0 && ms/1000 < startup {
+				previous, err := b.store.AlertByID(chat, topic.ID)
+				if err != nil {
+					return start, false, err
+				}
+				if previous == nil {
+					continue
+				}
+			}
+			if _, err := b.store.recordAlertTopic(chat, strField(m, "message_id"), topic, ms, ""); err != nil {
 				return start, false, err
 			}
 		}
@@ -212,7 +237,12 @@ func (b *feishuBot) pollAlertsWindow(ctx context.Context, chat string, start, en
 		}
 	}
 	// Process recoveries from all fetched pages before escalating, even on a quiet tick.
-	ids, err := b.store.pendingAlerts(chat, b.createdAt.Unix()*1000)
+	var since int64
+	if truncated {
+		// Older pending alerts may still have a recovery on an unread page.
+		since = startup * 1000
+	}
+	ids, err := b.store.pendingAlerts(chat, b.cfg, since)
 	if err != nil {
 		return start, false, err
 	}
@@ -259,7 +289,7 @@ func (b *feishuBot) watchGroups(ctx context.Context, stop <-chan struct{}) {
 	defer ticker.Stop()
 	since := make(map[string]int64)
 	for chat := range b.alertGroups {
-		since[chat] = b.createdAt.Unix()
+		since[chat] = 0
 	}
 	for {
 		// Config may be saved after invitation, or before the source card arrives.

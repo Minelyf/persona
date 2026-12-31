@@ -37,12 +37,21 @@ class RuntimesParallelTests(unittest.TestCase):
         for name in ("runtimes.sh", "common.sh", "run.py"):
             shutil.copyfile(ROOT / "scripts/ci" / name, tmp / "scripts/ci" / name)
         (tmp / "scripts/ci/opencode-contract.mjs").write_text(
-            'console.log("OPENCODE_CONTRACT_OK");\n', encoding="utf-8"
+            'import fs from "node:fs";\n'
+            'fs.appendFileSync(process.env.MOCK_CALLS, `opencode:${process.argv.slice(2).join(" ")}\\n`);\n'
+            'console.log("OPENCODE_CONTRACT_OK");\n',
+            encoding="utf-8",
         )
         for pkg in ("antigravity", "alpha", "beta", "gamma"):
             d = tmp / "integrations" / pkg
             d.mkdir(parents=True)
             (d / "package.json").write_text(f'{{"name":"{pkg}"}}\n', encoding="utf-8")
+        agy_test_dir = tmp / "integrations/antigravity/test"
+        agy_test_dir.mkdir(parents=True)
+        (agy_test_dir / "big.test.js").write_text("// line\n" * 100, encoding="utf-8")
+        (agy_test_dir / "med1.test.js").write_text("// line\n" * 60, encoding="utf-8")
+        (agy_test_dir / "med2.test.js").write_text("// line\n" * 45, encoding="utf-8")
+        (agy_test_dir / "small.test.js").write_text("// line\n" * 10, encoding="utf-8")
 
         fail_list = " ".join(fail_pkgs)
         fake_exe.write(
@@ -148,6 +157,101 @@ echo "BUN_OK"
             )
             self.assertEqual(proc.returncode, 2)
             self.assertIn("CI_RUNTIMES_JOBS must be a positive integer", proc.stderr)
+
+    def test_rejects_unknown_shard(self):
+        with tempfile.TemporaryDirectory(prefix="persona-runtimes-badshard-") as tmp_str:
+            tmp = Path(tmp_str)
+            env = self.make_fixture(tmp)
+            proc = subprocess.run(
+                [host_bash.bash(), str(tmp / "scripts/ci/runtimes.sh"), "bogus-shard"],
+                cwd=tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("unknown shard bogus-shard", proc.stderr)
+
+    def test_sharded_modes_cover_every_suite_disjointly(self):
+        with tempfile.TemporaryDirectory(prefix="persona-runtimes-shards-") as tmp_str:
+            tmp = Path(tmp_str)
+            env = self.make_fixture(tmp)
+            # Wrap real node so we can log `node --test` invocations inside antigravity shards while
+            # still executing scripts/ci/opencode-contract.mjs directly.
+            real_node = shutil.which("node")
+            self.assertIsNotNone(real_node)
+            fake_exe.write(
+                tmp / "bin/node",
+                f"""#!/usr/bin/env bash
+if [ "$1" = "--test" ]; then
+  printf 'node-test:%s:%s\\n' "$(basename "$PWD")" "$*" >> "$MOCK_CALLS"
+  exit 0
+fi
+exec {real_node!r} "$@"
+""",
+            )
+            env["CI_RUNTIMES_TEST_CONCURRENCY"] = "4"
+            seen_agy_files = []
+            for shard in ("antigravity-1", "antigravity-2", "opencode-1", "opencode-2", "sdk-and-integrations"):
+                (tmp / "calls.log").write_text("", encoding="utf-8")
+                proc = subprocess.run(
+                    [host_bash.bash(), str(tmp / "scripts/ci/runtimes.sh"), shard],
+                    cwd=tmp,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, f"shard={shard}\n{proc.stdout}\n{proc.stderr}")
+                calls = (tmp / "calls.log").read_text().splitlines()
+                if shard in ("antigravity-1", "antigravity-2"):
+                    self.assertIn("antigravity:run check:build", calls)
+                    self.assertNotIn("ts:ci --no-audit --no-fund", calls)
+                    test_calls = [c for c in calls if c.startswith("node-test:antigravity:")]
+                    self.assertEqual(len(test_calls), 1, calls)
+                    parts = test_calls[0].split(":")[-1].split()
+                    self.assertEqual(parts[:2], ["--test", "--test-concurrency=4"])
+                    seen_agy_files.extend(parts[2:])
+                elif shard == "opencode-1":
+                    self.assertEqual(calls, ["opencode:--version 1.19.6"])
+                elif shard == "opencode-2":
+                    self.assertEqual(calls, ["opencode:--version 2.5.1"])
+                elif shard == "sdk-and-integrations":
+                    self.assertIn("ts:ci --no-audit --no-fund", calls)
+                    self.assertIn("bun:test", calls)
+                    self.assertNotIn("antigravity:run check:build", calls)
+                    for pkg in ("alpha", "beta", "gamma"):
+                        self.assertIn(f"{pkg}:test -- --test-concurrency=4", calls)
+                    self.assertFalse(any(c.startswith("antigravity:test") for c in calls), calls)
+                    self.assertFalse(any(c.startswith("opencode:") for c in calls), calls)
+            expected_agy = [
+                "test/big.test.js",
+                "test/med1.test.js",
+                "test/med2.test.js",
+                "test/small.test.js",
+            ]
+            self.assertEqual(sorted(seen_agy_files), expected_agy)
+            self.assertEqual(len(seen_agy_files), len(set(seen_agy_files)))
+
+    def test_opencode_contract_rejects_unknown_version_and_invalid_shard(self):
+        script = ROOT / "scripts/ci/opencode-contract.mjs"
+        for bad_args, needle in (
+            (["--version", "9.9.9"], "Unknown OpenCode contract version"),
+            (["--shard", "3/2"], "Invalid OpenCode contract shard"),
+            (["--shard", "bad"], "Invalid OpenCode contract shard"),
+            (["--unknown-flag"], "Unknown opencode-contract argument"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                proc = subprocess.run(
+                    ["node", str(script), *bad_args],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(needle, proc.stderr)
 
 
 class ServerModuleBuildsTests(unittest.TestCase):

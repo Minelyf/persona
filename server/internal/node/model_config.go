@@ -186,6 +186,6 @@ type (
 
 const pendingModelTTL = modelswitch.PendingModelTTL
 
-// modelLook stays root-owned because white-box tests shorten the same variable
+// modelLook stays root-owned because white-box tests doctor.Shorten the same variable
 // the setModel poll loop reads.
 var modelLook = 200 * time.Millisecond

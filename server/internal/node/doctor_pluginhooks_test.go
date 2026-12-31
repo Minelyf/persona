@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -100,13 +101,13 @@ func TestGlobalPermissionHooksNamesInstalledExtension(t *testing.T) {
 	writePermissionHooks(t, configDir, commandHook(cmd))
 
 	c := checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Default)
-	if c.Status != DoctorOK || c.Hint != "" {
+	if c.Status != doctor.DoctorOK || c.Hint != "" {
 		t.Fatalf("an installed extension's hook: %s %q (hint %q)", c.Status, c.Detail, c.Hint)
 	}
 	if want := "1 个同步的 PermissionRequest 钩子，都来自已安装的扩展（Example Approver）"; c.Detail != want {
 		t.Errorf("detail %q, want %q", c.Detail, want)
 	}
-	if len(c.Items) != 1 || c.Items[0] != shorten(cmd, 80) {
+	if len(c.Items) != 1 || c.Items[0] != doctor.Shorten(cmd, 80) {
 		t.Errorf("items %q", c.Items)
 	}
 	en := checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Resolve("en"))
@@ -114,7 +115,7 @@ func TestGlobalPermissionHooksNamesInstalledExtension(t *testing.T) {
 		t.Errorf("en detail %q", en.Detail)
 	}
 	// Without the persona dir (nothing to check the install record against) it is a hook like any other.
-	if c := checkGlobalPermissionHooksIn(configDir, "", i18n.Default); c.Status != DoctorWarn {
+	if c := checkGlobalPermissionHooksIn(configDir, "", i18n.Default); c.Status != doctor.DoctorWarn {
 		t.Errorf("no persona dir: %s %q", c.Status, c.Detail)
 	}
 }
@@ -138,7 +139,7 @@ func TestGlobalPermissionHooksExtensionSpellings(t *testing.T) {
 		`{"command":`+string(mustJSON(other))+`,"args":[]}`,
 	)
 	c := checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Default)
-	if c.Status != DoctorOK {
+	if c.Status != doctor.DoctorOK {
 		t.Fatalf("%s %q", c.Status, c.Detail)
 	}
 	if want := "7 个同步的 PermissionRequest 钩子，都来自已安装的扩展（Example Approver、second）"; c.Detail != want {
@@ -153,14 +154,14 @@ func TestGlobalPermissionHooksForeignStillWarns(t *testing.T) {
 
 	writePermissionHooks(t, configDir, commandHook("/usr/local/bin/other-gate check"))
 	c := checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Default)
-	if c.Status != DoctorWarn || c.Hint == "" || c.Detail != "1 个同步的 PermissionRequest 钩子（/usr/local/bin/other-gate check）" {
+	if c.Status != doctor.DoctorWarn || c.Hint == "" || c.Detail != "1 个同步的 PermissionRequest 钩子（/usr/local/bin/other-gate check）" {
 		t.Errorf("a foreign hook: %s %q (hint %q)", c.Status, c.Detail, c.Hint)
 	}
 
 	writePermissionHooks(t, configDir, commandHook(prog), commandHook("other-gate check"),
 		`{"type":"command","command":"async-logger","async":true}`)
 	c = checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Default)
-	if want := "1 个同步的 PermissionRequest 钩子（other-gate check），另有 1 个来自已安装的扩展（Example Approver）"; c.Status != DoctorWarn || c.Detail != want {
+	if want := "1 个同步的 PermissionRequest 钩子（other-gate check），另有 1 个来自已安装的扩展（Example Approver）"; c.Status != doctor.DoctorWarn || c.Detail != want {
 		t.Errorf("foreign next to an extension's: %s %q, want warn %q", c.Status, c.Detail, want)
 	}
 	if len(c.Items) != 2 {
@@ -238,7 +239,7 @@ func TestGlobalPermissionHooksNeedTheInstallRecord(t *testing.T) {
 			prog := installedExtension(t, dataDir, "approver", "1.4.0", "Example Approver")
 			writePermissionHooks(t, configDir, commandHook(shellQuote(tc.setup(t, dataDir, prog))))
 			c := checkGlobalPermissionHooksIn(configDir, dataDir, i18n.Default)
-			if c.Status != DoctorWarn || strings.Contains(c.Detail, "扩展") {
+			if c.Status != doctor.DoctorWarn || strings.Contains(c.Detail, "扩展") {
 				t.Errorf("%s %q, want a warning about a foreign hook", c.Status, c.Detail)
 			}
 		})
@@ -250,7 +251,7 @@ func TestDoctorGlobalPermissionHooksUsesTheNodeDir(t *testing.T) {
 	e := newDoctorEnv(t)
 	prog := installedExtension(t, e.opts.Dir, "approver", "1.4.0", "Example Approver")
 	writePermissionHooks(t, e.opts.ClaudeConfigDir, commandHook(prog))
-	c := wantStatus(t, RunDoctor(context.Background(), e.opts), "global-permission-hooks", DoctorOK, "")
+	c := wantStatus(t, runDoctorTest(context.Background(), e.opts), "global-permission-hooks", doctor.DoctorOK, "")
 	if !strings.Contains(c.Detail, "Example Approver") {
 		t.Errorf("detail %q", c.Detail)
 	}

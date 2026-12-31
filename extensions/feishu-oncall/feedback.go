@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,10 +42,22 @@ func parseCardFeedback(raw map[string]any) (cardFeedback, bool) {
 	action, _ := ev["action"].(map[string]any)
 	value, _ := action["value"].(map[string]any)
 	scope, _ := ev["context"].(map[string]any)
+	chat, message := strField(scope, "open_chat_id"), strField(scope, "open_message_id")
+	operator, _ := ev["operator"].(map[string]any)
+	actor := nonEmpty(strField(operator, "open_id"), strField(operator, "user_id"))
+	// The CLI emits the button value as JSON text alongside its own scope.
+	// Never repair a partial callback with fields from a different envelope.
+	if encoded, flat := ev["action_value"]; flat {
+		text, ok := encoded.(string)
+		if !ok || action != nil || scope != nil || strField(ev, "type") != "card.action.trigger" ||
+			nonEmpty(strField(ev, "action_tag"), "button") != "button" || json.Unmarshal([]byte(text), &value) != nil {
+			return cardFeedback{}, false
+		}
+		chat, message, actor = strField(ev, "chat_id"), strField(ev, "message_id"), strField(ev, "operator_id")
+	}
 	f := cardFeedback{
 		caseID: strField(value, "case_id"), runID: strField(value, "run_id"),
-		action: strField(value, "action"), chatID: strField(scope, "open_chat_id"),
-		messageID: strField(scope, "open_message_id"),
+		action: strField(value, "action"), chatID: chat, messageID: message,
 	}
 	switch f.action {
 	case "feedback_up", "feedback_down", "close_case":
@@ -64,8 +77,6 @@ func parseCardFeedback(raw map[string]any) (cardFeedback, bool) {
 		if token := strField(ev, "token"); token != "" {
 			key = "token:" + token
 		} else {
-			operator, _ := ev["operator"].(map[string]any)
-			actor := nonEmpty(strField(operator, "open_id"), strField(operator, "user_id"))
 			key = "legacy:" + f.messageID + ":" + f.action + ":" + actor
 		}
 	}

@@ -42,7 +42,7 @@ const (
 )
 
 // secretRunGrace is how long a command stopped at the run's deadline has between SIGTERM and SIGKILL (a variable so
-// tests shorten it); secretRunSweep bounds the SIGKILLs after it (osproc.SweepGroup).
+// tests doctor.Shorten it); secretRunSweep bounds the SIGKILLs after it (osproc.SweepGroup).
 var secretRunGrace = 5 * time.Second
 
 const secretRunSweep = 2 * time.Second

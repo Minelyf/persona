@@ -769,6 +769,7 @@ class ShardTests(unittest.TestCase):
         self.assertLess(workflow.index(setup), workflow.index("      - name: Server checks"))
         workflow = (ROOT / ".github/workflows/runtimes-test.yml").read_text()
         setup = """      - uses: oven-sh/setup-bun@v2
+        if: matrix.shard == 'sdk-and-integrations'
         with:
           bun-version: '1.4.2'
 """

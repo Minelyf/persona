@@ -2,12 +2,14 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log"
 	"net"
 	"testing"
 	"time"
 
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -52,4 +54,8 @@ func awaitUpload[T any](t *testing.T, ch <-chan T) T {
 		var zero T
 		return zero
 	}
+}
+
+func uploadCall(n *Node, method string, raw json.RawMessage) (any, error) {
+	return filelocal.CallUpload(n.uploadRegistry(), n.home, n.dir, n.logger.Printf, filesHost{n: n}, method, raw)
 }

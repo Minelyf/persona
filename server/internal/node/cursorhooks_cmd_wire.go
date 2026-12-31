@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"io"
 	"os"
 
@@ -20,6 +21,6 @@ func CursorHooksCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bin = nodeProgramForDir(context.Background(), nodeclient.SocketPath(), home, dir, bin)
+	bin = doctor.ResolveNodeProgram(context.Background(), nodeclient.SocketPath(), home, dir, bin)
 	return cursor.RunHooksCommand(cursor.HooksFile(home), bin, dir, home, args, out)
 }

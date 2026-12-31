@@ -359,6 +359,54 @@ class SpaceProWave39TranscriptMutationsTest {
         assertEquals(listOf("u-fail"), deletedIds)
     }
 
+    /**
+     * Send now on a queue the hub no longer holds (#33727): the refusal still shows as nothing queued, and the session
+     * and its items are read again so the phantom queued rows clear. Other refusals leave the session alone.
+     */
+    @Test
+    fun sendNowRefusedAsStaleReadsTheSessionAgain() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val session = testAgentSession(queued = listOf("already taken"))
+        val flow = MutableStateFlow(SpatialUiState(sessions = listOf(session)))
+        val refreshed = mutableListOf<Pair<SessionKey, Long>>()
+        var refusal: Throwable = HubFailure(HubError.Server, status = 409, code = "nothing_queued", message = "Nothing is queued")
+        val coord = SpatialTranscriptMutationsCoordinator(
+            hubStorageLock = Any(),
+            state = flow,
+            defaultScope = scope,
+            currentGenLocked = { 7L },
+            activeScopeLocked = { scope },
+            activeLiveConnectionLocked = { null },
+            activeDemoHubLocked = { null },
+            onRefreshSessionsAndItems = { key, gen -> refreshed += key to gen },
+            onOpenForkedSession = { _, _ -> },
+        )
+        coord.chatActionsOverride = object : ChatActions {
+            override suspend fun isMuted(session: Session) = false
+            override suspend fun execute(session: Session, action: ChatAction) = ChatActionResult.Done
+            override suspend fun verify(session: Session, action: ChatAction) = ChatActionResult.Done
+            override suspend fun sendQueuedNow(session: Session) { throw refusal }
+        }
+        val errorKind = { flow.value.transcriptMutationsBySession[session.key]?.feedbackErrorKind }
+
+        coord.sendQueuedNow(session.key, expectedHubGen = 7L)
+        scope.advanceUntilIdle()
+        assertEquals(SpatialTranscriptMutationErrorKind.NothingQueued, errorKind())
+        assertEquals(listOf(session.key to 7L), refreshed)
+
+        refusal = HubFailure(HubError.Server, status = 409, code = "send_now_unrecognized", message = "Not recognized")
+        coord.sendQueuedNow(session.key, expectedHubGen = 7L)
+        scope.advanceUntilIdle()
+        assertEquals(SpatialTranscriptMutationErrorKind.Refused, errorKind())
+        assertEquals(2, refreshed.size)
+
+        refusal = HubFailure(HubError.Server, status = 409, code = "node_outdated", message = "Update the node")
+        coord.sendQueuedNow(session.key, expectedHubGen = 7L)
+        scope.advanceUntilIdle()
+        assertEquals(SpatialTranscriptMutationErrorKind.NodeOutdated, errorKind())
+        assertEquals(2, refreshed.size)
+    }
+
     @Test
     fun inPlaceEdit_phase2FailurePreservesSendOnlyRetry_neverReinvokesNonIdempotentRewind() = runTest {
         val scope = TestScope(StandardTestDispatcher(testScheduler))

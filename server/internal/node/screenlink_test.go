@@ -15,6 +15,7 @@ import (
 	_ "github.com/nwverse/persona/server/internal/modules/all/node" // the screen-share module, as the node runs it
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -129,7 +130,15 @@ func (r *linkRig) dial(id string, params map[string]any) (net.Conn, map[string]a
 	params["id"] = id
 	mustErr(r.t, r.hub.Open(id))
 	body, _ := json.Marshal(params)
-	res, err := r.n.portDial(context.Background(), body)
+	res, err := machineops.NewPortDialer(
+		&r.n.ports, r.n.streams, r.n.screenLinks, r.n.screenMedia,
+		func(pair string, conn net.Conn) net.Conn {
+			if r.n.inputs != nil {
+				return r.n.inputs.Wrap(pair, conn)
+			}
+			return conn
+		}, awake.watch,
+	).Dial(context.Background(), body)
 	if err != nil {
 		r.hub.Abort(id, err)
 		return nil, nil, err
@@ -308,7 +317,7 @@ func TestScreenDialSwitchedOffEndsSessionsAndAnswersUnavailable(t *testing.T) {
 			t.Fatalf("channel still open: %v", err)
 		}
 	}
-	if _, err := r.n.reattachScreen("retry", "K", false); err == nil {
+	if _, err := machineops.ReattachScreen(context.Background(), "retry", "K", false, r.n.streams, r.n.screenLinks()); err == nil {
 		t.Fatal("disabled session reattached")
 	}
 	body, _ := json.Marshal(map[string]any{"id": "v", "pair": "K", "link": true})

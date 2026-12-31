@@ -21,7 +21,7 @@ import (
 // (#2553). So the node looks at a resting Claude's screen now and then (paneDialogEvery, in the background: the list
 // never waits for a read) and lists one with a dialog at the bottom as blocked, the dialog's first line its reason.
 
-// paneDialogEvery is the normal interval between dialog reads. Tests shorten it.
+// paneDialogEvery is the normal interval between dialog reads. Tests doctor.Shorten it.
 var paneDialogEvery = 5 * time.Second
 
 // oscRestingDialogEvery catches terminal-only dialogs and rewinds that Claude has no OSC 7501 report for.

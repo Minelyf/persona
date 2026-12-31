@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -137,7 +138,8 @@ func TestAForwardToAGonePortAsksForAListing(t *testing.T) {
 	})
 	t.Cleanup(restore)
 	n := &Node{}
-	_, err := n.portDial(context.Background(), json.RawMessage(`{"id":"st1","port":3000}`))
+	dialer := machineops.NewPortDialer(&n.ports, nil, nil, nil, nil, nil)
+	_, err := dialer.Dial(context.Background(), json.RawMessage(`{"id":"st1","port":3000}`))
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != "port_gone" {
 		t.Fatalf("port.dial = %v", err)

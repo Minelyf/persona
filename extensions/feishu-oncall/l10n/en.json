@@ -1,6 +1,6 @@
 {
   "name": "Feishu On-Call",
-  "description": "Route Feishu incidents to Persona, review evidence and deliver follow-up cards.",
+  "description": "Triage alerts and requests that mention the bot in Feishu groups. Track each incident and share findings and key evidence in a card in the original chat.",
   "tags": [
     "Feishu",
     "On-call",

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"net"
 	"path/filepath"
 	"strings"
@@ -46,7 +47,7 @@ func TestPreflightCheckSpeaksEveryLanguage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := preflightCheckIn(outcome, items, env, tc.lang)
-			if c.Name != pathAccessCheck || c.Status != DoctorWarn || c.State != "" || c.Detail != tc.detail || c.Hint != tc.hint {
+			if c.Name != pathAccessCheck || c.Status != doctor.DoctorWarn || c.State != "" || c.Detail != tc.detail || c.Hint != tc.hint {
 				t.Errorf("check = %+v", c)
 			}
 			if len(c.Items) != 1 || c.Items[0] != tc.item {
@@ -156,7 +157,7 @@ func TestLocalPreflightKeepsAnOldNodesRawResponse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newDoctorEnv(t)
 			sock := filepath.Join(e.n.home, "old.sock")
-			old := DoctorCheck{Name: pathAccessCheck, Status: DoctorWarn, Detail: "旧 node 的原文", Hint: "旧提示", Items: []string{"原项目"}}
+			old := doctor.Check{Name: pathAccessCheck, Status: doctor.DoctorWarn, Detail: "旧 node 的原文", Hint: "旧提示", Items: []string{"原项目"}}
 			raw, err := json.Marshal(old)
 			if err != nil {
 				t.Fatal(err)
@@ -216,7 +217,7 @@ func TestNodeSocketPreflightUsesOnlyRequestedLocale(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var c DoctorCheck
+			var c doctor.Check
 			if err := json.Unmarshal(line, &c); err != nil {
 				t.Fatal(err)
 			}

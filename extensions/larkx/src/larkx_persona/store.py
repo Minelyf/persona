@@ -169,6 +169,7 @@ class Store:
         fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
         os.close(fd)
         self._lock = threading.RLock()  # create_outbound_delivery reads while it writes.
+        self._wal_checkpoint_pending = False
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA secure_delete = ON")
@@ -326,17 +327,36 @@ class Store:
                     "UPDATE trusted_requests SET account = ? WHERE id = ? AND account = ''", (owner, req_id),
                 )
 
+    @property
+    def wal_checkpoint_pending(self):
+        with self._lock:
+            return self._wal_checkpoint_pending
+
     def _checkpoint_wal(self):
-        """Truncate the WAL sidecar so deleted plaintext does not linger in larkx.db-wal after pruning. Best effort:
-        a concurrent reader or a filesystem without WAL must not break pruning or shutdown."""
+        """Truncate the WAL sidecar so deleted plaintext does not linger in larkx.db-wal after pruning.
+
+        Returns True when SQLite reports busy == 0 (WAL truncated), False when a concurrent reader blocked
+        truncation or a SQLite error occurred.
+        """
         try:
-            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            row = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         except sqlite3.Error:
-            pass
+            return False
+        return row is not None and int(row[0]) == 0
+
+    def flush_wal_checkpoint(self):
+        """Retry a deferred WAL truncation once readers release their snapshots. True when no truncation is pending."""
+        with self._lock:
+            if not self._wal_checkpoint_pending:
+                return True
+            ok = self._checkpoint_wal()
+            self._wal_checkpoint_pending = not ok
+            return ok
 
     def close(self):
         with self._lock:
-            self._checkpoint_wal()
+            ok = self._checkpoint_wal()
+            self._wal_checkpoint_pending = not ok
             self._db.close()
 
     def _all(self, sql, *args):
@@ -764,9 +784,10 @@ class Store:
             self._db.commit()
             if gone > 0:
                 self._db.execute("VACUUM")
-            # VACUUM rebuilds the main file, but in WAL mode the deleted frames can still sit in the -wal sidecar.
-            # Truncate it so neither file keeps pruned plaintext on disk.
-            self._checkpoint_wal()
+            if gone > 0 or self._wal_checkpoint_pending:
+                # VACUUM rebuilds the main file, but in WAL mode deleted frames can still sit in the -wal sidecar.
+                # Verify busy == 0; when a reader blocks truncation, keep it pending for the next prune/flush/close.
+                self._wal_checkpoint_pending = not self._checkpoint_wal()
             return gone
 
     def owner_reactions(self, ids, account=""):

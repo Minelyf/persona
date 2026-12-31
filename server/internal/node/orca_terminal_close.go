@@ -41,7 +41,7 @@ func (h *orcaHost) markOrcaTerminal(ctx context.Context, pane host.PaneRef, id s
 		owner := recordwire.OrcaTerminal{Pane: pane.String(), Workspace: t.WorktreeID, Handle: t.Handle,
 			Incarnation: t.IncarnationID, RootPID: t.ProcessID, RootStart: start}
 		if ts := taskSpaceIn(ctx, h); ts != nil {
-			owner.TaskID = recordwire.TaskID(ts.task)
+			owner.TaskID = ts.taskID()
 		}
 		if task, _ := ctx.Value(taskTerminalStartKey{}).(*taskTerminalStart); task != nil {
 			owner.TaskToken = task.token

@@ -29,18 +29,29 @@ const draw = (items: Item[], asked?: string, replyModelAgent?: string) =>
   chatLines(items, { asked, replyModelAgent }).map((l) => (l.kind === "segment" ? renderToStaticMarkup(<SegmentView seg={l.seg} live={false} mid="m" sid="s" expandFold={async () => {}} />) : "")).join("");
 
 describe("the reply's model label", () => {
-  it("keeps a gateway spelling of a versioned tier quiet without losing either raw ID", () => {
-    const picked = "route/claude-opus-5-5-fast-lane[1m]";
+  it.each(["route/claude-opus-5-5-fast-lane[1m]", "claude-opus-5-5-fast-lane"])("keeps the gateway spelling %s of a versioned tier quiet when the catalog lists it, without losing either raw ID", (picked) => {
     const answered = "claude-opus-5-5-20261124";
     const items = exchange(1, answered);
-    expect(draw(items, picked)).not.toContain('data-reply-model="off"');
-    expect(replyModels(items, { asked: picked })).toEqual([{ picked, answered }]);
+    const listed = replyAliases([{ id: picked, name: "Example" }], picked);
+    expect(listed).toEqual([picked]);
+    expect(replyModels(items, { asked: picked, askedAliases: listed })).toEqual([{ picked, answered }]);
     const folded = replyAliases([{ id: picked, name: "Example", aliases: ["opus"] }], picked);
     expect(replyModels(items, { asked: picked, askedAliases: folded })).toEqual([{ picked, answered }]);
     const mapped = replyAliases([{ id: picked, name: "Example", resolved: "another-model" }], picked);
     expect(replyModels(items, { asked: picked, askedAliases: mapped })).toEqual([{ picked, answered, off: true }]);
-    expect(draw(exchange(1, "claude-opus-5-4"), picked)).toContain('data-reply-model="off"');
-    expect(draw(exchange(1, "claude-sonnet-5-5"), picked)).toContain('data-reply-model="off"');
+    expect(replyModels(exchange(1, "claude-opus-5-4"), { asked: picked, askedAliases: listed })).toEqual([{ picked, answered: "claude-opus-5-4", off: true }]);
+    expect(replyModels(exchange(1, "claude-sonnet-5-5"), { asked: picked, askedAliases: listed })).toEqual([{ picked, answered: "claude-sonnet-5-5", off: true }]);
+  });
+
+  it.each(["claude-opus-5-5-other-model", "route/claude-opus-5-5-fast-lane[1m]"])("warns for the longer spelling %s when the catalog does not list it: it may be a model of its own", (picked) => {
+    const answered = "claude-opus-5-5";
+    // No catalog read yet, an ID the owner typed, and a catalog that lists only the base model.
+    expect(replyModels(exchange(1, answered), { asked: picked })).toEqual([{ picked, answered, off: true }]);
+    expect(draw(exchange(1, answered), picked)).toContain('data-reply-model="off"');
+    const typed = replyAliases([{ id: picked, name: picked, custom: true }], picked);
+    expect(typed).toBeUndefined();
+    expect(replyModels(exchange(1, answered), { asked: picked, askedAliases: typed })).toEqual([{ picked, answered, off: true }]);
+    expect(replyAliases([{ id: answered, name: "Example" }], picked)).toBeUndefined();
   });
 
   it("uses the requested model's declared aliases, not a shared prefix or display name", () => {

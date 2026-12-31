@@ -1257,7 +1257,7 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		}
 		if c.Status == proto.StatusWorking || c.Starting {
 			marks = append(marks, "running")
-		} else if mark := s.conversationExecutionViewWith(ctx, c.MachineID, c.SessionID, c, false, pending, false).ListMark(); mark != "" {
+		} else if mark := s.logicalHistory().ConversationExecutionViewWith(ctx, c.MachineID, c.SessionID, c, false, pending, false).ListMark(); mark != "" {
 			marks = append(marks, mark)
 		}
 		if c.Archived {
@@ -1337,7 +1337,7 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 		return "", err
 	}
 	head := fmt.Sprintf("「%s」 %s (%s)", conversationName(c, s.settings(ctx).Main), c.SessionID, stateNames[c.State]) +
-		s.conversationExecutionView(c.MachineID, c.SessionID, c, false).ReadHeaderSuffix(c.State)
+		s.logicalHistory().ConversationExecutionView(c.MachineID, c.SessionID, c, false).ReadHeaderSuffix(c.State)
 	return readTranscriptText(ctx, notice+head, s.logicalHistory().ReadLink(ctx, c.SessionID, a.Query), items, a.transcriptReadOptions) + segments, nil
 }
 func (s *Service) toolConversationRename(ctx context.Context, self string, args json.RawMessage) (string, error) {

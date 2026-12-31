@@ -12,6 +12,7 @@ import { Icon } from "../../ui/icons";
 import { Switch } from "../settings/SettingsParts";
 import { t } from "../../i18n";
 import { AllowedComputerApps } from "./AllowedComputerApps";
+import { SkydiveSection } from "./SkydiveSection";
 import { useMachineExtensionControl } from "./useMachineExtensionControl";
 
 export function ComputerSection({ mid, computer, online, manager }: { mid: string; computer: MachineComputer; online: boolean; manager?: string }) {
@@ -100,6 +101,7 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
         )}
         <AllowedComputerApps mid={mid} manager={manager} />
       </div>
+      <SkydiveSection machineId={mid} />
       <Dialog
         open={confirmInstall}
         onClose={() => setConfirmInstall(false)}

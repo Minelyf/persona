@@ -760,6 +760,7 @@ agents.read          GET /api/v1/sessions/{mid}/{sid}/swarm
 -                    GET /api/v1/settings/workflow-budget
 -                    GET /api/v1/sharing/site
 -                    GET /api/v1/skills
+agents.read          GET /api/v1/skydive/state
 style.read           GET /api/v1/style/resolve
 -                    GET /api/v1/subscriptions
 -                    GET /api/v1/subscriptions/-/graph
@@ -1266,6 +1267,7 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/machines/{mid}/reconnect
 -                    POST /api/v1/machines/{mid}/services/action
 -                    POST /api/v1/machines/{mid}/sessions/{sid}/send
+agents.control       POST /api/v1/machines/{mid}/skydive/batch
 -                    POST /api/v1/machines/{mid}/spaces/close
 -                    POST /api/v1/machines/{mid}/spaces/{wid}/rename
 -                    POST /api/v1/machines/{mid}/storage/cleanup
@@ -1412,6 +1414,9 @@ agents.control       POST /api/v1/sessions/{mid}/{sid}/unread-promote
 -                    POST /api/v1/settings/device-prefs
 -                    POST /api/v1/settings/spending-cap/reset
 -                    POST /api/v1/skills/import
+agents.control       POST /api/v1/skydive/emergency-stop
+agents.control       POST /api/v1/skydive/mode
+-                    POST /api/v1/skydive/reset
 -                    POST /api/v1/subscriptions
 -                    POST /api/v1/subscriptions/-/dry-run
 -                    POST /api/v1/subscriptions/-/push

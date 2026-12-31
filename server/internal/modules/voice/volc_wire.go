@@ -83,6 +83,13 @@ func (w *volcWire) start(s session) any {
 	if len(s.Tools) > 0 {
 		sess["tools"] = s.Tools
 	}
+	if s.Skydive != nil && s.Skydive.Enabled {
+		// Explicit Skydive capability negotiation: only when the call opted in, so an ordinary audio session keeps
+		// its exact session.create shape.
+		caps := []string{"audio", "video", "function_calling", "tool_result", "interruption", "mode"}
+		sess["capabilities"] = caps
+		sess["skydive"] = map[string]any{"version": 1, "mode": string(s.Skydive.Mode), "video": s.Skydive.Video}
+	}
 	return map[string]any{"type": "session.create", "session": sess}
 }
 
@@ -154,6 +161,14 @@ func (w *volcWire) decode(raw []byte) []event {
 			Code    json.RawMessage `json:"code"`
 			Param   string          `json:"param"`
 		} `json:"error"`
+		Capabilities []string `json:"capabilities"`
+		Skydive      *struct {
+			Video           bool `json:"video"`
+			FunctionCalling bool `json:"function_calling"`
+			ToolResult      bool `json:"tool_result"`
+			Interruption    bool `json:"interruption"`
+			Mode            bool `json:"mode"`
+		} `json:"skydive"`
 	}
 	if json.Unmarshal(raw, &f) != nil {
 		return nil
@@ -165,7 +180,30 @@ func (w *volcWire) decode(raw []byte) []event {
 		if f.Type == "session.created" {
 			name = "created"
 		}
-		return []event{{kind: evStarted, rate: 24000, name: name}}
+		ev := event{kind: evStarted, rate: 24000, name: name}
+		if f.Skydive != nil {
+			ev.skydive = &skydiveCapabilities{Provider: skydiveProviderVolc, Video: f.Skydive.Video,
+				FunctionCalling: f.Skydive.FunctionCalling, ToolResult: f.Skydive.ToolResult,
+				Interruption: f.Skydive.Interruption, Mode: f.Skydive.Mode}
+		} else if len(f.Capabilities) > 0 {
+			caps := skydiveCapabilities{Provider: skydiveProviderVolc}
+			for _, c := range f.Capabilities {
+				switch c {
+				case "video":
+					caps.Video = true
+				case "function_calling":
+					caps.FunctionCalling = true
+				case "tool_result":
+					caps.ToolResult = true
+				case "interruption":
+					caps.Interruption = true
+				case "mode":
+					caps.Mode = true
+				}
+			}
+			ev.skydive = &caps
+		}
+		return []event{ev}
 	case "response.output_audio.delta":
 		pcm, err := base64.StdEncoding.DecodeString(f.Delta)
 		if err != nil || len(pcm) == 0 {

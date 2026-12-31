@@ -7,15 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/extmgr/computerpersona"
+	"github.com/nwverse/persona/server/internal/extmgr/skydive"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lcuconfirm"
 	"github.com/nwverse/persona/server/internal/mcpwait"
@@ -133,14 +132,11 @@ func (h *Manager) keepComputer(m *Machine, c proto.Computer, asked time.Time) bo
 	}
 	old := m.computer
 	m.computer, m.computerAt = &c, when
+	h.observeSkydiveStatus(m.cfg.ID, old, &c)
 	return old == nil || !sameComputer(*old, c)
 }
 
-// sameComputer: the same apart from when it was checked; the job and the displays by value.
-func sameComputer(a, b proto.Computer) bool {
-	a.Checked, b.Checked = time.Time{}, time.Time{}
-	return reflect.DeepEqual(a, b)
-}
+func sameComputer(a, b proto.Computer) bool { return computerpersona.SameComputer(a, b) } // the same apart from when it was checked; job and displays by value
 
 // computerChanged: the plugin was turned on or off, or its machines changed: ask the Macs again (every one while it is
 func (h *Manager) computerChanged(ctx context.Context) {
@@ -546,17 +542,7 @@ func (m *Machine) computerCapable(want string) bool {
 	return true
 }
 func visualCallOptions(diff bool, zoomRegion *proto.ImageRect) map[string]any {
-	if !diff && zoomRegion == nil {
-		return nil
-	}
-	more := make(map[string]any, 2)
-	if diff {
-		more["diff"] = true
-	}
-	if zoomRegion != nil {
-		more["zoom_region"] = zoomRegion
-	}
-	return more
+	return computerpersona.VisualCallOptions(diff, zoomRegion)
 }
 func inspectAmbiguousResult(app string, amb *proto.ComputerInspectAmbiguous) proto.ToolResult {
 	pick := windowPick{
@@ -746,107 +732,114 @@ func (h *Manager) computerCallWith(ctx context.Context, m *Machine, session, con
 }
 
 // computerVisualHint renders a compact visual-delta line, empty when no delta metadata is present.
-func computerVisualHint(r *proto.ComputerResult) string {
-	if r == nil {
-		return ""
-	}
-	if r.Unchanged {
-		return "[visual: unchanged]"
-	}
-	if r.DirtyRect != nil {
-		if r.FullWidth > 0 && r.FullHeight > 0 {
-			return fmt.Sprintf("[visual: dirty_rect=(%d,%d,%d,%d) full=%dx%d]",
-				r.DirtyRect.X, r.DirtyRect.Y, r.DirtyRect.Width, r.DirtyRect.Height, r.FullWidth, r.FullHeight)
-		}
-		return fmt.Sprintf("[visual: dirty_rect=(%d,%d,%d,%d)]",
-			r.DirtyRect.X, r.DirtyRect.Y, r.DirtyRect.Width, r.DirtyRect.Height)
-	}
-	return ""
-}
+func computerVisualHint(r *proto.ComputerResult) string { return computerpersona.ComputerVisualHint(r) }
 
 // appendVisualMeta appends the visual-delta hint/image onto a result (legacy full-screen fallback path).
 func appendVisualMeta(out *proto.ToolResult, r *proto.ComputerResult) {
-	if r == nil {
-		return
-	}
-	if hint := computerVisualHint(r); hint != "" {
-		if len(out.Content) > 0 && out.Content[0].Type == "text" {
-			if out.Content[0].Text == "" {
-				out.Content[0].Text = hint
-			} else {
-				out.Content[0].Text += "\n" + hint
-			}
-		} else {
-			out.Content = append([]proto.Content{{Type: "text", Text: hint}}, out.Content...)
-		}
-	}
-	if !r.Unchanged && r.Image != nil {
-		out.Content = append(out.Content, proto.Content{Type: "image", Data: r.Image.Data, MimeType: r.Image.Mime})
-	}
+	computerpersona.AppendVisualMeta(out, r)
 }
 
 // computerResult is the model-facing tool answer: JSON (cut at computerMost), visual-delta metadata, then image.
 func computerResult(r *proto.ComputerResult) proto.ToolResult {
-	text := r.Text
-	if len(r.Output) > 0 {
-		text = string(r.Output)
-	}
-	if len(text) > computerMost {
-		cut := computerMost
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
-		}
-		text = text[:cut] + fmt.Sprintf("\n… (%d more bytes: narrow it with query)", len(text)-cut)
-	}
-	out := proto.TextResult(text, false)
-	appendVisualMeta(&out, r)
-	return out
+	return computerpersona.ComputerResult(r, computerMost)
 }
 
 // computerSummary is the confirmation-card line: Mac, script first line or step actions (run_script/js).
 func computerSummary(l i18n.Lang, machine, tool, script string, steps json.RawMessage) string {
-	if script != "" {
-
-		line, _, _ := strings.Cut(strings.TrimSpace(script), "\n")
-		return i18n.T(l, "hub-computer.confirm_script", i18n.Args{"machine": machine, "line": line})
-	}
-	return i18n.T(l, "hub-computer.confirm_steps", i18n.Args{"machine": machine,
-		"steps": strings.Join(stepActions(steps), i18n.T(l, "hub-computer.list_sep"))})
+	return computerpersona.ComputerSummary(l, machine, tool, script, steps)
 }
 
 // computerLogWhat is the log's account of a run: the kind and the actions, never what is typed or clicked.
 func computerLogWhat(tool, script string, steps json.RawMessage) string {
-	if script != "" {
-		return fmt.Sprintf("run_script (%d bytes)", len(script))
-	}
-	return "run_steps [" + strings.Join(stepActions(steps), " ") + "]"
+	return computerpersona.ComputerLogWhat(tool, script, steps)
 }
 
 // stepActions are the tools of run_steps' steps: {"tool": "click", …} or {"click": {…}}; a check alone is "check".
-func stepActions(steps json.RawMessage) []string {
-	var list []map[string]json.RawMessage
-	_ = json.Unmarshal(steps, &list)
-	out := make([]string, 0, len(list))
-	for _, s := range list {
-		var tool string
-		if raw, ok := s["tool"]; ok {
-			_ = json.Unmarshal(raw, &tool)
-		}
-		for k := range s {
-			if tool == "" && k != "args" && k != "wait_for" && k != "expect" && k != "tool" {
-				tool = k
-			}
-		}
-		if tool == "" {
-			tool = "check"
-		}
-		out = append(out, tool)
-	}
-	return out
-}
+func stepActions(steps json.RawMessage) []string { return computerpersona.StepActions(steps) }
 
 // jsString is s as a JavaScript string literal.
-func jsString(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
+func jsString(s string) string { return computerpersona.JSString(s) }
+
+// skydive is the manager's Skydive control plane, created once on first use.
+func (h *Manager) skydive() *skydive.Service {
+	h.skydiveOnce.Do(func() {
+		h.skydiveSvc = skydive.NewManagerService(skydiveManagerHost{h}.SkydiveCapable, skydiveManagerHost{h}.Facts, skydiveManagerHost{h}.Backend, skydiveManagerHost{h}.Batch)
+	})
+	return h.skydiveSvc
+}
+
+type skydiveManagerHost struct{ h *Manager }
+
+func (s skydiveManagerHost) SkydiveCapable(machine string) bool {
+	m := s.h.localMachine(machine)
+	return m != nil && s.h.skydiveCapableMachine(m)
+}
+
+func (s skydiveManagerHost) machine(machine string) *Machine {
+	if m := s.h.localMachine(machine); m != nil {
+		return m
+	}
+	return s.h.machineByName(machine)
+}
+
+func (s skydiveManagerHost) Facts(machine string) (bool, string) {
+	m := s.machine(machine)
+	if m == nil {
+		return false, "unknown machine"
+	}
+	c := s.h.computerOf(m)
+	if c == nil || !c.Enabled {
+		return false, "computer use is not enabled on this machine"
+	}
+	if !m.isOnline() {
+		return false, "machine is offline"
+	}
+	if !s.h.skydiveCapableMachine(m) {
+		return false, "node does not advertise persona_skydive_v1 with the persona control capabilities"
+	}
+	return true, ""
+}
+
+func (s skydiveManagerHost) Backend(machine string) (string, bool, string) {
+	m := s.machine(machine)
+	if m == nil {
+		return "", true, "unknown machine"
+	}
+	d := s.h.resolveBackend(m, "batch")
+	return d.Backend, d.FailClosed, d.Reason
+}
+
+func (s skydiveManagerHost) Batch(ctx context.Context, machine, session, conversation, app string, batch proto.ControlBatch) ([]byte, error) {
+	m := s.machine(machine)
+	args := map[string]any{"batch": batch}
+	if app != "" {
+		args["app"] = app
+	}
+	res, err := s.h.computerCall(ctx, m, session, conversation, "batch", args)
+	if err != nil {
+		return nil, err
+	}
+	return res.Output, nil
+}
+
+func (h *Manager) skydiveCapableMachine(m *Machine) bool {
+	return m.computerCapable(nodeproto.PersonaSkydiveV1) &&
+		m.computerCapable(nodeproto.PersonaControlV1) &&
+		m.computerCapable(nodeproto.PersonaHIDArbiterV1) &&
+		m.computerCapable(nodeproto.PersonaBatchV1)
+}
+
+// observeSkydiveStatus propagates a native HID arbiter human-epoch advance from a fresh computer.status to the
+// Skydive state machine, so Autopilot downgrades even when no batch is in flight.
+func (h *Manager) observeSkydiveStatus(machine string, old, cur *proto.Computer) {
+	if cur == nil || cur.PersonaControl == nil {
+		return
+	}
+	var oldEpoch int64
+	if old != nil && old.PersonaControl != nil {
+		oldEpoch = old.PersonaControl.HumanEpoch
+	}
+	if cur.PersonaControl.HumanEpoch > oldEpoch {
+		h.skydive().HumanPreempted(machine, cur.PersonaControl.HumanEpoch)
+	}
 }

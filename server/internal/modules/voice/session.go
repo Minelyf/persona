@@ -7,6 +7,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	skydivecore "github.com/nwverse/persona/server/internal/skydive"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +70,8 @@ type conversation struct {
 	// 1), and toneLast what its last session read (under mu).
 	toneConv string
 	toneLast toneStyle
+	// skydive is the call's opt-in co-pilot state; nil for calls that did not negotiate Skydive.
+	skydive atomic.Pointer[skydiveCall]
 	// meeting: a meeting call (meeting.go), set by negotiate before anything else runs; nil for any other. Its fields
 	// are under mu. dictation is an unbound, text-only session (dictation.go): it keeps protocol 1's internal shape so
 	// no target, run, observation, suspension or hold path can run, while ready still negotiates protocol 2's features.
@@ -412,6 +415,18 @@ func (c *conversation) begin(calls []string) error {
 		return err
 	}
 	w := newWire(p.Dialect)
+	if start.Skydive != nil && start.Skydive.Enabled && !c.dictation && c.meeting == nil {
+		req := skydiveRequest{Video: start.Skydive.Video, FunctionCalling: true, ToolResult: true, Interruption: true, Mode: true}
+		caps, err := negotiateSkydive(w, req)
+		if err != nil {
+			return err
+		}
+		sk := newSkydiveCall(caps, req.Video, start.Skydive.Mode, start.Skydive.LeaseEpoch,
+			start.Skydive.ApprovalRevision, defaultVideoLimits(), func(kind skydivecore.InterruptKind) {
+				c.handleSkydiveInterrupt(kind)
+			})
+		c.skydive.Store(sk)
+	}
 	if c.dictation {
 		if _, ok := w.(liveWire); !ok {
 			return errNoLiveUpstream // dictation uses the existing live-dialect text-only negotiation, not another protocol
@@ -686,6 +701,9 @@ func (c *conversation) shutdown() {
 		c.logf("%s", listened)
 	}
 	c.logf("conversation closed %s", c.summary(lines))
+	if sk := c.skydiveCall(); sk != nil {
+		sk.stop()
+	}
 	if archive != nil {
 		c.pl.startArchive(archive)
 	}

@@ -174,7 +174,7 @@ func (c *conversation) sendNow(s *sentWords) {
 	c.handedOver(s, now) // the model owes the user an answer to it (nudge.go)
 	delegation, gen, text, onCall := s.delegation, s.gen, s.text, s.onCall
 	c.mu.Unlock()
-	if delegation != "" && c.sendUp(gen, w.reply(delegation, text, true, id)...) || onCall {
+	if delegation != "" && c.sendUp(gen, replyFrames(w, delegation, text, true, id)...) || onCall {
 		return
 	}
 	if delegation != "" {

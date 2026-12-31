@@ -46,6 +46,9 @@ func (fakeWire) start(s session) any {
 	if s.TextOnly {
 		m["text_only"] = true
 	}
+	if s.Skydive != nil && s.Skydive.Enabled {
+		m["skydive"] = map[string]any{"mode": string(s.Skydive.Mode), "video": s.Skydive.Video}
+	}
 	return m
 }
 
@@ -57,6 +60,8 @@ func (fakeWire) decode(raw []byte) []event {
 	var f struct {
 		Type             string   `json:"type"`
 		ID               string   `json:"id"`
+		Name             string   `json:"name"`
+		Arguments        string   `json:"arguments"`
 		Text             string   `json:"text"`
 		Audio            []byte   `json:"audio"`
 		OutputModalities []string `json:"output_modalities"`
@@ -76,6 +81,10 @@ func (fakeWire) decode(raw []byte) []event {
 		return []event{{kind: evDelegation, id: f.ID, text: f.Text}}
 	case "fake.line":
 		return []event{{kind: evAssistant, text: f.Text, replace: true, final: true}, {kind: evTurnEnd}}
+	case "fake.interrupted":
+		return []event{{kind: evInterrupted}}
+	case "fake.tool_call":
+		return callEvents(f.ID, f.Name, f.Arguments)
 	}
 	return nil
 }
@@ -86,10 +95,15 @@ type fakeLink struct {
 	closed chan struct{}
 	once   sync.Once
 
-	mu        sync.Mutex
-	n         int  // delegations made
-	readAloud bool // the session only reads texts aloud (speak.go): what it is told to say comes as audio too
-	textOnly  bool // text-only session: emits no fake.voice audio
+	mu          sync.Mutex
+	n           int  // delegations made
+	readAloud   bool // the session only reads texts aloud (speak.go): what it is told to say comes as audio too
+	textOnly    bool // text-only session: emits no fake.voice audio
+	skydiveMode string
+	skydiveCaps []string
+	videos      int
+	toolResults []map[string]any
+	interrupts  []string
 }
 
 // fakeSpoken is the audio the fake dialect says a text with in a session that reads texts aloud: a tenth of a second
@@ -113,11 +127,23 @@ func (f *fakeLink) Read(ctx context.Context) (websocket.MessageType, []byte, err
 
 func (f *fakeLink) Write(ctx context.Context, _ websocket.MessageType, p []byte) error {
 	var m struct {
-		Type      string `json:"type"`
-		Text      string `json:"text"`
-		Final     bool   `json:"final"`
-		ReadAloud bool   `json:"read_aloud"`
-		TextOnly  bool   `json:"text_only"`
+		Type      string         `json:"type"`
+		Text      string         `json:"text"`
+		Final     bool           `json:"final"`
+		ReadAloud bool           `json:"read_aloud"`
+		TextOnly  bool           `json:"text_only"`
+		CallID    string         `json:"call_id"`
+		Name      string         `json:"name"`
+		Arguments string         `json:"arguments"`
+		Output    string         `json:"output"`
+		Kind      string         `json:"kind"`
+		Mode      string         `json:"mode"`
+		Skydive   map[string]any `json:"skydive"`
+		Seq       uint64         `json:"seq"`
+		Width     int            `json:"width"`
+		Height    int            `json:"height"`
+		Format    string         `json:"format"`
+		Data      string         `json:"data"`
 	}
 	if err := json.Unmarshal(p, &m); err != nil {
 		return err
@@ -127,6 +153,12 @@ func (f *fakeLink) Write(ctx context.Context, _ websocket.MessageType, p []byte)
 		f.mu.Lock()
 		f.readAloud = m.ReadAloud
 		f.textOnly = m.TextOnly
+		if m.Skydive != nil {
+			if mode, ok := m.Skydive["mode"].(string); ok {
+				f.skydiveMode = mode
+			}
+			f.skydiveCaps = []string{"video", "function_calling", "tool_result", "interruption", "mode"}
+		}
 		f.mu.Unlock()
 		started := map[string]any{"type": "fake.started"}
 		if m.TextOnly {
@@ -157,6 +189,31 @@ func (f *fakeLink) Write(ctx context.Context, _ websocket.MessageType, p []byte)
 		}
 	case "fake.context":
 		return nil
+	case "fake.video":
+		f.mu.Lock()
+		f.videos++
+		f.mu.Unlock()
+		return nil
+	case "fake.tool_result":
+		f.mu.Lock()
+		f.toolResults = append(f.toolResults, map[string]any{"call_id": m.CallID, "name": m.Name, "output": m.Output, "final": m.Final})
+		f.mu.Unlock()
+		if m.Final {
+			return f.emit(ctx, map[string]any{"type": "fake.line", "text": m.Output})
+		}
+		return nil
+	case "fake.mode":
+		f.mu.Lock()
+		f.skydiveMode = m.Mode
+		f.mu.Unlock()
+		return f.emit(ctx, map[string]any{"type": "fake.mode", "mode": m.Mode})
+	case "fake.interrupt":
+		f.mu.Lock()
+		f.interrupts = append(f.interrupts, m.Kind)
+		f.mu.Unlock()
+		return f.emit(ctx, map[string]any{"type": "fake.interrupted"})
+	case "fake.function_call":
+		return f.emit(ctx, map[string]any{"type": "fake.tool_call", "id": m.CallID, "name": m.Name, "arguments": m.Arguments})
 	case "fake.close":
 		return f.CloseNow()
 	}

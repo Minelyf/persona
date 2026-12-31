@@ -304,6 +304,7 @@ see [Extensions](#extensions).
 ### Device control
 
 - [`docs/extensions/computer-use.md`](extensions/computer-use.md) Computer control
+- [`docs/extensions/skydive.md`](extensions/skydive.md) Skydive real-time co-pilot
 - [`docs/extensions/iphone.md`](extensions/iphone.md) iPhone control overview
 - [`docs/extensions/iphone-bridge.md`](extensions/iphone-bridge.md) Node bridge
 - [`docs/extensions/iphone-pairing.md`](extensions/iphone-pairing.md) Pairing and sessions

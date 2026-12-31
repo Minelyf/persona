@@ -130,5 +130,17 @@
   "avatar_mode": "アバターの表示",
   "avatar_mode_full": "全画面",
   "avatar_mode_side": "並べて表示",
-  "avatar_mode_voice": "音声のみ"
+  "avatar_mode_voice": "音声のみ",
+  "skydive_title": "Skydive 共同操縦",
+  "skydive_mode_copilot": "副操縦",
+  "skydive_mode_autopilot": "自動",
+  "skydive_mode_stopped": "停止済み",
+  "skydive_phase_paused": "一時停止",
+  "skydive_phase_stopped": "停止済み",
+  "skydive_enable_autopilot": "自動操縦を有効化",
+  "skydive_switch_copilot": "副操縦に切替",
+  "skydive_emergency_stop": "緊急停止",
+  "skydive_lease_required": "自動操縦には有効な制御リースが必要です",
+  "skydive_reset": "共同操縦をリセット",
+  "skydive_action_failed": "操作に失敗しました:"
 }

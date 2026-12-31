@@ -130,5 +130,17 @@
   "avatar_mode": "数字人显示方式",
   "avatar_mode_full": "全屏",
   "avatar_mode_side": "边看边聊",
-  "avatar_mode_voice": "只语音"
+  "avatar_mode_voice": "只语音",
+  "skydive_title": "Skydive 共驾",
+  "skydive_mode_copilot": "副驾",
+  "skydive_mode_autopilot": "自动",
+  "skydive_mode_stopped": "已停止",
+  "skydive_phase_paused": "已暂停",
+  "skydive_phase_stopped": "已停止",
+  "skydive_enable_autopilot": "启用自动驾驶",
+  "skydive_switch_copilot": "切换到副驾",
+  "skydive_emergency_stop": "紧急停止",
+  "skydive_lease_required": "启用自动驾驶需要有效的控制租约",
+  "skydive_reset": "重置共驾",
+  "skydive_action_failed": "操作失败："
 }

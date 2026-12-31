@@ -3418,7 +3418,7 @@ func (n *Node) capabilities() []string {
 	if n.announcesHotUpdate() {
 		capabilities = append(capabilities, nodeproto.SessionHost)
 	}
-	return capabilities
+	return nodeproto.WithOptionalCapability(capabilities, os.Getenv("PERSONA_SKYDIVE") == "1", nodeproto.PersonaSkydiveV1)
 }
 
 func (n *Node) connectionInfo(ctx context.Context, deferVersion bool) proto.NodeInfo {

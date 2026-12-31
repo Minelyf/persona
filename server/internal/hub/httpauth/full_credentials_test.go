@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 func hubRoutePatterns(t *testing.T) []string {
@@ -207,5 +208,20 @@ func TestAnnualReviewRequiresFullCredentials(t *testing.T) {
 		!devicewire.UsageRouteRequiresDeviceWrite(devicewire.UsageRefreshRoute) ||
 		devicewire.UsageRouteRequiresDeviceWrite(devicewire.UsageAnnualReviewRoute) {
 		t.Errorf("unexpected UsageRouteRequiresDeviceWrite classification")
+	}
+}
+
+func TestSkydiveResetRequiresFullCredentials(t *testing.T) {
+	const pattern = "POST /api/v1/skydive/reset"
+	if !slices.Contains(hubRoutePatterns(t), pattern) {
+		t.Fatalf("missing skydive reset route: %s", pattern)
+	}
+	if scope := extwire.RouteScopes[pattern]; scope != "" {
+		t.Fatalf("an extension token must not clear the Skydive latch: %s has scope %s", pattern, scope)
+	}
+	for _, role := range []string{httpauth.RoleAnswer, "extension"} {
+		if httpauth.Allowed(role, "POST", "/api/v1/skydive/reset") {
+			t.Fatalf("%s credentials must not reset Skydive", role)
+		}
 	}
 }

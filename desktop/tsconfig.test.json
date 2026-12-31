@@ -6,5 +6,5 @@
     "declaration": false
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
-  "exclude": ["src/preload.cts", "src/setup-preload.cts"]
+  "exclude": ["src/preload.cts", "src/setup-preload.cts", "src/skydive-overlay-preload.cts"]
 }

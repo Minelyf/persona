@@ -14,5 +14,7 @@
   "tool_list_agents": "看 Agents",
   "tool_send_to_agent": "发给 Agent",
   "tool_ask_persona": "交给 Persona",
-  "tool_delegate_task": "交给对话"
+  "tool_delegate_task": "交给对话",
+  "tool_skydive_control": "正在控制电脑",
+  "tool_skydive_mode": "正在切换共驾模式"
 }

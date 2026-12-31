@@ -130,5 +130,17 @@
   "avatar_mode": "Avatar display",
   "avatar_mode_full": "Full screen",
   "avatar_mode_side": "Side by side",
-  "avatar_mode_voice": "Voice only"
+  "avatar_mode_voice": "Voice only",
+  "skydive_title": "Skydive co-pilot",
+  "skydive_mode_copilot": "Co-pilot",
+  "skydive_mode_autopilot": "Autopilot",
+  "skydive_mode_stopped": "Stopped",
+  "skydive_phase_paused": "Paused",
+  "skydive_phase_stopped": "Stopped",
+  "skydive_enable_autopilot": "Enable autopilot",
+  "skydive_switch_copilot": "Switch to co-pilot",
+  "skydive_emergency_stop": "Emergency Stop",
+  "skydive_lease_required": "An active control lease is required for autopilot",
+  "skydive_reset": "Reset co-pilot",
+  "skydive_action_failed": "Action failed:"
 }

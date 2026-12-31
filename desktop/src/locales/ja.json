@@ -209,5 +209,11 @@
   "connection_error_fixed": "このアドレスは削除できません。代わりにオフにしてください。",
   "connection_error_unavailable": "Persona は接続処理中です。しばらくしてからもう一度お試しください。",
   "connection_error_unreachable": "現在このアドレスに接続できません。",
-  "connection_error_different_hub": "このアドレスは別の Hub のものです。"
+  "connection_error_different_hub": "このアドレスは別の Hub のものです。",
+  "skydive_overlay_title": "Skydive 共同操縦",
+  "skydive_overlay_copilot": "副操縦",
+  "skydive_overlay_autopilot": "自動",
+  "skydive_overlay_emergency_stop": "緊急停止",
+  "skydive_overlay_paused": "一時停止",
+  "skydive_overlay_stopped": "停止済み"
 }

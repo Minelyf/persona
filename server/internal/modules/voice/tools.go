@@ -50,6 +50,8 @@ var toolLabelKeys = map[string]string{
 	"send_to_agent":    "voice-session.tool_send_to_agent",
 	"ask_persona":      "voice-session.tool_ask_persona",
 	"delegate_task":    "voice-session.tool_delegate_task",
+	"skydive_control":  "voice-session.tool_skydive_control",
+	"skydive_mode":     "voice-session.tool_skydive_mode",
 }
 
 // toolDecls declares the named tools, in toolNames' order, then controlTools' (delegate_task, remain_silent,
@@ -58,7 +60,7 @@ var toolLabelKeys = map[string]string{
 // meeting.go).
 func toolDecls(names []string, meeting bool, language ...string) []toolDecl {
 	out := make([]toolDecl, 0, len(names))
-	for _, n := range slices.Concat(toolNames, controlTools, []string{"delegate_task", "remain_silent", lookTool, expressionTool}) {
+	for _, n := range slices.Concat(toolNames, controlTools, []string{"delegate_task", "remain_silent", lookTool, expressionTool}, skydiveTools) {
 		if !slices.Contains(names, n) {
 			continue
 		}

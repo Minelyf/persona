@@ -25,6 +25,7 @@ internal/node/nodekit
 internal/osproc
 internal/procinfo
 internal/prompts
+internal/skydive/controller
 internal/secretkey
 internal/secretref
 internal/secretref/scrub

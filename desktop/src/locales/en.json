@@ -209,5 +209,11 @@
   "connection_error_fixed": "This address cannot be removed. Turn it off instead.",
   "connection_error_unavailable": "Persona is still connecting. Try again in a moment.",
   "connection_error_unreachable": "This address is not reachable right now.",
-  "connection_error_different_hub": "This address belongs to a different Hub."
+  "connection_error_different_hub": "This address belongs to a different Hub.",
+  "skydive_overlay_title": "Skydive",
+  "skydive_overlay_copilot": "Co-pilot",
+  "skydive_overlay_autopilot": "Autopilot",
+  "skydive_overlay_emergency_stop": "Emergency Stop",
+  "skydive_overlay_paused": "Paused",
+  "skydive_overlay_stopped": "Stopped"
 }

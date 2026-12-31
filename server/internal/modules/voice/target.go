@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	skydivecore "github.com/nwverse/persona/server/internal/skydive"
 )
 
 // Protocol 2 (docs/assistant/voice.md "Protocol changes"): a call is bound to the conversation it was opened from (start.target), fixed
@@ -60,6 +61,17 @@ type startFrame struct {
 	// Avatar (protocol 2, not dictation or a meeting call): the app takes the avatar's video and audio in these codecs
 	// (avatar_stage.go, docs/assistant/voice.md "Avatar"); absent from an app that does not show one.
 	Avatar *avatarAsk `json:"avatar"`
+	// Skydive opts the call into the real-time co-pilot channel; absent or enabled=false keeps every call unchanged.
+	Skydive *skydiveStartFrame `json:"skydive,omitempty"`
+}
+
+// skydiveStartFrame is start.skydive: explicit opt-in and capability negotiation for the Skydive co-pilot channel.
+type skydiveStartFrame struct {
+	Enabled          bool             `json:"enabled"`
+	Video            bool             `json:"video"`
+	Mode             skydivecore.Mode `json:"mode,omitempty"`
+	LeaseEpoch       int64            `json:"lease_epoch,omitempty"`
+	ApprovalRevision int64            `json:"approval_revision,omitempty"`
 }
 
 // surfaceCall is start.surface of a system call (#9290).

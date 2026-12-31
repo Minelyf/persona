@@ -44,6 +44,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
 	"github.com/nwverse/persona/server/internal/extmgr/outwardwrite"
 	"github.com/nwverse/persona/server/internal/extmgr/owneraction"
+	"github.com/nwverse/persona/server/internal/extmgr/skydive"
 	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/extmgr/syncsucc"
 	"github.com/nwverse/persona/server/internal/extmgr/xcall"
@@ -400,6 +401,10 @@ type Manager struct {
 
 	// cuaSessions is what is known of the Cua Driver session labels the computer tools call under (computer_session.go).
 	cuaSessions cuaSessionBook
+
+	// skydive is the Skydive control plane (skydive_host.go).
+	skydiveOnce sync.Once
+	skydiveSvc  *skydive.Service
 
 	starting atomic.Bool
 	started  chan struct{} // closed once Run started everything

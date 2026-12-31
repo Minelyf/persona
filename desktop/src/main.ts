@@ -99,8 +99,10 @@ import {
 import { desktopPresence } from "./presence.js";
 import { NotchIsland, installIslandProtocol } from "./island.js";
 import { EMPTY_ISLAND } from "./island-model.js";
+import { SkydiveOverlay } from "./skydive-overlay.js";
+import { skydiveOverlayWordsFromStrings, type SkydiveOverlayState } from "./skydive-overlay-model.js";
 import { deriveHubLabel, formatHubPrefix, MultiHubShellAggregator } from "./multi-hub.js";
-import { SHORTCUTS, LIVE } from "./shell-actions.js";
+import { SHORTCUTS, LIVE, SKYDIVE } from "./shell-actions.js";
 import { DesktopLiveState, liveMenu, startsLive } from "./live.js";
 import { DesktopRinger } from "./ring.js";
 import { grantDisplay, pickScreen, screenSound } from "./display-capture.js";
@@ -757,6 +759,15 @@ function locateInSidebar() {
 // The island at the MacBook notch (#7669): off until the person turns it on; a clicked row opens as a notification does.
 // Its calls and meetings (#21418): Answer and Decline go to the window's ringer as the notification's buttons do, a
 // live row's words bring the window forward, and the rest go to the page as the tray's choices do.
+let skydiveOverlay: SkydiveOverlay | undefined;
+let skydiveOverlayState: SkydiveOverlayState | undefined;
+
+function sendSkydiveEmergencyStop(): void {
+  const target = hubViews.active?.window ?? mainWindow;
+  if (!target || target.isDestroyed() || target.webContents.isDestroyed()) return;
+  target.webContents.send("desktop:skydive-emergency-stop");
+}
+
 const island = new NotchIsland(route => {
   const target = multiHub.resolveIslandRoute(route);
   const kept = target && hubViews.get(target.hubKey);
@@ -2267,6 +2278,24 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
         island.setState(multiHub.islandSnapshot(), mainWindow?.webContents.id);
       },
     },
+    skydive: {
+      status: () => ({ supported: true, enabled: entries.enabled(SKYDIVE) }),
+      set: async enabled => {
+        await entries.setSkydive(enabled);
+        const preference = entries.enabled(SKYDIVE);
+        skydiveOverlay?.applyPreference(preference, skydiveOverlayState, preference && skydiveOverlayState !== undefined);
+        return { supported: true, enabled: preference };
+      },
+      state: value => {
+        if (current !== mainWindow || !ownsShellState()) return;
+        skydiveOverlayState = value;
+        skydiveOverlay?.setState(value, value !== undefined);
+      },
+      clear: () => {
+        skydiveOverlayState = undefined;
+        skydiveOverlay?.disconnect();
+      },
+    },
     notifications: new DesktopNotifications(route => { void focusHub(kept, route); }, notificationPrefix),
     windowChrome: readWindowChrome,
     live: {
@@ -2313,6 +2342,10 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     if (isMain && !isRecoverableProcessGoneReason(details?.reason)) return;
     kept.crashed = true;
     initialIsland = EMPTY_ISLAND;
+    if (current === mainWindow) {
+      skydiveOverlayState = undefined;
+      skydiveOverlay?.disconnect();
+    }
     if (ownsShellState()) {
       multiHub.setIsland(kept.key, EMPTY_ISLAND);
       setHubViewLive(multiHub, kept.key, current.webContents, undefined);
@@ -2328,6 +2361,10 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   });
   current.once("closed", () => {
     nativeTheme.removeListener("updated", onThemeUpdated);
+    if (current === mainWindow) {
+      skydiveOverlayState = undefined;
+      skydiveOverlay?.disconnect();
+    }
     removeIPC();
     removeTerminalIPC();
     closeRequest.dispose();
@@ -2864,6 +2901,8 @@ else {
     });
     const saved = await store().read<SavedEntries & { hub?: string; hubRoute?: unknown; hubRoutes?: Record<string, SavedHubRoute>; pins?: Record<string, string>; zoomFactor?: unknown; recentHubs?: unknown; hubLabels?: unknown }>();
     entries = new EntryPreferences(process.platform, store(), saved);
+    skydiveOverlay = new SkydiveOverlay(() => sendSkydiveEmergencyStop(), () => skydiveOverlayWordsFromStrings(desktopStrings));
+    skydiveOverlay.applyPreference(entries.enabled(SKYDIVE), undefined, false);
     drawAppMenu();
     if (process.platform === "darwin") {
       app.setAboutPanelOptions({ applicationName: "Persona" });
@@ -2939,6 +2978,9 @@ app.on("before-quit", event => {
   pendingHubHandoff = undefined;
   if (presenceTimer) clearInterval(presenceTimer);
   stopNetworkWatch?.();
+  skydiveOverlay?.dispose();
+  skydiveOverlay = undefined;
+  skydiveOverlayState = undefined;
   stopRouteController();
 });
 app.on("will-quit", event => {

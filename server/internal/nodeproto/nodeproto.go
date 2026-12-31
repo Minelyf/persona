@@ -343,6 +343,11 @@ const (
 	// steps/timeouts, bound revisions and per-step receipts. Optional; old nodes omit it and the hub keeps the
 	// legacy tree/actions paths.
 	PersonaBatchV1 = "persona_batch_v1"
+	// PersonaSkydiveV1: the node supports the Skydive real-time co-pilot channel: opt-in live screen frames,
+	// co-pilot/autopilot/emergency-stop mode state and immediate native HID human_preempted propagation. Optional and
+	// default off: old nodes omit it, a node announces it only when explicitly enabled, and the hub keeps Skydive
+	// features hidden unless both the node capability and the owner opt-in are present.
+	PersonaSkydiveV1 = "persona_skydive_v1"
 	// PersonaControlBackend is the computer.call backend value for the first-party persona_native control kernel.
 	PersonaControlBackend = "persona_native"
 	// Clipboard: clipboard.get / clipboard.set and node.info's clipboard (docs/operations/clipboard.md).
@@ -774,3 +779,12 @@ func ValidReportOpID(id string) bool {
 // may send again (#42030), and passes it on without asking its database whether it is a repeat. To a manager that does
 // not announce it, a node sends a first try without an id, as before.
 const NotifyFirstTry = "notify_first_try_v1"
+
+// WithOptionalCapability appends capability to capabilities when enabled is true. Nodes announce optional,
+// default-off capabilities only when their owner has enabled them.
+func WithOptionalCapability(capabilities []string, enabled bool, capability string) []string {
+	if enabled {
+		return append(capabilities, capability)
+	}
+	return capabilities
+}

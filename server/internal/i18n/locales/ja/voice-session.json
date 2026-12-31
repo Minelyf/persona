@@ -14,5 +14,7 @@
   "tool_list_agents": "Agent を確認",
   "tool_send_to_agent": "Agent に送信",
   "tool_ask_persona": "Persona に依頼",
-  "tool_delegate_task": "会話に依頼"
+  "tool_delegate_task": "会話に依頼",
+  "tool_skydive_control": "パソコンを操作中",
+  "tool_skydive_mode": "共同操縦モードを切替中"
 }

@@ -11,6 +11,8 @@ import type { HubAddress } from "./urls.js";
 import type { IslandStatus } from "./island-model.js";
 import type { PageRoutes } from "./page-routes.js";
 import type { DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge.js";
+import type { SkydiveOverlayState } from "./skydive-overlay-model.js";
+import { parseSkydiveOverlayStateMessage } from "./skydive-overlay-ipc.js";
 import { unverifiedHtmlSandboxStatus } from "./html-sandbox-policy.js";
 import type { DesktopHtmlSandboxIPC } from "./html-sandbox-policy.js";
 import { parseDesktopThemeSource } from "./theme-source.js";
@@ -92,6 +94,13 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     readonly status: () => IslandStatus;
     readonly set: (enabled: boolean) => Promise<IslandStatus>;
     readonly state: (value: unknown) => void;
+  };
+  /** Skydive overlay (#skydive): opt-in status, the foreground page's latest state and teardown. */
+  readonly skydive?: {
+    readonly status: () => { readonly supported: boolean; readonly enabled: boolean };
+    readonly set: (enabled: boolean) => Promise<{ readonly supported: boolean; readonly enabled: boolean }>;
+    readonly state: (state: SkydiveOverlayState | undefined) => void;
+    readonly clear: () => void;
   };
   /** Unified macOS titlebar state & surface style (#16607, #16776). */
   readonly windowChrome: () => DesktopWindowChrome;
@@ -188,7 +197,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     }
   };
   // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls, recordings and detached HTML views with it.
-  const cleanupDictation = () => { cancelDictation(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.htmlSandbox?.closeAll(); deps.portTunnel?.closeAll(); deps.closeRequest?.cancel(false); };
+  const cleanupDictation = () => { cancelDictation(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.skydive?.clear(); deps.htmlSandbox?.closeAll(); deps.portTunnel?.closeAll(); deps.closeRequest?.cancel(false); };
   const onBackground = () => {
     deps.closeRequest?.cancel(false);
     if (disposed) {
@@ -218,6 +227,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   const onDidNavigate = () => {
     if (disposed) return;
     routesListeningBeforeNav = false;
+    deps.skydive?.clear();
   };
   const onFailLoad = (
     _event: Electron.Event,
@@ -257,7 +267,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   (window as unknown as NodeJS.EventEmitter).on("desktop-background", onBackground);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const handlers = ["desktop:switch-hub", "desktop:hub-sign-in-take", "desktop:hub-sign-in-forget", "desktop:pair-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url", "desktop:port-tunnel-open", "desktop:port-tunnel-close", "desktop:port-tunnel-close-if-unused"];
+  const handlers = ["desktop:switch-hub", "desktop:hub-sign-in-take", "desktop:hub-sign-in-forget", "desktop:pair-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:skydive-get", "desktop:skydive-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url", "desktop:port-tunnel-open", "desktop:port-tunnel-close", "desktop:port-tunnel-close-if-unused"];
   const listeners: Array<[string, Parameters<typeof ipc.on>[1]]> = [];
   const listen = (name: string, handler: Parameters<typeof ipc.on>[1]) => {
     listeners.push([name, handler]);
@@ -405,6 +415,20 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   });
   listen("desktop:island-state", (event: Electron.IpcMainEvent, value: unknown) => {
     if (authorized(event)) deps.island.state(value);
+  });
+  // Only the foreground Hub window's main frame may feed or toggle the Skydive overlay; bad payloads fail closed.
+  listen("desktop:skydive-state", (event: Electron.IpcMainEvent, value: unknown) => {
+    if (!foregroundAuthorized(event)) return;
+    const parsed = parseSkydiveOverlayStateMessage(value);
+    if (parsed) deps.skydive?.state(parsed.state);
+  });
+  ipc.handle("desktop:skydive-get", function skydiveGet(event) {
+    return foregroundAuthorized(event) ? deps.skydive?.status() ?? { supported: false, enabled: false } : { supported: false, enabled: false };
+  });
+  ipc.handle("desktop:skydive-set", async function skydiveSet(event, enabled: unknown) {
+    if (!foregroundAuthorized(event) || !deps.skydive) return { supported: false, enabled: false };
+    if (typeof enabled !== "boolean") throw new TypeError("The Skydive overlay expects a boolean");
+    return deps.skydive.set(enabled);
   });
   ipc.handle("desktop:island-get", function islandGet(event) {
     return authorized(event) ? deps.island.status() : { supported: false, enabled: false };

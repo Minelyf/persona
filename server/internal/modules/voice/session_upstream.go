@@ -232,6 +232,12 @@ func (c *conversation) startCallSession(ctx context.Context, up upLink, p *Provi
 		var started event
 		rate, err := c.startSession(ctx, up, w, p, model, upVoice, in, tools, textOnly, func(e event) { started = e })
 		if err == nil {
+			if sk := c.skydiveCall(); sk != nil {
+				if started.skydive != nil {
+					sk.updateCaps(*started.skydive)
+				}
+				c.sendApp(map[string]any{"type": "skydive_state", "state": sk.snapshot()})
+			}
 			if textOnly && nonTextModalities(started.modalities) {
 				// The service started the session but echoed output modalities other than text-only: close it,
 				// remember the refusal and restart without requesting text-only output.
@@ -307,6 +313,9 @@ func (c *conversation) startSession(ctx context.Context, up upLink, w wire, p *P
 		}
 	}
 	s := session{Model: model, Voice: voice, InputRate: p.inputRate(), Instructions: instr, Tools: decls, TextOnly: textOnly}
+	if sk := c.skydiveCall(); sk != nil {
+		s.Skydive = sk.options()
+	}
 	c.avatarToldAt(up, w, in, tools, s.Instructions)
 	if c.meeting != nil {
 		c.meetingContextToldAt(up, in, tools, arts)
@@ -549,11 +558,19 @@ func (c *conversation) toolSet() []string {
 		// go past it. The measured service hands nothing over without a tool (docs/lessons/voice.md "Other behavior").
 		// A call with the avatar whose service has looks to switch between can change them (change_look), and one whose
 		// service shows expressions can show one the user asks for (avatar_expression).
-		return c.withExpressionTool(c.withLookTool(boundTools))
+		return withSkydiveTools(c, c.withExpressionTool(c.withLookTool(boundTools)))
 	case c.role == "" || c.role == roleFull:
-		return toolNames
+		return withSkydiveTools(c, toolNames)
 	}
 	return []string{"ask_persona"}
+}
+
+// withSkydiveTools adds the co-pilot control tools only when the call negotiated Skydive.
+func withSkydiveTools(c *conversation, tools []string) []string {
+	if c.skydiveCall() == nil || len(tools) == 0 {
+		return tools
+	}
+	return slices.Concat(tools, skydiveTools)
 }
 
 // tools: the session declares function tools (a delegation comes with its call).
@@ -566,7 +583,7 @@ func (c *conversation) toolMode(tools []string) string {
 		return "meeting" // the log's word: voice/meeting has its own (meeting.go)
 	case c.target != nil && len(tools) > 0:
 		return "bound"
-	case len(tools) == len(toolNames):
+	case len(tools) == len(toolNames) || len(tools) == len(toolNames)+len(skydiveTools):
 		return "all"
 	case len(tools) > 0:
 		return "ask_persona"

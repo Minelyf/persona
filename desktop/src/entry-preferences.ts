@@ -1,8 +1,8 @@
 import type { JSONStore } from "./store.js";
-import { ISLAND, SHORTCUTS, type Shortcut } from "./shell-actions.js";
+import { ISLAND, SHORTCUTS, SKYDIVE, type Shortcut } from "./shell-actions.js";
 
 export type ShortcutSurface = typeof SHORTCUTS[Shortcut]["surface"];
-type DesktopEntry = Shortcut | typeof ISLAND;
+type DesktopEntry = Shortcut | typeof ISLAND | typeof SKYDIVE;
 export type SavedEntries = Partial<Record<DesktopEntry, unknown>>;
 
 export class EntryPreferences {
@@ -16,6 +16,8 @@ export class EntryPreferences {
     this.shortcuts = keys.filter(key => mac || SHORTCUTS[key].surface === "tray");
     for (const key of this.shortcuts) this.choices[key] = saved?.[key] === true;
     this.choices[ISLAND] = mac && saved?.[ISLAND] === true;
+    // The Skydive overlay is opt-in and off by default on every platform.
+    this.choices[SKYDIVE] = saved?.[SKYDIVE] === true;
   }
 
   enabled(key: DesktopEntry): boolean {
@@ -36,6 +38,10 @@ export class EntryPreferences {
 
   async setIsland(enabled: boolean): Promise<void> {
     await this.save(ISLAND, this.platform === "darwin" && enabled);
+  }
+
+  async setSkydive(enabled: boolean): Promise<void> {
+    await this.save(SKYDIVE, enabled);
   }
 
   private save(key: DesktopEntry, enabled: boolean): Promise<void> {

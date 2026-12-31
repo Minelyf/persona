@@ -14,6 +14,7 @@ export type ShortcutOn<Surface extends typeof SHORTCUTS[Shortcut]["surface"]> = 
   [K in Shortcut]: typeof SHORTCUTS[K]["surface"] extends Surface ? K : never
 }[Shortcut];
 export const ISLAND = "island";
+export const SKYDIVE = "skydive";
 
 export const FILE = {
   browser: "file_play_browser", player: "file_play_default", reveal: "file_show_finder",

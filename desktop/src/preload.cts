@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopDictationEvent, DesktopHtmlSandbox, DesktopHtmlSandboxEvent, DesktopHtmlSandboxOpenOptions, DesktopHtmlSandboxStatus, DesktopHtmlSandboxUpdateOptions, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopPortTunnel, DesktopPortTunnelRequest, DesktopPortTunnelResult, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome, DesktopHubRosterReport, DesktopHubRosterEntry, DesktopKnownHubEntry, DesktopOpenExternalResult, DesktopHubGroup, DesktopHubSessionReport, DesktopPairHubOptions, DesktopSwitchHubResult } from "../../spec/desktop-bridge";
+import type { DesktopBridge, DesktopDictationEvent, DesktopHtmlSandbox, DesktopHtmlSandboxEvent, DesktopHtmlSandboxOpenOptions, DesktopHtmlSandboxStatus, DesktopHtmlSandboxUpdateOptions, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSkydiveState, DesktopPortTunnel, DesktopPortTunnelRequest, DesktopPortTunnelResult, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome, DesktopHubRosterReport, DesktopHubRosterEntry, DesktopKnownHubEntry, DesktopOpenExternalResult, DesktopHubGroup, DesktopHubSessionReport, DesktopPairHubOptions, DesktopSwitchHubResult } from "../../spec/desktop-bridge";
 import type { DesktopTerminalLocal } from "../../spec/desktop-bridge";
 
 // The annotation makes every version-1 capability, including its signature, a compile-time requirement.
@@ -337,6 +337,14 @@ const api = Object.freeze({
   getIsland() { return ipcRenderer.invoke("desktop:island-get"); },
   setIslandEnabled(enabled: boolean) { return ipcRenderer.invoke("desktop:island-set", enabled); },
   setIslandState(state: DesktopIslandState) { ipcRenderer.send("desktop:island-state", state); },
+  getSkydive() { return ipcRenderer.invoke("desktop:skydive-get"); },
+  setSkydiveEnabled(enabled: boolean) { return ipcRenderer.invoke("desktop:skydive-set", enabled); },
+  setSkydiveState(state: DesktopSkydiveState | null) { ipcRenderer.send("desktop:skydive-state", { state }); },
+  onSkydiveEmergencyStop(callback: () => void): () => void {
+    const listener = () => callback();
+    ipcRenderer.on("desktop:skydive-emergency-stop", listener);
+    return () => { ipcRenderer.removeListener("desktop:skydive-emergency-stop", listener); };
+  },
   setDevDiagnostics(on: boolean) { return ipcRenderer.invoke("desktop:dev-diagnostics-set", on); },
   readDevDiagnostics() { return ipcRenderer.invoke("desktop:dev-diagnostics-read"); },
   windowChrome(): DesktopWindowChrome { return ipcRenderer.sendSync("desktop:window-chrome"); },

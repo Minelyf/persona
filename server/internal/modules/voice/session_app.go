@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	skydivecore "github.com/nwverse/persona/server/internal/skydive"
 )
 
 // readApp pumps the app's frames until it hangs up.
@@ -57,6 +59,16 @@ func (c *conversation) readApp() {
 			ReplyID          int                            `json:"reply_id"`
 			PlayedMS         int64                          `json:"played_ms"`
 			Artifacts        []prompts.VoiceMeetingArtifact `json:"artifacts"`
+			Frame            string                         `json:"frame"`
+			Format           string                         `json:"format"`
+			Width            int                            `json:"width"`
+			Height           int                            `json:"height"`
+			Seq              uint64                         `json:"seq"`
+			Mode             string                         `json:"mode"`
+			Machine          string                         `json:"machine_id"`
+			LeaseEpoch       int64                          `json:"lease_epoch"`
+			ApprovalRevision int64                          `json:"approval_revision"`
+			Reason           string                         `json:"reason"`
 		}
 		if c.dictation || json.Unmarshal(b, &msg) != nil {
 			continue // dictation takes microphone audio only: no call controls, typed turns, holds or resends
@@ -81,7 +93,70 @@ func (c *conversation) readApp() {
 				c.logf("interrupt: reply %d heard %dms of %dms sent", o.id, durMS(o.heard), durMS(o.sent))
 			}
 			c.closeReply(true)
+			w, gen := c.w, c.gen
 			c.mu.Unlock()
+			if sk := c.skydiveCall(); sk != nil {
+				if iw, ok := w.(InterruptionWire); ok {
+					if frames := iw.interrupt(interruption{Kind: skydivecore.InterruptBargeIn, Reason: "app_interrupt", At: now}); len(frames) > 0 {
+						c.sendUp(gen, frames...)
+					}
+				}
+			}
+		case "skydive_video":
+			sk := c.skydiveCall()
+			if sk == nil {
+				continue
+			}
+			frame, err := skydiveVideoFrame(msg.Frame, msg.Format, msg.Width, msg.Height, msg.Seq)
+			if err != nil {
+				continue
+			}
+			if _, ok := sk.submitVideo(frame); !ok {
+				continue
+			}
+			c.flushSkydiveVideo()
+		case "skydive_mode":
+			sk := c.skydiveCall()
+			if sk == nil {
+				continue
+			}
+			mode, ok := skydivecore.ParseMode(msg.Mode)
+			if !ok {
+				continue
+			}
+			if mode == skydivecore.ModeEmergencyStop {
+				sk.emergencyStop(msg.Reason)
+			} else if _, err := sk.setMode(mode, msg.LeaseEpoch, msg.ApprovalRevision); err != nil {
+				continue
+			}
+			c.sendApp(map[string]any{"type": "skydive_state", "state": sk.snapshot()})
+			machine := c.skydiveMachine(msg.Machine)
+			if machine != "" {
+				go func(mode skydivecore.Mode, machine, reason string, lease, approval int64) {
+					ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+					defer cancel()
+					if mode == skydivecore.ModeEmergencyStop {
+						_, _ = c.pl.hub.skydiveEmergencyStop(ctx, machine, reason)
+						return
+					}
+					_, _ = c.pl.hub.skydiveMode(ctx, skydiveModeRequest{Machine: machine, Mode: mode, LeaseEpoch: lease, ApprovalRevision: approval, Reason: reason})
+				}(mode, machine, msg.Reason, msg.LeaseEpoch, msg.ApprovalRevision)
+			}
+		case "skydive_emergency_stop":
+			sk := c.skydiveCall()
+			if sk == nil {
+				continue
+			}
+			sk.emergencyStop(msg.Reason)
+			c.sendApp(map[string]any{"type": "skydive_state", "state": sk.snapshot()})
+			machine := c.skydiveMachine(msg.Machine)
+			if machine != "" {
+				go func(machine, reason string) {
+					ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+					defer cancel()
+					_, _ = c.pl.hub.skydiveEmergencyStop(ctx, machine, reason)
+				}(machine, msg.Reason)
+			}
 		case "playout": // what the app played of a reply (feature playout); an avatar plays on its own clock
 			c.mu.Lock()
 			if c.av == nil {

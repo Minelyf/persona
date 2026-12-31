@@ -86,6 +86,9 @@ type session struct {
 	// ReadAloud: the session only reads texts aloud (speak.go). The services are told so by Instructions alone; the
 	// fake dialect, which has no voice, answers such a session with a little silence.
 	ReadAloud bool
+	// Skydive carries the negotiated co-pilot capabilities and mode when the call opted in; nil keeps every start
+	// frame byte-for-byte as before.
+	Skydive *skydiveOptions
 }
 
 type toolDecl struct {
@@ -122,6 +125,10 @@ type event struct {
 	rate             int
 	captions         bool     // evStarted: the interim-caption extension was granted
 	modalities       []string // evStarted: output_modalities echoed by the service, if any
+	// skydive is evStarted's granted Skydive capabilities when the session negotiated them; nil otherwise.
+	skydive *skydiveCapabilities
+	// call is the strongly typed form of evToolCall's function call.
+	call *typedFunctionCall
 	// tag is an evAssistant's expression tag, cut from text by the call (avatarTagged), never by a wire ("" none).
 	tag string
 }
@@ -283,7 +290,11 @@ func (liveWire) decode(raw []byte) []event {
 
 // callEvents are a function call on a service that has no delegation of its own for it: both go by the call's id.
 func callEvents(id, name, args string) []event {
-	return []event{{kind: evDelegation, id: id}, {kind: evToolCall, id: id, callID: id, name: name, args: args}}
+	return []event{
+		{kind: evDelegation, id: id},
+		{kind: evToolCall, id: id, callID: id, name: name, args: args,
+			call: &typedFunctionCall{callID: callID(id), Name: name, Arguments: args}},
+	}
 }
 
 // liveResponseEvent reads the Responses event a response.event carries: a function call (bare, or as the finished
@@ -308,10 +319,12 @@ func liveResponseEvent(delegation string, raw json.RawMessage) []event {
 	}
 	switch e.Type {
 	case "function_call":
-		return []event{{kind: evToolCall, id: delegation, callID: e.CallID, name: e.Name, args: e.Args}}
+		return []event{{kind: evToolCall, id: delegation, callID: e.CallID, name: e.Name, args: e.Args,
+			call: &typedFunctionCall{callID: callID(e.CallID), Name: e.Name, Arguments: e.Args}}}
 	case "response.output_item.done":
 		if e.Item.Type == "function_call" {
-			return []event{{kind: evToolCall, id: delegation, callID: e.Item.CallID, name: e.Item.Name, args: e.Item.Args}}
+			return []event{{kind: evToolCall, id: delegation, callID: e.Item.CallID, name: e.Item.Name, args: e.Item.Args,
+				call: &typedFunctionCall{callID: callID(e.Item.CallID), Name: e.Item.Name, Arguments: e.Item.Args}}}
 		}
 	case "response.output_text.delta":
 		return []event{{kind: evAssistant, text: e.Delta, name: "text"}}
@@ -569,6 +582,13 @@ func (realtimeWire) start(s session) any {
 	}
 	sess := map[string]any{"type": "realtime", "audio": audio}
 	s.common(sess)
+	if s.Skydive != nil && s.Skydive.Enabled {
+		sess["skydive"] = map[string]any{
+			"version": 1,
+			"mode":    string(s.Skydive.Mode),
+			"video":   s.Skydive.Video,
+		}
+	}
 	return map[string]any{"type": "session.update", "session": sess}
 }
 
@@ -661,6 +681,8 @@ func (realtimeWire) decode(raw []byte) []event {
 		return []event{{kind: evReply, id: firstNonEmpty(f.Response.ID, f.ResponseID)}}
 	case "response.done", "response.completed":
 		return []event{{kind: evTurnEnd, id: firstNonEmpty(f.Response.ID, f.ResponseID)}}
+	case "response.cancelled", "response.incomplete":
+		return []event{{kind: evInterrupted, id: firstNonEmpty(f.Response.ID, f.ResponseID)}}
 	// The service's VAD heard the user: it cancels the response under way (interrupt_response), and the app drops
 	// what it has not played of it.
 	case "input_audio_buffer.speech_started":

@@ -80,7 +80,7 @@ const expected: Record<string, string[]> = {
   "shell-actions.ts": Object.keys(SHORTCUTS).map(key => "shortcut " + key),
   "app-menu.ts": [...nativeBindings(NATIVE_ROLES), ...Object.entries(SHORTCUTS).flatMap(([key, entry]) =>
     entry.surface === "view" ? ["click actions." + key, "preference " + key] : [])],
-  "main.ts": ["Menu.buildFromTemplate", "Menu.setApplicationMenu", "preference locateInSidebar"],
+  "main.ts": ["Menu.buildFromTemplate", "Menu.setApplicationMenu", "preference SKYDIVE", "preference SKYDIVE", "preference SKYDIVE", "preference locateInSidebar"],
   "tray.ts": ["new Tray", "Menu.buildFromTemplate", "tray.setContextMenu", "tray click open"],
   "tray-menu.ts": [...Object.keys(TRAY).map(key => "click run." + key), "dispatch act"],
   "file-menu.ts": [...Object.keys(FILE).map(key => "file strings.FILE." + key), "Menu.buildFromTemplate", "preference fileMenu", "preference fileMenu"],

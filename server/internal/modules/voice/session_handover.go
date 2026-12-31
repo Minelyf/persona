@@ -69,7 +69,7 @@ func (c *conversation) runTool(gen int, e event) {
 			}
 		}
 		if e.id != "" {
-			if frames := c.w.reply(e.id, `{"status":"silent"}`, false, ""); len(frames) > 0 {
+			if frames := replyFrames(c.w, e.id, `{"status":"silent"}`, false, ""); len(frames) > 0 {
 				go c.sendUp(gen, frames...)
 			}
 		}
@@ -101,6 +101,10 @@ func (c *conversation) runTool(gen int, e event) {
 		// A tool's result goes on its call only (not said once that is gone: the model has moved on).
 		c.deliver(&sentWords{words: plainWords(out), delegation: e.id, gen: gen, onCall: true})
 		c.sendApp(map[string]any{"type": "tool", "id": e.callID, "done": true})
+	}
+	if e.name == "skydive_control" || e.name == "skydive_mode" {
+		go func() { answer(c.skydiveToolOutput(e)) }()
+		return
 	}
 	if e.name == "send_to_agent" {
 		c.whenSpoken("call "+firstNonEmpty(e.callID, "-")+" (send_to_agent)", at, func(spoken bool) {

@@ -236,6 +236,23 @@ func TestPersonaControlCapabilitiesAnnouncedAndOptional(t *testing.T) {
 	}
 }
 
+// Skydive is opt-in and default off: its capability is never required and is not announced by a node until the
+// owner enables it, so old hubs and unconfigured nodes keep the existing control path.
+func TestPersonaSkydiveCapabilityOptionalAndDefaultOff(t *testing.T) {
+	if PersonaSkydiveV1 != "persona_skydive_v1" {
+		t.Fatalf("PersonaSkydiveV1 = %q, want persona_skydive_v1", PersonaSkydiveV1)
+	}
+	if slices.Contains(Required, PersonaSkydiveV1) {
+		t.Fatalf("%q must be optional, never in Required", PersonaSkydiveV1)
+	}
+	if slices.Contains(Announced, PersonaSkydiveV1) {
+		t.Fatalf("%q must be default off and not in Announced", PersonaSkydiveV1)
+	}
+	if Version != 2 || MinVersion != 1 {
+		t.Fatalf("protocol version must stay 2 with min 1, got %d/%d", Version, MinVersion)
+	}
+}
+
 func TestFallsBackToLegacyCallAndRetireCancel(t *testing.T) {
 	for _, m := range []string{StopIfIdle, RetireGuarded, SessionClose, SessionArchiveGuarded} {
 		if !SupportsRetireCancel(m) {

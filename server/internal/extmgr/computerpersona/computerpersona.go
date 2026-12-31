@@ -7,8 +7,13 @@ package computerpersona
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"strings"
+	"time"
+	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -86,4 +91,131 @@ func Failure(r *proto.ComputerResult) *proto.ToolResult {
 	}
 	res := proto.TextResult(msg, true)
 	return &res
+}
+
+// SameComputer reports whether a and b are the same computer status apart from when it was checked; the job and the
+// displays compare by value.
+func SameComputer(a, b proto.Computer) bool {
+	a.Checked, b.Checked = time.Time{}, time.Time{}
+	return reflect.DeepEqual(a, b)
+}
+
+// VisualCallOptions returns the optional visual-delta params for computer.call.
+func VisualCallOptions(diff bool, zoomRegion *proto.ImageRect) map[string]any {
+	if !diff && zoomRegion == nil {
+		return nil
+	}
+	more := make(map[string]any, 2)
+	if diff {
+		more["diff"] = true
+	}
+	if zoomRegion != nil {
+		more["zoom_region"] = zoomRegion
+	}
+	return more
+}
+
+// ComputerVisualHint renders a compact visual-delta line, empty when no delta metadata is present.
+func ComputerVisualHint(r *proto.ComputerResult) string {
+	if r == nil {
+		return ""
+	}
+	if r.Unchanged {
+		return "[visual: unchanged]"
+	}
+	if r.DirtyRect != nil {
+		if r.FullWidth > 0 && r.FullHeight > 0 {
+			return fmt.Sprintf("[visual: dirty_rect=(%d,%d,%d,%d) full=%dx%d]",
+				r.DirtyRect.X, r.DirtyRect.Y, r.DirtyRect.Width, r.DirtyRect.Height, r.FullWidth, r.FullHeight)
+		}
+		return fmt.Sprintf("[visual: dirty_rect=(%d,%d,%d,%d)]",
+			r.DirtyRect.X, r.DirtyRect.Y, r.DirtyRect.Width, r.DirtyRect.Height)
+	}
+	return ""
+}
+
+// AppendVisualMeta appends the visual-delta hint/image onto a result (legacy full-screen fallback path).
+func AppendVisualMeta(out *proto.ToolResult, r *proto.ComputerResult) {
+	if r == nil {
+		return
+	}
+	if hint := ComputerVisualHint(r); hint != "" {
+		if len(out.Content) > 0 && out.Content[0].Type == "text" {
+			if out.Content[0].Text == "" {
+				out.Content[0].Text = hint
+			} else {
+				out.Content[0].Text += "\n" + hint
+			}
+		} else {
+			out.Content = append([]proto.Content{{Type: "text", Text: hint}}, out.Content...)
+		}
+	}
+	if !r.Unchanged && r.Image != nil {
+		out.Content = append(out.Content, proto.Content{Type: "image", Data: r.Image.Data, MimeType: r.Image.Mime})
+	}
+}
+
+// ComputerResult is the model-facing tool answer: JSON (cut at most), visual-delta metadata, then image.
+func ComputerResult(r *proto.ComputerResult, most int) proto.ToolResult {
+	text := r.Text
+	if len(r.Output) > 0 {
+		text = string(r.Output)
+	}
+	if len(text) > most {
+		cut := most
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + fmt.Sprintf("\n… (%d more bytes: narrow it with query)", len(text)-cut)
+	}
+	out := proto.TextResult(text, false)
+	AppendVisualMeta(&out, r)
+	return out
+}
+
+// ComputerSummary is the confirmation-card line: Mac, script first line or step actions (run_script/js).
+func ComputerSummary(l i18n.Lang, machine, tool, script string, steps json.RawMessage) string {
+	if script != "" {
+		line, _, _ := strings.Cut(strings.TrimSpace(script), "\n")
+		return i18n.T(l, "hub-computer.confirm_script", i18n.Args{"machine": machine, "line": line})
+	}
+	return i18n.T(l, "hub-computer.confirm_steps", i18n.Args{"machine": machine,
+		"steps": strings.Join(StepActions(steps), i18n.T(l, "hub-computer.list_sep"))})
+}
+
+// ComputerLogWhat is the log's account of a run: the kind and the actions, never what is typed or clicked.
+func ComputerLogWhat(tool, script string, steps json.RawMessage) string {
+	if script != "" {
+		return fmt.Sprintf("run_script (%d bytes)", len(script))
+	}
+	return "run_steps [" + strings.Join(StepActions(steps), " ") + "]"
+}
+
+// StepActions are the tools of run_steps' steps: {"tool": "click", …} or {"click": {…}}; a check alone is "check".
+func StepActions(steps json.RawMessage) []string {
+	var list []map[string]json.RawMessage
+	_ = json.Unmarshal(steps, &list)
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		var tool string
+		if raw, ok := s["tool"]; ok {
+			_ = json.Unmarshal(raw, &tool)
+		}
+		for k := range s {
+			if tool == "" && k != "args" && k != "wait_for" && k != "expect" && k != "tool" {
+				tool = k
+			}
+		}
+		if tool == "" {
+			tool = "check"
+		}
+		out = append(out, tool)
+	}
+	return out
+}
+
+// JSString is s as a JavaScript string literal.
+func JSString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

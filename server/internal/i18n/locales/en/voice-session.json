@@ -14,5 +14,7 @@
   "tool_list_agents": "Checking Agents",
   "tool_send_to_agent": "Sending to Agent",
   "tool_ask_persona": "Handing to Persona",
-  "tool_delegate_task": "Handing to conversation"
+  "tool_delegate_task": "Handing to conversation",
+  "tool_skydive_control": "Controlling computer",
+  "tool_skydive_mode": "Changing co-pilot mode"
 }

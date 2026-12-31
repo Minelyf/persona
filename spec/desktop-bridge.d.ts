@@ -25,6 +25,19 @@ export interface DesktopLaunchAtLogin {
   readonly requiresApproval?: boolean;
 }
 
+/** Skydive overlay mode and phase, mirrored from the foreground Hub page. */
+export type DesktopSkydiveMode = "copilot" | "autopilot" | "emergency_stop";
+export type DesktopSkydivePhase = "running" | "paused" | "stopped";
+export interface DesktopSkydiveState {
+  available: boolean;
+  mode: DesktopSkydiveMode;
+  phase: DesktopSkydivePhase;
+}
+export interface DesktopSkydivePreference {
+  supported: boolean;
+  enabled: boolean;
+}
+
 /** The island at the MacBook notch (#7669): whether this shell can draw it here (macOS) and whether it is on. */
 export interface DesktopIsland {
   readonly supported: boolean;
@@ -395,6 +408,13 @@ export interface DesktopBridge {
   setIslandEnabled?(enabled: boolean): Promise<DesktopIsland>;
   /** The island's state; the shell keeps the latest and ignores it while the island is off. */
   setIslandState?(state: DesktopIslandState): void;
+  /** The opt-in Skydive overlay; absent in shells before it. Off by default. */
+  getSkydive?(): Promise<DesktopSkydivePreference>;
+  setSkydiveEnabled?(enabled: boolean): Promise<DesktopSkydivePreference>;
+  /** The foreground page's latest Skydive state; null clears and hides the overlay. */
+  setSkydiveState?(state: DesktopSkydiveState | null): void;
+  /** The overlay's Emergency Stop action; the page performs the authenticated request. */
+  onSkydiveEmergencyStop?(callback: () => void): () => void;
   /** Developing Persona (#9675): the shell records its main process while the page's switch is on; off deletes what it
    *  kept. Absent in shells before it. */
   setDevDiagnostics?(on: boolean): Promise<{ on: boolean }>;

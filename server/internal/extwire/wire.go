@@ -113,6 +113,12 @@ var Routes = []string{
 	// A Feishu document for the native reader, read through the manager's lark-cli (feature lark_docs, #22873). A Lark
 	// gateway extension that takes the lark prefix answers it instead (migratablePrefixes).
 	"GET /api/v1/lark/raw/documents/read",
+	// Skydive real-time co-pilot control plane: mode state, emergency stop and the ControlBatch gate.
+	"GET /api/v1/skydive/state",
+	"POST /api/v1/skydive/mode",
+	"POST /api/v1/skydive/emergency-stop",
+	"POST /api/v1/skydive/reset",
+	"POST /api/v1/machines/{mid}/skydive/batch",
 	// The cross-extension read-only cursor (assistantwire.AggregateCursorPath): registered only while
 	// assistant.aggregate_cursor is on; an extension's token reads it with agents.read.
 	"GET /api/v1/assistant/extensions/aggregate-cursor",

@@ -209,5 +209,11 @@
   "connection_error_fixed": "这个地址不能删除，可以关闭它。",
   "connection_error_unavailable": "Persona 仍在连接，请稍后再试。",
   "connection_error_unreachable": "现在无法连接这个地址。",
-  "connection_error_different_hub": "这个地址属于另一个 Hub。"
+  "connection_error_different_hub": "这个地址属于另一个 Hub。",
+  "skydive_overlay_title": "Skydive 共驾",
+  "skydive_overlay_copilot": "副驾",
+  "skydive_overlay_autopilot": "自动",
+  "skydive_overlay_emergency_stop": "紧急停止",
+  "skydive_overlay_paused": "已暂停",
+  "skydive_overlay_stopped": "已停止"
 }

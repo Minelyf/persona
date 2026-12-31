@@ -107,10 +107,8 @@ func TestCompatibleHubUnitsMigrateLegacyEnvironmentDropinsAndSocket(t *testing.T
 	t.Setenv(oldSocketEnv, "")
 	os.Unsetenv(oldSocketEnv)
 	os.MkdirAll(e.unitDir(), 0o755)
-	service := "[Unit]\nAfter=" + compat.HubSocket + "\n[Service]\nExecStart=" + filepath.Join(e.root, "bin", compat.DaemonBinary) + " hub\nEnvironmentFile=%h/.config/private/hub.env\n"
-	socket := "[Socket]\nListenStream=18662\nService=" + compat.HubService + ".service\n"
-	svcPath := filepath.Join(e.unitDir(), compat.HubService+".service")
-	sockPath := filepath.Join(e.unitDir(), compat.HubSocket)
+	service, socket := "[Unit]\nAfter="+compat.HubSocket+"\n[Service]\nExecStart="+filepath.Join(e.root, "bin", compat.DaemonBinary)+" hub\nEnvironmentFile=%h/.config/private/hub.env\n", "[Socket]\nListenStream=18662\nService="+compat.HubService+".service\n"
+	svcPath, sockPath := filepath.Join(e.unitDir(), compat.HubService+".service"), filepath.Join(e.unitDir(), compat.HubSocket)
 	os.WriteFile(svcPath, []byte(service), 0o644)
 	os.WriteFile(sockPath, []byte(socket), 0o644)
 	bin, err := e.hubBinary()
@@ -128,9 +126,11 @@ func TestCompatibleHubUnitsMigrateLegacyEnvironmentDropinsAndSocket(t *testing.T
 		t.Fatalf("canonical socket unexpected: %v\n%s", err, string(b))
 	}
 	if units, err := e.compatibleHubUnits(); err != nil || units.Legacy() {
-		t.Fatalf("alias symlink rejected or still legacy: %+v %v", units, err)
+		t.Fatalf("post-migration state still legacy: %+v %v", units, err)
 	}
-	os.Remove(svcPath)
+	if _, err := os.Lstat(svcPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy unit path %s still exists after migration: %v", svcPath, err)
+	}
 	os.WriteFile(svcPath, []byte("independent"), 0o644)
 	if _, err := e.compatibleHubUnits(); err == nil {
 		t.Fatal("independent service families were accepted")

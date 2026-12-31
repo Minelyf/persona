@@ -448,9 +448,12 @@ func migrateExistingNodeService(e *env, oldFile string) (string, error) {
 		if err := migrateSystemdDropins(oldFile, canonicalFile, oldName, nodeUnitName); err != nil {
 			return "", err
 		}
-		content := strings.ReplaceAll(string(raw), oldName, nodeUnitName)
+		if err := migrateNodeCompatDropin(e, oldFile, canonicalFile, oldName); err != nil {
+			return "", err
+		}
+		content := scrubLegacySystemdUnit(string(raw), oldName, nodeUnitName)
 		content = rewriteLegacyNodeUnitExec(e, content)
-		if err := os.WriteFile(canonicalFile, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(canonicalFile, []byte(content), fileModeOrDefault(oldFile, 0o644)); err != nil {
 			return "", err
 		}
 		rollback := func(step []string, out string, cause error) error {
@@ -469,7 +472,7 @@ func migrateExistingNodeService(e *env, oldFile string) (string, error) {
 		}
 		_ = os.Remove(oldFile)
 		_ = os.RemoveAll(oldFile + ".d")
-		_ = os.Symlink(nodeUnitName, oldFile)
+		rewriteSiblingSystemdUnits(filepath.Dir(canonicalFile), oldName, nodeUnitName)
 		_, _ = e.systemctl("daemon-reload")
 		fmt.Fprintf(e.stdout, "Migrated node service %s -> %s.\n", oldName, nodeUnitName)
 		return canonicalFile, nil
@@ -484,7 +487,7 @@ func migrateExistingNodeService(e *env, oldFile string) (string, error) {
 			return "", err
 		}
 		content := rewriteLegacyNodePlist(e, string(raw), oldLabel, nodeLabel)
-		if err := os.WriteFile(canonicalFile, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(canonicalFile, []byte(content), fileModeOrDefault(oldFile, 0o644)); err != nil {
 			return "", err
 		}
 		domain := "gui/" + strconv.Itoa(e.uid)
@@ -513,8 +516,30 @@ func rewriteLegacyNodeUnitExec(e *env, content string) string {
 	return content
 }
 
+// migrateNodeCompatDropin preserves Persona's 90-persona-compat.conf drop-in (when present on the legacy node unit),
+// rewriting unit-name references and any legacy daemon ExecStart path to canonical personad so an operator unit whose
+// Persona [Service] block or PATH lives in 90-persona-compat.conf starts cleanly after migration.
+func migrateNodeCompatDropin(e *env, oldFile, canonicalFile, oldName string) error {
+	oldDropin := filepath.Join(oldFile+".d", "90-persona-compat.conf")
+	data, err := os.ReadFile(oldDropin)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	text := scrubLegacySystemdUnit(string(data), oldName, nodeUnitName)
+	text = rewriteLegacyNodeUnitExec(e, text)
+	newDropin := filepath.Join(canonicalFile+".d", "90-persona-compat.conf")
+	if err := os.MkdirAll(filepath.Dir(newDropin), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(newDropin, []byte(text), fileModeOrDefault(oldDropin, 0o644))
+}
+
 func rewriteLegacyNodePlist(e *env, content, oldLabel, newLabel string) string {
 	content = strings.Replace(content, "<string>"+oldLabel+"</string>", "<string>"+newLabel+"</string>", 1)
+	content = scrubLegacyPlistEnv(content)
 	legacyBin := filepath.Join(e.personaDir(), "bin", e.exeName(legacyNodeBinary))
 	canonicalBin := e.canonicalPersonadBin()
 	if fileExists(canonicalBin) {

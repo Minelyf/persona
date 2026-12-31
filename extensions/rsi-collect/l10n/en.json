@@ -1,5 +1,6 @@
 {
   "name": "Trace Collector",
+  "description": "Collect troubleshooting traces from selected group chats, including messages and tool calls. Redact detected credentials and archive traces on demand or on a schedule for later review.",
   "configuration": {
     "domain": {
       "title": "Archive domain",

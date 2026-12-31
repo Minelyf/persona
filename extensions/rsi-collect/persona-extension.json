@@ -3,7 +3,7 @@
   "id": "rsi-collect",
   "name": "Trace收集器",
   "version": "0.1.0",
-  "description": "Archive troubleshooting logs from selected group chats after redacting credentials.",
+  "description": "收集指定群聊的排障轨迹（Trace），包括对话和工具调用。对识别出的密钥等凭据脱敏后，可手动或定时归档，方便复盘。",
   "icon": "assets/icon.png",
   "publisher": "nwverse",
   "tags": [

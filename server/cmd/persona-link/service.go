@@ -324,7 +324,7 @@ func install(e *env, args []string) error {
 		oldName := filepath.Base(existingUnit)
 		_ = os.Remove(existingUnit)
 		_ = os.RemoveAll(existingUnit + ".d")
-		_ = os.Symlink(unitName, existingUnit)
+		rewriteSiblingSystemdUnits(filepath.Dir(unit), oldName, unitName)
 		_, _ = e.systemctl("daemon-reload")
 		fmt.Fprintf(e.stdout, "Migrated link service %s -> %s.\n", oldName, unitName)
 	}

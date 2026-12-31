@@ -26,7 +26,8 @@ const (
 type Book struct {
 	mu       sync.Mutex
 	writeGen uint64
-	byTodo   map[string]*assistantwire.RolePipeline
+	// byTodo and coldByTodo hold only documents returned by Clone; copyCached depends on it.
+	byTodo map[string]*assistantwire.RolePipeline
 	// coldByTodo caches immutable pipelines loaded for non-resident (cold) to-dos; bounded to avoid
 	// unbounded growth over large archives.
 	coldByTodo map[string]*assistantwire.RolePipeline
@@ -43,7 +44,7 @@ func (b *Book) Cached(todoID string) *assistantwire.RolePipeline {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if p := b.byTodo[todoID]; p != nil {
-		return Clone(p)
+		return copyCached(p)
 	}
 	return nil
 }
@@ -150,9 +151,9 @@ func (b *Book) CachedManyWithGen(ids []string) (map[string]*assistantwire.RolePi
 		}
 		seen[id] = struct{}{}
 		if p := b.byTodo[id]; p != nil {
-			loaded[id] = Clone(p)
+			loaded[id] = copyCached(p)
 		} else if p := b.coldByTodo[id]; p != nil {
-			loaded[id] = Clone(p)
+			loaded[id] = copyCached(p)
 		} else if _, knownAbsent := b.absent[id]; !knownAbsent {
 			missing = append(missing, id)
 		}
@@ -245,7 +246,7 @@ func (b *Book) StartingFor(todoID string) bool {
 func (b *Book) Outstanding() map[string]*assistantwire.RolePipeline {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Outstanding(b.byTodo)
+	return outstanding(b.byTodo, copyCached)
 }
 
 // PersonalTurnIDs lists cached pipelines with a live personal Agent turn.

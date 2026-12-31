@@ -40,8 +40,7 @@ if [ "$(uname -s)" = Linux ]; then
   UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   UNIT_FILE="$UNIT_DIR/$UNIT"
   CANONICAL_FILE="$UNIT_DIR/$CANONICAL_UNIT"
-  case "${1:-install}" in
-    install)
+  install_linux_node() {
       [ -x "$BIN" ] || { echo "no $BIN: deploy this machine first (scripts/deploy/deploy.sh)" >&2; exit 1; }
       mkdir -p "$UNIT_DIR" "$ROOT"
       # OOMPolicy= exists for services from systemd 243; omit on older releases.
@@ -54,16 +53,73 @@ if [ "$(uname -s)" = Linux ]; then
         LEGACY_UNIT="$LEGACY_BASE.service"
         LEGACY_FILE="$UNIT_DIR/$LEGACY_UNIT"
         # Preserve legacy unit content and custom drop-ins (*.service.d/*.conf) into persona-node.service,
-        # rewrite references to the legacy unit name, and apply canonical ExecStart/Environment via 90-persona-compat.conf.
+        # scrub legacy unit references, known service env names, and daemon binary paths, and apply canonical
+        # ExecStart/Environment via 90-persona-compat.conf.
         _MIGRATE_SRC="$LEGACY_FILE" _MIGRATE_DST="$CANONICAL_FILE" _MIGRATE_OLD="$LEGACY_BASE" _MIGRATE_NEW="$CANONICAL_BASE" python3 - <<'PY'
-import os
+import os, re, shlex
 from pathlib import Path
 src = Path(os.environ['_MIGRATE_SRC'])
 dst = Path(os.environ['_MIGRATE_DST'])
 old_base = os.environ['_MIGRATE_OLD']
 new_base = os.environ['_MIGRATE_NEW']
-def rewrite(text):
-    return text.replace(old_base + '.service', new_base + '.service')
+legacy_prefix = os.environ.get('_PERSONA_LEGACY_PREFIX', '')
+legacy_daemon_bin = os.environ.get('_PERSONA_LEGACY_DAEMON_BIN', '')
+legacy_link_bin = os.environ.get('_PERSONA_LEGACY_LINK_BIN', '')
+known_env_suffixes = ('HOME', 'HUB_EDGE', 'HUB_SOCKET', 'SPLIT_PROGRAMS', 'LOCAL_NODE', 'NODE_PREVENT_IDLE_SLEEP')
+def replace_unit_token(text, old_token, new_token):
+    return re.sub(r'(?<![A-Za-z0-9_.@-])' + re.escape(old_token) + r'(?![A-Za-z0-9_.@-])', new_token, text)
+def scrub(text):
+    text = replace_unit_token(text, old_base + '.service', new_base + '.service')
+    env_pairs = [(legacy_prefix + s, 'PERSONA_' + s) for s in known_env_suffixes] if legacy_prefix else []
+    bin_pairs = []
+    if legacy_daemon_bin:
+        bin_pairs.append((legacy_daemon_bin, 'personad'))
+    if legacy_link_bin:
+        bin_pairs.append((legacy_link_bin, 'persona-link'))
+    present_canonical = set()
+    lines = text.splitlines(keepends=True)
+    for raw in lines:
+        stripped = raw.strip()
+        key, sep, val = stripped.partition('=')
+        if sep and key.strip() == 'Environment':
+            for _, new_k in env_pairs:
+                if re.search(r'(?:^|[\s"\'])' + re.escape(new_k) + r'=', val):
+                    present_canonical.add(new_k)
+    out = []
+    section = ''
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith('['):
+            section = stripped
+            out.append(raw)
+            continue
+        if section == '[Service]' and '=' in stripped and not stripped.startswith(('#', ';')):
+            nl = '\r\n' if raw.endswith('\r\n') else ('\n' if raw.endswith('\n') else '')
+            body = raw[:-len(nl)] if nl else raw
+            kpart, _, vpart = body.partition('=')
+            kname = kpart.strip()
+            if kname == 'Environment' and env_pairs:
+                drop_line = False
+                for old_k, new_k in env_pairs:
+                    if re.search(r'(?:^|[\s"\'])' + re.escape(old_k) + r'=', vpart):
+                        try:
+                            entries = shlex.split(vpart)
+                        except ValueError:
+                            entries = []
+                        if len(entries) == 1 and entries[0].startswith(old_k + '=') and new_k in present_canonical:
+                            drop_line = True
+                            break
+                        vpart = re.sub(r'(^|[\s"\'])' + re.escape(old_k) + r'(?==)', lambda m, nk=new_k: m.group(1) + nk, vpart)
+                        present_canonical.add(new_k)
+                if drop_line:
+                    continue
+                raw = kpart + '=' + vpart + nl
+            elif kname == 'ExecStart' and bin_pairs:
+                for old_b, new_b in bin_pairs:
+                    vpart = re.sub(r'(/bin/)' + re.escape(old_b) + r'(?=[\s"\']|$)', r'\1' + new_b, vpart)
+                raw = kpart + '=' + vpart + nl
+        out.append(raw)
+    return ''.join(out)
 old_d = src.with_name(src.name + '.d')
 new_d = dst.with_name(dst.name + '.d')
 if old_d.is_dir():
@@ -73,9 +129,11 @@ if old_d.is_dir():
             continue
         target = new_d / conf.name
         if not target.exists():
-            target.write_text(rewrite(conf.read_text()))
+            target.write_text(scrub(conf.read_text()))
+            os.chmod(target, conf.stat().st_mode & 0o777)
 if src.exists():
-    dst.write_text(rewrite(src.read_text()))
+    dst.write_text(scrub(src.read_text()))
+    os.chmod(dst, src.stat().st_mode & 0o777)
 PY
         TARGET_FILE="$CANONICAL_FILE.d/90-persona-compat.conf"
         mkdir -p "$(dirname "$TARGET_FILE")"
@@ -136,14 +194,44 @@ UN
         systemctl --user enable --now "$CANONICAL_UNIT" || rollback_legacy_node
         rm -f "$LEGACY_FILE"
         rm -rf "$LEGACY_FILE.d"
-        ln -s "$CANONICAL_UNIT" "$LEGACY_FILE"
+        # After canonical activation succeeds, rewrite sibling user units referencing the legacy node unit
+        # (e.g. After=<legacy>.service) to the canonical unit without leaving a legacy symlink behind.
+        _REWRITE_DIR="$UNIT_DIR" _REWRITE_OLD="$LEGACY_UNIT" _REWRITE_NEW="$CANONICAL_UNIT" python3 - <<'PY'
+import os, re
+from pathlib import Path
+unit_dir = Path(os.environ['_REWRITE_DIR'])
+old_unit, new_unit = os.environ['_REWRITE_OLD'], os.environ['_REWRITE_NEW']
+dep_key = re.compile(r'^(\s*(?:After|Before|Wants|Requires|BindsTo|PartOf|Requisite|Upholds|Conflicts|Service)\s*=)(.*)$')
+def replace_unit_token(val, old_token, new_token):
+    return re.sub(r'(?<![A-Za-z0-9_.@-])' + re.escape(old_token) + r'(?![A-Za-z0-9_.@-])', new_token, val)
+def rewrite_deps(text):
+    out = []
+    for line in text.splitlines(keepends=True):
+        m = dep_key.match(line)
+        if m:
+            line = m.group(1) + replace_unit_token(m.group(2), old_unit, new_unit) + line[len(m.group(0)):]
+        out.append(line)
+    return ''.join(out)
+for other in sorted(unit_dir.glob('*.service')):
+    if other.name in (old_unit, new_unit) or other.is_symlink():
+        continue
+    try:
+        mode = other.lstat().st_mode & 0o777
+        text = other.read_text()
+    except OSError:
+        continue
+    updated = rewrite_deps(text)
+    if updated != text:
+        other.write_text(updated)
+        os.chmod(other, mode)
+PY
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         # Without linger the user's services stop when the last session ends (and do not start at boot).
         loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q yes ||
           echo "note: run 'sudo loginctl enable-linger $(id -un)' so it keeps running with nobody logged in" >&2
         echo "migrated $LEGACY_UNIT -> $CANONICAL_UNIT"
         echo "installed $CANONICAL_UNIT"
-        exit 0
+        return 0
       fi
       if [ -f "$CANONICAL_FILE" ]; then
         # Preserve an existing unit file (operator EnvironmentFile, credentials) via a pure [Service] drop-in.
@@ -195,14 +283,27 @@ UN
       # Without linger the user's services stop when the last session ends (and do not start at boot).
       loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q yes ||
         echo "note: run 'sudo loginctl enable-linger $(id -un)' so it keeps running with nobody logged in" >&2
-      echo "installed $CANONICAL_UNIT" ;;
+      echo "installed $CANONICAL_UNIT"
+  }
+  case "${1:-install}" in
+    install)
+      install_linux_node ;;
     restart)
-      if systemctl --user is-enabled "$UNIT" >/dev/null 2>&1; then systemctl --user restart "$UNIT" && echo "restarted $UNIT"; fi ;;
+      if [ -n "$LEGACY_BASE" ] && [ -x "$BIN" ]; then
+        install_linux_node
+      elif systemctl --user is-enabled "$UNIT" >/dev/null 2>&1; then
+        systemctl --user restart "$UNIT" && echo "restarted $UNIT"
+      fi ;;
     restart-idle)
       # The node only: a signal to the whole unit would reach the conversations' claude processes too.
       # --kill-who=: systemd before 252 knows no other name (--kill-whom= is 252's), and later ones still read it.
       if systemctl --user is-active --quiet "$UNIT"; then
         systemctl --user kill -s HUP --kill-who=main "$UNIT" && echo "$UNIT restarts once no conversation is busy"
+        if [ -n "$LEGACY_BASE" ]; then
+          echo "note: $UNIT is active under a legacy service name; run 'scripts/deploy/node-launchd.sh restart' (or 'install') when idle to migrate to $CANONICAL_UNIT" >&2
+        fi
+      elif [ -n "$LEGACY_BASE" ] && [ -x "$BIN" ]; then
+        install_linux_node
       fi ;;
     uninstall)
       systemctl --user disable --now "$UNIT" 2>/dev/null || true
@@ -234,8 +335,7 @@ CANONICAL_PLIST="$HOME/Library/LaunchAgents/$CANONICAL_LABEL.plist"
 # claude may not start in time (#5944). It grants no privacy (TCC) permission. `personad node doctor --fix` adds it to
 # a plist written before.
 DOMAIN="gui/$(id -u)"
-case "${1:-install}" in
-  install)
+install_darwin_node() {
     [ -x "$BIN" ] || { echo "no $BIN: deploy this machine first (scripts/deploy/deploy.sh)" >&2; exit 1; }
     mkdir -p "$HOME/Library/LaunchAgents" "$ROOT"
     cat > "$CANONICAL_PLIST.new" <<PL
@@ -254,9 +354,9 @@ case "${1:-install}" in
   <key>StandardErrorPath</key><string>$(xml_escape "$ROOT/node-attach.log")</string>
 </dict></plist>
 PL
-    python3 - "$CANONICAL_PLIST" "$PLIST" "${_PERSONA_LEGACY_HOME_KEY:-}" <<'PY'
+    python3 - "$CANONICAL_PLIST" "$PLIST" "${_PERSONA_LEGACY_PREFIX:-}" <<'PY'
 import os, plistlib, sys
-target_path, source_path, legacy_home = sys.argv[1:4]
+target_path, source_path, legacy_prefix = sys.argv[1:4]
 with open(target_path + '.new', 'rb') as source:
     updated = plistlib.load(source)
 existing_path = source_path if os.path.exists(source_path) else target_path
@@ -264,8 +364,14 @@ if os.path.exists(existing_path):
     with open(existing_path, 'rb') as source:
         original = plistlib.load(source)
     values = dict(original.get('EnvironmentVariables') or {})
-    if legacy_home and legacy_home in values:
-        del values[legacy_home]
+    if legacy_prefix:
+        for suffix in ('HOME', 'NODE_PREVENT_IDLE_SLEEP', 'HUB_EDGE', 'HUB_SOCKET', 'SPLIT_PROGRAMS', 'LOCAL_NODE'):
+            old_k = legacy_prefix + suffix
+            new_k = 'PERSONA_' + suffix
+            if old_k in values:
+                if new_k not in values:
+                    values[new_k] = values[old_k]
+                del values[old_k]
     values.update(updated['EnvironmentVariables'])
     original.update(updated)
     original['EnvironmentVariables'] = values
@@ -295,11 +401,26 @@ PY
       launchctl bootout "$DOMAIN/$CANONICAL_LABEL" 2>/dev/null || true
       launchctl bootstrap "$DOMAIN" "$CANONICAL_PLIST"
       echo "installed $CANONICAL_LABEL"
-    fi ;;
+    fi
+}
+case "${1:-install}" in
+  install)
+    install_darwin_node ;;
   restart)
-    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then launchctl kickstart -k "$DOMAIN/$LABEL" && echo "restarted $LABEL"; fi ;;
+    if [ -n "$LEGACY_LABEL" ] && [ -x "$BIN" ]; then
+      install_darwin_node
+    elif launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+      launchctl kickstart -k "$DOMAIN/$LABEL" && echo "restarted $LABEL"
+    fi ;;
   restart-idle)
-    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then launchctl kill SIGHUP "$DOMAIN/$LABEL" && echo "$LABEL restarts once no conversation is busy"; fi ;;
+    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+      launchctl kill SIGHUP "$DOMAIN/$LABEL" && echo "$LABEL restarts once no conversation is busy"
+      if [ -n "$LEGACY_LABEL" ]; then
+        echo "note: $LABEL is active under a legacy launchd label; run 'scripts/deploy/node-launchd.sh restart' (or 'install') when idle to migrate to $CANONICAL_LABEL" >&2
+      fi
+    elif [ -n "$LEGACY_LABEL" ] && [ -x "$BIN" ]; then
+      install_darwin_node
+    fi ;;
   uninstall)
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     rm -f "$PLIST" "$ROOT/node-attach.sock"

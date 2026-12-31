@@ -65,12 +65,15 @@ func (st *memOwnerDropStore) ListTodoDecisions(_ context.Context, todoID string,
 	return rows, nil
 }
 
-func syntheticInvestigationDeadlockTask(t *testing.T, st Store, makeStale bool, findings []investigationFinding) (*Service, *fakeHub, Todo, *investigationFindings) {
+func syntheticInvestigationDeadlockTask(t *testing.T, st Store, makeStale bool, findings []investigationFinding, doneWhen ...string) (*Service, *fakeHub, Todo, *investigationFindings) {
 	t.Helper()
 	ctx := context.Background()
 	s, f := newQuietServiceOn(t, st)
 	holdDigest(s)
-	raw := json.RawMessage(`{"tasks":[{"title":"Audit script credential hygiene","prompt":"Scan helper scripts and report any issues.","goal":"Audit report delivered","done_when":["Audit report delivered"],"expect_minutes":30,"machine":"box","cwd":"/code/app","readonly":true,"multi_issue_report":true}]}`)
+	if len(doneWhen) == 0 {
+		doneWhen = []string{"Audit report delivered"}
+	}
+	raw := json.RawMessage(fmt.Sprintf(`{"tasks":[{"title":"Audit script credential hygiene","prompt":"Scan helper scripts and report any issues.","goal":"Audit report delivered","done_when":%s,"expect_minutes":30,"machine":"box","cwd":"/code/app","readonly":true,"multi_issue_report":true}]}`, mustJSON(doneWhen)))
 	if _, err := s.toolTaskPlan(ctx, "conv1", raw); err != nil {
 		t.Fatal(err)
 	}
@@ -350,6 +353,60 @@ func TestTaskScopeInvestigationDeadlockBreakAndEstimateDueGuard(t *testing.T) {
 		}
 		if closed := todoNow(s, todo.ID); closed.DoneAt == nil || closed.Supervision.State != todobook.ReviewAccepted {
 			t.Fatalf("task did not close cleanly: done_at=%v state=%q", closed.DoneAt, closed.Supervision.State)
+		}
+	})
+
+	t.Run("done_evidence_shares_last_criterion_slot", func(t *testing.T) {
+		findings := []investigationFinding{
+			{ID: "usage", Summary: "Usage text needs review", Next: "Check the usage examples", Source: "audit#usage"},
+			{ID: "flags", Summary: "Flag list needs review", Next: "Compare documented flags with help output", Source: "audit#flags"},
+		}
+		initial := []string{"Audit report delivered", "Scripts listed", "Inputs listed", "Outputs listed", "References checked"}
+		s, _, todo, report := syntheticInvestigationDeadlockTask(t, nil, true, findings, initial...)
+		if !reflect.DeepEqual(todo.Supervision.DoneWhen, initial) {
+			t.Fatalf("expected five initial criteria, got %v", todo.Supervision.DoneWhen)
+		}
+		before, ok := s.tbriefs.OfTodo(s, todo.ID)
+		if !ok || before.EstimateDueAt.IsZero() {
+			t.Fatal("expected an estimate deadline before review")
+		}
+
+		const usageEvidence = "Both examples match the usage text."
+		const flagsEvidence = "All documented flags appear in the help output."
+		if _, err := confirmTestFindings(s, todo.ID, report.Version,
+			findingDisposition{ID: findings[0].ID, Done: usageEvidence},
+			findingDisposition{ID: findings[1].ID, Done: flagsEvidence},
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		// Read back the ledger through its storage format, including the finding-only binding.
+		ledger := todoNow(s, todo.ID).Supervision
+		if ledger == nil {
+			t.Fatal("missing supervision after review")
+		}
+		saved := todobook.DecodeSupervision(ledger.Row(todo.ID))
+		if saved == nil || saved.Investigation == nil {
+			t.Fatal("missing investigation after review")
+		}
+		if want := append(initial, findings[0].Next); !reflect.DeepEqual(saved.DoneWhen, want) || len(saved.Criteria) != len(want) {
+			t.Fatalf("expected only the first action to fill the last slot, got %v and %d criteria", saved.DoneWhen, len(saved.Criteria))
+		}
+		c := saved.Criteria[len(initial)]
+		if c.Criterion != findings[0].Next || c.State != "met" || c.Evidence != usageEvidence || !strings.HasPrefix(c.By, "supervisor:") {
+			t.Fatalf("last criterion missing supervisor evidence: %+v", c)
+		}
+		got := saved.Investigation
+		if got.Stale || got.Confirmed != report.Version || len(got.Items) != 2 {
+			t.Fatalf("expected both findings confirmed: %+v", got)
+		}
+		first, second := got.Items[0].Disposition, got.Items[1].Disposition
+		if first.ID != findings[0].ID || first.DoneScoped || first.Done != usageEvidence ||
+			second.ID != findings[1].ID || !second.DoneScoped || second.Done != flagsEvidence {
+			t.Fatalf("unexpected evidence bindings: %+v and %+v", first, second)
+		}
+		if after, ok := s.tbriefs.OfTodo(s, todo.ID); !ok || !after.EstimateDueAt.Equal(before.EstimateDueAt) {
+			t.Fatalf("estimate deadline changed from %v to %v", before.EstimateDueAt, after.EstimateDueAt)
 		}
 	})
 

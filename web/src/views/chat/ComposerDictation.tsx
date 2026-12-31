@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useState, type RefObject } from "react";
+import { Suspense, useEffect, useState, type RefObject } from "react";
+import { PartBoundary } from "../LazyPart";
+import { lazyPage } from "../../lib/lazy-page";
 import { t } from "../../i18n";
 import { countUse } from "../../lib/ui-placement-activation";
 import { hubDictationAvailable, useDictationConfig, warmDictationConfig } from "../../lib/dictation-config";
@@ -7,8 +9,8 @@ import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { Icon } from "../../ui/icons";
 import type { InlineMentionInputHandle } from "./InlineMentionInput";
 
-const load = () => import("./DictationBar");
-const Bar = lazy(() => load().then(m => ({ default: m.DictationBar })));
+const Bar = lazyPage(() => import("./DictationBar").then(m => m.DictationBar), { listed: false });
+const warmBar = () => void Bar.preload().catch(() => {});
 const desktopSupport = new WeakMap<object, boolean>();
 function desktopDictationSupported(bridge: NonNullable<Window["personaDesktop"]>) {
   const cached = desktopSupport.get(bridge);
@@ -62,10 +64,13 @@ export function ComposerDictation({ className, draft, onActive, autoStart = fals
   }, [manager, defaultId]);
   useEffect(() => () => onActive(false), [onActive]);
   if (session) {
+    const done = () => { setSession(null); onActive(false); };
     return (
-      <Suspense fallback={<div data-dictation-control className="h-composer-tool flex-1" />}>
-        <Bar draft={draft} doc={session.doc} selection={session.selection} onDone={() => { setSession(null); onActive(false); }} onPhase={onActive} />
-      </Suspense>
+      <PartBoundary requested onUnavailable={done}>
+        <Suspense fallback={<div data-dictation-control className="h-composer-tool flex-1" />}>
+          <Bar draft={draft} doc={session.doc} selection={session.selection} onDone={done} onPhase={onActive} />
+        </Suspense>
+      </PartBoundary>
     );
   }
   if (!dictationAvailable()) return null;
@@ -76,8 +81,8 @@ export function ComposerDictation({ className, draft, onActive, autoStart = fals
       className={className}
       title={t("chat-composer.dictate")}
       aria-label={t("chat-composer.dictate")}
-      onMouseEnter={() => void load()}
-      onPointerDown={() => void load()}
+      onMouseEnter={warmBar}
+      onPointerDown={warmBar}
       onMouseDown={e => e.preventDefault()}
       onClick={() => {
         if (!session) countUse("module/voice/dictation");

@@ -2,8 +2,8 @@ package assistant
 
 import (
 	"context"
-	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -52,29 +52,15 @@ func (s *Service) muted(machineID, sessionID string) bool {
 	return s.mutedAs(machineID, sessionID, space)
 }
 
-// mutedAs is muted for a machine under the id the apps know, its session in space (empty: none known).
+// mutedAs is muted for a machine under the id the apps know, its session in space (empty: none known). The decision
+// itself lives in fleetinventory.MutedAs over the snapshot loadMutes copies under mutesMu.
 func (s *Service) mutedAs(machineID, sessionID, space string) bool {
 	p := s.loadMutes(context.Background())
-	if len(p.Sessions) == 0 && len(p.Spaces) == 0 {
-		return false
-	}
-	key := machineID + "/" + sessionID
-	if slices.Contains(p.Sessions, key) {
-		return true
-	}
-	if slices.Contains(p.Allowed, key) { // turned back on inside a muted space
-		return false
-	}
-	return space != "" && slices.Contains(p.Spaces, machineID+"/"+space)
+	return fleetinventory.MutedAs(p.Sessions, p.Spaces, p.Allowed, machineID, sessionID, space)
 }
 
 // mutedSessions are those of list whose pushes are off (the manager opens no card for them).
 func (s *Service) mutedSessions(mid string, list []proto.Session) []string {
-	out := []string{}
-	for _, sess := range list {
-		if s.mutedAs(mid, sess.SessionID, sess.SpaceName) {
-			out = append(out, sess.SessionID)
-		}
-	}
-	return out
+	p := s.loadMutes(context.Background())
+	return fleetinventory.MutedSessions(p.Sessions, p.Spaces, p.Allowed, mid, list)
 }

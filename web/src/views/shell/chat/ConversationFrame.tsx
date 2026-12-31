@@ -1,10 +1,11 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy } from "../../LazyPart";
+import { Suspense, type ReactNode } from "react";
 import { useSidebarDerivedNav } from "../../../lib/labs";
 import type { AssistantInfo, Session } from "../../../lib/types";
 import type { ProjectedConversationChrome } from "../../chat/conversation-chrome-placements";
 import { ConversationTopicsSlot, type ConversationTopicsSlotProps } from "../../chat/ConversationTopicsSlot";
 
-const SessionRelationBar = lazy(() => import("../../chat/SessionRelationBar").then((m) => ({ default: m.SessionRelationBar })));
+const SessionRelationBar = lazy(() => import("../../chat/SessionRelationBar").then((m) => m.SessionRelationBar));
 
 /** The header and the embedded chat share the same projected chrome. Background folding is the default in the stream. */
 export function ConversationFrame({

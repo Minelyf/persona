@@ -1,3 +1,5 @@
+import { lazyPart, PartBoundary } from "../../LazyPart";
+import { lazyPage } from "../../../lib/lazy-page";
 import { countUse, withUse } from "../../../lib/ui-placement-activation";
 import { conversationDeletionScope, conversationKeyDeleted } from "../../../lib/conversation-deleted";
 import { ephemeralChat, expiredChat } from "../../../lib/ephemeral-chat";
@@ -28,7 +30,6 @@ import { isLoopDraft, LOOP_TEXT } from "../../../lib/loop-command";
 import { credentialOwner } from "../../../lib/api";
 import { registerSignInPreserver } from "../../../lib/sign-in-preservation";
 import { baseName } from "../../../lib/format";
-import { lazyPage } from "../../../lib/lazy-page";
 import { onDemand } from "../../../lib/on-demand";
 import { enterSends, hasFinePointer, PHONE, useMedia } from "../../../lib/viewport";
 import { focusTaken } from "../../../lib/dock-focus";
@@ -97,12 +98,12 @@ import { t } from "../../../i18n";
 import type { ComposerAction } from "../../../core/module-host";
 
 // The + / @ panel loads on picker intent.
-const ComposerPanel = lazyPage(() => import("./ComposerPanel").then((m) => m.ComposerPanel));
-const AssistantComposerPanel = lazyPage(() => import("../../chat/AssistantComposerPanel").then((m) => m.AssistantComposerPanel));
+const ComposerPanel = lazyPart(() => import("./ComposerPanel").then((m) => m.ComposerPanel), true);
+const AssistantComposerPanel = lazyPart(() => import("../../chat/AssistantComposerPanel").then((m) => m.AssistantComposerPanel), true);
 // Promoted + menu shortcuts stay lazy so chat-composerpanel keys never enter client-early.
-const ComposerPinnedTool = lazyPage(() => import("./ComposerPinnedTool").then((m) => m.ComposerPinnedTool));
+const ComposerPinnedTool = lazyPart(() => import("./ComposerPinnedTool").then((m) => m.ComposerPinnedTool));
 // The quote tray and its labels only load for a draft that has a quote or comment.
-const QuoteBars = lazyPage(() => import("../../chat/ComposerQuoteBars").then((m) => m.QuoteBars));
+const QuoteBars = lazyPart(() => import("../../chat/ComposerQuoteBars").then((m) => m.QuoteBars), true);
 // What a /loop draft will do, in words, loads with the first such draft.
 const loopHintModule = onDemand(() => import("../../../lib/loop-hint"));
 const composerOverlays = onDemand(() => import("../../chat/ComposerOverlays"));
@@ -112,7 +113,8 @@ const loadImageScale = () => (imageScaleMod ??= import("../../../lib/image-scale
   imageScaleMod = undefined;
   throw error;
 }));
-const ComposerOverlay = lazyPage(() => loadComposerOverlays().then((m) => m.ComposerOverlay));
+const ComposerOverlay = lazyPart(() => loadComposerOverlays().then((m) => m.ComposerOverlay),
+  (props) => "value" in props || "imageStage" in props || "confirm" in props);
 const preloadComposerOverlay = () => void ComposerOverlay.preload().catch(() => {});
 const preloadImagePipeline = () => {
   preloadComposerOverlay();
@@ -120,9 +122,9 @@ const preloadImagePipeline = () => {
 };
 const SlashSkillEntry = lazyPage(() => import("../../chat/SlashSkillView").then((m) => m.SlashSkillEntry));
 // Skill-aware history labels are needed only when recall search opens, not on the first screen.
-const HistorySearch = lazyPage(() => import("../../chat/HistorySearch").then((m) => m.HistorySearch));
+const HistorySearch = lazyPart(() => import("../../chat/HistorySearch").then((m) => m.HistorySearch), true);
 // The shared picker shell is already idle-preloaded with @. Load slash-specific rows when the user types /.
-const SlashPalette = lazyPage(() => import("../../chat/SlashPalette").then((m) => m.SlashPalette));
+const SlashPalette = lazyPart(() => import("../../chat/SlashPalette").then((m) => m.SlashPalette), true);
 /** How long "Not sent yet" stays under the box after Enter was pressed while blocked. */
 const NUDGE_MS = 4000;
 
@@ -1683,7 +1685,7 @@ function ComposerBody({
           {slashSkillActive ? (
             <OverlayBoundary open onClose={closeSlash} fallback={commandPalette()}>
               <Suspense fallback={commandPalette()}>
-                <SlashSkillEntry {...slashProps} />
+                <PartBoundary fallback={commandPalette()}><SlashSkillEntry {...slashProps} /></PartBoundary>
               </Suspense>
             </OverlayBoundary>
           ) : commandPalette()}

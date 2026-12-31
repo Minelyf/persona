@@ -5,15 +5,16 @@
 // the pointer resting on the label, keyboard focus or a click; a click keeps it until a press elsewhere, Escape, a scroll or
 // another click. On a phone the label opens and folds the card under the bubble, in the chat's flow (the shared fold,
 // DESIGN_SYSTEM 3.10.1). The card's words load on first use.
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { DisclosureBody } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 
 const loadPanel = () => import("./SideRequestPanel");
-const SideRequestPanel = lazy(loadPanel);
-const SideRequestNote = lazy(() => loadPanel().then((m) => ({ default: m.SideRequestNote })));
+const SideRequestPanel = lazy(() => loadPanel().then((m) => m.default));
+const SideRequestNote = lazy(() => loadPanel().then((m) => m.SideRequestNote));
 
 /** How long the pointer rests on the label before the card shows, so a pointer passing over the chat doesn't flash it. */
 const HOVER_MS = 250;
@@ -66,7 +67,7 @@ export function SideRequestLabel({ note }: { note: string }) {
   const rest = (on: boolean) => {
     clearTimeout(timer.current);
     if (!on) return setHover(false);
-    void loadPanel();
+    void loadPanel().catch(() => {});
     timer.current = setTimeout(() => setHover(true), HOVER_MS);
   };
   return (

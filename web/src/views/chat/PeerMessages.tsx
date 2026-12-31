@@ -1,6 +1,7 @@
 // PeerMessage and LoopTick: rare non-plain user messages (teammate messages and /loop ticks) kept in their own
 // after-paint chunk so FoldedReport and their rendering code stay off the first screen.
-import { lazy, Suspense } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense } from "react";
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { withoutCutMark } from "../../lib/tool-detail-reads";

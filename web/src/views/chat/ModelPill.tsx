@@ -638,9 +638,9 @@ export const AssistantModelPill = memo(function AssistantModelPill({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
   }, [shown, mid, scope]);
   const preloadPanel = useCallback(() => {
-    void AssistantModelPanel.preload();
+    void AssistantModelPanel.preload().catch(() => {});
     if (mid) {
-      void import("../../lib/execution").then((m) => void m.readExecutionCatalog(mid, "assistant").catch(() => {}));
+      void import("../../lib/execution").then((m) => m.readExecutionCatalog(mid, "assistant")).catch(() => {});
     }
   }, [mid]);
   if (!mid) return null;

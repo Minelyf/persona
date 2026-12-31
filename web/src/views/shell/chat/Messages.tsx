@@ -1,7 +1,8 @@
 // Messages that are not plain bubbles (iOS MergedUserBubble / PeerMessage / LoopTickRow): a finished exchange's several
 // messages in one bubble, a message another Claude session sent, and a /loop waking the agent again.
+import { lazy } from "../../LazyPart";
 import { openTask } from "../../../lib/handoff";
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
 import { clock } from "../../../lib/format";
 import { splitQuotes } from "../../../lib/drafts";
 import { isApprovalResult, parseInjected, taskOfInjected } from "../../../lib/injected";

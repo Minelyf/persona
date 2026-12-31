@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/authrelay"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -854,7 +855,7 @@ func (s *Service) loadedWorkReport(ctx context.Context) *WorkReport {
 		s.work.mu.Unlock()
 		return r
 	}
-	r.Sessions = agentdelivery.CollectWorkReportSessions(s.work.entries, r.On, workShown, transientReported)
+	r.Sessions = agentdelivery.CollectWorkReportSessions(s.work.entries, r.On, fleetview.WorkShown, fleetview.TransientReported)
 	s.work.mu.Unlock()
 	r.Sessions = agentdelivery.FinalizeWorkReportSessions(r.Sessions, func(sw SessionWork) bool {
 		return s.staleRuntimeExternalWork(sw.MachineID, sw.SessionID, sw.Work)

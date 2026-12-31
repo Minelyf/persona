@@ -449,23 +449,16 @@ func TestFleetLogicalIndexProjectedOnlyRoot(t *testing.T) {
 		physical, _ := ft.d.Sessions("mac")
 		ft.d.setSessions("mac", append(physical, child))
 		child.SessionID = session
-		s.fleet.foldMu.Lock()
-		s.fleet.foldMeta = map[string][]fleetinventory.Entry{
-			root:  fleetinventory.Entries([]proto.Session{child}, nil),
-			"mac": fleetinventory.Entries(physical, nil),
-		}
-		s.fleet.folds = fleetinventory.FoldFleetEntries(s.fleet.foldMeta)
-		fleetinventory.UpdateCrossEdges(&s.fleet.crossParents, &s.fleet.crossChildren, root, map[string]bool{"mac": true})
-		s.fleet.foldMu.Unlock()
+		s.foldInventory(root, []proto.Session{child})
+		s.foldInventory("mac", physical)
 		checkFold := func(stage string, want bool) {
 			t.Helper()
 			s.pruneRemovedFoldMachines()
-			s.fleet.foldMu.Lock()
-			defer s.fleet.foldMu.Unlock()
-			_, meta := s.fleet.foldMeta[root]
-			_, fold := s.fleet.folds[root]
-			if meta != want || fold != want || s.fleet.crossChildren["mac"][root] != want || s.fleet.crossParents[root]["mac"] != want {
-				t.Fatalf("%s: projected root fold and edges, want present = %t (meta = %t, fold = %t)", stage, want, meta, fold)
+			meta := s.fleet.foldBook.MetaPresent(root)
+			fold := s.fleet.foldBook.FoldPresent(root)
+			parentEdge, childEdge := s.fleet.foldBook.Edge(root, "mac")
+			if meta != want || fold != want || childEdge != want || parentEdge != want {
+				t.Fatalf("%s: projected root fold and edges, want present = %t (meta = %t, fold = %t, parentEdge=%v childEdge=%v)", stage, want, meta, fold, parentEdge, childEdge)
 			}
 		}
 		isRoot := func(m fleetMachine) bool { return m.ID == root }

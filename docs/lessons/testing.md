@@ -1921,3 +1921,16 @@ jobs of four daily runs restored no cache. Raising limits (#28111, #28119) did n
 - Checks and tests in one job hide each other: `node` and `other` ran no shard at all in those four runs, because a check
   before it failed or timed out each time. In the same way one unformatted file ended the build lane before it compiled
   anything, so the lane checks formatting last.
+
+## Desktop Link receipts: the sanitizer reads any `/…` as a path, and load starves the group observer (2026-12-31, #8724)
+
+`sanitize()` in `desktop/scripts/link-real-common.mjs` treats every `/` that starts a run of path characters as a local
+path, wherever it sits. A digest key `setup/setup.html` became `setup<path>`, two such keys collided and
+`sanitizeJSON` refused to write the receipt; `persona-setup://app/setup.html` became `persona-setu<path>`. Record such
+facts as booleans (`fromSetupPage`) or path segments (`["bin", "persona-link"]`), never as slash-joined text. Sanitize
+each record once: a second pass reads an earlier `<run>/home/…` as the new path `/home/…`.
+
+`runCaptured`'s owned-group check is a fresh Node process that scans `/proc`, bounded by `closeGrace` (default 1 s).
+At a load average of about 500 on 96 cores, it was stopped before its first scan, so `git rev-parse` reported "owned
+process group was not observed empty" with no remaining PIDs. Give captured commands a generous `closeGrace`. An empty
+group answers at once, so normal runs are not slowed. A failure with no `remaining` list is the observer, not a leak.

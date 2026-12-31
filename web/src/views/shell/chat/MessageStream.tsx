@@ -1,6 +1,6 @@
+import { lazyPart } from "../../LazyPart";
 import { Fragment, Suspense, type ComponentProps, type ReactNode } from "react";
 import type { ShellHost } from "../../../core/ui-contracts";
-import { lazyPage } from "../../../lib/lazy-page";
 import {
   MESSAGE_ANSWER_BODY, MESSAGE_PROCESS_BLOCKS_REGION, MESSAGE_THINKING_BLOCK, MESSAGE_TURN_MEMORY, MESSAGE_WORK_STEPS,
   type MessageProcessBlockID, type ProjectedMessageProcessBlocks,
@@ -26,7 +26,7 @@ function renderProcessBlocks(
   });
 }
 
-const PendingCards = lazyPage(() => import("../../chat/Interactions").then((m) => m.PendingCards));
+const PendingCards = lazyPart(() => import("../../chat/Interactions").then((m) => m.PendingCards));
 export const preloadInteractiveCards = PendingCards.preload;
 
 // This surface is protected. Its presence also decides whether the dock can show a task decision.

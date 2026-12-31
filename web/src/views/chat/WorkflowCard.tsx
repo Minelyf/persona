@@ -16,6 +16,7 @@
 //   as a conversation of its own.
 // Things move only when a value changes, never on the first draw, and not at all with reduced motion: counts roll,
 // the lit phase moves on and the one before it gets its ✓, a new agent fades in, a finished run's chip changes color.
+import { PartBoundary } from "../LazyPart";
 import { memo, Suspense, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { openBackgroundPanel } from "../../lib/background-panel";
@@ -103,7 +104,7 @@ export const WorkflowCallCard = memo(function WorkflowCallCard({ step, mid, sid,
         <Collapse open={open} lazy>
           <div className="@container flex flex-col pb-1" data-workflow-inline>
             <Suspense fallback={null}>
-              <WorkflowRunInline run={run} scope={scope} now={now} />
+              <PartBoundary requested><WorkflowRunInline run={run} scope={scope} now={now} /></PartBoundary>
             </Suspense>
           </div>
         </Collapse>

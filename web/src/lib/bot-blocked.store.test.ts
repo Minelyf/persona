@@ -362,17 +362,17 @@ describe("the end of a block, with the row of the chat from before", () => {
   const blocked = { ...card, terminal_only: true, answer_in: "orca", bot: { ...bot, blocked: true } } as Interaction;
   const listed = async () => (await import("./sessions")).directoryVisibleCards(getState().interactions).map((ix) => ix.id);
   const says = () => JSON.stringify(getState().interactions).includes("Which one?");
-  let exact: (sid: string) => Promise<Response>, pending: Interaction[], reads: number, asks: number, list: Session[];
+  let exact: (sid: string) => Promise<Response>, pending: Interaction[], reads: number, asks: number, list: Session[], gone: string[];
   const rowsOf = (...rows: Session[]) => json(200, { sessions: rows, remove: [], has_more: false, total: rows.length, revision: "s1" });
 
   beforeEach(async () => {
-    [exact, pending, reads, list] = [async () => rowsOf(old()), [blocked], 0, []];
+    [exact, pending, reads, list, gone] = [async () => rowsOf(old()), [blocked], 0, [], []];
     answers = (path) => { if (path !== "/interactions") return undefined; asks++; return json(200, { interactions: pending }); };
     const other = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       const at = new URL(String(url), "http://demo");
       if (at.searchParams.has("session_id")) { reads++; return exact(at.searchParams.get("session_id")!); }
-      return at.pathname.endsWith("/sessions") ? json(200, { sessions: list, remove: [], added: [], has_more: false, total: list.length, revision: `s${list.length}` }) : other(url, init);
+      return at.pathname.endsWith("/sessions") ? json(200, { sessions: list, remove: at.searchParams.has("since") ? gone : [], added: [], has_more: false, total: list.length, revision: `s${list.length}-${gone.length}` }) : other(url, init);
     });
     reset();
     resetBotBlockedForTests();
@@ -578,6 +578,10 @@ describe("the end of a block, with the row of the chat from before", () => {
       for (let i = 0; i < 20 && open.length + lists.length; i++) { open.pop()?.(); await step(); lists.shift()?.(); await step(); await holds(); }
       await step();
       expect([says(), (await listed()).length], `seed ${seed}: ${trace.join(", ")}`).toEqual([!blockedNow, hides && !blockedNow ? 0 : 1]);
+      const quiet = async () => { for (let i = 0; i < 30 && open.length + lists.length; i++) { open.pop()?.(); await step(); lists.shift()?.(); await step(); await holds(); } };
+      says_["a refusal of its chat"](); // late, or not: it is the last thing that is heard
+      await quiet();
+      expect([says(), (await listed()).length, shut("side")], `seed ${seed}, late: ${trace.join(", ")}`).toEqual([!blockedNow, hides && !blockedNow ? 0 : 1, blockedNow]);
       botNews({ chats: [] });
       expect(waits.size).toBe(0);
     }
@@ -755,6 +759,111 @@ describe("the end of a block, with the row of the chat from before", () => {
     botNews({ chats: [], change: true });
     await wait();
     expect(await listed()).toEqual([]);
+  });
+
+  // The block is over, the row of the chat has come, and the open card is on its way or there. Then something from inside the block comes late.
+  for (const by of ["a refusal of its chat", "a refused subscription"] as const) for (const there of [false, true]) for (const hides of [false, true])
+    it(`has the card and its chat back after ${by} that is late, with the card ${there ? "open" : "on its way"}${hides ? ", and lets it go where a rule hides it" : ""}`, async () => {
+      const lists = cardsByHand(), drain = async () => { for (let i = 0; i < 12 && lists.length; i++) { lists.shift()!(); await wait(); } };
+      push({ type: "interaction", interaction: blocked });
+      botNews({ rows: [botRow("m1", true)] });
+      exact = async () => rowsOf(hides ? old() : chat("side"));
+      pending = [card];
+      push({ type: "interaction", interaction: card });
+      await wait();
+      // all that tells of the end has come by now: nothing else follows
+      botNews({ rows: [botRow("m1", false)] });
+      if (!hides) botNews({ chats: [chat("side")], change: true });
+      if (there) await drain();
+      expect(lists.length > 0).toBe(!there);
+      reads = 0;
+      const out = lists.length;
+      says_[by]();
+      expect([now().questions, shut("side"), lists.length - out]).toEqual([undefined, true, 1]); // as good as a new block, and asked for once
+      says_[by]();
+      expect(lists.length - out).toBe(1);
+      await drain();
+      expect([await listed(), Boolean(now().bot?.blocked), shut("side")]).toEqual([hides ? [] : [card.id], false, false]);
+      expect([reads, lists.length, sent]).toEqual([1, 0, []]);
+    });
+
+  it("has the card back with a list that has its chat, when the hub's cards could not be read", async () => {
+    push({ type: "interaction", interaction: blocked });
+    exact = async () => rowsOf(chat("side"));
+    // the open card is on its way, the question after it finds nobody
+    let first: undefined | (() => void), failed = 0;
+    const has = answers;
+    answers = (path, init) => (path !== "/interactions" ? has(path, init) : first ? (failed++, json(502, { error: "away" })) : new Promise<Response>((r) => { first = () => r(json(200, { interactions: [card] })); }));
+    push({ type: "interaction", interaction: card });
+    await wait();
+    says_["a refusal of its chat"]();
+    first!();
+    await wait();
+    expect([failed, await listed(), says(), shut("side")]).toEqual([1, [card.id], false, true]);
+    answers = has;
+    pending = [card];
+    push({ type: "sessions", machine_id: "m1", sessions: [chat("side")] });
+    await wait();
+    expect([await listed(), says(), shut("side")]).toEqual([[card.id], true, false]);
+  });
+
+  it("does not go round with a hub that says that the card is open and refuses its chat all the same", async () => {
+    exact = async () => rowsOf(chat("side"));
+    pending = [card];
+    push({ type: "interaction", interaction: card });
+    let refused = 0;
+    for (let i = 0; i < 30; i++) {
+      await wait();
+      if (shut("side")) continue;
+      refused++; // the chat is drawn again, and asks for its page
+      botNews({ refused: "/sessions/m1/side/items" });
+    }
+    expect(refused).toBeLessThan(5);
+    expect(asks + reads).toBeLessThan(20);
+    expect([await listed(), shut("side")]).toEqual([[card.id], true]);
+  });
+
+  it("stays without a word when that is a new block, and asks once", async () => {
+    const lists = cardsByHand();
+    push({ type: "interaction", interaction: blocked });
+    exact = async () => rowsOf(chat("side"));
+    pending = [card];
+    push({ type: "interaction", interaction: card });
+    await wait();
+    pending = [blocked];
+    says_["a refusal of its chat"]();
+    for (let i = 0; i < 6; i++) {
+      for (const answer of lists.splice(0)) answer();
+      await wait();
+      expect([await listed(), says(), shut("side")]).toEqual([[card.id], false, true]);
+    }
+    expect(lists).toHaveLength(0);
+  });
+
+  // the store reads the row for itself when the list has lost a chat, and drops what was asked for just before
+  it("lets a hidden card go with the change of the list that it waited for", async () => {
+    list = [chat("side")];
+    push({ type: "sessions_list" });
+    await wait();
+    push({ type: "interaction", interaction: blocked });
+    exact = async () => rowsOf(old());
+    pending = [card];
+    push({ type: "interaction", interaction: card });
+    await wait();
+    expect([await listed(), says(), shut("side")]).toEqual([[card.id], false, true]); // the list is from before the block
+    [list, gone] = [[], [JSON.stringify(["m1", "side"])]];
+    await runtimeSessions.load();
+    await wait();
+    expect([await listed(), shut("side"), now().bot?.blocked]).toEqual([[], false, undefined]);
+  });
+
+  it("opens the chat with the row that its card waited for, when no list tells of a block that was too short for one", async () => {
+    push({ type: "interaction", interaction: blocked });
+    exact = async () => rowsOf(chat("side"));
+    pending = [card];
+    push({ type: "interaction", interaction: card });
+    await wait();
+    expect([says(), shut("side"), reads]).toEqual([true, false, 1]);
   });
 
   it("asks no more than once for cards of one chat that say different things", async () => {

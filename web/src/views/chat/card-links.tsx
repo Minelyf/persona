@@ -2,7 +2,8 @@
 // are links (#30228). The reading and the links themselves (card-link-parts.tsx, with the chat's short-links.ts) load
 // with the first card words that may hold an address: imported here, short-links.ts became a chunk of its own that the
 // first screen's code named for each lazy page drawing cards, over its budget (src/startup-preload.ts FIRST_SCREEN_BUDGET).
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy } from "../LazyPart";
+import { Suspense, type ReactNode } from "react";
 
 /** `whole`: always the address as written, never its short label (words that will be sent for others to read show
  *  where every link goes). `inverse`: the words lie on an ink-filled (chosen) row, so a link keeps the row's colour. */

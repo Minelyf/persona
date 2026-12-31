@@ -15,7 +15,10 @@ import (
 type Translator struct {
 	pending          atomic.Pointer[firstOutput]
 	compact          atomic.Pointer[compactWait]
-	busy, apiPending bool // apiPending: main-thread request waits; start preserves it, explicit local commands clear
+	busy, apiPending bool            // apiPending: main-thread request waits; start preserves it, explicit local commands clear
+	toolPending      map[string]bool // tool_use ids still waiting for their tool_result; the turn is not idle
+	awaitingModel    bool            // the main thread's next output is due (last tool returned, or only thinking written so far)
+	idleSettled      bool            // Idle() ended the turn without a line that says so; a late row may start it again
 	version          string
 	messages         map[string]bool // assistant message ids whose message_start went out
 	lastText         string          // the turn's last assistant text
@@ -36,9 +39,10 @@ type tuiRow struct {
 		Post int `json:"postTokens"`
 	} `json:"compactMetadata"`
 	Message struct {
-		ID, Model string
-		Content   json.RawMessage `json:"content"`
-		Usage     struct {
+		ID, Model  string
+		StopReason string          `json:"stop_reason"`
+		Content    json.RawMessage `json:"content"`
+		Usage      struct {
 			Input       int `json:"input_tokens"`
 			CacheRead   int `json:"cache_read_input_tokens"`
 			CacheCreate int `json:"cache_creation_input_tokens"`
@@ -46,7 +50,11 @@ type tuiRow struct {
 	} `json:"message"`
 }
 
-type tuiBlock struct{ Type, Text string }
+type tuiBlock struct {
+	Type, Text string
+	ID         string `json:"id"`
+	ToolUseID  string `json:"tool_use_id"`
+}
 
 func (r *tuiRow) blocks() []tuiBlock {
 	var s string
@@ -58,7 +66,9 @@ func (r *tuiRow) blocks() []tuiBlock {
 	return out
 }
 
-func NewTranslator() *Translator { return &Translator{messages: map[string]bool{}} }
+func NewTranslator() *Translator {
+	return &Translator{messages: map[string]bool{}, toolPending: map[string]bool{}}
+}
 
 func (t *Translator) Row(line []byte) []map[string]any {
 	var r tuiRow
@@ -71,9 +81,14 @@ func (t *Translator) Row(line []byte) []map[string]any {
 	switch r.Type {
 	case "api-request":
 		if r.QuerySource == "repl_main_thread" {
+			at, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
 			t.apiPending = true
-			if at, _ := time.Parse(time.RFC3339Nano, r.Timestamp); at.After(t.apiRequestAt) {
+			if at.After(t.apiRequestAt) {
 				t.apiRequestAt = at
+			}
+			if !t.busy && t.idleSettled {
+				t.idleSettled = false
+				return t.start() // a request after a quiet-window settle: the turn is running again
 			}
 		}
 		return nil
@@ -93,7 +108,7 @@ func (t *Translator) Row(line []byte) []map[string]any {
 			if b.Type == "text" && (strings.HasPrefix(text, "<command-name>/") || text == "/compact" || strings.HasPrefix(text, "/compact ")) {
 				at, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
 				if at.IsZero() || t.apiRequestAt.IsZero() || !t.apiRequestAt.After(at) {
-					t.apiPending, t.apiRequestAt = false, time.Time{}
+					t.apiPending, t.apiRequestAt, t.awaitingModel = false, time.Time{}, false
 				}
 			}
 			if !r.Meta && b.Type == "text" && strings.HasPrefix(text, "[Request interrupted by user") {
@@ -104,10 +119,40 @@ func (t *Translator) Row(line []byte) []map[string]any {
 		if r.Meta {
 			return nil
 		}
+		results := 0
 		for _, b := range blocks {
-			if b.Type == "tool_result" {
-				return nil // within a turn
+			if b.Type != "tool_result" {
+				continue
 			}
+			results++
+			if b.ToolUseID == "" {
+				if len(t.toolPending) > 0 {
+					clear(t.toolPending) // an older transcript without ids: nothing left to wait for
+				}
+			} else if t.toolPending[b.ToolUseID] {
+				delete(t.toolPending, b.ToolUseID)
+			}
+		}
+		if results > 0 {
+			if !t.busy {
+				if t.idleSettled {
+					t.idleSettled = false
+					return t.start() // a tool result after a quiet-window settle: the turn is running again
+				}
+				return nil // a late result of a turn that ended for good (interrupt, turn end) starts nothing
+			}
+			if len(t.toolPending) == 0 && !t.awaitingModel {
+				t.awaitingModel = true // the last tool returned: the main thread's next model call is due
+			}
+			return nil // within a turn
+		}
+		// A real new prompt: nothing of the previous turn is still pending, even if its last
+		// tool_result never came. Its own row starts (or joins) the turn.
+		if len(t.toolPending) > 0 {
+			t.toolPending = map[string]bool{}
+		}
+		if t.awaitingModel {
+			t.awaitingModel = false
 		}
 		t.observePrompt(line, &r)
 		return t.start()
@@ -120,10 +165,12 @@ func (t *Translator) Row(line []byte) []map[string]any {
 		}
 		if r.APIError && !r.Meta {
 			t.releasePrompt(at)
+			t.awaitingModel = false
 		}
 		if r.Message.Model == "<synthetic>" {
 			blocks := r.blocks()
 			if len(blocks) == 1 && blocks[0].Type == "text" && nativetranscript.ReplyPlaceholder(blocks[0].Text) {
+				t.awaitingModel = false // a whole-reply stand-in: nothing more is due for this turn
 				return nil
 			}
 		}
@@ -131,6 +178,7 @@ func (t *Translator) Row(line []byte) []map[string]any {
 		if !at.Before(t.apiRequestAt) {
 			t.apiPending = false
 		}
+		sawText, sawTool, sawThinking := false, false, false
 		if id := r.Message.ID; id != "" && !t.messages[id] {
 			t.messages[id] = true
 			u := r.Message.Usage
@@ -138,6 +186,19 @@ func (t *Translator) Row(line []byte) []map[string]any {
 				"message": map[string]any{"model": r.Message.Model, "usage": map[string]any{"input_tokens": u.Input, "cache_read_input_tokens": u.CacheRead, "cache_creation_input_tokens": u.CacheCreate}}}})
 		}
 		for _, b := range r.blocks() {
+			switch b.Type {
+			case "tool_use":
+				sawTool = true
+				if !r.Meta && b.ID != "" {
+					t.toolPending[b.ID] = true
+				}
+			case "text":
+				if strings.TrimSpace(b.Text) != "" && !nativetranscript.ReplyPlaceholder(b.Text) {
+					sawText = true
+				}
+			case "thinking":
+				sawThinking = true
+			}
 			if !r.Meta && r.Message.Model != "<synthetic>" && (b.Type == "tool_use" || b.Type == "text" && strings.TrimSpace(b.Text) != "" && !nativetranscript.ReplyPlaceholder(b.Text)) {
 				t.releasePrompt(at)
 			}
@@ -148,6 +209,23 @@ func (t *Translator) Row(line []byte) []map[string]any {
 			out = append(out,
 				map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta",
 					"delta": map[string]any{"type": "text_delta", "text": b.Text}}}, map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
+		}
+		if !r.Meta {
+			switch {
+			case sawTool:
+				if t.awaitingModel {
+					t.awaitingModel = false // the tool_use ids are pending until their results
+				}
+			case sawText:
+				// A reply that announced a tool_use has more to write in the same turn.
+				if want := r.Message.StopReason == "tool_use"; t.awaitingModel != want {
+					t.awaitingModel = want
+				}
+			case sawThinking:
+				if !t.awaitingModel {
+					t.awaitingModel = true // only thinking so far: the reply is still being written
+				}
+			}
 		}
 		return out
 	case "system":
@@ -168,7 +246,7 @@ func (t *Translator) start() []map[string]any {
 	if t.busy {
 		return nil
 	}
-	t.busy, t.lastText, t.apiError = true, "", false
+	t.busy, t.lastText, t.apiError, t.awaitingModel = true, "", false, false
 	init := map[string]any{"type": "system", "subtype": "init"}
 	if t.version != "" {
 		init["claude_code_version"] = t.version
@@ -185,7 +263,8 @@ func (t *Translator) end(text string, failed bool, timestamp string) []map[strin
 	if w := t.compact.Load(); w != nil && (!w.command || !w.accepts(timestamp) || !t.finishCompact(w)) {
 		return nil
 	}
-	t.busy, t.apiPending, t.apiRequestAt = false, false, time.Time{}
+	t.busy, t.apiPending, t.apiRequestAt, t.awaitingModel, t.idleSettled = false, false, time.Time{}, false, false
+	t.toolPending = map[string]bool{}
 	if t.undelivered != "" {
 		text, failed, t.undelivered = t.undelivered, true, ""
 	}
@@ -197,10 +276,14 @@ func (t *Translator) end(text string, failed bool, timestamp string) []map[strin
 }
 
 func (t *Translator) Idle() []map[string]any {
-	if t.apiPending {
+	if t.apiPending || len(t.toolPending) > 0 || t.awaitingModel {
 		return nil
 	}
-	return t.end(t.lastText, t.apiError, "")
+	ev := t.end(t.lastText, t.apiError, "")
+	if len(ev) > 0 {
+		t.idleSettled = true
+	}
+	return ev
 }
 
 func (t *Translator) undeliverable(note string) []map[string]any {

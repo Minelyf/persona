@@ -47,6 +47,13 @@ test("reverse-proxy prefixes on one origin have separate web sessions", () => {
   assert.match(first, /^persist:hub-[a-f0-9]{32}$/);
 });
 
+test("the real-Link smoke's tokenless pairing input reaches the CLI unchanged on stdin", () => {
+  // desktop/scripts/link-real-verdict.mjs INVALID_PAIR_INPUT / INVALID_PAIR_STDIN: the real CLI refuses it before any network access.
+  assert.deepEqual(linkArguments({ action: "pair-active", value: "persona://link?persona_link_real=missing-token" }), {
+    args: ["pair", "-"], stdin: "persona://link?persona_link_real=missing-token",
+  });
+});
+
 test("extractLinkPairURI rejects control characters, fragments, and extra paths while allowing a trailing slash", () => {
   assert.equal(
     extractLinkPairURI("persona://link/?url=https%3A%2F%2Fhub.example&token=example"),

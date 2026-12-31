@@ -3,13 +3,11 @@
 // loaded at idle (lib/lazy-page.ts `idle`): such a chunk counts in neither FIRST_SCREEN_BUDGET nor IDLE_TIER_BUDGET.
 // Where a service worker runs, it keeps these chunks with the shell it keeps (vite.config.ts names them in the page,
 // lib/sw-routes.ts afterPaintIn), so a page it opens offline has them too.
-import { Component, Suspense, type ComponentProps, type ErrorInfo, type ReactNode } from "react";
-import { reloadForStaleChunk, staleBuild } from "../lib/chunk-recovery";
-import { reportBoundary } from "../lib/error-hook";
+import { Suspense, type ComponentProps, type ReactNode } from "react";
 import { lazyPage } from "../lib/lazy-page";
 import { onDemand } from "../lib/on-demand";
 import { lazyOverlay } from "./LazyOverlay";
-import { isChunkError } from "./PageBoundary";
+import { PartBoundary } from "./LazyPart";
 import type * as Reply from "./chat/CardReplyNote";
 import type * as CollapsedModel from "./chat/CollapsedComposerModel";
 import type * as Divider from "./chat/EngineSwitchDivider";
@@ -29,61 +27,14 @@ export const SplitDropZones = lazyOverlay(() => import("./SplitDropZones").then(
 /** What to do about a turn that ended on a model error (lib/turn-error-help.ts), for its error card. */
 export const turnErrorHelp = onDemand(() => import("../lib/turn-error-help"));
 
-// The items-load error notice and its hint say the newest messages could not be read, which is when the network or the
-// Persona server is likely gone. If their chunk could not be had either (a connection already bad at start), each draws
-// nothing in its place rather than take the shell down to PageBoundary, and asks again once the browser is back online
-// or RETRY_MS later. When that try fails too, it asks the server whether the file is still there (lib/chunk-recovery.ts
-// staleBuild): only a 404 or 410, the page's build gone after a redeploy, reloads the page once for the new one
-// (reloadForStaleChunk); a server out of reach leaves it waiting as before. Any other error goes on to PageBoundary.
-export const RETRY_MS = 15_000;
-// One report a page: a long spell offline fails every part, and every retry, in the same way.
-let reported = false;
+export { RETRY_MS } from "./LazyPart";
 
-class AfterPaintBoundary extends Component<{ children: ReactNode; fallback?: ReactNode }, { error: unknown }> {
-  state: { error: unknown } = { error: null };
-  private stop: (() => void) | null = null;
-  private failures = 0;
-  private gone = false;
-
-  static getDerivedStateFromError(error: unknown) {
-    return { error };
-  }
-
-  componentDidCatch(error: unknown, info: ErrorInfo) {
-    if (!isChunkError(error)) return;
-    if (!reported) reportBoundary(error, "after_paint_boundary", true, info.componentStack);
-    reported = true;
-    // the try after the wait failed as well: a build that is gone will not come back, so ask the server once
-    if (++this.failures === 2) {
-      void staleBuild(error).then((stale) => {
-        if (stale && !this.gone) reloadForStaleChunk(error);
-      });
-    }
-    const retry = () => {
-      this.stop?.();
-      this.setState({ error: null });
-    };
-    const timer = setTimeout(retry, RETRY_MS);
-    window.addEventListener("online", retry);
-    this.stop = () => {
-      clearTimeout(timer);
-      window.removeEventListener("online", retry);
-      this.stop = null;
-    };
-  }
-
-  componentWillUnmount() {
-    this.gone = true;
-    this.stop?.();
-  }
-
-  render() {
-    const { error } = this.state;
-    const { children, fallback = null } = this.props;
-    if (error === null) return <Suspense fallback={fallback}>{children}</Suspense>;
-    if (isChunkError(error)) return fallback;
-    throw error;
-  }
+function AfterPaintBoundary({ children, fallback = null }: { children: ReactNode; fallback?: ReactNode }) {
+  return (
+    <PartBoundary afterPaint fallback={fallback}>
+      <Suspense fallback={fallback}>{children}</Suspense>
+    </PartBoundary>
+  );
 }
 
 type NoticeProps = ComponentProps<typeof Notice.ItemsLoadErrorNotice>;

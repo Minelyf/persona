@@ -1,5 +1,6 @@
+import { lazy } from "../LazyPart";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
-import { lazy, Suspense, useId, useMemo } from "react";
+import { Suspense, useId, useMemo } from "react";
 import { replaceContextBlocks } from "../../lib/compatibility";
 import { injectedOf } from "../../lib/injected";
 import { displaySourceTitle, inboxForwardFallback, RELAY_BODY, sourceLabel, specificSourceTitle } from "../../lib/message-source";

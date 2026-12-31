@@ -199,6 +199,9 @@ jobs:
           cache-disabled: ${{ steps.preinstalled.outputs.remote_gradle_cache == 'true' }}
           # Only a main run may populate fallback setup-gradle caches; PRs and other refs only restore.
           cache-read-only: ${{ (github.event_name != 'workflow_dispatch' && github.event_name != 'push') || github.ref != 'refs/heads/main' }}
+          # Validate committed gradle-wrapper.jar checksums once in build-guards instead of issuing 23x80 concurrent
+          # external checksum fetches against services.gradle.org on every Android CI run.
+          validate-wrappers: ${{ matrix.lane == 'build-guards' }}
       - name: Restore public Robolectric runtime dependencies
         id: robolectric
         if: steps.preinstalled.outputs.robolectric != 'true'

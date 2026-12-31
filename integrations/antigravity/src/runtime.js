@@ -4705,7 +4705,23 @@ function imageDiskVersionKey(rawId, ver) {
   if (!ver) return "";
   const notice = modeNotices.get(rawId);
   const noticeKey = notice ? `${notice.at}:${notice.created_at || ""}` : "";
-  return `${ver.target}|${ver.dev}|${ver.ino}|${ver.size}|${ver.fileMeta}|${ver.receiptVersion}|m${sentMsgVersionOf(rawId)}|n${noticeKey}`;
+  return `${ver.target}|${ver.sourceFull ? 1 : 0}|${ver.size}|${ver.fileMeta}|${ver.receiptVersion}|m${sentMsgVersionOf(rawId)}|n${noticeKey}`;
+}
+
+function imageMediaSourceMatchesVersion(raw, transcript, ver) {
+  if (!raw || !ver || transcript.synthetic) return false;
+  if (Boolean(raw.compact) !== !ver.sourceFull) return false;
+  if (verifiedTranscriptVersion(raw, ver)) return true;
+  const cursor = captureTranscriptCursor(raw);
+  if (cursor) {
+    return (
+      cursor.target === ver.target &&
+      cursor.fileMeta === ver.fileMeta &&
+      cursor.receiptVersion === ver.receiptVersion &&
+      Boolean(cursor.compact) === !ver.sourceFull
+    );
+  }
+  return transcript.steps.length > 0 || ver.size === 0;
 }
 
 function getCachedImageMedia(rawId, versionKey) {
@@ -4828,11 +4844,18 @@ async function loadCoalescedImageMediaAsync(rawId, bDir, signal) {
       priority: priorityName(ctrl.prio),
       _ctrl: ctrl,
     });
+    const raw = preparedSources.get(transcript)?.raw;
     const verAfter = transcriptVersion(bDir, true);
     const keyAfter = imageDiskVersionKey(rawId, verAfter);
-    const stableKey = !transcript.synthetic && keyBefore && keyBefore === keyAfter ? keyAfter : "";
+    const trustworthy = imageMediaSourceMatchesVersion(raw, transcript, verAfter);
+    const stableKey = trustworthy && keyBefore && keyBefore === keyAfter ? keyAfter : "";
     if (stableKey) saveCachedImageMedia(rawId, stableKey, media);
-    return { media, versionKey: stableKey || keyAfter, synthetic: !!transcript.synthetic };
+    return {
+      media,
+      versionKey: stableKey || (trustworthy ? keyAfter : ""),
+      synthetic: !!transcript.synthetic,
+      incomplete: !trustworthy,
+    };
   });
 }
 
@@ -4873,7 +4896,7 @@ async function image(params, ctx = {}) {
       const keyNow = !liveNow && !unexportedTurns.has(rawId)
         ? imageDiskVersionKey(rawId, transcriptVersion(bDir, true))
         : "";
-      if (liveNow !== hasLive || indexed.synthetic || (keyNow && keyNow !== indexed.versionKey)) {
+      if (liveNow !== hasLive || indexed.synthetic || indexed.incomplete || (keyNow && keyNow !== indexed.versionKey)) {
         indexed = await loadCoalescedImageMediaAsync(rawId, bDir, ctx?.signal);
         media = indexed.media.get(itemId);
       }

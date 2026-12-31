@@ -1,5 +1,6 @@
 // A sent message's leading `> ` block becomes a compact card that opens to the whole passage. A task quote
 // includes its title and what the Agent said last. Pending quotes in the input use ComposerQuoteBars.
+import { lazyPart } from "../LazyPart";
 import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import { parseQuote } from "../../lib/drafts";
 import { isCommentHead } from "../../lib/comments";
@@ -8,10 +9,9 @@ import { plainMarkdown } from "../../lib/plain-markdown";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
-import { lazyPage } from "../../lib/lazy-page";
 import { t } from "../../i18n";
 
-const SentQuoteComments = lazyPage(() => import("./SentQuoteComments").then((m) => m.SentQuoteComments));
+const SentQuoteComments = lazyPart(() => import("./SentQuoteComments").then((m) => m.SentQuoteComments));
 
 /** A sent message's leading quote blocks, with comment previews at the first comment. */
 export function QuoteStack({ blocks, mid, sid, images, imageOwner }: {

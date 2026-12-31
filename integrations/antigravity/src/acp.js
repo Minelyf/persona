@@ -687,10 +687,34 @@ evictSession(id, proc, seq) {
   this.emit("sessionEvicted", id);
   return true;
 }
+// A native read of a conversation holds it while it runs: an inspect-only session another read loaded is not closed
+// under it (#51469). The release is idempotent, and the last one closes a session a read meanwhile asked to evict.
+holdInspect(id) {
+  const readers = this.inspectReaders ??= new Map();
+  readers.set(id, (readers.get(id) || 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (readers.get(id) || 1) - 1;
+    if (left > 0) return void readers.set(id, left);
+    readers.delete(id);
+    const evictions = this.inspectEvictions;
+    if (evictions?.has(id)) {
+      const proc = evictions.get(id);
+      evictions.delete(id);
+      this.evictInspectOnlySession(id, proc);
+    }
+  };
+}
 evictInspectOnlySession(id, proc) {
   if (!id || (proc !== undefined && this.proc !== proc)) return false;
   const current = this.loadedSessions.get(id);
   if (!current?.inspectOnly) return false;
+  if (this.inspectReaders?.get(id) > 0) {
+    (this.inspectEvictions ??= new Map()).set(id, proc);
+    return false;
+  }
   removeMcpReceipt(current.mcpReceipt);
   this.loadedSessions.delete(id);
   // agy keeps every session it loaded open until it is closed. One loaded only to be read is closed again, so this agy

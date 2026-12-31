@@ -11,6 +11,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // A conversation in a private profile no longer reads ~/.claude/CLAUDE.md and ~/.claude/rules as the home's project
@@ -221,7 +227,12 @@ func TestSkillCatalogMatchesThePrivateProfileSettings(t *testing.T) {
 	writeFile(t, filepath.Join(n.home, ".claude", "settings.json"), `{"skillOverrides":{"lark-doc":"off","notes":"off","explicit":"off"}}`)
 	writeFile(t, filepath.Join(profile, "settings.json"), `{"skillOverrides":{"explicit":"on"}}`)
 
-	catalog, err := n.skillCatalog(context.Background(), skillCatalogRequest{Owner: "helper", Cwd: cwd, Launcher: "claude", ConfigDir: profile})
+	req := localext.NewRequest("helper", n.machineID, "", cwd, "claude", profile)
+	req, env, ferr := n.skillCatalogFor(context.Background(), req)
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	catalog, err := localext.Catalog(context.Background(), req, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,5 +286,247 @@ func TestAssistantStartInAPrivateProfileExcludesTheHomeInstructions(t *testing.T
 		if excluded != tt.private {
 			t.Errorf("config_dir %q: ~/.claude/CLAUDE.md excluded %v, want %v (%v)", tt.configDir, excluded, tt.private, s["claudeMdExcludes"])
 		}
+	}
+}
+
+// Regression (#33387): ordinary text without explicit skill references must
+// return before any catalog environment read, so a relative cwd or an
+// unresolvable launcher cannot trigger profile/settings/shell probes.
+func TestSkillMentionsEarlyReturnBeforeCatalogFacts(t *testing.T) {
+	f := cliTestBash(t)
+	n := f.n
+	got, err := n.selectedSkills(context.Background(), "", "relative/cwd", "claude", "plain prose", modelExecution{})
+	if err != nil || got != nil {
+		t.Fatalf("text without skill mentions = %v, %v; want nil, nil", got, err)
+	}
+	// A well-formed skill reference crosses the gate and reaches catalog
+	// validation, proving the early return keys on references alone.
+	ref := `<persona-context kind="skill" ref="scope-x"></persona-context>`
+	if _, err := n.selectedSkills(context.Background(), "", "relative/cwd", "claude", ref, modelExecution{}); err == nil {
+		t.Fatal("skill mention did not reach catalog validation")
+	}
+}
+
+// Regression (#33387): with an empty manager launcher the effective launcher
+// defaults to claude, and the profile selection's normalized config directory
+// is written back to the request that binds the catalog scope, so the IDs the
+// catalog emits match the IDs selectedSkills resolves.
+func TestEmptyLauncherAndNormalizedConfigDirBindScope(t *testing.T) {
+	f := cliTestBash(t)
+	n := f.n
+	n.home = os.Getenv("HOME")
+	cwd, err := os.MkdirTemp("/tmp", "persona-skill-scope-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(cwd) })
+	writeFile(t, filepath.Join(cwd, ".claude", "skills", "review", "SKILL.md"),
+		"---\nname: review\ndescription: Inspect boundaries\n---\nPrivate instructions\n")
+	asked := "~/persona-skill-profile"
+	wantConfigDir := filepath.Join(n.home, "persona-skill-profile")
+	ctx := localext.WithOwner(context.Background(), "helper")
+
+	in := localext.NewRequest("helper", n.skillMachineID(), "", cwd, "", asked)
+	in, facts, err := n.skillCatalogFor(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, err := localext.ResolveTarget(in, facts); err != nil || target.Launcher != "claude" {
+		t.Fatalf("effective launcher = %q, %v, want claude", target.Launcher, err)
+	}
+	if in.ConfigDir != wantConfigDir {
+		t.Fatalf("normalized scope config dir = %q, want %q", in.ConfigDir, wantConfigDir)
+	}
+	catalog, err := localext.Catalog(ctx, in, facts)
+	if err != nil {
+		t.Fatalf("project skill catalog: %v", err)
+	}
+	var id string
+	for _, skill := range catalog.Skills {
+		if skill.Name == "review" {
+			id = skill.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("review skill missing from catalog: %+v", catalog.Skills)
+	}
+
+	text := `<persona-context kind="skill" ref="` + id + `"></persona-context>Review this`
+	selected, err := n.selectedSkills(ctx, "", cwd, "", text, modelExecution{ConfigDir: asked})
+	if err != nil {
+		t.Fatalf("selectedSkills must use the normalized scope: %v", err)
+	}
+	if len(selected) != 1 || selected[0].ID != id {
+		t.Fatalf("selected = %+v, want %s", selected, id)
+	}
+}
+
+// Regression (#33387): the Agy branch syncs the runtime skills directory before
+// discovery when the directory was prepared and the read is writable, but it
+// must not run the Claude profile/settings/override reads, and read-only
+// inspection must not perform the sync.
+func TestAgyBranchSyncsSkillsWithoutClaudeProfileFacts(t *testing.T) {
+	n, _ := runtimeNode(t)
+	dialBuiltinAgyForInbox(t, n, "agy-regression", map[string]any{})
+
+	mkPrepared := func(cwd string, readOnly bool) (localext.SkillRequest, localext.SkillFacts) {
+		n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {}}
+		in := localext.NewRequest("owner", n.skillMachineID(), "", cwd, agyRuntimeID, "")
+		in.ReadOnly = readOnly
+		got, facts, err := n.skillCatalogFor(context.Background(), in)
+		if err != nil {
+			t.Fatalf("agy catalog facts: %v", err)
+		}
+		if got.Launcher != agyRuntimeID {
+			t.Fatalf("launcher = %q, want %q", got.Launcher, agyRuntimeID)
+		}
+		return got, facts
+	}
+
+	writableCwd := t.TempDir()
+	in, facts := mkPrepared(writableCwd, false)
+	if facts.AgentFamily != "" || facts.ProfileDir != "" || facts.OwnSettings != "" || facts.UserOverrides != nil {
+		t.Fatalf("agy branch filled Claude profile facts: %+v", facts)
+	}
+	if _, err := os.Stat(filepath.Join(writableCwd, ".agents", "skills")); err != nil {
+		t.Fatalf("runtime skills were not synced before discovery: %v", err)
+	}
+	catalog, err := localext.Catalog(context.Background(), in, facts)
+	if err != nil {
+		t.Fatalf("agy discovery after sync: %v", err)
+	}
+	if len(catalog.Skills) == 0 {
+		t.Fatal("agy catalog found no skills after the runtime sync")
+	}
+
+	readOnlyCwd := t.TempDir()
+	mkPrepared(readOnlyCwd, true)
+	if _, err := os.Stat(filepath.Join(readOnlyCwd, ".agents", "skills")); !os.IsNotExist(err) {
+		t.Fatalf("read-only inspection must not sync skills, stat err=%v", err)
+	}
+}
+
+func TestInspectSkillRPCRejectsBeforeCatalogLookup(t *testing.T) {
+	n := cliTestBash(t).n
+	in := assistantwire.SkillInspectRequest{
+		Scope: assistantwire.SkillInspectCLI, Owner: "helper", Cwd: t.TempDir(),
+		Launcher: "claude", ConfigDir: "relative", Name: "review",
+	}
+	// The invalid profile makes catalog preparation fail. An invalid file
+	// must win even when the CLI cannot supply a catalog.
+	for _, tc := range []struct {
+		file string
+		want assistantwire.SkillInspectStatus
+	}{
+		{"references/../SKILL.md", assistantwire.SkillInspectNotFound},
+		{assistantwire.SkillInspectEntry, assistantwire.SkillInspectUnavailable},
+	} {
+		in.File = tc.file
+		got, err := n.inspectSkillRPC(t.Context(), in)
+		if err != nil || got.Status != tc.want || got.Files == nil || len(got.Files) != 0 {
+			t.Errorf("inspect %q = %+v, %v, want %s and an empty file list", in.File, got, err, tc.want)
+		}
+	}
+}
+
+func TestSessionSkillCatalogBindsSelectedProfile(t *testing.T) {
+	fakeClaudeManagedSettings(t)
+	probedLaunchers(t, map[string]string{"claude": "claude"})
+	// A transcript in the default profile would override the saved selection on resume.
+	n, _, _, _, _ := orcaNode(t)
+	cwd := t.TempDir()
+	seedLiveAgent(n, sidA, host.Agent{Agent: "claude", Cwd: cwd, PaneID: "orca:tab1:leaf1"})
+	profile := filepath.Join(n.home, "review-profile")
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, ConfigDir: "~/review-profile"})
+	// The project skill has the same path under every profile, so only
+	// binding the selected directory can distinguish its references.
+	writeFile(t, filepath.Join(cwd, ".claude", "skills", "review", "SKILL.md"),
+		"---\nname: review\ndescription: Inspect boundaries\n---\nReview this.\n")
+	const owner = "agents:helper"
+	ctx := localext.WithOwner(t.Context(), owner)
+	catalog, err := n.sessionSkillCatalog(ctx, owner, sidA)
+	if err != nil || len(catalog.Skills) != 1 {
+		t.Fatalf("pane catalog = %+v, %v", catalog, err)
+	}
+	scope, _ := json.Marshal([]string{owner, n.skillMachineID(), cwd, "claude", "", profile, n.catalogFingerprint("claude"), sidA})
+	want := assistantskills.Bind(string(scope), catalog.Skills)[0].ID
+	if got := catalog.Skills[0].ID; got != want {
+		t.Errorf("pane skill id = %s, want %s for the normalized profile", got, want)
+	}
+	text := `<persona-context kind="skill" ref="` + want + `">review</persona-context>` + "\nReview"
+	if got, err := n.sessionSelectedSkills(ctx, sidA, text); err != nil || len(got) != 1 || got[0].ID != want {
+		t.Errorf("pane selection = %+v, %v", got, err)
+	}
+
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, ConfigDir: "relative"})
+	_, listErr := n.sessionSkillCatalog(ctx, owner, sidA)
+	_, selectErr := n.sessionSelectedSkills(ctx, sidA, text)
+	for _, err := range []error{listErr, selectErr} {
+		code, data := refusalOf(t, err)
+		if code != "skill_unavailable" || data["delivered"] != "none" {
+			t.Errorf("profile refusal = %s %+v", code, data)
+		}
+	}
+}
+
+func TestSkillCatalogRefusesBeforeAgySync(t *testing.T) {
+	n, _ := runtimeNode(t)
+	dialBuiltinAgyForInbox(t, n, "agy-invalid", map[string]any{})
+	cwd := t.TempDir()
+	n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {}}
+	for _, in := range []localext.SkillRequest{
+		localext.NewRequest("", n.skillMachineID(), "", cwd, agyRuntimeID, ""),
+		localext.NewRequest("owner", n.skillMachineID(), "", cwd, agyRuntimeID, "default"),
+	} {
+		if _, _, err := n.skillCatalogFor(t.Context(), in); err == nil {
+			t.Errorf("invalid catalog accepted: %+v", in)
+		}
+		if _, err := os.Stat(filepath.Join(cwd, ".agents", "skills")); !os.IsNotExist(err) {
+			t.Fatalf("invalid catalog provisioned skills: %v", err)
+		}
+	}
+}
+
+func TestSkillCatalogUsesAgySessionOwnerWithoutLauncher(t *testing.T) {
+	n, _ := runtimeNode(t)
+	rt := dialRuntime(t, n, agyAssistantHello())
+	cwd := filepath.Join(n.home, ".persona", "assistant")
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", t.TempDir())
+	const id = "agy-11111111-2222-3333-4444-555555555555"
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd})
+	if err := rt.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": id, "cwd": cwd, "status": "idle"}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "agy session listed", func() bool { _, _, ok := n.runtimes.rowOf(id); return ok })
+	writeFile(t, filepath.Join(cwd, ".agents", "skills", "review", "SKILL.md"), "---\nname: review\ndescription: Review\n---\nReview.\n")
+	ctx := localext.WithOwner(t.Context(), "helper")
+	in := localext.NewRequest("helper", n.skillMachineID(), id, cwd, "", "")
+	in, f, err := n.skillCatalogFor(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := localext.Catalog(ctx, in, f)
+	if err != nil || len(catalog.Skills) != 1 {
+		t.Fatalf("runtime-owned catalog = %+v, %v", catalog, err)
+	}
+	text := `<persona-context kind="skill" ref="` + catalog.Skills[0].ID + `">review</persona-context>`
+	if selected, err := n.selectedSkills(ctx, id, cwd, "", text, modelExecution{}); err != nil || len(selected) != 1 {
+		t.Fatalf("runtime-owned selection = %+v, %v", selected, err)
+	}
+}
+
+func TestSessionSkillCatalogChecksLiveGuestDirectory(t *testing.T) {
+	n, _, _ := orcaSession(t)
+	a, _ := n.agent(sidA)
+	a.Cwd = filepath.Join(n.home, ".persona", "guest", "example")
+	seedLiveAgent(n, sidA, a)
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), ConfigDir: t.TempDir()})
+	if !n.guestExtensionCwd(a.Cwd) {
+		t.Fatal("fixture is outside the guest directory")
+	}
+	_, err := n.sessionSkillCatalog(t.Context(), "agents:helper", sidA)
+	code, data := refusalOf(t, err)
+	if code != "skill_unavailable" || data["delivered"] != "none" {
+		t.Fatalf("guest pane refusal = %s %+v", code, data)
 	}
 }

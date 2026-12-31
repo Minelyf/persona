@@ -1348,16 +1348,25 @@ session continuously stuck at `unknown` / `summary_behind` for 20 seconds, it st
 apply; recent external writes can defer the check further. A confirmed rewind masks the abandoned export tail without
 truncating files. Observation stops when the state recovers, the session leaves the list, or the runtime stops.
 
-The companion lists a conversation the agy CLI has open in a terminal too, but leaves it to that agy (#13451,
-`integrations/antigravity/src/cli-presence.ts`). It reads the presence lock the way the node does and never takes it
-(#14561): on Linux it matches the lock file's device and inode against `/proc/locks`. Where it cannot read the lock, a
-presence file counts as open while another process wrote the conversation in the last minute. For a conversation whose
-lock is held or cannot be read, the companion runs no native cut check and reads no native tail. It also refuses a send,
-Send Now, fork, rewind or mode change while the CLI has the conversation open, with `agy_in_terminal`
-(`delivered: none`), the code the node gives a call it stops itself (#13635). A cut check whose transcript changed while
-the native snapshot was taken installs no cut and retries later. A session the companion resumed only to read it is
-closed again with `session/close`, unless a call of its own is loading it at that moment. While agy's summary lags
-(`summary_behind`), or has no run state, for a conversation a CLI opened, the status comes from the transcript. The
+The companion lists a conversation the agy CLI has open in a terminal too, but leaves it to that agy (#13451, #51469,
+`integrations/antigravity/src/cli-presence.ts`). It never takes the presence lock (#14561). A conversation counts as
+open when an agy has its presence lock or its `brain/<id>` directory open. That agy must be outside the companion's own
+process tree, and not an `agy acp`. The brain directory matters because an agy that opens a conversation while another
+process holds its lock runs it without one (#23231). On Linux the companion matches the lock file's device and inode
+against `/proc/locks`, and reads each agy's descriptors from `/proc/<pid>/fd`. One read answers for 3 seconds. On macOS
+it asks `lsof` and `ps` in the background and keeps the answer for 3 seconds. Until an answer comes, the conversation
+counts as open (#18988: the earlier fallback missed a terminal agy that had been idle for over a minute). Whenever the
+holders cannot be read, the conversation counts as open: a refused message is said, a forked conversation is lost.
+Windows can only see the presence file, so there it counts as open while another process wrote the conversation in the
+last minute. All of this applies only to a conversation with a presence file; one no CLI ever opened has none.
+
+For a conversation counted as open, the companion runs no native cut check and reads no native tail. It also refuses a
+send, Send Now, fork, rewind or mode change with `agy_in_terminal` (`delivered: none`), the code the node gives a call it
+stops itself (#13635). A driving call asks afresh before the refusal, so a cached answer cannot let it through. A cut
+check whose transcript changed while the native snapshot was taken installs no cut and retries later. A session the
+companion resumed only to read it is closed again with `session/close` once its last native read is done, unless a call
+of its own is loading it at that moment. A cut check and a tail read can share one such session. While agy's summary
+lags (`summary_behind`), or has no run state, for a conversation a CLI opened, the status comes from the transcript. The
 conversation reads `working` while another process wrote it in the last minute. It reads `done` once its last step is a
 complete reply and the CLI closed it or nobody wrote it for a minute. Anything else stays `unknown`. A status agy sets
 that the companion does not know stays `unknown` too.

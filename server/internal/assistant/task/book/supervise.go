@@ -357,6 +357,36 @@ func (v *Supervision) StateOf(t Todo) string {
 	return taskapp.SupervisionEffectiveState(v.State, t.DoneAt != nil, v.Parking() != nil)
 }
 
+// OwnerDecisionReturned reports whether the latest needs_user review is back with its supervisor (for recheck or
+// restatement), so neither its ask nor the bare review still waits on the owner. Fixed owner responses keep their own
+// visibility rules.
+func (v *Supervision) OwnerDecisionReturned() bool {
+	if v == nil || v.State != ReviewNeedsUser || len(v.Reviews) == 0 {
+		return false
+	}
+	r := v.Reviews[len(v.Reviews)-1]
+	return r.Verdict == ReviewNeedsUser && (!r.RecheckAt.IsZero() || !r.RestateAt.IsZero() && r.OwnerResponse == "")
+}
+
+// WorkStateOf returns the effective supervision state for conversation-work projection: a needs_user decision left over
+// from before the task was reopened clears to "", and a current needs_user handed back to the supervisor
+// (recheck/restate) returns pending_review so it stays with the supervisor.
+func (v *Supervision) WorkStateOf(t Todo) string {
+	st := v.StateOf(t)
+	if st != ReviewNeedsUser || v == nil {
+		return st
+	}
+	if t.ReopenedAt != nil {
+		if len(v.Reviews) == 0 || v.Reviews[len(v.Reviews)-1].At.Before(*t.ReopenedAt) {
+			return ""
+		}
+	}
+	if v.OwnerDecisionReturned() {
+		return ReviewPending
+	}
+	return st
+}
+
 // ReviewerReworkRounds counts reviewer-triggered blocking rework rounds in the current task cycle (stopping at a
 // prior non-user-check acceptance, cancellation, or reopen timestamp). Never reset by substantive_new and independent
 // of assistant.max_rework_rounds so the hard 2-round automatic rework cap cannot be bypassed.

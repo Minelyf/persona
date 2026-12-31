@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -393,7 +394,7 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 		}
 	}
 	if len(selected) > 0 {
-		live = strings.TrimSpace(live + "\n" + selectedSkillInstructions(selected))
+		live = strings.TrimSpace(live + "\n" + localext.Instructions(selected))
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))
 	wireText, deliveryImages := n.ensureOriginalImageNotes(text, true, images)

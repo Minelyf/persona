@@ -2760,6 +2760,9 @@ message would have gone to the companion's `agy acp` and forked it. What every a
 Count that as open, from agy processes outside the node's own tree only (the companion's `agy acp` opens brain
 directories too), and treat an unreadable process table as open: refuse rather than fork. Deliver into a terminal only
 when exactly one agy has the conversation open.
+The Antigravity companion reads the same ownership itself (`integrations/antigravity/src/cli-presence.ts`): a check that
+reads only the lock repeats both misses above (#51469). It also shares one inspect-only session between a native cut
+check and a tail read, so it closes that session only after its last reader is done.
 
 ## First tool discovery can precede the session list (#14855)
 

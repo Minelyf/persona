@@ -58,13 +58,14 @@ func SameOriginWork(a, b map[string]proto.WorkState) bool {
 	return true
 }
 
-// ProjectSupervision decorates only the rows published to clients. The runtime has really stopped:
-// its status, delivery queue, channel transcript boundaries and the supervisor's next wake must stay independent.
+// ProjectSupervision decorates only seen rows published to clients so an unread reply stays visible until the
+// owner views it. The runtime has really stopped: its status, delivery queue, channel transcript boundaries and
+// the supervisor's next wake must stay independent.
 func ProjectSupervision(rows []proto.Session, work map[string]proto.WorkState, sessions map[string]assistantwire.SessionView) {
 	for i := range rows {
 		s := &rows[i]
 		if !s.Assistant || s.Archived || s.IsDeleted() || s.Starting || s.PendingInteractions > 0 ||
-			(s.State != proto.StateIdle && s.State != proto.StateUnread) ||
+			s.State != proto.StateIdle ||
 			(s.Status != proto.StatusIdle && s.Status != proto.StatusDone) ||
 			s.TurnError != "" || s.StartError != "" || s.StartErrorCode != "" || s.AwaitsReply {
 			continue

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -100,14 +101,15 @@ func TodoHasActiveAgent(t Todo) bool {
 	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() })
 }
 
-// HasWorkWithoutPhase is the current execution or follow-up evidence on a row that has no runtime phase.
-// Plan IDs and old reviews can outlive their work. starting checks the live launch claim for the to-do.
+// HasWorkWithoutPhase is the current execution or external-wait evidence on a row that has no runtime phase.
+// Plan IDs, old reviews, and owner-held waits (owner_decision / owner_action) do not count as active supervision
+// work. starting checks the live launch claim for the to-do.
 func (t *Todo) HasWorkWithoutPhase(starting func(string) bool) bool {
 	if t.Phase != "" || t.DoneAt != nil || t.StartError != "" || t.Supervision == nil || t.Supervision.Supervisor == "" {
 		return false
 	}
 	return TodoHasActiveAgent(*t) || DirectionIdle(t) ||
-		t.WaitingKind != "" && t.WaitingOn != "" ||
+		t.WaitingKind == db.WaitingKindExternal && t.WaitingOn != "" ||
 		t.Supervision.AutoReview != nil && t.Supervision.AutoReview.State == AutoRunning ||
 		t.ExternalRun != nil && (t.ExternalRun.Status == assistantwire.TodoExternalRunStatusRunning || t.ExternalRun.Status == assistantwire.TodoExternalRunStatusWaiting) ||
 		starting(t.ID)

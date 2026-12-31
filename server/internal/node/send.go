@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"log"
 	"time"
 
@@ -293,7 +294,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	}
 	m := paneSend{n: n, id: id, msg: msg, opts: opts}
 	if len(selected) > 0 {
-		m.skills = selectedSkillInstructions(selected)
+		m.skills = localext.Instructions(selected)
 	}
 	if err != nil {
 		if opts.SwitchNow { // gone since switchNowReady: nothing below would carry the switch out

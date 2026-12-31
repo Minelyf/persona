@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
-import { CLI_WRITE_MS, cliPresence, createPresenceProbe, flockKey, heldFlocks } from '../lib/cli-presence.js'
+import { argvIsAcp, CLI_WRITE_MS, cliPresence, createPresenceProbe, flockKey, heldFlocks, linuxBrainHolders, terminalAgys } from '../lib/cli-presence.js'
+import { AgyAcpClient } from '../lib/acp.js'
 import { transcriptState } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 
@@ -17,6 +18,14 @@ import { createAgyRuntime } from '../lib/runtime.js'
 const RAW = '13451000-4444-4555-8666-777777777777'
 const SESSION = `agy-${RAW}`
 const AT = '2026-01-01T00:00:00Z'
+
+async function untilAsync(what, ok, ms = 5000) {
+  const deadline = Date.now() + ms
+  while (!(await ok())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
 
 const tableLine = (id, file, kind = 'WRITE', pid = 4242) => {
   const [major, minor, ino] = file.split(':')
@@ -47,31 +56,149 @@ test('flockKey decodes Linux device numbers the way the kernel lists them', () =
   assert.equal(flockKey(dev, 1n), '291:284280:1')
 })
 
+// A /proc to read: processes by pid, each with its command line, its parent and the files it has open.
+function fakeProc(dir, procs = []) {
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  for (const { pid, ppid = 1, argv, fds = [] } of procs) {
+    mkdirSync(join(dir, String(pid), 'fd'), { recursive: true })
+    writeFileSync(join(dir, String(pid), 'cmdline'), argv.join('\0') + '\0')
+    writeFileSync(join(dir, String(pid), 'stat'), `${pid} (${argv[0].split('/').at(-1)}) S ${ppid} 1 1 0`)
+    fds.forEach((target, i) => symlinkSync(target, join(dir, String(pid), 'fd', String(i + 3))))
+  }
+}
+
 test('the presence probe reads the lock table and never needs the lock', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-presence-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const lock = join(dir, 'presence', `${RAW}.lock`), other = join(dir, 'other', `${RAW}.lock`)
-  const table = join(dir, 'locks')
+  const proc = join(dir, 'proc'), table = join(proc, 'locks')
+  const lock = join(dir, 'a', 'presence', `${RAW}.lock`), other = join(dir, 'b', 'presence', `${RAW}.lock`)
+  const dirs = [join(dir, 'a'), join(dir, 'b')]
   let now = 0
-  const probe = createPresenceProbe({ platform: 'linux', procLocks: table, ttlMs: 1000, now: () => now })
-  assert.equal(probe([lock]), 'missing', 'no presence file')
-  mkdirSync(join(dir, 'presence'))
+  const probe = createPresenceProbe({ platform: 'linux', procDir: proc, ttlMs: 1000, now: () => now, self: 99 })
+  fakeProc(proc)
+  assert.equal(probe.state(RAW, dirs), 'missing', 'no presence file')
+  mkdirSync(join(dir, 'a', 'presence'), { recursive: true })
   writeFileSync(lock, '')
-  assert.equal(probe([lock]), 'unknown', 'an unreadable lock table tells nothing')
+  assert.equal(probe.state(RAW, dirs), 'free', 'no lock table, and no terminal agy has its brain open')
   writeFileSync(table, tableLine(1, keyOf(lock)) + '\n')
-  assert.equal(probe([lock]), 'unknown', 'one read answers until it expires')
-  assert.equal(probe([lock], true), 'held', 'a fresh read sees the CLI')
+  assert.equal(probe.state(RAW, dirs), 'free', 'one read answers until it expires')
+  assert.equal(probe.state(RAW, dirs), 'free')
+  now += 1000
+  assert.equal(probe.state(RAW, dirs), 'held', 'the CLI holds the lock')
   writeFileSync(table, tableLine(1, keyOf(lock), 'READ') + '\n')
   now += 1000
-  assert.equal(probe([lock]), 'free', 'a shared lock is nobody holding it open')
-  assert.equal(probe([other, lock]), 'free')
-  mkdirSync(join(dir, 'other'))
+  assert.equal(probe.state(RAW, dirs), 'free', 'a shared lock is nobody holding it open')
+  mkdirSync(join(dir, 'b', 'presence'), { recursive: true })
   writeFileSync(other, '')
   writeFileSync(table, tableLine(1, keyOf(other)) + '\n')
-  assert.equal(probe([lock, other], true), 'held', 'either directory may keep the lock')
-  const elsewhere = createPresenceProbe({ platform: 'darwin', procLocks: table })
-  assert.equal(elsewhere([lock]), 'unknown', 'only Linux lists held flocks')
-  assert.equal(elsewhere([join(dir, 'none.lock')]), 'missing')
+  now += 1000
+  assert.equal(probe.state(RAW, dirs), 'held', 'either directory may keep the lock')
+  const windows = createPresenceProbe({ platform: 'win32' })
+  assert.equal(windows.state(RAW, dirs), 'unprobed', 'Windows sees only the file')
+  assert.equal(windows.state(RAW, [join(dir, 'none')]), 'missing')
+})
+
+test('a lockless terminal agy holds the conversation by its brain directory, and an unreadable scan holds it too (#23231)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-presence-brain-'))
+  t.after(() => { chmodSync(join(dir, 'proc'), 0o755); rmSync(dir, { recursive: true, force: true }) })
+  const proc = join(dir, 'proc'), brain = join(dir, 'a', 'brain', RAW)
+  mkdirSync(join(dir, 'a', 'presence'), { recursive: true })
+  mkdirSync(brain, { recursive: true })
+  writeFileSync(join(dir, 'a', 'presence', `${RAW}.lock`), '')
+  writeFileSync(join(proc + '-locks'), '')
+  let now = 0
+  const probe = createPresenceProbe({ platform: 'linux', procDir: proc, procLocks: proc + '-locks', ttlMs: 1000, now: () => now, self: 50 })
+  const ask = () => { now += 1000; return probe.state(RAW, [join(dir, 'a')]) }
+  fakeProc(proc, [{ pid: 50, argv: ['node', 'companion.mjs'] }, { pid: 51, ppid: 50, argv: ['/usr/bin/agy', 'acp'], fds: [brain] }])
+  assert.equal(ask(), 'free', "the companion's own agy acp does not count")
+  fakeProc(proc, [{ pid: 50, argv: ['node', 'companion.mjs'] }, { pid: 52, ppid: 50, argv: ['/usr/bin/agy', '--resume', RAW], fds: [brain] }])
+  assert.equal(ask(), 'free', "nor an agy under the companion's own process")
+  fakeProc(proc, [{ pid: 60, argv: ['/usr/bin/vim', 'x'], fds: [brain] }])
+  assert.equal(ask(), 'free', 'nor anything that is not agy')
+  fakeProc(proc, [{ pid: 70, ppid: 7, argv: ['/opt/agy/bin/agy', '--resume', RAW], fds: [brain + '/'] }])
+  assert.equal(ask(), 'held', 'a terminal agy with the brain open, and no lock')
+  fakeProc(proc, [{ pid: 71, argv: ['node', '/opt/agy/agy.js'], fds: [join(dir, 'a', 'brain', '00000000-0000-4000-8000-000000000000')] }])
+  assert.equal(ask(), 'free', 'another conversation')
+  fakeProc(proc, [{ pid: 72, argv: ['/usr/bin/agy'] }])
+  chmodSync(join(proc, '72', 'fd'), 0)
+  assert.equal(ask(), 'unknown', "an agy whose descriptors cannot be read: taken for open")
+  chmodSync(join(proc, '72', 'fd'), 0o755)
+  chmodSync(proc, 0)
+  assert.equal(ask(), 'unknown', 'no process list')
+  chmodSync(proc, 0o755)
+  assert.equal(cliPresence('unknown', 0, 10 * CLI_WRITE_MS, false).open, true, 'what cannot be told is open')
+})
+
+test('linuxBrainHolders, terminalAgys and argvIsAcp follow the node', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-presence-scan-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const brain = (id) => join(dir, 'brain', id)
+  const other = '00000000-0000-4000-8000-000000000000'
+  fakeProc(join(dir, 'proc'), [
+    { pid: 10, argv: ['agy'], fds: [brain(RAW), brain(other), join(dir, 'brain', RAW, 'file.txt')] },
+    { pid: 11, argv: ['agy-real'], fds: [brain(RAW)] },
+    { pid: 12, argv: ['agy', '--settings', '/x', 'acp'], fds: [brain(RAW)] },
+  ])
+  assert.deepEqual(Object.fromEntries(linuxBrainHolders(join(dir, 'proc'), 1)), { [RAW]: [10, 11], [other]: [10] })
+  assert.equal(linuxBrainHolders(join(dir, 'missing'), 1), null)
+  for (const [argv, acp] of [
+    [['agy', 'acp'], true], [['agy', '--settings', 'x', 'acp'], true], [['agy', '--settings=x', 'acp'], true],
+    [['agy', '-c', 'acp'], true], [['agy', '--', 'acp'], true], [['agy'], false], [['agy', '--resume', 'acp'], false],
+    [['agy', '--unknown', 'acp'], false], [['agy', 'chat'], false],
+  ]) assert.equal(argvIsAcp(argv), acp, argv.join(' '))
+  const procs = new Map([[5, { pid: 5, ppid: 1, argv: ['node'] }], [6, { pid: 6, ppid: 5, argv: ['sh'] }], [7, { pid: 7, ppid: 6, argv: ['agy'] }], [8, { pid: 8, ppid: 1, argv: ['agy'] }]])
+  assert.deepEqual(terminalAgys(procs, 5).map((p) => p.pid), [8], 'what runs under the companion is its own')
+  assert.deepEqual(terminalAgys(procs, 5, '/opt/bin/my-agy').map((p) => p.pid), [8])
+})
+
+test('macOS asks lsof and ps off the hot path, and an idle CLI that holds the lock stays open (#18988)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-presence-mac-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const lock = join(dir, 'presence', `${RAW}.lock`)
+  mkdirSync(join(dir, 'presence'), { recursive: true })
+  mkdirSync(join(dir, 'brain', RAW), { recursive: true })
+  let lsof = { code: 0, stdout: 'p300\nf5\n' }, ps = { code: 0, stdout: '  300   1 /usr/local/bin/agy --resume x\n  400 300 /bin/sh\n' }
+  const asked = []
+  const run = async (file, args) => {
+    asked.push([file, ...args])
+    const answer = file.endsWith('lsof') ? lsof : ps
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  let now = 0, changes = 0
+  const probe = createPresenceProbe({ platform: 'darwin', run, ttlMs: 1000, now: () => now, self: 999, onChange: () => changes++ })
+  assert.equal(probe.state(RAW, [dir]), 'missing', 'no presence file: nothing to ask')
+  assert.equal(asked.length, 0)
+  writeFileSync(lock, '')
+  assert.equal(probe.state(RAW, [dir]), 'unknown', 'until lsof answers, taken for open')
+  await until('the background answer', () => asked.length === 2)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(probe.state(RAW, [dir]), 'held')
+  assert.deepEqual(asked[0].slice(0, 6), ['/usr/sbin/lsof', '-n', '-P', '-F', 'p', '--'])
+  assert.ok(asked[0].includes(lock) && asked[0].includes(join(dir, 'brain', RAW)), 'the lock and the brain directory are asked')
+  // The CLI has been idle for far longer than a minute: it still holds the conversation.
+  assert.equal(cliPresence(probe.state(RAW, [dir]), 1, 100 * CLI_WRITE_MS, false).open, true)
+  lsof = { code: 1, stdout: '' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'free', 'nobody has it open: lsof exits 1')
+  assert.equal(changes, 1, 'a changed answer is told')
+  lsof = { code: 0, stdout: 'p400\n' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'free', 'what has it open is not agy')
+  ps = { code: 0, stdout: '  400   1 /usr/local/bin/agy acp\n' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'free', 'an agy acp')
+  ps = { code: 0, stdout: '  400 999 /usr/local/bin/agy\n' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'free', "an agy of the companion's own")
+  lsof = { code: 2, stdout: '' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'unknown', 'lsof failed')
+  lsof = new Error('timed out')
+  assert.equal(await probe.fresh(RAW, [dir]), 'unknown', 'lsof did not answer')
+  lsof = { code: 0, stdout: 'p400\n' }, ps = { code: 1, stdout: '' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'unknown', 'ps failed')
+  ps = { code: 0, stdout: '  400   1 agy\n' }
+  assert.equal(await probe.fresh(RAW, [dir]), 'held')
+  now += 1000
+  lsof = { code: 1, stdout: '' }
+  assert.equal(probe.state(RAW, [dir]), 'held', 'a held answer holds until the next one comes')
 })
 
 test('the presence probe sees a real flock and its release', { skip: process.platform !== 'linux' }, async (t) => {
@@ -79,28 +206,35 @@ test('the presence probe sees a real flock and its release', { skip: process.pla
   try { readFileSync('/proc/locks') } catch { return t.skip('/proc/locks unreadable') }
   const dir = mkdtempSync(join(tmpdir(), 'agy-presence-real-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const lock = join(dir, `${RAW}.lock`)
+  mkdirSync(join(dir, 'presence'))
+  const lock = join(dir, 'presence', `${RAW}.lock`)
   writeFileSync(lock, '')
-  const probe = createPresenceProbe()
-  assert.equal(probe([lock], true), 'free')
+  // The kernel's lock table, and no processes: the host's own agys are not this test's.
+  fakeProc(join(dir, 'proc'))
+  const probe = createPresenceProbe({ platform: 'linux', procDir: join(dir, 'proc'), procLocks: '/proc/locks' })
+  const state = () => probe.fresh(RAW, [dir])
+  assert.equal(await state(), 'free')
   // flock(1) hands its descriptor to sleep: the whole group goes, or the lock stays.
   const holder = spawn('flock', ['-x', lock, 'sleep', '30'], { stdio: 'ignore', detached: true })
   const release = () => { try { process.kill(-holder.pid, 'SIGKILL') } catch {} }
   t.after(release)
-  await until('the holder takes the lock', () => probe([lock], true) === 'held', 5000)
+  await untilAsync('the holder takes the lock', async () => await state() === 'held')
   release()
-  await until('the lock is released', () => probe([lock], true) === 'free', 5000)
+  await untilAsync('the lock is released', async () => await state() === 'free')
 })
 
-test('cliPresence: open while held, or while another process writes where the lock cannot be read', () => {
+test('cliPresence: open while held or while that cannot be told; on Windows only while another process writes', () => {
   const now = 10 * CLI_WRITE_MS
   assert.equal(cliPresence('missing', now, now, false), undefined)
   assert.deepEqual(cliPresence('held', now - 1000, now, false), { state: 'held', open: true, writing: true, settled: false, quietAt: now - 1000 + CLI_WRITE_MS })
   assert.deepEqual(cliPresence('held', now - CLI_WRITE_MS, now, false), { state: 'held', open: true, writing: false, settled: true, quietAt: 0 })
   assert.equal(cliPresence('held', now - 1000, now, true).writing, false, 'the companion\'s own write is no CLI at work')
   assert.equal(cliPresence('unknown', now - 1000, now, false).open, true)
-  assert.equal(cliPresence('unknown', now - 1000, now, true).open, false)
-  assert.equal(cliPresence('unknown', now - CLI_WRITE_MS, now, false).open, false)
+  assert.equal(cliPresence('unknown', now - 1000, now, true).open, true, 'what cannot be told stays open, whoever wrote')
+  assert.equal(cliPresence('unknown', now - CLI_WRITE_MS, now, false).open, true, 'and stays open once quiet (#18988)')
+  assert.equal(cliPresence('unprobed', now - 1000, now, false).open, true)
+  assert.equal(cliPresence('unprobed', now - 1000, now, true).open, false)
+  assert.equal(cliPresence('unprobed', now - CLI_WRITE_MS, now, false).open, false)
   assert.deepEqual(cliPresence('free', now - 1000, now, false), { state: 'free', open: false, writing: false, settled: true, quietAt: 0 })
 })
 
@@ -147,9 +281,14 @@ const server = createServer(async (req, res) => {
   const method = req.method === 'POST' && req.url.split('/').at(-1)
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  record({ method, params: JSON.parse(Buffer.concat(chunks).toString() || '{}') })
+  const params = JSON.parse(Buffer.concat(chunks).toString() || '{}')
+  record({ method, params })
   const state = JSON.parse(readFileSync(dir + '/trajectory.json', 'utf8'))
-  if (method === 'GetCascadeTrajectorySteps') return res.end(JSON.stringify({ steps: state.trajectory.steps }))
+  if (method === 'GetCascadeTrajectorySteps') {
+    writeFileSync(dir + '/steps-asked', '')
+    while (state.blockSteps && !existsSync(dir + '/release-steps')) await new Promise((r) => setTimeout(r, 10))
+    return res.end(JSON.stringify({ steps: state.trajectory.steps.slice(params.stepOffset ?? 0) }))
+  }
   if (method !== 'GetCascadeTrajectory') return res.writeHead(404).end(JSON.stringify({ message: 'Unknown method' }))
   writeFileSync(dir + '/trajectory-asked', '')
   while (state.blockTrajectory && !existsSync(dir + '/release-trajectory')) await new Promise((r) => setTimeout(r, 10))
@@ -174,7 +313,7 @@ const steps = [...reply,
   { step_index: 2, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'Second', status: 'DONE', created_at: AT },
   { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Second answer', status: 'DONE', created_at: AT }]
 
-async function fixture(t, { presence = 'held', transcriptSteps = steps, stepCount = 2, nativeSteps = steps.slice(0, 2).map(toNative), blockTrajectory = false } = {}) {
+async function fixture(t, { presence = 'held', transcriptSteps = steps, stepCount = 2, nativeSteps = steps.slice(0, 2).map(toNative), blockTrajectory = false, blockSteps = false, runtimeOptions = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'agy-cli-open-'))
   const config = join(home, 'config')
   const logs = join(config, 'brain', RAW, '.system_generated', 'logs')
@@ -182,14 +321,16 @@ async function fixture(t, { presence = 'held', transcriptSteps = steps, stepCoun
   const transcript = join(logs, 'transcript_full.jsonl')
   writeFileSync(transcript, transcriptSteps.map((s) => JSON.stringify(s)).join('\n') + '\n')
   writeFileSync(join(home, 'calls.jsonl'), '')
-  writeFileSync(join(home, 'trajectory.json'), JSON.stringify({ status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { cascadeId: RAW, steps: nativeSteps }, blockTrajectory }))
+  writeFileSync(join(home, 'trajectory.json'), JSON.stringify({ status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { cascadeId: RAW, steps: nativeSteps }, blockTrajectory, blockSteps }))
   writeFileSync(join(home, 'fake-acp.mjs'), FAKE_ACP)
-  const lock = join(config, 'presence', `${RAW}.lock`), table = join(home, 'locks')
+  // A /proc of the fixture's own: its lock table and, for a lockless terminal agy, that agy's descriptors.
+  const lock = join(config, 'presence', `${RAW}.lock`), proc = join(home, 'proc'), table = join(proc, 'locks')
   const setPresence = (state) => {
+    fakeProc(proc, state === 'lockless' ? [{ pid: 4343, argv: ['/usr/local/bin/agy', '--resume', RAW], fds: [join(config, 'brain', RAW)] }] : [])
     if (state === 'missing') return rmSync(lock, { force: true })
     mkdirSync(join(config, 'presence'), { recursive: true })
     writeFileSync(lock, '')
-    if (state === 'unknown') rmSync(table, { force: true }) // the lock table cannot be read
+    if (state === 'unknown') rmSync(proc, { recursive: true, force: true }) // neither the lock table nor the processes
     else writeFileSync(table, state === 'held' ? tableLine(1, keyOf(lock)) + '\n' : '')
   }
   setPresence(presence)
@@ -198,10 +339,11 @@ async function fixture(t, { presence = 'held', transcriptSteps = steps, stepCoun
   // The summary stops where the second turn began, behind the transcript (#13451).
   db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, 0, 0, ?, ?, ?, ?)')
     .run(RAW, 'CASCADE_RUN_STATUS_IDLE', stepCount, 'CLI fixture', JSON.stringify([`file://${home}`]), '2026-01-01T00:00:10Z')
+  const setStepCount = (count) => db.prepare('UPDATE conversation_summaries SET step_count = ?, last_modified_time = ? WHERE conversation_id = ?').run(count, '2026-01-01T00:00:20Z', RAW)
   const node = await startFakeNode(t)
   const runtime = createAgyRuntime({
     home, agyDir: config, agyBin: process.execPath, agyArgs: [join(home, 'fake-acp.mjs'), home], socketPath: node.path, log: () => {},
-    presencePlatform: 'linux', procLocksPath: table,
+    presencePlatform: 'linux', procDir: proc, ...runtimeOptions,
   })
   t.after(async () => {
     await runtime.stop()
@@ -218,7 +360,7 @@ async function fixture(t, { presence = 'held', transcriptSteps = steps, stepCoun
     await node.peer.call('session.rename', { session_id: SESSION, title })
     return until('list pushed after the rename', () => node.all('runtime.sessions').length > before && row()?.title === title && row(), 15_000)
   }
-  return { home, transcript, node, runtime, calls, row, refresh, setPresence }
+  return { home, transcript, node, runtime, calls, row, refresh, setPresence, setStepCount }
 }
 
 const driving = (method) => (call) => call.method === method && (call.params?.sessionId === RAW || call.params?.cascadeId === RAW)
@@ -250,7 +392,7 @@ test('send, fork, rewind and mode changes are refused while the CLI has the conv
   assert.notEqual(error?.code, 'agy_in_terminal', 'once the CLI closed it, the call goes through')
 })
 
-test('where the lock cannot be read, a presence file and a fresh foreign write count as open', { timeout: 30_000 }, async (t) => {
+test('a presence file whose holders cannot be read counts as open: working while written, done once quiet, never driven', { timeout: 30_000 }, async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   const { node, refresh, calls } = await fixture(t, { presence: 'unknown' })
@@ -258,6 +400,8 @@ test('where the lock cannot be read, a presence file and a fresh foreign write c
   await assert.rejects(node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'plan' }), (error) => error.code === 'agy_in_terminal')
   now += CLI_WRITE_MS + 1000
   assert.equal((await refresh('Quiet, unread lock')).status, 'done')
+  await assert.rejects(node.peer.call('session.send', { session_id: SESSION, text: 'Hello' }), (error) => error.code === 'agy_in_terminal',
+    'still refused once quiet: an idle CLI may hold it (#18988)')
   now += 30_000
   await refresh('After the grace, unread lock')
   await new Promise((resolve) => setTimeout(resolve, 200))
@@ -338,3 +482,109 @@ for (const presence of ['held', 'free']) {
     assert.ok(!calls().some(driving('GetCascadeTrajectorySteps')), 'no native tail read')
   })
 }
+
+test('a lockless terminal agy keeps its conversation: refused, and no native reads (#23231)', { timeout: 30_000 }, async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { node, refresh, calls, setPresence } = await fixture(t, { presence: 'lockless', transcriptSteps: toolOpen })
+  now += CLI_WRITE_MS + 1000
+  await assert.rejects(node.peer.call('session.send', { session_id: SESSION, text: 'Hello' }), (error) => error.code === 'agy_in_terminal')
+  await assert.rejects(node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'plan' }), (error) => error.code === 'agy_in_terminal')
+  assert.equal((await refresh('Lockless')).status, 'unknown')
+  now += 20_001
+  await refresh('Lockless, lagging')
+  now += 20_001
+  await refresh('Lockless, after the grace')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.ok(!calls().some(driving('GetCascadeTrajectory')) && !calls().some(driving('session/resume')), 'no cut check')
+  setPresence('free')
+  const error = await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'plan' }).then(() => undefined, (err) => err)
+  assert.notEqual(error?.code, 'agy_in_terminal', 'once that agy let go, the call goes through')
+})
+
+test('on macOS a CLI idle for over a minute that holds the lock is still refused, and its native history left alone (#18988)', { timeout: 30_000 }, async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const asked = []
+  const presenceProbe = createPresenceProbe({
+    platform: 'darwin', self: process.pid,
+    run: async (file, args) => (asked.push(file), file.endsWith('lsof') ? { code: 0, stdout: 'p777\n' } : { code: 0, stdout: '  777   1 /usr/local/bin/agy\n' }),
+  })
+  const { node, refresh, calls } = await fixture(t, { presence: 'free', transcriptSteps: toolOpen, runtimeOptions: { presenceProbe } })
+  now += 10 * CLI_WRITE_MS
+  await assert.rejects(node.peer.call('session.send', { session_id: SESSION, text: 'Hello' }), (error) => error.code === 'agy_in_terminal')
+  await assert.rejects(node.peer.call('session.fork', { session_id: SESSION, at_item_id: '' }), (error) => error.code === 'agy_in_terminal')
+  assert.ok(asked.some((file) => file.endsWith('lsof')), 'lsof was asked')
+  now += 20_001
+  await refresh('Idle on a Mac')
+  now += 20_001
+  await refresh('Idle on a Mac, after the grace')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.ok(!calls().some(driving('GetCascadeTrajectory')), 'no cut check on the idle CLI\'s conversation')
+})
+
+test('an inspect-only session stays open until its last reader is done (#51469)', () => {
+  const closes = []
+  const acp = Object.create(AgyAcpClient.prototype)
+  Object.assign(acp, { proc: {}, closed: false, loadedSessions: new Map([[RAW, { inspectOnly: true, loadedAt: 1 }]]), sessionInFlight: new Map(),
+    _rawCall: (method, params) => (closes.push([method, params.sessionId]), Promise.resolve({})) })
+  const proc = acp.proc
+  const cut = acp.holdInspect(RAW), tail = acp.holdInspect(RAW)
+  assert.equal(acp.evictInspectOnlySession(RAW, proc), false, 'the cut check is done, but the tail read still reads')
+  cut()
+  cut()
+  assert.deepEqual(closes, [], 'a release twice counts once')
+  assert.ok(acp.loadedSessions.has(RAW))
+  tail()
+  assert.deepEqual(closes, [['session/close', RAW]], 'the last reader closes it')
+  assert.ok(!acp.loadedSessions.has(RAW))
+  // Nobody asked to evict: the last release closes nothing.
+  acp.loadedSessions.set(RAW, { inspectOnly: true, loadedAt: 1 })
+  acp.holdInspect(RAW)()
+  assert.equal(closes.length, 1)
+  // A process that was replaced meanwhile is not the one the eviction was for.
+  const release = acp.holdInspect(RAW)
+  acp.evictInspectOnlySession(RAW, proc)
+  acp.proc = {}
+  release()
+  assert.equal(closes.length, 1)
+  assert.ok(acp.loadedSessions.has(RAW))
+})
+
+test('a tail read that overlaps a cut check on the same inspect-only session is not closed under (#51469)', { timeout: 30_000 }, async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const six = [...steps,
+    { step_index: 4, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'Third', status: 'DONE', created_at: AT },
+    { step_index: 5, type: 'PLANNER_RESPONSE', content: 'Third answer', status: 'DONE', created_at: AT }]
+  const { home, node, refresh, calls, setStepCount } = await fixture(t, { presence: 'missing', nativeSteps: six.map(toNative), blockTrajectory: true, blockSteps: true })
+  now += CLI_WRITE_MS + 1000
+  await refresh('Lagging')
+  now += 20_001
+  await refresh('Still lagging')
+  await until('the cut check resumed the session and asks for the snapshot', () => calls().some(driving('GetCascadeTrajectory')), 10_000)
+  // agy now counts two steps past the export: a page read asks for that tail, on the session the cut check loaded.
+  setStepCount(6)
+  const page = node.peer.call('session.items', { session_id: SESSION }).catch(() => {})
+  await until('the tail read is asked for', () => calls().some(driving('GetCascadeTrajectorySteps')), 10_000)
+  writeFileSync(join(home, 'release-trajectory'), '')
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  assert.ok(!calls().some(driving('session/close')), 'the cut check ended while the tail read still reads: no session/close yet')
+  writeFileSync(join(home, 'release-steps'), '')
+  await page
+  await until('the last reader closes the session', () => calls().some(driving('session/close')), 10_000)
+})
+
+test('a driving call asks afresh: a CLI that opened the conversation a moment ago is not missed for a cached answer', { timeout: 30_000 }, async (t) => {
+  let holder = ''
+  const presenceProbe = createPresenceProbe({
+    platform: 'darwin', self: process.pid, ttlMs: 60_000,
+    run: async (file) => file.endsWith('lsof') ? (holder ? { code: 0, stdout: `p${holder}\n` } : { code: 1, stdout: '' }) : { code: 0, stdout: '  777   1 /usr/local/bin/agy\n' },
+  })
+  const { node, home } = await fixture(t, { presence: 'free', runtimeOptions: { presenceProbe } })
+  const dirs = [join(home, 'config')]
+  assert.equal(await presenceProbe.fresh(RAW, dirs), 'free')
+  assert.equal(presenceProbe.state(RAW, dirs), 'free', 'the free answer is kept for a minute')
+  holder = '777' // a terminal agy opens the conversation
+  await assert.rejects(node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'plan' }), (error) => error.code === 'agy_in_terminal')
+})

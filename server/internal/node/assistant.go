@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/codexspare"
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -776,7 +777,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 	}
 	if guest != nil || visitor {
 		if refs, err := assistantskills.References(text); err != nil || len(refs) != 0 {
-			return "", skillSelectionError(assistantskills.ErrReference)
+			return "", localext.SelectionError(assistantskills.ErrReference)
 		}
 		if guest != nil && resume {
 			launcher, options = "", nil // it keeps what it started on (the hub sends none either)
@@ -1791,7 +1792,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 	interject = interject && midTurn && !p.CompactionInProgress() && !n.steerBlocked(id)
 	background := interject && p.Interjects()
 	wireText, processImages := n.ensureOriginalImageNotes(text, guest == nil && !visitor, images)
-	skillOwner, _ := ctx.Value(skillOwnerKey{}).(string)
+	skillOwner := localext.OwnerFromContext(ctx)
 	content := nodeassistant.ClaudeMessage(agentexec.SendRequest{Delivery: agentexec.Delivery{Images: images}, Context: live},
 		stoppedNote, wireText, selected, midTurn, background)
 	in := agentexec.ProcessInput{DeliveryID: wireids.ClientMsgID(runtimeextras.ClientMsgIDFrom(ctx)), Text: text, Images: processImages, Content: content, Supervision: assistant.IsSupervision(ctx), SkillOwner: skillOwner, BeforeWrite: turnresume.BeforeWriteHook(ctx, n, id), Turn: runtimeextras.InputOf(ctx, runtimeextras.ClientMsgIDFrom(ctx))}

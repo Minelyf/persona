@@ -43,6 +43,7 @@ func TestSupervisionRepublishesEvenWithIdenticalCounts(t *testing.T) {
 	for _, change := range []func(*proto.Session){
 		func(s *proto.Session) { s.Assistant = false },
 		func(s *proto.Session) { s.MachineID = "other" },
+		func(s *proto.Session) { s.Status = proto.StatusDone; s.State = proto.StateUnread },
 		func(s *proto.Session) { s.State = proto.StateNeedsYou },
 		func(s *proto.Session) { s.TurnError = "failed" },
 		func(s *proto.Session) { s.PendingInteractions = 1 },
@@ -53,8 +54,22 @@ func TestSupervisionRepublishesEvenWithIdenticalCounts(t *testing.T) {
 		change(&rows[0])
 		state := rows[0].State
 		fleetinventory.ProjectSupervision(rows, work, hosts)
-		if rows[0].State != state || rows[0].BackgroundWorking {
-			t.Fatalf("overrode %s on %s", state, rows[0].MachineID)
+		if rows[0].State != state || rows[0].BackgroundWorking || rows[0].BackgroundWaiting {
+			t.Fatalf("overrode %s on %s: got state=%s bg=%v wait=%v", state, rows[0].MachineID, rows[0].State, rows[0].BackgroundWorking, rows[0].BackgroundWaiting)
 		}
+	}
+	// Also verify WorkWorking does not overwrite StateUnread, while seen StatusDone projects to Working.
+	workingWork := map[string]proto.WorkState{"parent": {Phase: proto.WorkWorking}}
+	unread := proto.Session{Assistant: true, MachineID: "host", SessionID: "parent", Status: proto.StatusDone, State: proto.StateUnread}
+	rows = []proto.Session{unread}
+	fleetinventory.ProjectSupervision(rows, workingWork, hosts)
+	if rows[0].State != proto.StateUnread || rows[0].BackgroundWorking || rows[0].BackgroundWaiting {
+		t.Fatalf("WorkWorking overwrote unread: state=%s bg=%v wait=%v", rows[0].State, rows[0].BackgroundWorking, rows[0].BackgroundWaiting)
+	}
+	seenDone := proto.Session{Assistant: true, MachineID: "host", SessionID: "parent", Status: proto.StatusDone, State: proto.StateIdle}
+	rows = []proto.Session{seenDone}
+	fleetinventory.ProjectSupervision(rows, workingWork, hosts)
+	if rows[0].State != proto.StateWorking || !rows[0].BackgroundWorking || rows[0].BackgroundWaiting {
+		t.Fatalf("seen StatusDone did not project WorkWorking: state=%s bg=%v wait=%v", rows[0].State, rows[0].BackgroundWorking, rows[0].BackgroundWaiting)
 	}
 }

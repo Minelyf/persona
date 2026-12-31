@@ -1206,7 +1206,7 @@ from a client, and names never serve as fallback lookup keys. Deleted or changed
 remain subject to existing runtime permissions and higher-priority instructions.
 
 Offline contracts: `server/internal/assistant/skill_mentions_test.go`,
-`server/internal/node/skill_mentions_test.go`, `server/internal/assistantskills/references_test.go`,
+`server/internal/node/localext/catalog_test.go`, `server/internal/assistantskills/references_test.go`,
 and `web/src/views/chat/MentionSkill.test.tsx`. Opt-in real runtime checks:
 `node scripts/test/skill-runtime-smoke.mjs codex` (actual inventory, no model),
 `node scripts/test/skill-runtime-smoke.mjs codex --model`, and

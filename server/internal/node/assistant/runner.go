@@ -239,8 +239,7 @@ func (r *Runner) failed(err error) {
 func (r *Runner) Attach(c *noderunner.Client, meta runnerproto.Metadata, base uint64) {
 	r.client, r.meta = c, meta
 	// A companion can be adopted before its first output (base zero).
-	hold := false
-	_ = c.Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &hold})
+	_ = c.Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: runnerproto.ReplayHoldRelease})
 	r.streams = sessionexec.NewRunnerStreams(base)
 	if r.lane != nil {
 		r.streams.BindCursor(r.lane)
@@ -363,7 +362,7 @@ func (r *Runner) handOff(within time.Duration, holdAfterExit bool) (uint64, bool
 		return 0, false
 	}
 	deadline := time.Now().Add(within)
-	_ = r.client.Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &holdAfterExit})
+	_ = r.client.Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: runnerproto.ReplayHoldOf(holdAfterExit)})
 	_ = r.client.Close()
 	timer := time.NewTimer(within)
 	select {

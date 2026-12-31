@@ -220,7 +220,7 @@ func (p *updateProbe) run(t *testing.T, ctx context.Context, via string, m Probe
 			if err := old.NotifyContext(ctx, nodeproto.EventRestarting, map[string]string{"id": "update-one"}); err != nil {
 				t.Fatal(err)
 			}
-			if err := old.Call(ctx, "state.load", map[string]bool{"restart_barrier": true}, nil); err != nil {
+			if err := old.Call(ctx, devicewire.MethodStateLoad, map[string]bool{"restart_barrier": true}, nil); err != nil {
 				t.Fatal(err)
 			}
 			p.replacement.Store(true)

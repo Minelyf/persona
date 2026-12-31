@@ -43,7 +43,7 @@ func (it Item) Stale() bool {
 }
 
 func (it Item) MetadataOnly() bool {
-	return (kbwire.Item{Kind: it.Kind, Content: it.Content, BodyState: it.BodyState, BodyBytes: it.BodyBytes}).MetadataOnly()
+	return (kbwire.Item{Kind: it.Kind, Content: it.Content, BodyState: kbwire.BodyState(it.BodyState), BodyBytes: it.BodyBytes}).MetadataOnly()
 }
 
 func (it *Item) copyBody(src *Item) {

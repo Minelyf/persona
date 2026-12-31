@@ -1,5 +1,8 @@
 package kbwire
 
+// BodyState describes the availability of a knowledge base item's body separately from sync freshness.
+type BodyState string
+
 const (
 	BodyComplete         = "complete"
 	BodyPendingSync      = "pending_sync"
@@ -11,6 +14,11 @@ const (
 	BodyNotFound         = "not_found"
 	BodyTooLarge         = "too_large"
 )
+
+// Valid reports whether s is an explicit known BodyState. An empty value means unspecified.
+func (s BodyState) Valid() bool {
+	return ValidBodyState(string(s))
+}
 
 // ValidBodyState accepts only explicit states. An empty field means unspecified.
 func ValidBodyState(s string) bool {

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -143,16 +144,14 @@ func startOfflineMigrationProcess(ctx context.Context, command, dir, extensionID
 	initCtx, initCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer initCancel()
 	params := map[string]any{
-		"protocol":  extension.Protocol,
-		"hub":       map[string]any{},
-		"extension": map[string]any{"id": extensionID, "version": version},
-		"granted":   map[string]any{},
-		"migration_context": map[string]any{
-			"token": token, "installation": installationID,
-		},
+		"protocol":          extension.Protocol,
+		"hub":               map[string]any{},
+		"extension":         map[string]any{"id": extensionID, "version": version},
+		"granted":           map[string]any{},
+		"migration_context": map[string]any{"token": token, "installation": installationID},
 	}
 	var result any
-	if err := peer.Call(initCtx, "initialize", params, &result); err != nil {
+	if err := peer.Call(initCtx, extwire.MethodInitialize, params, &result); err != nil {
 		process.Close()
 		return nil, fmt.Errorf("initialize offline converter: %w", err)
 	}
@@ -186,7 +185,7 @@ func (p *OfflineMigrationProcess) ConvertMigrationPage(ctx context.Context, doma
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	if err := p.peer.Call(callCtx, "health_migration.convert", params, &response); err != nil {
+	if err := p.peer.Call(callCtx, extwire.MethodHealthMigrationConvert, params, &response); err != nil {
 		return nil, err
 	}
 	if response.Version != migrationPageFormat {

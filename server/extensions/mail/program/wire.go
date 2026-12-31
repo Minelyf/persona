@@ -26,6 +26,7 @@ type (
 	MailMessage       = portable.MailMessage
 	ListOptions       = portable.ListOptions
 	ListResult        = portable.ListResult
+	FlagChange        = portable.FlagChange
 	SetFlagsRequest   = portable.SetFlagsRequest
 	MoveRequest       = portable.MoveRequest
 	MoveResult        = portable.MoveResult
@@ -74,6 +75,10 @@ const (
 	BatchMovePartial = portable.BatchMovePartial
 	BatchMoveUnknown = portable.BatchMoveUnknown
 	BatchMoveSkipped = portable.BatchMoveSkipped
+
+	FlagUnchanged = portable.FlagUnchanged
+	FlagSet       = portable.FlagSet
+	FlagClear     = portable.FlagClear
 )
 
 var (

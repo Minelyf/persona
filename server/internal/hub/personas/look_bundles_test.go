@@ -16,7 +16,7 @@ func TestLookCacheReuseDedupAndDigestInvalidation(t *testing.T) {
 	ref := extwire.LookRef{
 		Extension: "example-looks",
 		Version:   "1.0.0",
-		Item:      json.RawMessage(`{"id":"aurora"}`),
+		Item:      extwire.LookItemJSON(`{"id":"aurora"}`),
 		Digest:    "digest-v1",
 	}
 
@@ -116,7 +116,7 @@ func TestStripExtReportLooksForStoreAndSignatures(t *testing.T) {
 		LookRefs: []extwire.LookRef{{
 			Extension: "new-ext",
 			Version:   "2.0.0",
-			Item:      json.RawMessage(`{"id":"nwverse"}`),
+			Item:      extwire.LookItemJSON(`{"id":"nwverse"}`),
 			Digest:    "d1",
 			Tiered:    true,
 		}},
@@ -145,7 +145,7 @@ func TestCollectLookGroupsPrecedenceAndFallback(t *testing.T) {
 			LookRefs: []extwire.LookRef{{
 				Extension: "custom-looks",
 				Version:   "1.0.0",
-				Item:      json.RawMessage(`{"id":"nwverse"}`),
+				Item:      extwire.LookItemJSON(`{"id":"nwverse"}`),
 				Digest:    "d1",
 			}},
 		},
@@ -154,13 +154,13 @@ func TestCollectLookGroupsPrecedenceAndFallback(t *testing.T) {
 				{
 					Extension: "custom-looks",
 					Version:   "1.0.0",
-					Item:      json.RawMessage(`{"id":"nwverse"}`),
+					Item:      extwire.LookItemJSON(`{"id":"nwverse"}`),
 					Digest:    "d1",
 				},
 				{
 					Extension: "other-ext",
 					Version:   "1.0.0",
-					Item:      json.RawMessage(`{"id":"nwverse"}`),
+					Item:      extwire.LookItemJSON(`{"id":"nwverse"}`),
 					Digest:    "d2",
 				},
 			},

@@ -149,7 +149,7 @@ func TestProtectedToolClaimSnapshot(t *testing.T) {
 		InstallationGeneration: p.Record.InstalledAt.UnixMicro(), Identity: claimedProviderIdentity("manager", p)}
 	provider.Identity.Run = strconv.FormatUint(hp.proc.Generation(), 10)
 	c := &spaceClaim{&testClaimedPolicy{contract: modapi.ClaimedModuleContract{ID: "mcptest"}},
-		modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipClaimed, Epoch: 1, Matched: true, Enabled: true, Active: true, Provider: provider}}
+		modapi.InstallationProviderStatus{Authority: string(modapi.ModuleOwnershipClaimed), Epoch: 1, Matched: true, Enabled: true, Active: true, Provider: provider}}
 	gate := spacetools.New(c, c, nil, nil, h.currentToolProcess, nil)
 	b := connector.NewSpaceBinding("vault", "vault", p.Record.ID, provider.Identity.InstallationScope)
 	scope := spacetools.FromContext(connector.WithSpaceToolCallScope(ctx, true, "vault", true, false, "c", b), true)
@@ -163,11 +163,11 @@ func TestProtectedToolClaimSnapshot(t *testing.T) {
 		}
 		*key = true
 	}
-	c.status.Authority = modapi.ModuleOwnershipFrozen
+	c.status.Authority = string(modapi.ModuleOwnershipFrozen)
 	if _, ok := gate.Dispatch(ctx, scope, p, name, true, "c"); ok {
 		t.Fatal("frozen provider accepted")
 	}
-	c.status.Authority = modapi.ModuleOwnershipClaimed
+	c.status.Authority = string(modapi.ModuleOwnershipClaimed)
 	bad := connector.NewSpaceBinding("vault", "other", p.Record.ID, provider.Identity.InstallationScope)
 	if _, ok := gate.Admit(ctx, p, name, exttools.NewSpaceCall(true, "vault", true, "c", false, false), bad); ok {
 		t.Fatal("wrong kind accepted")

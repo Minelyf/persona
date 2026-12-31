@@ -56,7 +56,7 @@ func TestLookRefAndBundleWireRoundTrip(t *testing.T) {
 			Extension:     "custom-looks",
 			ExtensionName: "Custom Looks",
 			Version:       "1.0.0",
-			Item:          json.RawMessage(`{"id":"nwverse"}`),
+			Item:          LookItemJSON(`{"id":"nwverse"}`),
 			Digest:        "abc123",
 			Tiered:        true,
 		}},
@@ -81,7 +81,7 @@ func TestLookRefAndBundleWireRoundTrip(t *testing.T) {
 		Extension:     "custom-looks",
 		ExtensionName: "Custom Looks",
 		Version:       "1.0.0",
-		Item:          json.RawMessage(`{"id":"nwverse"}`),
+		Item:          LookItemJSON(`{"id":"nwverse"}`),
 		Digest:        "abc123",
 		Files:         map[string][]byte{"persona.json": []byte(`{"format":1}`)},
 	}

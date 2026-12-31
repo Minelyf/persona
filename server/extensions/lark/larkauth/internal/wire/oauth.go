@@ -160,6 +160,6 @@ func (e *Error) Error() string {
 
 // BotInfo is the app bot's identity on the platform.
 type BotInfo struct {
-	OpenID  string `json:"open_id"`
+	OpenID  OpenID `json:"open_id"`
 	AppName string `json:"app_name"`
 }

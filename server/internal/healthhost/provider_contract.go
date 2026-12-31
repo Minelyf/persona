@@ -67,7 +67,7 @@ func (m claimedModule) ModuleOwnershipSnapshot(ctx context.Context) (modapi.Modu
 		return modapi.ModuleOwnership{}, err
 	}
 	return modapi.ModuleOwnership{
-		State: authority.State,
+		State: modapi.ModuleOwnershipState(authority.State),
 		Epoch: authority.Epoch,
 		Target: modapi.ClaimedInstallationTarget{
 			Extension:              modapi.ModuleID(authority.Target.Extension),

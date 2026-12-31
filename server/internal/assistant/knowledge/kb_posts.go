@@ -74,7 +74,7 @@ func (s *Component) PutItems(ctx context.Context, p assistantwire.KBItemsPutPara
 		return assistantwire.KBItemsPutResult{}, errors.New("too many items in one call")
 	}
 	for _, w := range p.Items {
-		if w.BodyState != "" && !kbwire.ValidBodyState(w.BodyState) || w.BodyBytes < 0 || w.BodyState == kbwire.BodyComplete && w.Content == "" {
+		if w.BodyState != "" && !w.BodyState.Valid() || w.BodyBytes < 0 || w.BodyState == kbwire.BodyComplete && w.Content == "" {
 			return assistantwire.KBItemsPutResult{}, kbInvalidParams(assistantwire.MethodKBItemsPut, "invalid body_state, body_bytes, or missing complete content")
 		}
 	}

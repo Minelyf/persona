@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tunnel"
 )
@@ -125,7 +126,7 @@ func CheckTailcatUpgrade(t *testing.T, open func(context.Context, string, io.Wri
 		Sessions []proto.Session `json:"sessions"`
 	}
 	cctx, ccancel := context.WithTimeout(ctx, 30*time.Second)
-	if err := m.Call(cctx, "sessions.list", map[string]any{}, &list); err != nil {
+	if err := m.Call(cctx, devicewire.MethodSessionsList, map[string]any{}, &list); err != nil {
 		t.Fatalf("a call over tailcat: %v", err)
 	}
 	ccancel()

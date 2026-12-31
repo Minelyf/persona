@@ -227,11 +227,14 @@ test("real Vitest forks respect the cap and supervised parent death reaps only t
     const args = supervised
       ? [runner, "--timeout-ms", "0", "--", process.execPath, ...command]
       : command;
+    const childEnv = { ...process.env, PERSONA_TEST_ACTIVE_DIR: active, PERSONA_TEST_RELEASE_FILE: release };
+    // Isolate from hosted CI's PERSONA_WEB_VITEST_MAX_WORKERS override so testWorkerLimit(64) exercises its 8-worker cap.
+    delete childEnv.PERSONA_WEB_VITEST_MAX_WORKERS;
     const child = spawn(process.execPath, args, {
       cwd: dir,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PERSONA_TEST_ACTIVE_DIR: active, PERSONA_TEST_RELEASE_FILE: release },
+      env: childEnv,
     });
     const groups = new Set([child.pid]);
     owned.add(child.pid);

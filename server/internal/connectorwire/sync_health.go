@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // SyncCategory is the allowlisted source name used in user-facing alerts.
@@ -72,13 +74,22 @@ const (
 	SyncReadBodyUnavailable SyncReadCode = "body_unavailable"
 )
 
+// SyncLivelock reports whether a sync stage is livelocked; absent when unreported.
+type SyncLivelock = wire.SyncLivelock
+
+const (
+	SyncLivelockDefault = wire.SyncLivelockDefault
+	SyncLivelockTrue    = wire.SyncLivelockTrue
+	SyncLivelockFalse   = wire.SyncLivelockFalse
+)
+
 // SyncHealth is the latest outcome of one source stage. Notification times survive recovery;
 // compared to FailureSince, they can also identify notices already sent within the active incident.
 type SyncHealth struct {
 	Channel       string       `json:"channel,omitempty"`
 	Coverage14d   *float64     `json:"coverage_14d,omitempty"`
 	Pending       *int         `json:"pending,omitempty"`
-	Livelock      *bool        `json:"livelock,omitempty"`
+	Livelock      SyncLivelock `json:"livelock,omitzero"`
 	Subject       SyncSubject  `json:"subject,omitempty"`
 	Stage         SyncStage    `json:"stage"`
 	State         SyncState    `json:"state"`

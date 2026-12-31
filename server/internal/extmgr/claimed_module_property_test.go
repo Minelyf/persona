@@ -19,7 +19,7 @@ func TestClaimedEvidenceRefreshRapidAdmission(t *testing.T) {
 			state: modapi.ModuleOwnershipClaimed,
 		})
 
-		authorityState := rapid.SampledFrom([]string{
+		authorityState := rapid.SampledFrom([]modapi.ModuleOwnershipState{
 			modapi.ModuleOwnershipClaimed, modapi.ModuleOwnershipLegacy,
 			modapi.ModuleOwnershipFrozen, "",
 		}).Draw(rt, "authority-state")

@@ -84,3 +84,25 @@ type StarredEvent struct {
 }
 
 func (e StarredEvent) EventType() string { return string(e.Type) }
+
+// MessageReactionsEventType names the event broadcast when a conversation's message reactions change.
+type MessageReactionsEventType string
+
+const MessageReactionsChanged MessageReactionsEventType = "assistant_message_reactions"
+
+// ReactionMachineID and ReactionSessionID alias the canonical wire IDs for MessageReactionsEvent callers.
+type (
+	ReactionMachineID = wireids.MachineID
+	ReactionSessionID = wireids.SessionID
+)
+
+// MessageReactionsEvent notifies subscribers that message reactions changed on one conversation history.
+type MessageReactionsEvent struct {
+	History   string                    `json:"history"`
+	MachineID ReactionMachineID         `json:"machine_id"`
+	Revision  int64                     `json:"revision"`
+	SessionID ReactionSessionID         `json:"session_id"`
+	Type      MessageReactionsEventType `json:"type"`
+}
+
+func (e MessageReactionsEvent) EventType() string { return string(e.Type) }

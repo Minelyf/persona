@@ -185,12 +185,12 @@ func (r *roundReads) read(ctx context.Context, j w.Job, retry bool) (w.JobSnapsh
 
 func scheduleRetry(j *w.Job, until time.Time) {
 	j.NextPollAt = until
-	if j.IncidentOpenedAt == nil || j.EscalatedAt != nil {
+	if !j.IncidentOpenedAt.IsSet() || j.EscalatedAt.IsSet() {
 		return
 	}
-	due := j.IncidentOpenedAt.Add(time.Duration(j.EscalateAfterSec) * time.Second)
-	if j.AckUntil != nil && j.AckUntil.After(due) {
-		due = *j.AckUntil
+	due := j.IncidentOpenedAt.Time().Add(time.Duration(j.EscalateAfterSec) * time.Second)
+	if j.AckUntil.IsSet() && j.AckUntil.Time().After(due) {
+		due = j.AckUntil.Time()
 	}
 	if due.After(j.UpdatedAt) && due.Before(until) {
 		j.NextPollAt = due

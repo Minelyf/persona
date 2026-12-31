@@ -788,9 +788,9 @@ func TestDeviceRelayTeardownOverlapAndContextPriority(t *testing.T) {
 				sawMarker = true
 			} else if sawMarker {
 				t.Fatalf("round %d emitted %s after unregister", round, f.Type)
-			} else if f.Type == frameCall {
+			} else if f.Type == string(frameCall) {
 				sawCall = true
-			} else if f.Type == frameCancel && !sawCall {
+			} else if f.Type == string(frameCancel) && !sawCall {
 				t.Fatalf("round %d emitted cancel before call", round)
 			}
 		}

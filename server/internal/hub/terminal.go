@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -135,7 +135,7 @@ func (h *Hub) queueTerminalLocked(c *client, key [2]string, asked string, b []by
 		leave := h.leaveTerminalLocked(c, key, asked)
 		return func() {
 			h.finishTerminalLeave(c, h.localMachine(key[0]), key, asked, leave)
-			c.sendTerm(map[string]any{"type": "terminal", "machine_id": asked, "session_id": key[1], "error": "the browser is too slow"})
+			c.sendTerm(proto.TerminalErrorEvent{Type: proto.TerminalEventType, MachineID: wireids.MachineID(asked), SessionID: wireids.SessionID(key[1]), Message: "the browser is too slow"})
 		}
 	default:
 		return nil
@@ -168,7 +168,7 @@ func (h *Hub) terminalSubscribe(ctx context.Context, c *client, machineID, sessi
 func (h *Hub) terminalSubscribeFit(ctx context.Context, c *client, machineID, sessionID, epoch string, after int, ctl *termCtl, takeover, fit bool, hint ...devicewire.TerminalPace) {
 	m := h.localMachine(machineID)
 	if m == nil {
-		c.sendJSON(map[string]any{"type": "terminal", "machine_id": machineID, "session_id": sessionID, "error": "unknown machine"})
+		c.sendJSON(proto.TerminalErrorEvent{Type: proto.TerminalEventType, MachineID: wireids.MachineID(machineID), SessionID: wireids.SessionID(sessionID), Message: "unknown machine"})
 		return
 	}
 	// Kept under the computer's own id, which is what its frames and ends carry (a page may have asked by an absorbed
@@ -835,11 +835,11 @@ func (h *Hub) terminalEnded(machineID, sessionID, why string, only *termRelay) {
 	unsupported := strings.Contains(why, "unknown method") || strings.HasPrefix(why, "unsupported")
 	for c, ids := range r.subs {
 		for id := range ids {
-			message := map[string]any{"type": "terminal", "machine_id": id, "session_id": sessionID, "error": apierr.RPCText(c.lang(), why), "unsupported": unsupported}
-			if message["error"] != why {
-				message["detail"] = why
+			msg := proto.TerminalEndedEvent{Type: proto.TerminalEventType, MachineID: wireids.MachineID(id), SessionID: wireids.SessionID(sessionID), Message: apierr.RPCText(c.lang(), why), Unsupported: unsupported}
+			if msg.Message != why {
+				msg.Detail = why
 			}
-			c.sendTerm(message)
+			c.sendTerm(msg)
 		}
 	}
 }

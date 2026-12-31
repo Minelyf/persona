@@ -1,5 +1,10 @@
 package extterminal
 
+import (
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
+)
+
 // ControlMessage reports the state of a browser-controlled terminal.
 func ControlMessage(machineID, sessionID, state string, cols, rows int, withSize bool, why string) map[string]any {
 	msg := map[string]any{"type": "terminal_control", "machine_id": machineID, "session_id": sessionID, "state": state}
@@ -14,7 +19,12 @@ func ControlMessage(machineID, sessionID, state string, cols, rows int, withSize
 
 // PlainMessage tells an app that a terminal is read by screen instead of
 // streamed while another view drives its size.
-func PlainMessage(machineID, sessionID string) map[string]any {
-	return map[string]any{"type": "terminal", "machine_id": machineID, "session_id": sessionID,
-		"error": "unsupported: the terminal is read by screen while an app drives it at its size", "unsupported": true}
+func PlainMessage(machineID, sessionID string) proto.TerminalErrorEvent {
+	return proto.TerminalErrorEvent{
+		Type:        proto.TerminalEventType,
+		MachineID:   wireids.MachineID(machineID),
+		SessionID:   wireids.SessionID(sessionID),
+		Message:     "unsupported: the terminal is read by screen while an app drives it at its size",
+		Unsupported: true,
+	}
 }

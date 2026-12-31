@@ -23,6 +23,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -317,12 +320,17 @@ func end[C comparable](leases []*lease[C]) {
 
 // tell sends the lease's state. A desktop mutes its banner, and keeps its list, while the headset holds the card.
 func (l *lease[C]) tell(phase string, until time.Time) {
-	msg := map[string]any{"type": "alert_lease", "interaction_id": l.id, "phase": phase, "mute_mac_banner": phase == phaseHeld}
+	msg := proto.AlertLeaseEvent{
+		Type:          proto.AlertLeaseEventType,
+		InteractionID: wireids.InteractionID(l.id),
+		Phase:         proto.AlertLeasePhase(phase),
+		MuteMacBanner: phase == phaseHeld,
+	}
 	if !l.createdAt.IsZero() {
-		msg["created_at"] = l.createdAt.UTC().Format(time.RFC3339Nano)
+		msg.CreatedAt = l.createdAt.UTC().Format(time.RFC3339Nano)
 	}
 	if !until.IsZero() {
-		msg["until"] = until.UTC().Format(time.RFC3339Nano)
+		msg.Until = until.UTC().Format(time.RFC3339Nano)
 	}
 	if b, err := json.Marshal(msg); err == nil {
 		l.send(b)

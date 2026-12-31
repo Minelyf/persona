@@ -15,7 +15,7 @@ func TestDigestAcceptsAnInFlightStallChainTransition(t *testing.T) {
 	f := &fixture{}
 	f.j = w.Job{ID: "job_chain", SupervisorID: "lead", Title: "Example", Enabled: true,
 		IncidentSeq: 2, AlertState: "stalled", ObservedState: w.StateUnavailable,
-		ReasonCode: "resting_overdue", IncidentOpenedAt: &opened}
+		ReasonCode: "resting_overdue", IncidentOpenedAt: w.TimeAt(opened)}
 	wake := w.Wake{JobID: f.j.ID, Supervisor: f.j.SupervisorID, IncidentSeq: 2, AlertState: "resting_overdue"}
 	if entry, valid, retry := DigestEntry(context.Background(), f, wake, Alert, "lead", ""); !valid || retry {
 		t.Fatalf("resting_overdue wake was rejected after latch transition: entry=%+v retry=%t", entry, retry)
@@ -49,9 +49,9 @@ func TestDigestDurationWordingAndLatestReason(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fixture{}
 			f.j = w.Job{ID: "job_duration", SupervisorID: "lead", Title: "Example", Enabled: true,
-				IncidentSeq: 1, AlertState: tc.alert, ObservedState: tc.observed,
+				IncidentSeq: 1, AlertState: w.AlertState(tc.alert), ObservedState: tc.observed,
 				ReasonCode: "episode_reason", LatestReasonCode: "latest_detail",
-				IncidentOpenedAt: &opened, StoppedAt: &stopped, UpdatedAt: now}
+				IncidentOpenedAt: w.TimeAt(opened), StoppedAt: w.TimeAt(stopped), UpdatedAt: now}
 			wake := w.Wake{JobID: f.j.ID, Supervisor: f.j.SupervisorID, IncidentSeq: 1, AlertState: tc.alert}
 			entry, valid, retry := DigestEntry(context.Background(), f, wake, Alert, "lead", "")
 			if !valid || retry {

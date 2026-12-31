@@ -41,7 +41,7 @@ func TestSupervisedJobsEpochAndUniqueSource(t *testing.T) {
 	}
 	j = jobs[0]
 	j.ObservedState = "completed"
-	j.CompletedNotifiedAt = &now
+	j.CompletedNotifiedAt = bgjobwire.TimeAt(now)
 	if err = d.SaveSupervisedJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestSupervisedJobManagementAndStoppedAtRoundTrip(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	stoppedAt := now.Add(-5 * time.Minute)
 	j := historyJobForTest("managed-stop", "source-a", "builtin|kb_history||source-a|", now)
-	j.StoppedAt = &stoppedAt
+	j.StoppedAt = bgjobwire.TimeAt(stoppedAt)
 	j.ManagementMode = "managed"
 	j.ConfigRevision = "synthetic-revision-7"
 	j.ReconcileSuspended = true
@@ -117,7 +117,7 @@ func TestSupervisedJobManagementAndStoppedAtRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.StoppedAt == nil || !got.StoppedAt.Equal(stoppedAt) {
+	if !got.StoppedAt.Equal(stoppedAt) {
 		t.Fatalf("stopped_at = %v, want %v", got.StoppedAt, stoppedAt)
 	}
 	if got.ManagementMode != "managed" || got.ConfigRevision != "synthetic-revision-7" ||
@@ -126,7 +126,7 @@ func TestSupervisedJobManagementAndStoppedAtRoundTrip(t *testing.T) {
 	}
 
 	got.ObservedState = bgjobwire.StateRunning
-	got.StoppedAt = nil
+	got.StoppedAt = bgjobwire.OptionalTime{}
 	got.ReconcileSuspended = false
 	got.OwnerBinding = ""
 	if err := d.SaveSupervisedJob(ctx, got); err != nil {
@@ -136,7 +136,7 @@ func TestSupervisedJobManagementAndStoppedAtRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.StoppedAt != nil || updated.ReconcileSuspended || updated.OwnerBinding != "" {
+	if updated.StoppedAt.IsSet() || updated.ReconcileSuspended || updated.OwnerBinding != "" {
 		t.Fatalf("recovery/update did not persist: %+v", updated)
 	}
 	if updated.Revision != 2 {

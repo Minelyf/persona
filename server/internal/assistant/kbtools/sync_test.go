@@ -14,7 +14,7 @@ import (
 type syncFixture struct{}
 
 func (syncFixture) KBSyncIncidents(context.Context) ([]connectorwire.SyncIncident, error) {
-	return []connectorwire.SyncIncident{{Source: "example", Health: connectorwire.SyncHealth{Subject: "private-subject", Channel: "docs", State: connectorwire.SyncHealthy, Pending: new(3), Coverage14d: new(0.75), Livelock: new(true), LastSuccessAt: time.Now().Add(-15 * time.Minute)}}}, nil
+	return []connectorwire.SyncIncident{{Source: "example", Health: connectorwire.SyncHealth{Subject: "private-subject", Channel: "docs", State: connectorwire.SyncHealthy, Pending: new(3), Coverage14d: new(0.75), Livelock: connectorwire.SyncLivelockTrue, LastSuccessAt: time.Now().Add(-15 * time.Minute)}}}, nil
 }
 
 func TestSearchCompleteness(t *testing.T) {

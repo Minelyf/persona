@@ -581,10 +581,10 @@ func (h *host) serve(c net.Conn) {
 					err = nil
 				}
 			case runnerproto.RequestHeartbeat:
-				if r.HoldReplay != nil {
+				if hold, ok := r.HoldReplay.Value(); ok {
 					h.mu.Lock()
 					if h.control == c {
-						h.holdReplay = *r.HoldReplay
+						h.holdReplay = hold
 					}
 					// The journal can announce exit before Run consumes childWait.
 					retire := h.control == c && !h.holdReplay

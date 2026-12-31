@@ -74,7 +74,7 @@ func (f *fakePlatform) TenantToken(context.Context) (string, int64, error) {
 	return "t", 3600, nil
 }
 func (f *fakePlatform) BotInfo(context.Context) (larkauth.BotInfo, error) {
-	return larkauth.BotInfo{OpenID: f.bot, AppName: "Test Bot"}, nil
+	return larkauth.BotInfo{OpenID: larkauth.OpenID(f.bot), AppName: "Test Bot"}, nil
 }
 
 func messageEnvelope(body string) []byte {

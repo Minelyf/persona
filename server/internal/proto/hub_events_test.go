@@ -42,6 +42,12 @@ func TestHubEventsMatchTheirMapBytes(t *testing.T) {
 			map[string]any{"type": "hub_restarting", "back_in_ms": int64(3000)}},
 		{"broadcast_resync", NewBroadcastResyncEvent("m-1", 12, "bus_broadcast_overflow"),
 			map[string]any{"type": "broadcast_resync", "dropped": int64(12), "manager": "m-1", "reason": "bus_broadcast_overflow"}},
+		{"alert_lease", AlertLeaseEvent{Type: AlertLeaseEventType, InteractionID: "ix-1", Phase: AlertLeasePhaseHeld, MuteMacBanner: true, CreatedAt: at.Format(time.RFC3339Nano), Until: at.Add(time.Minute).Format(time.RFC3339Nano)},
+			map[string]any{"type": "alert_lease", "interaction_id": "ix-1", "phase": "held", "mute_mac_banner": true, "created_at": at.Format(time.RFC3339Nano), "until": at.Add(time.Minute).Format(time.RFC3339Nano)}},
+		{"terminal_error", TerminalErrorEvent{Type: TerminalEventType, MachineID: "m1", SessionID: "s1", Message: "unknown machine"},
+			map[string]any{"type": "terminal", "machine_id": "m1", "session_id": "s1", "error": "unknown machine"}},
+		{"terminal_ended", TerminalEndedEvent{Type: TerminalEventType, MachineID: "m1", SessionID: "s1", Message: "localized", Detail: "raw", Unsupported: false},
+			map[string]any{"type": "terminal", "machine_id": "m1", "session_id": "s1", "error": "localized", "detail": "raw", "unsupported": false}},
 	}
 	for _, tc := range cases {
 		got, err := json.Marshal(tc.typed)

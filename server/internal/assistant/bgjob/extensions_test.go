@@ -100,7 +100,7 @@ func TestJobsBatchTimeoutAlertsEveryJob(t *testing.T) {
 		t.Fatal(f.wakes)
 	}
 	for _, j := range f.jobs {
-		if j.AlertState != "probe_error" || j.ConsecutiveProbeErr != 3 || j.IncidentOpenedAt == nil {
+		if j.AlertState != "probe_error" || j.ConsecutiveProbeErr != 3 || !j.IncidentOpenedAt.IsSet() {
 			t.Fatal(j)
 		}
 	}
@@ -134,7 +134,7 @@ func TestJobsBackoffEscalatesAndRecovers(t *testing.T) {
 		t.Fatal(f.jobs)
 	}
 	m.round(t.Context(), nil, opened.Add(30*time.Minute), false)
-	if f.jobs[0].EscalatedAt == nil || f.kinds[len(f.kinds)-1] != Escalated || f.targets[len(f.targets)-1] != "main" {
+	if !f.jobs[0].EscalatedAt.IsSet() || f.kinds[len(f.kinds)-1] != Escalated || f.targets[len(f.targets)-1] != "main" {
 		t.Fatal(f.jobs, f.kinds, f.targets)
 	}
 	f.readErr = nil
@@ -172,9 +172,9 @@ func TestJobsExtensionStallAndRest(t *testing.T) {
 	for _, state := range []w.JobState{w.StateRunning, w.StateResting} {
 		m, f := fleet(t, 1)
 		now := f.jobs[0].NextPollAt
-		want := "stalled"
+		want := w.AlertStateStalled
 		if state == w.StateResting {
-			want = "resting_overdue"
+			want = w.AlertStateRestingOverdue
 			resume := now.Add(time.Minute)
 			f.snapshots[0].State = state
 			f.snapshots[0].ResumeAt = &resume
@@ -185,7 +185,7 @@ func TestJobsExtensionStallAndRest(t *testing.T) {
 			t.Fatal(j, f.wakes)
 		}
 		m.round(t.Context(), nil, now.Add(47*time.Minute), false)
-		if f.jobs[0].EscalatedAt == nil || f.targets[len(f.targets)-1] != "main" || f.reads != 4 {
+		if !f.jobs[0].EscalatedAt.IsSet() || f.targets[len(f.targets)-1] != "main" || f.reads != 4 {
 			t.Fatal(f.jobs, f.targets, f.reads)
 		}
 	}

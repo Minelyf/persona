@@ -163,7 +163,7 @@ func (p *staticClaimedHealthPolicy) RefreshClaimEvidence(context.Context, modapi
 	return nil
 }
 
-func (p *staticClaimedHealthPolicy) setState(state string) {
+func (p *staticClaimedHealthPolicy) setState(state modapi.ModuleOwnershipState) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.ownership.State = state
@@ -216,7 +216,7 @@ func TestHealthCapabilitiesCatalogReflectsClaimedExtension(t *testing.T) {
 	installedAt := time.UnixMicro(1766476800123456).UTC()
 	compiled := healthCompiledInBuild()
 
-	startEnv := func(t *testing.T, install, recordEnabled, spawnHealthy bool, authorityState string, switchEnabled bool) (*assistant.Service, *extmgr.Manager, *staticClaimedHealthPolicy) {
+	startEnv := func(t *testing.T, install, recordEnabled, spawnHealthy bool, authorityState modapi.ModuleOwnershipState, switchEnabled bool) (*assistant.Service, *extmgr.Manager, *staticClaimedHealthPolicy) {
 		t.Helper()
 		dir, err := os.MkdirTemp("", "hc-*")
 		if err != nil {

@@ -234,7 +234,7 @@ func TestKBConnectorWatermark(t *testing.T) {
 		t.Fatalf("expected one deduplicated watermark, got %v", got)
 	}
 	for _, i := range got {
-		if i.Source == "example" && i.Health.Channel == "docs" && i.Health.Pending != nil && *i.Health.Pending == 4 && i.Health.Coverage14d != nil && *i.Health.Coverage14d == 0 && i.Health.Livelock != nil && *i.Health.Livelock {
+		if i.Source == "example" && i.Health.Channel == "docs" && i.Health.Pending != nil && *i.Health.Pending == 4 && i.Health.Coverage14d != nil && *i.Health.Coverage14d == 0 && i.Health.Livelock == connectorwire.SyncLivelockTrue {
 			return
 		}
 	}

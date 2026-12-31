@@ -101,7 +101,7 @@ func TestCanonicalShellState(t *testing.T) {
 	w := kbwire.Item{Kind: KindDoc, ID: "stub", Title: "Outline", CanonicalKey: "doc:shared"}
 	collect(t, e, "first", w)
 	for _, state := range []string{"denied_permission", "restricted_l4", "too_large", "not_found"} {
-		w.BodyState = state
+		w.BodyState = kbwire.BodyState(state)
 		collect(t, e, "second", w)
 		if it, ok := e.Store.Item(KindDoc, w.ID); !ok || it.BodyState != state || it.Source != "first" {
 			t.Fatal(it)

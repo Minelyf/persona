@@ -14,12 +14,20 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+// DeviceRelayFrameType names the outbound WebSocket frame type for a device relay operation.
+type DeviceRelayFrameType string
+
 const (
 	// DeviceRelayFrameCall is the wire frame type for dispatching a device relay call.
-	DeviceRelayFrameCall = "device_relay_call"
+	DeviceRelayFrameCall DeviceRelayFrameType = "device_relay_call"
 	// DeviceRelayFrameCancel is the wire frame type for cancelling an in-flight device relay call.
-	DeviceRelayFrameCancel = "device_relay_cancel"
+	DeviceRelayFrameCancel DeviceRelayFrameType = "device_relay_cancel"
 )
+
+// Valid reports whether t is a known DeviceRelayFrameType.
+func (t DeviceRelayFrameType) Valid() bool {
+	return t == DeviceRelayFrameCall || t == DeviceRelayFrameCancel
+}
 
 // DeviceRelayRegisterMessage is the inbound device frame that registers a relay channel.
 type DeviceRelayRegisterMessage struct {
@@ -49,7 +57,7 @@ type DeviceRelayResultMessage struct {
 
 // DeviceRelayCallFrame is the outbound frame that dispatches one call to a device relay channel.
 type DeviceRelayCallFrame struct {
-	Type          string                         `json:"type"`
+	Type          DeviceRelayFrameType           `json:"type"`
 	Channel       string                         `json:"channel"`
 	CallID        wire.DeviceRelayCallID         `json:"call_id"`
 	DeadlineMs    int                            `json:"deadline_ms"`
@@ -59,7 +67,7 @@ type DeviceRelayCallFrame struct {
 
 // DeviceRelayCancelFrame is the outbound frame that cancels one in-flight call on a device relay channel.
 type DeviceRelayCancelFrame struct {
-	Type          string                         `json:"type"`
+	Type          DeviceRelayFrameType           `json:"type"`
 	Channel       string                         `json:"channel"`
 	CallID        wire.DeviceRelayCallID         `json:"call_id"`
 	Reason        string                         `json:"reason"`

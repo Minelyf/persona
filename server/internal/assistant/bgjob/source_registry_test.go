@@ -121,11 +121,11 @@ func (s *sourceStore) DueSupervisedJobs(_ context.Context, now time.Time, kind, 
 		if !j.Enabled {
 			continue
 		}
-		if j.ObservedState == w.StateCompleted && (j.Shadow || j.CompletedNotifiedAt != nil) {
+		if j.ObservedState == w.StateCompleted && (j.Shadow || j.CompletedNotifiedAt.IsSet()) {
 			continue
 		}
 		if key != "" {
-			if j.ProbeKind != kind || j.ProbeTarget != target || j.ProbeSpec.Source != key {
+			if string(j.ProbeKind) != kind || j.ProbeTarget != target || j.ProbeSpec.Source != key {
 				continue
 			}
 		} else if j.NextPollAt.After(now) {
@@ -198,7 +198,7 @@ func (s *sourceStore) SupervisedJobsByProbe(_ context.Context, kind, target stri
 	defer s.mu.Unlock()
 	var out []w.Job
 	for _, j := range s.jobs {
-		if j.ProbeKind == kind && j.ProbeTarget == target {
+		if string(j.ProbeKind) == kind && j.ProbeTarget == target {
 			out = append(out, j)
 		}
 	}
@@ -216,7 +216,7 @@ func (s *sourceStore) jobsFor(kind, target string) []w.Job {
 	defer s.mu.Unlock()
 	var out []w.Job
 	for _, j := range s.jobs {
-		if j.ProbeKind == kind && j.ProbeTarget == target {
+		if string(j.ProbeKind) == kind && j.ProbeTarget == target {
 			out = append(out, j)
 		}
 	}
@@ -628,7 +628,7 @@ func TestSourceDuplicateSnapshotsAndCompletedRows(t *testing.T) {
 	// no new row and no state transition.
 	j := store.jobsFor("builtin", "fiction_line")[0]
 	j.ObservedState = w.StateCompleted
-	j.CompletedNotifiedAt = nil
+	j.CompletedNotifiedAt = w.OptionalTime{}
 	j.Revision = 1
 	store.jobs[string(j.ID)] = j
 	src.setSnaps([]w.JobSnapshot{src.snapshot("alpha", w.StateCompleted)})

@@ -146,7 +146,7 @@ func collectLookGroups(managers []string, reportOf func(string) *extwire.Report,
 		}
 		for i := range r.LookRefs {
 			lr := r.LookRefs[i]
-			addCand(lr.Extension, lr.Item, &lr, nil)
+			addCand(lr.Extension, json.RawMessage(lr.Item), &lr, nil)
 		}
 	}
 	return groups
@@ -243,7 +243,7 @@ func BuildExtensionLookBundleFS(ref extwire.LookRef, bundle extwire.LookBundle, 
 		Extension:     ref.Extension,
 		ExtensionName: ref.ExtensionName,
 		Version:       ref.Version,
-		Item:          ref.Item,
+		Item:          json.RawMessage(ref.Item),
 		Files:         bundle.Files,
 	}
 	_, fsys, err := BuildExtensionLookFS(lp, l)

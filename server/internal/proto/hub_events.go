@@ -23,13 +23,15 @@ const (
 	FleetEventType               HubEventType = "fleet"
 	HubUpdateEventType           HubEventType = "hub_update"
 	BroadcastResyncEventType     HubEventType = "broadcast_resync"
+	AlertLeaseEventType          HubEventType = "alert_lease"
+	TerminalEventType            HubEventType = "terminal"
 )
 
 // HubEventTypes lists every HubEventType, in a fixed order.
 var HubEventTypes = []HubEventType{
 	MachinesEventType, SessionsEventType, SessionsListEventType, InteractionEventType, InteractionResolvedEventType,
 	RevsEventType, ConversationDeletedEventType, HubRestartingEventType, FleetEventType, HubUpdateEventType,
-	ReadSettingsEventType, BroadcastResyncEventType,
+	ReadSettingsEventType, BroadcastResyncEventType, AlertLeaseEventType, TerminalEventType,
 }
 
 // Valid reports whether t is one of HubEventTypes.
@@ -181,3 +183,53 @@ func NewBroadcastResyncEvent(manager string, dropped int64, reason string) Broad
 }
 
 func (BroadcastResyncEvent) HubEventType() HubEventType { return BroadcastResyncEventType }
+
+// AlertLeasePhase names the lifecycle state of a headset alert lease broadcast to desktops.
+type AlertLeasePhase string
+
+const (
+	AlertLeasePhaseHeld     AlertLeasePhase = "held"
+	AlertLeasePhaseReleased AlertLeasePhase = "released"
+	AlertLeasePhaseEnded    AlertLeasePhase = "ended"
+)
+
+// Valid reports whether p is a known AlertLeasePhase.
+func (p AlertLeasePhase) Valid() bool {
+	return p == AlertLeasePhaseHeld || p == AlertLeasePhaseReleased || p == AlertLeasePhaseEnded
+}
+
+// AlertLeaseEvent tells desktops whether a headset holds an interaction card and whether to mute banners.
+type AlertLeaseEvent struct {
+	CreatedAt     string                `json:"created_at,omitempty"`
+	InteractionID wireids.InteractionID `json:"interaction_id"`
+	MuteMacBanner bool                  `json:"mute_mac_banner"`
+	Phase         AlertLeasePhase       `json:"phase"`
+	Type          HubEventType          `json:"type"`
+	Until         string                `json:"until,omitempty"`
+}
+
+func (AlertLeaseEvent) HubEventType() HubEventType { return AlertLeaseEventType }
+
+// TerminalErrorEvent carries a terminal stream error or unsupported notice to an app subscriber.
+type TerminalErrorEvent struct {
+	Detail      string            `json:"detail,omitempty"`
+	Message     string            `json:"error"`
+	MachineID   wireids.MachineID `json:"machine_id"`
+	SessionID   wireids.SessionID `json:"session_id"`
+	Type        HubEventType      `json:"type"`
+	Unsupported bool              `json:"unsupported,omitempty"`
+}
+
+func (TerminalErrorEvent) HubEventType() HubEventType { return TerminalEventType }
+
+// TerminalEndedEvent carries a terminal stream end notice, always encoding the unsupported flag as the legacy map did.
+type TerminalEndedEvent struct {
+	Detail      string            `json:"detail,omitempty"`
+	Message     string            `json:"error"`
+	MachineID   wireids.MachineID `json:"machine_id"`
+	SessionID   wireids.SessionID `json:"session_id"`
+	Type        HubEventType      `json:"type"`
+	Unsupported bool              `json:"unsupported"`
+}
+
+func (TerminalEndedEvent) HubEventType() HubEventType { return TerminalEventType }

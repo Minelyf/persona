@@ -89,7 +89,7 @@ func workspaceFixture(t *testing.T, store *db.DB, id string, claimed, tracked bo
 	var policy modapi.ClaimedModulePolicy
 	if claimed {
 		policy = f
-		f.status = modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipClaimed, Epoch: 2, Enabled: true, Matched: true, Active: true, Provider: &modapi.InstallationProvider{Extension: id, StorageKey: id, SpaceID: "space", InstallationGeneration: now.UnixMicro()}}
+		f.status = modapi.InstallationProviderStatus{Authority: string(modapi.ModuleOwnershipClaimed), Epoch: 2, Enabled: true, Matched: true, Active: true, Provider: &modapi.InstallationProvider{Extension: id, StorageKey: id, SpaceID: "space", InstallationGeneration: now.UnixMicro()}}
 	}
 	var reader any = f
 	if store != nil {

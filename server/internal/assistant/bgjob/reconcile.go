@@ -41,7 +41,7 @@ type reconcileCoverage struct {
 // key modeladapt.Registration stores on every row.
 func sourceIdentity(kind, target, source string) string {
 	return modeladapt.Registration(w.Job{
-		ProbeKind: kind, ProbeTarget: target,
+		ProbeKind: w.ProbeKind(kind), ProbeTarget: target,
 		ProbeSpec: w.ProbeSpec{Source: source},
 	}).DedupKey
 }
@@ -122,7 +122,7 @@ func (m *Module) reconcileOneSource(
 	for _, j := range jobs {
 		key := j.DedupKey
 		if key == "" {
-			key = sourceIdentity(j.ProbeKind, j.ProbeTarget, j.ProbeSpec.Source)
+			key = sourceIdentity(string(j.ProbeKind), j.ProbeTarget, j.ProbeSpec.Source)
 		}
 		byIdentity[key] = append(byIdentity[key], j)
 		if !j.Enabled && j.ObservedState != w.StateCompleted {
@@ -280,10 +280,10 @@ func (m *Module) createSourceJob(ctx context.Context, st Store, src Source, sour
 	}
 	j := w.Job{
 		ID: w.JobID("bgj_" + hex.EncodeToString(raw[:])), SupervisorID: w.SupervisorID(owner),
-		Title: src.JobTitle(source), ProbeKind: kind, ProbeTarget: target,
+		Title: src.JobTitle(source), ProbeKind: w.ProbeKind(kind), ProbeTarget: target,
 		ProbeSpec: w.ProbeSpec{Source: source}, PollIntervalSec: 60, StepTimeoutSec: 900,
 		MaxRestSec: 86400, EscalateAfterSec: 1800, RequireCursorMove: true, Enabled: true,
-		ObservedState: w.StateUnknown, AlertState: "healthy", NextPollAt: now,
+		ObservedState: w.StateUnknown, AlertState: w.AlertStateHealthy, NextPollAt: now,
 		CreatedAt: now, UpdatedAt: now, ManagementMode: "managed",
 	}
 	j = modeladapt.Registration(j)
@@ -300,9 +300,9 @@ func (m *Module) transferOwner(j *w.Job, owner w.SupervisorID, now time.Time) {
 	j.SupervisorID = owner
 	j.UpdatedAt = now
 	j.NextPollAt = now
-	if j.IncidentOpenedAt != nil {
+	if j.IncidentOpenedAt.IsSet() {
 		j.NotifyCount = 0
-		j.LastNotifiedAt = nil
+		j.LastNotifiedAt = w.OptionalTime{}
 	}
 	m.host.Logf("background job reconcile: owner changed job=%s old=%s new=%s incident_seq=%d",
 		j.ID, old, owner, j.IncidentSeq)
@@ -390,7 +390,7 @@ func (m Module) sourceCoverage(ctx context.Context, st Store) (coverageReport, e
 		for _, j := range jobs {
 			key := j.DedupKey
 			if key == "" {
-				key = sourceIdentity(j.ProbeKind, j.ProbeTarget, j.ProbeSpec.Source)
+				key = sourceIdentity(string(j.ProbeKind), j.ProbeTarget, j.ProbeSpec.Source)
 			}
 			byIdentity[key] = append(byIdentity[key], j)
 			mode := j.ManagementMode

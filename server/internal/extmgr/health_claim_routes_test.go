@@ -140,7 +140,7 @@ func (s *routeClaimStore) ReadMigrationTarget(_ context.Context, pluginID, stora
 	return target, nil
 }
 
-func newHealthClaimRouteTest(t *testing.T, state string, recordMutations ...func(*extension.Record)) (
+func newHealthClaimRouteTest(t *testing.T, state modapi.ModuleOwnershipState, recordMutations ...func(*extension.Record)) (
 	*Manager, *testClaimedPolicy, *fakeClaimMigrationService, string) {
 	t.Helper()
 	opts := claimedUpgradeOptions{state: state}
@@ -197,7 +197,7 @@ func newHealthClaimRouteTest(t *testing.T, state string, recordMutations ...func
 		},
 		verifyReadback: &db.HealthMigrationVerificationReadback{RecordCount: 42},
 		claimAuthority: db.HealthAuthority{
-			State: modapi.ModuleOwnershipClaimed, Epoch: policy.ownership.Epoch + 1},
+			State: string(modapi.ModuleOwnershipClaimed), Epoch: policy.ownership.Epoch + 1},
 		recovery: db.HealthMigrationRecoveryManifest{
 			MigrationID: "hm4_test_run", Phase: "VERIFIED", AllowedDirections: []string{"abort_or_claim"},
 		},
@@ -237,7 +237,7 @@ func TestHealthClaimRoutesOwnerCredentialBoundary(t *testing.T) {
 
 	if code, out := call(t, handler, http.MethodGet, base, ownerToken, ""); code != http.StatusOK {
 		t.Fatalf("owner status code=%d body=%v", code, out)
-	} else if out["state"] != modapi.ModuleOwnershipLegacy || out["epoch"] != float64(3) {
+	} else if out["state"] != string(modapi.ModuleOwnershipLegacy) || out["epoch"] != float64(3) {
 		t.Fatalf("status = %v", out)
 	} else if out["claim_available"] != true {
 		t.Fatalf("verified official installation should be available: %v", out)

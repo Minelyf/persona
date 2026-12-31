@@ -56,13 +56,13 @@ class AndroidResultTests(unittest.TestCase):
 
     def test_a_failed_lane_still_writes_a_diagnostic_failure_receipt(self):
         receipt = result.bind_receipt(
-            COMMIT, "lint-feature-heavy", "failure", "success", "failure", RUN_ID, RUN_ATTEMPT)
+            COMMIT, "lint-feature-chat", "failure", "success", "failure", RUN_ID, RUN_ATTEMPT)
         self.assertFalse(receipt["verified"])
         self.assertEqual(receipt["outcome"], "failure")
         output = self.root / "receipt.json"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             status = result.main([
-                "bind", "--commit", COMMIT, "--lane", "lint-feature-heavy",
+                "bind", "--commit", COMMIT, "--lane", "lint-feature-chat",
                 "--checks-outcome", "failure", "--evidence-outcome", "failure", "--job-status", "failure",
                 "--run-id", RUN_ID, "--run-attempt", RUN_ATTEMPT, "--output", str(output),
             ])
@@ -72,11 +72,11 @@ class AndroidResultTests(unittest.TestCase):
 
     def test_evidence_publication_failure_is_unavailable_not_a_test_failure(self):
         receipt = result.bind_receipt(
-            COMMIT, "lint-feature-heavy", "success", "failure", "failure", RUN_ID, RUN_ATTEMPT)
+            COMMIT, "lint-feature-chat", "success", "failure", "failure", RUN_ID, RUN_ATTEMPT)
         self.assertEqual((receipt["outcome"], receipt["verified"]), ("unavailable", False))
         self.assertIn("evidence", receipt["reason"])
         later_failure = result.bind_receipt(
-            COMMIT, "lint-feature-heavy", "success", "success", "failure", RUN_ID, RUN_ATTEMPT)
+            COMMIT, "lint-feature-chat", "success", "success", "failure", RUN_ID, RUN_ATTEMPT)
         self.assertEqual((later_failure["outcome"], later_failure["verified"]), ("unavailable", False))
 
     def test_all_success_receipts_are_the_only_verified_result(self):
@@ -136,7 +136,7 @@ class AndroidResultTests(unittest.TestCase):
         self.write("test-app-debug")
         path = self.root / "receipt-test-app-debug.json"
         receipt = json.loads(path.read_text())
-        receipt["lane"] = "lint-feature-heavy"
+        receipt["lane"] = "lint-feature-chat"
         path.write_text(json.dumps(receipt))
         self.assertEqual(self.verify()["status"], "invalid")
 

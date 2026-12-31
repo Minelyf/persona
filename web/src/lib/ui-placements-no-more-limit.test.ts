@@ -172,21 +172,28 @@ describe("No-More Web regions ignore limit even under truncate", () => {
   const defaultCapsules = ["needs", "running", "verify", "review"];
 
   it.each([0, 1])("core/conversation.task-tray keeps all capsules at limit=%i across limit-only, adopted+limit, and server resolved truncate", (limit) => {
-    const limitOnly = projectConversationTaskTray(makeLimitOnly(CONVERSATION_TASK_TRAY_REGION, "web:regular", limit), "regular");
-    const adopted = projectConversationTaskTray(makeAdoptedWithLimit(CONVERSATION_TASK_TRAY_REGION, "web:regular", allTrayEntries, limit), "regular");
-    const server = projectConversationTaskTray(makeServerResolved(CONVERSATION_TASK_TRAY_REGION, "web:regular", "truncate", allTrayEntries, limit), "regular");
+    for (const formFactor of ["regular", "compact"] as const) {
+      const scope = `web:${formFactor}` as const;
+      const limitOnly = makeLimitOnly(CONVERSATION_TASK_TRAY_REGION, scope, limit);
+      const adopted = makeAdoptedWithLimit(CONVERSATION_TASK_TRAY_REGION, scope, allTrayEntries, limit);
+      const server = makeServerResolved(CONVERSATION_TASK_TRAY_REGION, scope, "truncate", allTrayEntries, limit);
 
-    expect(limitOnly).toEqual({ showBar: true, capsuleOrder: defaultCapsules, showDecisionReplyImages: false });
-    for (const projected of [adopted, server]) {
-      expect(projected).toEqual({ showBar: true, capsuleOrder: allCapsules, showDecisionReplyImages: false });
+      expect(projectConversationTaskTray(limitOnly, formFactor), scope).toEqual({
+        showBar: true, capsuleOrder: defaultCapsules, showDecisionReplyImages: false,
+      });
+      for (const placements of [adopted, server]) {
+        expect(projectConversationTaskTray(placements, formFactor), scope).toEqual({
+          showBar: true, capsuleOrder: allCapsules, showDecisionReplyImages: false,
+        });
+      }
     }
   });
 
-  it("core/conversation.task-tray still honors explicit hide and custom order", () => {
+  it.each(["regular", "compact"] as const)("core/conversation.task-tray still honors explicit hide and custom order (%s)", (formFactor) => {
     const server = projectConversationTaskTray(
       makeServerResolved(
         CONVERSATION_TASK_TRAY_REGION,
-        "web:regular",
+        `web:${formFactor}`,
         "truncate",
         [
           { id: CONVERSATION_TASK_TRAY_BAR, visibility: "pinned" },
@@ -196,12 +203,11 @@ describe("No-More Web regions ignore limit even under truncate", () => {
         ],
         1,
       ),
-      "regular",
+      formFactor,
     );
-    expect(server.showBar).toBe(true);
-    expect(server.capsuleOrder[0]).toBe("summary");
-    expect(server.capsuleOrder).not.toContain("parked");
-    expect([...server.capsuleOrder].sort()).toEqual(["needs", "review", "running", "summary", "verify"]);
+    expect(server).toEqual({
+      showBar: true, capsuleOrder: ["summary", "needs", "running", "verify", "review"], showDecisionReplyImages: false,
+    });
   });
 
   const allInboxEntries = [

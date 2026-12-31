@@ -61,6 +61,12 @@ type Spaces interface {
 	Exit(ctx context.Context, words, conversation, space string) (sceneuse.InfoUse, privacy.Tag)
 }
 
+// TaskOriginResolver returns the immutable creator principal of the unique schedule task that runs as self, after
+// server-side run and origin-ledger verification; ok is false on ambiguity or missing provenance.
+type TaskOriginResolver interface {
+	TaskOriginForRun(ctx context.Context, machine, self string) (originMachine, originSession string, ok bool)
+}
+
 // Tasks answers for the to-dos: the work domain decides what a task's privacy means and who answers for it.
 type Tasks interface {
 	Readable(ctx context.Context) error
@@ -73,6 +79,7 @@ type Tasks interface {
 	Task(ctx context.Context, home, conversation, id string) (task Task, found bool, err error)
 	// TaskRestricted is OpenTaskRestricted's answer, for the main conversation too, of to-do id; false for none.
 	TaskRestricted(ctx context.Context, home, id string) (bool, error)
+	TaskOriginResolver
 }
 
 // Custody says whether a hand-off stays inside the custody of the conversation that makes it (custody/delegation).

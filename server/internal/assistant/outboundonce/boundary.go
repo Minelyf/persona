@@ -322,16 +322,38 @@ func (g *Gate) inside(ctx context.Context, h handoff, space string, known bool) 
 	ownWrite := h.targetSession == "" && (h.targetMachine == "" || h.targetMachine == h.machine)
 	switch ClassifyTool(h.tool) {
 	case ClassInternalTaskCreate():
-		if ownWrite && TaskWriteStaysInternal(h.tool, h.input, h.self) {
-			if _, ok := g.taskCaller(ctx, h.machine, h.self, space, known); ok {
+		if ownWrite {
+			_, callerOK := g.taskCaller(ctx, h.machine, h.self, space, known)
+			if callerOK && TaskWriteStaysInternal(h.tool, h.input, h.self) {
 				return true
 			}
+			if callerOK {
+				if originMachine, originSession, verified := g.tasks.TaskOriginForRun(ctx, g.sessions.Canonical(h.machine), h.self); verified {
+					if _, originOK := g.taskCaller(ctx, originMachine, originSession, space, known); originOK &&
+						TaskWriteStaysInternal(h.tool, h.input, originSession) {
+						return true
+					}
+				}
+			}
+			return false
 		}
 	case ClassInternalTaskWrite():
-		if ownWrite && TaskWriteStaysInternal(h.tool, h.input, h.self) {
-			if home, ok := g.taskCaller(ctx, h.machine, h.self, space, known); ok && g.ownTask(ctx, home, h.self, TaskIDFromArgs(h.input)) {
-				return true
+		if ownWrite {
+			id := TaskIDFromArgs(h.input)
+			if home, ok := g.taskCaller(ctx, h.machine, h.self, space, known); ok {
+				if TaskWriteStaysInternal(h.tool, h.input, h.self) && g.ownTask(ctx, home, h.self, id) {
+					return true
+				}
+				if originMachine, originSession, ok := g.tasks.TaskOriginForRun(ctx, g.sessions.Canonical(h.machine), h.self); ok {
+					if originHome, ok := g.taskCaller(ctx, originMachine, originSession, space, known); ok &&
+						TaskWriteStaysInternal(h.tool, h.input, originSession) &&
+						g.ownTask(ctx, originHome, originSession, id) {
+						return true
+					}
+				}
 			}
+			// A targetless internal write has no custody target. Do not fall through to the empty-target custody check.
+			return false
 		}
 	case ClassSameOwnerAgent():
 		if h.tool == "agent_start" && h.targetMachine != "" && h.targetSession == "" && known && g.onOwnMachine(ctx, g.sessions.Canonical(h.targetMachine)) {

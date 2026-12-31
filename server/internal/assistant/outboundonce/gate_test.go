@@ -155,7 +155,14 @@ func TestWhereEachToolMayGo(t *testing.T) {
 			}
 			w = newWorld()
 			w.inCustody = true
-			if !w.goes(t.Context(), "home", tc.self, tc.machine, tc.session, tc.tool, tc.args) {
+			got := w.goes(t.Context(), "home", tc.self, tc.machine, tc.session, tc.tool, tc.args)
+			internal := ClassifyTool(tc.tool) == ClassInternalTaskCreate() || ClassifyTool(tc.tool) == ClassInternalTaskWrite()
+			targetlessInternal := internal && tc.session == "" && (tc.machine == "" || tc.machine == "home")
+			if targetlessInternal && !tc.inside {
+				if got {
+					t.Error("custody rescued a targetless internal task write")
+				}
+			} else if !got {
 				t.Error("what custody covers raised a card")
 			}
 		})

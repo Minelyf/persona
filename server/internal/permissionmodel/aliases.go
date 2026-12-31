@@ -212,4 +212,6 @@ const (
 	ReasonDenyPersonalDisabled             = modelwire.ReasonDenyPersonalDisabled
 	ReasonDenyCredentialDisabled           = modelwire.ReasonDenyCredentialDisabled
 	ReasonDenyInheritedCeiling             = modelwire.ReasonDenyInheritedCeiling
+	ReasonDenyAgentBrowserUnregistered     = modelwire.ReasonDenyAgentBrowserUnregistered
+	ReasonDenyAgentBrowserBlocked          = modelwire.ReasonDenyAgentBrowserBlocked
 )

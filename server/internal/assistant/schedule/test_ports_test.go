@@ -38,7 +38,7 @@ func (testPorts) AppendFeedNotice(context.Context, string, string) error {
 
 func (testPorts) EnsureScheduledTodos(context.Context) error { return nil }
 func (testPorts) ScheduledTodo(string) (ScheduledTodo, bool) { return nil, false }
-func (testPorts) CanSuperviseScheduledTodo(context.Context, string, string) bool {
+func (testPorts) CanSuperviseScheduledTodo(context.Context, string, string, string) bool {
 	return false
 }
 func (testPorts) ScheduledTodoAgent(string) (string, string) { return "", "" }

@@ -339,6 +339,8 @@ const (
 	ReasonDenyPersonalDisabled             ReasonCode = "deny_personal_disabled"
 	ReasonDenyCredentialDisabled           ReasonCode = "deny_credential_disabled"
 	ReasonDenyInheritedCeiling             ReasonCode = "deny_inherited_ceiling_clamped"
+	ReasonDenyAgentBrowserUnregistered     ReasonCode = "deny_agent_browser_unregistered_action"
+	ReasonDenyAgentBrowserBlocked          ReasonCode = "deny_agent_browser_blocked_action"
 )
 
 // EvalRequest is one deterministic evaluation request.

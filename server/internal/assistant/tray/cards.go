@@ -119,7 +119,7 @@ func inConversation(t *todo, conversation string, everyTodo bool) bool {
 
 // startFailure says the to-do's start failed, by its own start_error or, from a hub before #1077, its plan's.
 func startFailure(t *todo, plans map[string]assistantwire.TrayPlan) bool {
-	if t.StartError != "" {
+	if taskStartFailed(t) {
 		return true
 	}
 	if !t.DoneAt.IsZero() || cancelled(t) || len(t.Agents) > 0 || t.PlanID == "" {

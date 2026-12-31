@@ -42,7 +42,7 @@ type scheduledCheckSignal struct {
 
 // validateScheduleTodo checks todo_id on a scheduled script/tool call: the named to-do must be open and the calling
 // conversation must supervise it.
-func (c *Component) validateScheduleTodo(ctx context.Context, self string, id *string) error {
+func (c *Component) validateScheduleTodo(ctx context.Context, machine, self string, id *string) error {
 	if id == nil || strings.TrimSpace(*id) == "" {
 		return nil
 	}
@@ -57,7 +57,7 @@ func (c *Component) validateScheduleTodo(ctx context.Context, self string, id *s
 	if !ok || !scheduledTodoOpen(t) {
 		return errors.New("todo_id must name an open, supervised to-do")
 	}
-	if !c.todoBook.CanSuperviseScheduledTodo(ctx, self, t.ID()) {
+	if !c.todoBook.CanSuperviseScheduledTodo(ctx, machine, self, t.ID()) {
 		return errors.New("this conversation does not supervise todo_id")
 	}
 	return nil

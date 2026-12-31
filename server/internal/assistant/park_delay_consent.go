@@ -248,7 +248,7 @@ func (s *Service) decideParkDelay(ctx context.Context, t Todo, a *acceptance.Ask
 	if imgs, _, _ := taskapp.DecisionReplyImagesFromContext(ctx); len(imgs) > 0 {
 		g.DecisionImageAskKey = taskapp.DecisionReplyAskKey(a.AskedAt)
 	}
-	if ag := scheduleAgent(t); ag.SessionID != "" {
+	if ag := todobook.ScheduledAgent(t); ag.SessionID != "" {
 		g.Machine, g.Session = ag.MachineID, ag.SessionID
 	}
 	if s.agentSupervised(t) {

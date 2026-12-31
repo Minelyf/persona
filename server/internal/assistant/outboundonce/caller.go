@@ -110,6 +110,25 @@ func (g *Gate) taskCaller(ctx context.Context, machine, self, space string, know
 	return home, true
 }
 
+// ScheduleTaskOwnsTodo verifies the actual run and its unique schedule creator, then reuses the same task ownership,
+// supervision, restriction, linked-space and agent checks as a direct task write. It fails closed on ambiguous
+// provenance or a target to-do outside the transferable space.
+func (g *Gate) ScheduleTaskOwnsTodo(ctx context.Context, machine, self, id string) bool {
+	space, known := g.spaces.SelfSpace(ctx, self)
+	if _, valid := g.taskCaller(ctx, machine, self, space, known); !valid {
+		return false
+	}
+	originMachine, originSession, ok := g.tasks.TaskOriginForRun(ctx, g.sessions.Canonical(machine), self)
+	if !ok {
+		return false
+	}
+	originHome, valid := g.taskCaller(ctx, originMachine, originSession, space, known)
+	if !valid {
+		return false
+	}
+	return g.ownTask(ctx, originHome, originSession, id)
+}
+
 // ownTask says whether to-do id is self's to write without asking: self answers for it, and neither it nor anything it
 // names belongs to a space that keeps its work, to another manager or to a computer that is not the owner's.
 func (g *Gate) ownTask(ctx context.Context, home, self, id string) bool {

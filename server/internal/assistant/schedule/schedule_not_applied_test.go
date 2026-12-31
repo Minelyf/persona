@@ -59,7 +59,9 @@ type cardApplyHost struct {
 	*hostSK
 }
 
-func (h *cardApplyHost) ValidateScheduleTodo(context.Context, string, *string) error   { return nil }
+func (h *cardApplyHost) ValidateScheduleTodo(context.Context, string, string, *string) error {
+	return nil
+}
 func (h *cardApplyHost) SelfSpace(context.Context, string) (string, bool)              { return "", true }
 func (h *cardApplyHost) IsInternalScheduleCaller(context.Context, string, string) bool { return false }
 func (h *cardApplyHost) SettingCardWait() time.Duration                                { return time.Minute }
@@ -132,13 +134,13 @@ func TestCommitNewRollbackOnModelWriteFailure(t *testing.T) {
 
 func TestCommitRoutineRollbackOnModelWriteFailure(t *testing.T) {
 	t.Run("editing existing routine with SetTaskModel error keeps routine edit", func(t *testing.T) {
-		existing := Task{ID: "daily", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true}
+		existing := Task{ID: "daily", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true, OriginMachineID: "server", OriginSessionID: "main"}
 		st := &modelWriteFaultStore{
 			Store:          &platformtest.MemStore{},
 			failModelWrite: errors.New("model store unavailable"),
 		}
 		c := newNotAppliedTestComponent(t, st, existing)
-		_, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"daily","prompt":"New prompt","launcher":"claude"}`))
+		_, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"id":"daily","prompt":"New prompt","launcher":"claude"}`))
 		if err == nil {
 			t.Fatal("expected SetTaskModel error")
 		}
@@ -155,7 +157,7 @@ func TestCommitRoutineRollbackOnModelWriteFailure(t *testing.T) {
 		}
 		c := newNotAppliedTestComponent(t, st)
 		st.failTaskPutAt = 2
-		_, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","repeat":"daily","time":"09:00","launcher":"claude"}`))
+		_, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","repeat":"daily","time":"09:00","launcher":"claude"}`))
 		if err == nil {
 			t.Fatal("expected SetTaskModel error")
 		}
@@ -170,7 +172,7 @@ func TestCommitRoutineRollbackOnModelWriteFailure(t *testing.T) {
 			failModelWrite: errors.New("model store unavailable"),
 		}
 		c := newNotAppliedTestComponent(t, st)
-		_, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","repeat":"daily","time":"09:00","launcher":"claude"}`))
+		_, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","repeat":"daily","time":"09:00","launcher":"claude"}`))
 		if err == nil {
 			t.Fatal("expected SetTaskModel error")
 		}

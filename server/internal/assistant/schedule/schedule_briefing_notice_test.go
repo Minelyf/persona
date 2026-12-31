@@ -119,7 +119,7 @@ func scheduleRoutine(t *testing.T, c *Component, args map[string]any) (string, e
 }
 
 var morningBriefing = Task{ID: "rt_brief", Title: "Morning briefing", Prompt: "Summarize my day", Repeat: RepeatDaily,
-	Time: "09:00", Enabled: true, Push: PushAsked}
+	Time: "09:00", Enabled: true, Push: PushAsked, OriginMachineID: "server", OriginSessionID: "chat"}
 
 // A routine the owner asked for in this turn, in words the hub vouches for (the check user_requested needs to skip
 // the consent card), records its low-distraction notice grant for what is saved without asking on another card: a new

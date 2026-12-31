@@ -56,10 +56,20 @@ func supersededByView(t *todo) bool {
 	return t.View != nil && (t.View.Reason == assistantwire.TodoReasonSuperseded || (t.View.Line != nil && t.View.Line.Key == "superseded"))
 }
 
-// closedForHistory matches the hub's closed window: a failed start stays open for its retry unless superseded
-// (lib/todos.ts isClosedForHistory).
+// A failed launch stamps DoneAt too. Cancellation or a review close makes its error historical.
+func taskStartFailed(t *todo) bool {
+	return t.StartError != "" && !cancelled(t) && (t.DoneAt.IsZero() || t.DoneBy != "review")
+}
+
+// closedForHistory keeps a failed start open for retry unless superseded (lib/todos.ts isClosedForHistory).
 func closedForHistory(t *todo) bool {
-	return (!t.DoneAt.IsZero() && (t.StartError == "" || cancelled(t))) || supersededByView(t)
+	if supersededByView(t) {
+		return true
+	}
+	if t.StartError != "" {
+		return !taskStartFailed(t)
+	}
+	return !t.DoneAt.IsZero()
 }
 
 // latestReview is the supervision's latest review, nil when none.
@@ -340,7 +350,7 @@ func active(t *todo) []assistantwire.TrayAgent {
 // a failed start, done, a linked park card, queued, then its Agents' (asking, held by the supervisor, interrupted, on
 // a usage limit, unread, working, waiting, stopped), else follow-up or not started.
 func (b *book) status(t *todo) string {
-	if t.StartError != "" {
+	if taskStartFailed(t) {
 		return statusFailed
 	}
 	if !t.DoneAt.IsZero() {

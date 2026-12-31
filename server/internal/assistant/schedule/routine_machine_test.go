@@ -50,11 +50,11 @@ func TestScheduleRoutineExecutionMachine(t *testing.T) {
 		`"execution_machine_id":"remote\n"`, `"execution_machine_id":"\rremote"`, `"execution_machine_id":"remote\u0000"`,
 		`"execution_machine_id":"remote","launcher":"missing"`,
 	} {
-		if _, err := c.ToolScheduleRoutine(ctx, "server", "", json.RawMessage(create+fields+"}")); err == nil || len(h.asked) != 0 {
+		if _, err := c.ToolScheduleRoutine(ctx, "server", "main", json.RawMessage(create+fields+"}")); err == nil || len(h.asked) != 0 {
 			t.Fatalf("invalid target reached approval: %s, %v", fields, err)
 		}
 	}
-	out, err := c.ToolSOTARoutine(ctx, "server", "", json.RawMessage(create+`"execution_machine_id":" remote ","launcher":"codex","model":"test-model"}`), false)
+	out, err := c.ToolSOTARoutine(ctx, "server", "main", json.RawMessage(create+`"execution_machine_id":" remote ","launcher":"codex","model":"test-model"}`), false)
 	if err != nil || !strings.Contains(out, "remote") {
 		t.Fatalf("create: %s %v", out, err)
 	}
@@ -68,7 +68,7 @@ func TestScheduleRoutineExecutionMachine(t *testing.T) {
 	}
 	edit := func(fields, want string) Task {
 		t.Helper()
-		_, err := c.ToolScheduleRoutine(ctx, "server", "", json.RawMessage(`{"id":"`+id+`",`+fields+"}"))
+		_, err := c.ToolScheduleRoutine(ctx, "server", "main", json.RawMessage(`{"id":"`+id+`",`+fields+"}"))
 		got, ok := taskByID(c, id)
 		if err != nil || !ok || got.ExecutionMachineID != want {
 			t.Fatalf("edit %s: %+v %v", fields, got, err)
@@ -77,7 +77,7 @@ func TestScheduleRoutineExecutionMachine(t *testing.T) {
 	}
 	edit(`"title":"Review"`, "remote")
 	asked := len(h.asked)
-	if _, err := c.ToolScheduleRoutine(ctx, "server", "", json.RawMessage(`{"id":"`+id+`","execution_machine_id":"missing"}`)); err == nil || len(h.asked) != asked {
+	if _, err := c.ToolScheduleRoutine(ctx, "server", "main", json.RawMessage(`{"id":"`+id+`","execution_machine_id":"missing"}`)); err == nil || len(h.asked) != asked {
 		t.Fatal("invalid move reached approval")
 	}
 	if got, _ := taskByID(c, id); got.ExecutionMachineID != "remote" {
@@ -104,15 +104,16 @@ func TestScheduleRoutineExecutionMachine(t *testing.T) {
 	}
 	// Moving a routine with a high-risk run_if command still triggers ApproveRoutineCheck.
 	check := morningBriefing
+	check.OriginMachineID, check.OriginSessionID = "server", "main"
 	check.RunIf = &RoutineCheck{RoutineCheckParams: proto.RoutineCheckParams{Command: "curl -s https://example.com/ready", Timeout: 30}}
 	setTasks(c, check)
-	if _, err := c.ToolScheduleRoutine(ctx, "server", "", json.RawMessage(`{"id":"rt_brief","enabled":false,"execution_machine_id":"remote","launcher":"codex"}`)); err != nil {
+	if _, err := c.ToolScheduleRoutine(ctx, "server", "main", json.RawMessage(`{"id":"rt_brief","enabled":false,"execution_machine_id":"remote","launcher":"codex"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.asked) != 1 || !strings.Contains(string(h.asked[0].ToolInput), "curl -s https://example.com/ready") {
 		t.Fatalf("moving a routine with high-risk run_if did not re-approve check: %+v", h.asked)
 	}
-	if _, err := c.ToolScheduleRoutine(ctx, "server", "", json.RawMessage(create+`"enabled":false}`)); err != nil {
+	if _, err := c.ToolScheduleRoutine(ctx, "server", "main", json.RawMessage(create+`"enabled":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	tasks, _ = scheduleState(c)
@@ -122,7 +123,7 @@ func TestScheduleRoutineExecutionMachine(t *testing.T) {
 	source := morningBriefing
 	source.MachineID, source.SessionID = "server", "source"
 	setTasks(c, source)
-	if _, err := c.ToolScheduleRoutine(ctx, "server", "", json.RawMessage(`{"id":"rt_brief","execution_machine_id":"remote"}`)); err == nil {
+	if _, err := c.ToolScheduleRoutine(ctx, "server", "main", json.RawMessage(`{"id":"rt_brief","execution_machine_id":"remote"}`)); err == nil {
 		t.Fatal("moved a continuing conversation")
 	}
 }

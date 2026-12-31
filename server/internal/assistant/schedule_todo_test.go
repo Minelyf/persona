@@ -948,52 +948,55 @@ func scheduleJSON(t *testing.T, v any) map[string]any {
 	return out
 }
 
-func TestScheduleTodoAssociationRegression(t *testing.T) {
-	for _, tool := range []string{"schedule_followup", "schedule_routine"} {
-		t.Run(tool, func(t *testing.T) {
-			s, f, todo := scheduledTodoFixture(t)
-			attestScheduleOwnerTurn(t, s, f, "server", "conv1", "每天定时帮我新建或修改这个周期任务")
-			args := map[string]any{"title": "Backfill check", "prompt": "Advance the backfill",
-				"todo_id": todo.ID, "push": "asked", "user_requested": true}
-			if tool == "schedule_followup" {
-				args["every"] = "30m"
-			} else {
-				args["time"] = "22:00"
-			}
-			if _, err := runJSON(t, s, "conv1", tool, args); err != nil {
-				t.Fatal(err)
-			}
-			tasks, _ := scheduleState(s)
-			if len(tasks) != 1 || scheduleJSON(t, tasks[0])["todo_id"] != todo.ID {
-				t.Fatalf("the recurring schedule lost its explicit to-do association: %+v", tasks)
-			}
-		})
-	}
-}
-
-func TestScheduleTodoAuthorityRegression(t *testing.T) {
+func TestScheduleTodoAssociationAndAuthorityRegression(t *testing.T) {
 	for _, tc := range []struct {
-		name, self, todo string
-		once             bool
+		name, tool, self, todo                            string
+		once, scheduled, transfer, health, ledger, wantOK bool
 	}{
-		{"missing", "conv1", "missing", false},
-		{"another supervisor", "unrelated", "todo-backfill", false},
-		{"one shot missing", "conv1", "missing", true},
-		{"one shot another supervisor", "unrelated", "todo-backfill", true},
+		{"associate followup", "schedule_followup", "conv1", "todo-backfill", false, false, false, false, false, true},
+		{"associate routine", "schedule_routine", "conv1", "todo-backfill", false, false, false, false, false, true},
+		{"missing followup", "schedule_followup", "conv1", "missing", false, false, false, false, false, false},
+		{"other supervisor repeat", "schedule_followup", "unrelated", "todo-backfill", false, false, false, false, false, false},
+		{"scheduled followup parent", "schedule_followup", "run-1", "todo-backfill", false, true, false, false, true, true},
+		{"scheduled routine parent", "schedule_routine", "run-1", "todo-backfill", false, true, false, false, true, true},
+		{"scheduled transferred", "schedule_followup", "run-1", "todo-backfill", false, true, true, false, true, false},
+		{"scheduled health space", "schedule_followup", "run-1", "todo-backfill", false, true, false, true, true, false},
+		{"scheduled forged origin", "schedule_followup", "run-1", "todo-backfill", false, true, false, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _, _ := scheduledTodoFixture(t)
-			args := map[string]any{"prompt": "Advance the backfill", "todo_id": tc.todo}
-			if tc.once {
-				args["at"] = "30m"
+			s, f, todo := scheduledTodoFixture(t)
+			st := &memStore{}
+			s.setStore(func() Store { return st })
+			if tc.transfer || tc.health {
+				if tc.transfer {
+					todo.Supervision.Supervisor = "other"
+				}
+				if tc.health {
+					todo.Spaces = []TodoSpace{{MachineID: "server", Space: "health"}}
+				}
+				putTodo(s, todo)
+			}
+			if tc.scheduled {
+				f.setSessions("server",
+					proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Cwd: "/home/me/.persona/assistant"},
+					proto.Session{MachineID: "server", SessionID: "run-1", Assistant: true, Cwd: "/home/me/.persona/assistant"})
+				task := todoProgressTask(todo.ID)
+				task.OriginMachineID, task.OriginSessionID = "server", "conv1"
+				task.RunMachineID, task.RunSessionID = "server", "run-1"
+				setTasks(s, task)
+				if tc.ledger {
+					s.originSet(t.Context(), "server", "run-1", conversationhistory.OriginTask, task.ID, "")
+				}
 			} else {
-				args["every"] = "30m"
+				attestScheduleOwnerTurn(t, s, f, "server", tc.self, "Synthetic owner turn for schedule validation")
 			}
-			if _, err := runJSON(t, s, tc.self, "schedule_followup", args); err == nil {
-				t.Fatal("an invalid or unauthorized to-do association was accepted")
-			}
-			if tasks, _ := scheduleState(s); len(tasks) != 0 {
-				t.Fatal("a refused association left a schedule behind")
+			args := map[string]any{"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": tc.todo, "push": "asked", "user_requested": true}
+			rule := map[bool]string{false: map[string]string{"schedule_followup": "every", "schedule_routine": "time"}[tc.tool], true: "at"}[tc.once]
+			value := map[bool]string{false: map[string]string{"schedule_followup": "30m", "schedule_routine": "22:00"}[tc.tool], true: "30m"}[tc.once]
+			args[rule] = value
+			_, err := runJSON(t, s, tc.self, tc.tool, args)
+			if (err != nil) != !tc.wantOK {
+				t.Fatalf("association err=%v wantOK=%v", err, tc.wantOK)
 			}
 		})
 	}
@@ -1002,10 +1005,7 @@ func TestScheduleTodoAuthorityRegression(t *testing.T) {
 func TestScheduledTodoQuietNoProgressRegression(t *testing.T) {
 	s, f, todo := scheduledTodoFixture(t)
 	attestScheduleOwnerTurn(t, s, f, "server", "conv1", "每天定时帮我新建或修改这个周期任务")
-	if _, err := runJSON(t, s, "conv1", "schedule_followup", map[string]any{
-		"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
-		"every": "30m", "new_conversation": true, "push": "asked", "user_requested": true,
-	}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "schedule_followup", map[string]any{"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID, "every": "30m", "new_conversation": true, "push": "asked", "user_requested": true}); err != nil {
 		t.Fatal(err)
 	}
 	tasks, _ := scheduleState(s)

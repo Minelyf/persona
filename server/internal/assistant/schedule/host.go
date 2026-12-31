@@ -224,7 +224,7 @@ type ReadyGate interface {
 type TodoBook interface {
 	EnsureScheduledTodos(ctx context.Context) error
 	ScheduledTodo(id string) (ScheduledTodo, bool)
-	CanSuperviseScheduledTodo(ctx context.Context, self, id string) bool
+	CanSuperviseScheduledTodo(ctx context.Context, machine, self, id string) bool
 	ScheduledTodoAgent(id string) (machine, session string)
 	SignalScheduledCheck(todoID, report, key, detail string, at time.Time, minutes int64, machine, session string)
 	BackfillScheduledReview(ctx context.Context, todoID string, at time.Time, note, verdict string) error

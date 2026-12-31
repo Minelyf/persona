@@ -7,5 +7,9 @@
 // trigger trust ceiling and any inherited ceiling. The data shapes and closed sets live in the
 // contract subpackage modelwire and are aliased here.
 //
+// The package also owns the canonical agent.browser.* capability descriptors for standalone
+// coding Agents (RFC #51834) and the pure canonical origin parser and origin-safe policy matcher
+// that keeps browser origin allowlists off naive string-prefix matching.
+//
 //persona:layer library
 package permissionmodel

@@ -26,6 +26,7 @@ type world struct {
 	outward    string
 	justMe     string
 	spaces     map[string]string // of conversations; one that is missing is not known
+	spaceKnown map[string]bool   // explicit known=false override for an unregistered/unknown space
 	noted      map[string]string
 	notedErr   error
 	carries    []string
@@ -34,8 +35,10 @@ type world struct {
 	inCustody  bool
 	tasksErr   error
 	tasks      map[string]Task
-	open       map[string]string // machine/id: the space its open task belongs to
-	follower   map[string]string // machine/id: who follows it up
+	taskOwners map[string]map[string]bool // optional conversation-specific owned facts, keyed by task id
+	originFor  map[string][2]string       // run session: origin machine/session
+	open       map[string]string          // machine/id: the space its open task belongs to
+	follower   map[string]string          // machine/id: who follows it up
 	asked      []string
 
 	cards  []proto.Interaction
@@ -111,8 +114,11 @@ func (w *world) WritesOutward(_ context.Context, _, id string) bool {
 func (w *world) JustMe(_, id string) bool { return w.justMe == id }
 
 func (w *world) SelfSpace(_ context.Context, id string) (string, bool) {
-	space, known := w.spaces[id]
-	return space, known
+	space, ok := w.spaces[id]
+	if w.spaceKnown != nil && !w.spaceKnown[id] {
+		return space, false
+	}
+	return space, ok
 }
 func (w *world) Policy(_ context.Context, space string) sceneuse.TrackPolicy { return policy(space) }
 func (w *world) Noted(_ context.Context, ids []string) (map[string]string, error) {
@@ -149,13 +155,21 @@ func (w *world) Follows(conversation, machine, id string) (bool, bool) {
 	who, open := w.follower[machine+"/"+id]
 	return open && who == conversation, open
 }
-func (w *world) Task(_ context.Context, _, _, id string) (Task, bool, error) {
+func (w *world) Task(_ context.Context, _, conversation, id string) (Task, bool, error) {
 	w.ask("task %s", id)
 	t, found := w.tasks[id]
+	if found && w.taskOwners != nil {
+		t.owned = w.taskOwners[id][conversation]
+	}
 	return t, found, w.tasksErr
 }
 func (w *world) TaskRestricted(_ context.Context, _, id string) (bool, error) {
 	return w.tasks[id].restricted, w.tasksErr
+}
+func (w *world) TaskOriginForRun(_ context.Context, _, self string) (string, string, bool) {
+	w.ask("schedule origin %s", self)
+	pair, ok := w.originFor[self]
+	return pair[0], pair[1], ok
 }
 func (w *world) Inside(_ context.Context, _, _, _, _ string, _ bool, _ string) bool {
 	w.ask("custody")

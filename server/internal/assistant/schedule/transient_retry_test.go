@@ -266,7 +266,7 @@ func (h *transientTestHost) AppendFeedNotice(context.Context, string, string) er
 }
 func (h *transientTestHost) EnsureScheduledTodos(context.Context) error { return nil }
 func (h *transientTestHost) ScheduledTodo(string) (ScheduledTodo, bool) { return nil, false }
-func (h *transientTestHost) CanSuperviseScheduledTodo(context.Context, string, string) bool {
+func (h *transientTestHost) CanSuperviseScheduledTodo(context.Context, string, string, string) bool {
 	return false
 }
 func (h *transientTestHost) ScheduledTodoAgent(string) (string, string) { return "", "" }

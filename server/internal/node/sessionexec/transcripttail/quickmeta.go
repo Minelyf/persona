@@ -265,7 +265,7 @@ func ReadQuickMetaSince(path string, st os.FileInfo, prev QuickMeta, hooks ReadH
 		// its turns outgrow the reach: its mode is taken when the lines read on the way say it, not looked for.
 		mode := !tm.Codex && tm.PermissionMode == ""
 		if words || exchange || turn || mode {
-			before = lookBack(f, whole, transcript.Meta{Codex: tm.Codex, OrcaRollout: tm.OrcaRollout}, words, exchange, turn, mode)
+			before = lookBack(f, whole, transcript.Meta{Codex: tm.Codex, OrcaRollout: tm.OrcaRollout}, words, exchange, turn, mode, tm.LastPromptAt.IsZero())
 		}
 	}
 	if tm.Codex && !tm.TurnOpen && !tm.TurnClosed && before.TurnClosed {
@@ -471,18 +471,33 @@ func readHeadZst(f *os.File, openZst func(*os.File) (io.Reader, func(), error)) 
 	return head, start, agentIntroduced
 }
 
+var (
+	permissionModeKey = []byte(`"permissionMode"`)
+	userTypeCompact   = []byte(`"type":"user"`)
+	userTypeSpaced    = []byte(`"type": "user"`)
+	toolResultKey     = []byte(`"tool_result"`)
+	sidechainTrueKey  = []byte(`"isSidechain":true`)
+)
+
 // lookBack reads how the transcript stood before end, where a tail read's whole
 // lines begin: the line the tail's start cuts is read whole here (a tool result
 // or a prompt bigger than the tail is the last exchange). It reads one stretch
 // of lines ending at end into one Meta, a longer one each time (twice the last,
 // re-reading the newer lines, as LastWordsBefore does) up to Reach, until that
 // has what is asked for: the agent's last words, the last exchange, how the
-// turn stands, the mode.
-func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn, mode bool) QuickMeta {
+// turn stands, the mode. When only mode is missing, it falls back to a
+// non-overlapping reverse block scan instead of doubling and parsing every line.
+func lookBack(f io.ReaderAt, end int64, from transcript.Meta, words, exchange, turn, mode bool, needPrompt ...bool) QuickMeta {
 	if f == nil || end <= 0 {
 		return QuickMeta{}
 	}
+	wantPrompt := len(needPrompt) == 0 || needPrompt[0]
+	if !words && !exchange && !turn && mode {
+		foundMode, modeAt, lastPromptAt := lookBackMode(f, end, max(end-Reach, 0), from, wantPrompt)
+		return QuickMeta{Mode: foundMode, ModeAt: modeAt, LastPromptAt: lastPromptAt}
+	}
 	var b QuickMeta
+	floor := max(end-Reach, 0)
 	for chunk := int64(Window); end > 0; chunk = min(chunk*2, Reach) {
 		start := max(end-chunk, 0)
 		buf := make([]byte, end-start)
@@ -490,7 +505,9 @@ func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn
 			break
 		}
 		lines := bytes.Split(buf, []byte("\n"))
+		firstWhole := start
 		if start > 0 && len(lines) > 0 {
+			firstWhole = start + int64(len(lines[0]))
 			lines = lines[1:] // a partial line: whole in the next, longer stretch
 		} else if start == 0 && len(lines) > 0 {
 			lines[0] = bytes.TrimPrefix(lines[0], utf8BOM)
@@ -504,12 +521,276 @@ func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn
 		b = QuickMeta{LastText: tm.LastText, LastTextAt: tm.LastTextAt, Activity: tm.LastActivity, LastPromptAt: tm.LastPromptAt,
 			ClaudeTurn: tm.TurnOpen, TurnClosed: tm.TurnClosed, CodexClosedTurnID: tm.CodexClosedTurnID, QuietEnd: tm.QuietEnd,
 			Mode: tm.PermissionMode, ModeAt: tm.ModeAt, Sandbox: tm.CodexSandbox}
-		if (!words || b.LastText != "") && (!exchange || !b.Activity.IsZero()) && (!turn || b.ClaudeTurn || b.TurnClosed) &&
-			(!mode || b.Mode != "") || start == 0 || chunk == Reach {
+		haveCore := (!words || b.LastText != "") && (!exchange || !b.Activity.IsZero()) && (!turn || b.ClaudeTurn || b.TurnClosed)
+		if haveCore && (!mode || b.Mode != "") || start == 0 || chunk == Reach {
+			break
+		}
+		if haveCore && mode && b.Mode == "" {
+			if firstWhole > floor {
+				var promptAt time.Time
+				b.Mode, b.ModeAt, promptAt = lookBackMode(f, firstWhole, floor, from, wantPrompt && b.LastPromptAt.IsZero())
+				if b.LastPromptAt.IsZero() && !promptAt.IsZero() {
+					b.LastPromptAt = promptAt
+				}
+			}
 			break
 		}
 	}
 	return b
+}
+
+// lookBackMode scans backwards from end down to floor in non-overlapping Window
+// blocks to find the latest non-sidechain top-level Claude permissionMode and
+// its ModeAt timestamp, matching full forward parsing of complete lines in
+// [floor, end). When wantPrompt is true, it also records the latest real user
+// prompt timestamp seen along the way so ReadQuickMetaSince keeps exact
+// LastPromptAt parity without doubling or decoding unrelated lines. Only a
+// leading partial line truncated at floor > 0 is dropped; when floor == 0, a
+// leading UTF-8 BOM on line 1 is stripped.
+func lookBackMode(f io.ReaderAt, end, floor int64, from transcript.Meta, wantPrompt bool) (string, time.Time, time.Time) {
+	if f == nil || end <= floor {
+		return "", time.Time{}, time.Time{}
+	}
+	var foundMode string
+	var foundAt time.Time
+	var lastPromptAt time.Time
+	modeDone := false
+	visit := func(line []byte) bool {
+		if wantPrompt && lastPromptAt.IsZero() {
+			if pt := linePromptTime(line, from); !pt.IsZero() {
+				lastPromptAt = pt
+			}
+		}
+		if foundMode == "" {
+			if bytes.Contains(line, permissionModeKey) {
+				if mode, ts, ok := transcript.TopLevelPermissionMode(line); ok {
+					foundMode = mode
+					if !ts.IsZero() {
+						foundAt = ts
+						modeDone = true
+					} else if isSkippedLargeUserLine(line) {
+						if lt := LineTime(line); !lt.IsZero() {
+							foundAt = lt
+							modeDone = true
+						}
+					}
+				}
+			}
+		} else if !modeDone {
+			if ts := lineUpdatedTime(line); !ts.IsZero() {
+				foundAt = ts
+				modeDone = true
+			}
+		}
+		return !modeDone
+	}
+
+	buf := make([]byte, min(int64(Window), end-floor))
+	var rest []byte
+	var stitch []byte
+	for pos := end; pos > floor; {
+		start := max(pos-int64(len(buf)), floor)
+		block := buf[:pos-start]
+		if n, err := f.ReadAt(block, start); err != nil && n < len(block) {
+			return "", time.Time{}, time.Time{}
+		}
+		for {
+			i := bytes.LastIndexByte(block, '\n')
+			if i < 0 {
+				break
+			}
+			line := block[i+1:]
+			if len(rest) > 0 {
+				stitch = append(stitch[:0], line...)
+				stitch = append(stitch, rest...)
+				line = stitch
+				rest = rest[:0]
+			}
+			if len(line) > 0 && !visit(line) {
+				return foundMode, foundAt, lastPromptAt
+			}
+			block = block[:i]
+		}
+		if len(rest) == 0 {
+			rest = append(rest[:0], block...)
+		} else if len(block) > 0 {
+			stitch = append(stitch[:0], block...)
+			stitch = append(stitch, rest...)
+			rest, stitch = stitch, rest[:0]
+		}
+		pos = start
+	}
+	if !modeDone && floor == 0 && len(rest) > 0 {
+		rest = bytes.TrimPrefix(rest, utf8BOM)
+		if len(rest) > 0 {
+			visit(rest)
+		}
+	}
+	return foundMode, foundAt, lastPromptAt
+}
+
+// linePromptTime returns the LastPromptAt timestamp that Line(line, &tm, nil)
+// would record for a Claude user prompt line, skipping tool results, meta
+// lines, sidechains, and non-user records without JSON decoding.
+func linePromptTime(line []byte, from transcript.Meta) time.Time {
+	if !bytes.Contains(line, userTypeCompact) && !bytes.Contains(line, userTypeSpaced) {
+		return time.Time{}
+	}
+	if isSkippedLargeUserLine(line) {
+		if bytes.Contains(line, toolResultKey) {
+			return time.Time{}
+		}
+		return LineTime(line)
+	}
+	if bytes.Contains(line, toolResultKey) || bytes.Contains(line, sidechainTrueKey) || notAPrompt(line) {
+		return time.Time{}
+	}
+	tm := from
+	Line(line, &tm, nil)
+	return tm.LastPromptAt
+}
+
+// isSkippedLargeUserLine reports whether Line skips full transcript.ParseLine
+// for this line.
+func isSkippedLargeUserLine(line []byte) bool {
+	return bytes.Contains(line, userTypeCompact) && len(line) > 8<<10 && !notAPrompt(line) && !transcript.OrcaPrompt(line)
+}
+
+// lineUpdatedTime returns the timestamp that Line(line, &tm, nil) would record
+// into tm.Updated for a preceding line when resolving ModeAt for a timestamp-less
+// permission-mode record.
+func lineUpdatedTime(line []byte) time.Time {
+	// Skipped large user lines (>8 KiB) return early in Line without calling
+	// transcript.ParseLine, so they never update tm.Updated.
+	if isSkippedLargeUserLine(line) {
+		return time.Time{}
+	}
+	if !bytes.Contains(line, timestampKey) {
+		return time.Time{}
+	}
+	return topLevelTimestamp(line)
+}
+
+// topLevelTimestamp extracts a valid top-level "timestamp" from a JSON object
+// line, matching transcript.ParseLine's e.Timestamp without full JSON decoding
+// of nested message/tool payloads.
+func topLevelTimestamp(line []byte) time.Time {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+		i++
+	}
+	if i >= len(line) || line[i] != '{' {
+		return time.Time{}
+	}
+	var ts time.Time
+	i++
+	for {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+			i++
+		}
+		if i >= len(line) {
+			return time.Time{}
+		}
+		if line[i] == '}' {
+			for i++; i < len(line); i++ {
+				if line[i] != ' ' && line[i] != '\t' && line[i] != '\r' && line[i] != '\n' {
+					return time.Time{}
+				}
+			}
+			return ts
+		}
+		if line[i] == ',' {
+			i++
+			continue
+		}
+		if line[i] != '"' {
+			return time.Time{}
+		}
+		keyEnd := jsonStringEnd(line, i)
+		if keyEnd < 0 {
+			return time.Time{}
+		}
+		key := line[i+1 : keyEnd]
+		i = keyEnd + 1
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+			i++
+		}
+		if i >= len(line) || line[i] != ':' {
+			return time.Time{}
+		}
+		i++
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+			i++
+		}
+		if i >= len(line) {
+			return time.Time{}
+		}
+		switch line[i] {
+		case '"':
+			valEnd := jsonStringEnd(line, i)
+			if valEnd < 0 {
+				return time.Time{}
+			}
+			if bytes.Equal(key, []byte("timestamp")) {
+				if parsed, err := time.Parse(time.RFC3339Nano, string(line[i+1:valEnd])); err == nil {
+					ts = parsed
+				}
+			}
+			i = valEnd + 1
+		case '{', '[':
+			next := jsonSkipComposite(line, i)
+			if next < 0 {
+				return time.Time{}
+			}
+			i = next
+		default:
+			for i < len(line) && line[i] != ',' && line[i] != '}' && line[i] != ' ' && line[i] != '\t' && line[i] != '\n' && line[i] != '\r' {
+				i++
+			}
+		}
+	}
+}
+
+func jsonStringEnd(line []byte, start int) int {
+	i := start + 1
+	for i < len(line) {
+		rel := bytes.IndexByte(line[i:], '"')
+		if rel < 0 {
+			return -1
+		}
+		q := i + rel
+		bs := 0
+		for j := q - 1; j > start && line[j] == '\\'; j-- {
+			bs++
+		}
+		if bs%2 == 0 {
+			return q
+		}
+		i = q + 1
+	}
+	return -1
+}
+
+func jsonSkipComposite(line []byte, start int) int {
+	depth := 0
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '"':
+			end := jsonStringEnd(line, i)
+			if end < 0 {
+				return -1
+			}
+			i = end
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 func hasCompactionBetween(f *os.File, start, end int64) bool {

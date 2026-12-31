@@ -167,6 +167,11 @@ type Task struct {
 	// The conversation it came from (on MachineID), runs go into it; empty = the task's own conversation.
 	MachineID string `json:"machine_id,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+	// OriginMachineID/OriginSessionID are the immutable conversation that created the task. They survive clearing
+	// SessionID for fresh conversations, push, quiet runs, space moves and self-rescheduling. Old records fall back
+	// through run history and SessionID in TaskOriginForRun.
+	OriginMachineID string `json:"origin_machine_id,omitempty"`
+	OriginSessionID string `json:"origin_session_id,omitempty"`
 	// The task's own conversation, set by the hub (2026-11-01: each run used to start a new one, so "compare with yesterday" had
 	// nothing to compare with): the first run starts it on the assistant's machine with RunLauncher, later runs are
 	// sent into it. Empty = the next run starts one (the app's "New chat next time"); so does a conversation that is gone or
@@ -1160,7 +1165,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	} else if requestrole.Visitor(ctx) != "" && (wakeOn != nil || a.Inbox != nil || a.taskInboxDestination.present() || hasDelivery) {
 		return "", errors.New("a visitor's follow-up cannot wake on, fill or post to the owner's chats or Inbox (wake_on, inbox, delivery)")
 	}
-	if err := c.validateScheduleTodo(ctx, sessionID, a.TodoID); err != nil {
+	if err := c.validateScheduleTodo(ctx, machine, sessionID, a.TodoID); err != nil {
 		return "", err
 	}
 	link, err := todoLinkArg(a.TodoID, a.StallPolicy)
@@ -1243,7 +1248,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	}
 	space, _ := c.host.SelfSpace(ctx, sessionID) // not listed: the assistant's own, as before the health space
 	t := Task{ID: "fu_" + randomHex(4), Title: strings.TrimSpace(a.Title), Tags: tags, Prompt: prompt, Repeat: RepeatOnce, At: at.UTC(), Enabled: true,
-		MachineID: machine, Space: space, Delivery: delivery, CreatedBy: "assistant", Internal: c.host.IsInternalScheduleCaller(ctx, machine, sessionID), CreatedAt: now.UTC(), WakeOn: wakeOn,
+		MachineID: machine, OriginMachineID: machine, OriginSessionID: sessionID, Space: space, Delivery: delivery, CreatedBy: "assistant", Internal: c.host.IsInternalScheduleCaller(ctx, machine, sessionID), CreatedAt: now.UTC(), WakeOn: wakeOn,
 		Visitor: requestrole.NotOwner(ctx), DMVisitor: requestrole.Visitor(ctx)}
 	var end time.Time
 	var hasUntil, clearUntil bool
@@ -1800,40 +1805,75 @@ type RoutinePage interface {
 	Edited(ctx context.Context)
 }
 
+type routineEditArgs struct {
+	taskInboxDestination
+	ExecutionMachineID *string         `json:"execution_machine_id"`
+	TodoID             *string         `json:"todo_id"`
+	PageID             *string         `json:"page_id"`
+	FreshEachRun       *bool           `json:"fresh_each_run"`
+	ID                 string          `json:"id"`
+	Title              string          `json:"title"`
+	Tags               *[]string       `json:"tags"`
+	Prompt             string          `json:"prompt"`
+	Time               string          `json:"time"`
+	Weekdays           []int           `json:"weekdays"`
+	Cron               string          `json:"cron"`
+	Enabled            *bool           `json:"enabled"`
+	Report             *bool           `json:"report"`
+	CatchUp            *int            `json:"catch_up_window_minutes"`
+	Push               *string         `json:"push"`
+	Inbox              *string         `json:"inbox"`
+	Until              json.RawMessage `json:"until"`
+	RunIf              json.RawMessage `json:"run_if"`
+	Launcher           *string         `json:"launcher"`
+	Model              *string         `json:"model"`
+	Effort             *string         `json:"effort"`
+	Tier               *string         `json:"tier"`
+	Delivery           json.RawMessage `json:"delivery"`
+	UserRequested      bool            `json:"user_requested"`
+	AckAlert           string          `json:"ack_alert"`
+	AckNote            string          `json:"ack_note"`
+}
+
+// routineEditRequiresOrigin is the security whitelist: only pausing (Enabled=false) and/or changing tags may be
+// performed by a non-origin conversation without server-verified run provenance. Every other explicit update is
+// protected.
+func routineEditRequiresOrigin(a routineEditArgs, hasDelivery bool) bool {
+	if a.Enabled != nil && *a.Enabled {
+		return true
+	}
+	if a.Title != "" || a.Prompt != "" || len(a.RunIf) != 0 || a.Time != "" || a.Weekdays != nil || a.Cron != "" ||
+		len(a.Until) != 0 || a.FreshEachRun != nil || a.Push != nil || a.Inbox != nil || a.taskInboxDestination.present() ||
+		a.ExecutionMachineID != nil || a.Launcher != nil || a.Model != nil || a.Effort != nil || a.Tier != nil ||
+		a.TodoID != nil || a.Report != nil || a.CatchUp != nil || a.PageID != nil || hasDelivery || len(a.Delivery) != 0 {
+		return true
+	}
+	return false
+}
+
+func routineCallerMatchesOrigin(machine, self string, task Task, runVerified bool) bool {
+	machine = strings.TrimSpace(machine)
+	self = strings.TrimSpace(self)
+	if machine == "" || self == "" {
+		return false
+	}
+	if task.OriginSessionID != "" && task.OriginMachineID == machine && task.OriginSessionID == self {
+		return true
+	}
+	if runVerified {
+		return true
+	}
+	// Legacy records predate immutable origin fields. Their exact persisted source session is the only fallback;
+	// an unrelated same-space conversation must not inherit it.
+	if task.OriginSessionID == "" && task.SessionID != "" && task.MachineID == machine && task.SessionID == self {
+		return true
+	}
+	return false
+}
+
 // ToolScheduleRoutine adds a daily task from a conversation ("give me a morning briefing at 9 every day"), or changes one by id.
 func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	var a struct {
-		taskInboxDestination
-		ExecutionMachineID *string `json:"execution_machine_id"`
-
-		TodoID       *string         `json:"todo_id"`
-		PageID       *string         `json:"page_id"`
-		FreshEachRun *bool           `json:"fresh_each_run"`
-		ID           string          `json:"id"`
-		Title        string          `json:"title"`
-		Tags         *[]string       `json:"tags"`
-		Prompt       string          `json:"prompt"`
-		Time         string          `json:"time"`
-		Weekdays     []int           `json:"weekdays"`
-		Cron         string          `json:"cron"`
-		Enabled      *bool           `json:"enabled"`
-		Report       *bool           `json:"report"` // left out: kept
-		CatchUp      *int            `json:"catch_up_window_minutes"`
-		Push         *string         `json:"push"`  // left out: a new routine defaults to asked, an existing one keeps its push
-		Inbox        *string         `json:"inbox"` // left out: a new routine puts nothing in the Inbox, an existing one keeps its setting
-		Until        json.RawMessage `json:"until"`
-		RunIf        json.RawMessage `json:"run_if"`
-		// The task's own model configuration (schedule_model.go): nil leaves it as it is, "" clears that part.
-		Launcher *string `json:"launcher"`
-		Model    *string `json:"model"`
-		Effort   *string `json:"effort"`
-		// Tier replaces the three (schedule_tier.go): nil leaves it, "" clears it.
-		Tier          *string         `json:"tier"`
-		Delivery      json.RawMessage `json:"delivery"`
-		UserRequested bool            `json:"user_requested"`
-		AckAlert      string          `json:"ack_alert"`
-		AckNote       string          `json:"ack_note"`
-	}
+	var a routineEditArgs
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
 	}
@@ -1857,7 +1897,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	if err != nil {
 		return "", err
 	}
-	if err := s.validateScheduleTodo(ctx, self, a.TodoID); err != nil {
+	if err := s.validateScheduleTodo(ctx, machine, self, a.TodoID); err != nil {
 		return "", err
 	}
 	runIf, err := ParseRoutineCheck(a.RunIf)
@@ -2079,6 +2119,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	// Prepare and validate the candidate task before showing any confirmation card
 	// so invalid arguments, missing IDs, or owner-only restrictions fail immediately.
 	mayBeMain := s.mayBeMainNow(ctx)
+	runOriginVerified := false
+	if a.ID != "" && routineEditRequiresOrigin(a, hasDelivery) {
+		runOriginVerified = s.VerifiedRunTaskFor(ctx, machine, self, a.ID)
+	}
 	sc, err := s.LockedSchedule(ctx)
 	if err != nil {
 		return "", err
@@ -2107,6 +2151,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			sc.Mu.Unlock()
 			return "", ErrTaskSelectionsOwner
 		}
+		if routineEditRequiresOrigin(a, hasDelivery) && !routineCallerMatchesOrigin(machine, self, old, runOriginVerified) {
+			sc.Mu.Unlock()
+			return "", errors.New("only the routine's creating conversation or its current run can change its prompt or execution")
+		}
 		candidate, err = applyRoutineArgs(ctx, old, false, now, mayBeMain)
 		sc.Mu.Unlock()
 		if err != nil {
@@ -2114,7 +2162,8 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		}
 	} else {
 		newID = "rt_" + randomHex(4)
-		base := Task{ID: newID, Repeat: RepeatDaily, Enabled: true, Space: space, CreatedBy: "assistant", Internal: s.host.IsInternalScheduleCaller(ctx, machine, self), CreatedAt: now.UTC()}
+		base := Task{ID: newID, Repeat: RepeatDaily, Enabled: true, Space: space, CreatedBy: "assistant", Internal: s.host.IsInternalScheduleCaller(ctx, machine, self), CreatedAt: now.UTC(),
+			OriginMachineID: machine, OriginSessionID: self}
 		if pageTarget != nil {
 			base.PageID = pageTarget.ID()
 		}
@@ -2164,6 +2213,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	commitRoutine := func(applyCtx context.Context) (string, error) {
 		applyNow := time.Now()
 		applyMayBeMain := s.mayBeMainNow(applyCtx)
+		commitRunOriginVerified := false
+		if a.ID != "" && routineEditRequiresOrigin(a, hasDelivery) {
+			commitRunOriginVerified = s.VerifiedRunTaskFor(applyCtx, machine, self, a.ID)
+		}
 		sc, lockErr := s.LockedSchedule(applyCtx)
 		if lockErr != nil {
 			return "", lockErr
@@ -2196,6 +2249,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				sc.Mu.Unlock()
 				return "", ErrTaskSelectionsOwner
 			}
+			if routineEditRequiresOrigin(a, hasDelivery) && !routineCallerMatchesOrigin(machine, self, prev, commitRunOriginVerified) {
+				sc.Mu.Unlock()
+				return "", errors.New("only the routine's creating conversation or its current run can change its prompt or execution")
+			}
 			if unchangedRunIf && !sameRoutineCheck(prev.RunIf, runIf) {
 				sc.Mu.Unlock()
 				return "", errors.New("run_if changed while the routine was being updated; retry the update")
@@ -2207,7 +2264,8 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				return "", applyErr
 			}
 		} else {
-			base := Task{ID: newID, Repeat: RepeatDaily, Enabled: true, Space: space, CreatedBy: "assistant", Internal: s.host.IsInternalScheduleCaller(ctx, machine, self), CreatedAt: applyNow.UTC()}
+			base := Task{ID: newID, Repeat: RepeatDaily, Enabled: true, Space: space, CreatedBy: "assistant", Internal: s.host.IsInternalScheduleCaller(ctx, machine, self), CreatedAt: applyNow.UTC(),
+				OriginMachineID: machine, OriginSessionID: self}
 			if pageTarget != nil {
 				base.PageID = pageTarget.ID()
 			}
@@ -4522,6 +4580,8 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 			continue
 		}
 		t.Tags = append([]string{}, t.Tags...)
+		// Creator provenance is internal authority data, not part of the client task wire.
+		t.OriginMachineID, t.OriginSessionID = "", ""
 		t.NextRun = t.Next(now, loc)
 		t.NextRun = schedulebackoff.ClampNext(t.Enabled, t.NextRun, t.FailureBackoffUntil, now)
 		t.NextRun = c.nextAfterEmptyHoldOf(ctx, t, t.NextRun, now)

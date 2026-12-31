@@ -41,7 +41,7 @@ func TestScheduleCreateRejectsNativeModelMismatchBeforeSave(t *testing.T) {
 		call func(*Component) error
 	}{
 		{name: "routine", call: func(c *Component) error {
-			_, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","time":"09:00","launcher":"agy","model":"claude-test-x"}`))
+			_, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","time":"09:00","launcher":"agy","model":"claude-test-x"}`))
 			return err
 		}},
 		{name: "followup", call: func(c *Component) error {
@@ -72,14 +72,14 @@ func TestRoutinePartialUpdateChecksTheMergedModel(t *testing.T) {
 		{name: "model only", saved: assistantwire.ModelBinding{Provider: "launcher.agy"}, args: `{"id":"job","model":"claude-test-x"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			old := Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true}
+			old := Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true, OriginMachineID: "server", OriginSessionID: "main"}
 			c, _, st := newModelCompatibilityFixture(t, old)
 			setModel(t, c, "task.job", tc.saved)
 			before, err := c.host.Models().ModelRecord(t.Context(), "task.job")
 			if err != nil || before.Binding != tc.saved {
 				t.Fatalf("fixture binding = %+v, %v; want %+v", before.Binding, err, tc.saved)
 			}
-			_, err = c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(tc.args))
+			_, err = c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(tc.args))
 			requireModelMismatch(t, err, "agy", "claude-test-x")
 			if st.taskPuts != 0 {
 				t.Fatalf("task writes = %d, want validation before the edit", st.taskPuts)
@@ -93,10 +93,10 @@ func TestRoutinePartialUpdateChecksTheMergedModel(t *testing.T) {
 }
 
 func TestRoutineLauncherSwitchUsesTheNewDefault(t *testing.T) {
-	old := Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true}
+	old := Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true, OriginMachineID: "server", OriginSessionID: "main"}
 	c, _, _ := newModelCompatibilityFixture(t, old)
 	setModel(t, c, "task.job", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-test-x"})
-	if _, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","launcher":"agy"}`)); err != nil {
+	if _, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"id":"job","launcher":"agy"}`)); err != nil {
 		t.Fatalf("launcher switch with its default model refused: %v", err)
 	}
 	got, err := c.host.Models().ModelRecord(t.Context(), "task.job")
@@ -119,7 +119,7 @@ func TestScheduleCreateCompatibilityFailOpen(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _, _ := newModelCompatibilityFixture(t)
 			args := `{"title":"Morning","prompt":"Check inbox","time":"09:00"` + tc.extra + `}`
-			if _, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(args)); err != nil {
+			if _, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(args)); err != nil {
 				t.Fatalf("compatible configuration refused: %v", err)
 			}
 			if got := len(c.TasksView(t.Context(), nil)); got != 1 {
@@ -134,7 +134,7 @@ func TestScheduleCreateKeepsAnExplicitlyListedCrossFamilyModel(t *testing.T) {
 	f.answerNode(assistantwire.DeviceLaunchersModels, func(string, json.RawMessage) (any, error) {
 		return proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: "claude-test-x"}, {ID: "gemini-test-pro", Default: true}}}, nil
 	})
-	_, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","time":"09:00","launcher":"agy","model":"claude-test-x"}`))
+	_, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","time":"09:00","launcher":"agy","model":"claude-test-x"}`))
 	if err != nil {
 		t.Fatalf("a model the launcher explicitly lists was refused: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestScheduleValidationUsesAssistantCatalog(t *testing.T) {
 			var c *Component
 			var f *hubST
 			if tc.update {
-				old := Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true}
+				old := Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true, OriginMachineID: "server", OriginSessionID: "main"}
 				c, f, _ = newModelCompatibilityFixture(t, old)
 				setModel(t, c, "task.job", assistantwire.ModelBinding{Provider: "launcher.agy"})
 			} else {
@@ -197,13 +197,13 @@ func TestScheduleValidationUsesAssistantCatalog(t *testing.T) {
 
 func TestLegacyMismatchCanBePausedDeletedOrRepaired(t *testing.T) {
 	newLegacy := func(t *testing.T) *Component {
-		c, _, _ := newModelCompatibilityFixture(t, Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true})
+		c, _, _ := newModelCompatibilityFixture(t, Task{ID: "job", Title: "Daily", Prompt: "Old prompt", Repeat: RepeatDaily, Time: "09:00", Enabled: true, OriginMachineID: "server", OriginSessionID: "main"})
 		setModel(t, c, "task.job", assistantwire.ModelBinding{Provider: "launcher.agy", Model: "claude-test-x"})
 		return c
 	}
 	t.Run("pause and delete", func(t *testing.T) {
 		c := newLegacy(t)
-		if _, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","enabled":false}`)); err != nil {
+		if _, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"id":"job","enabled":false}`)); err != nil {
 			t.Fatalf("pause refused: %v", err)
 		}
 		if got, _ := taskByID(c, "job"); got.Enabled {
@@ -216,7 +216,7 @@ func TestLegacyMismatchCanBePausedDeletedOrRepaired(t *testing.T) {
 	})
 	t.Run("repair", func(t *testing.T) {
 		c := newLegacy(t)
-		if _, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"id":"job","model":"gemini-test-pro"}`)); err != nil {
+		if _, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"id":"job","model":"gemini-test-pro"}`)); err != nil {
 			t.Fatalf("repair refused: %v", err)
 		}
 		got, err := c.host.Models().ModelRecord(t.Context(), "task.job")

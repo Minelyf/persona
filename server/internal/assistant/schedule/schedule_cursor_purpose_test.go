@@ -18,7 +18,7 @@ func TestRoutineRejectsCursorLauncherBeforeSave(t *testing.T) {
 	f.launcherList = append(f.launcherList, proto.Launcher{Name: "cursor", Agent: "cursor", Source: "zshrc", Assistant: true})
 	setModel(t, c, "assistant", assistantwire.ModelBinding{Provider: "launcher.cursor"})
 
-	_, err := c.ToolScheduleRoutine(t.Context(), "server", "", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","time":"09:00","launcher":"cursor"}`))
+	_, err := c.ToolScheduleRoutine(t.Context(), "server", "main", json.RawMessage(`{"title":"Morning","prompt":"Check inbox","time":"09:00","launcher":"cursor"}`))
 	if !errors.Is(err, models.ErrScheduledLauncherUnsupported) {
 		t.Fatalf("routine save error = %v, want scheduled launcher refusal", err)
 	}

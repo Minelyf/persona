@@ -423,3 +423,34 @@ func (t Todo) DueText(loc *time.Location) string {
 	}
 	return ""
 }
+
+// ScheduledAgent is the task Agent a scheduled check names: the latest still working on the to-do, else the latest
+// primary agent binding.
+func ScheduledAgent(t Todo) TodoAgent {
+	for i := len(t.Agents) - 1; i >= 0; i-- {
+		if a := t.Agents[i]; a.ReleasedAt == nil && a.DismissedAt == nil {
+			return a
+		}
+	}
+	return LastAgent(t)
+}
+
+// LastAgent is the primary agent that worked on t last, falling back to the last spawned binding only when no primary
+// agent is attached (none: zero).
+func LastAgent(t Todo) TodoAgent {
+	if len(t.Agents) == 0 {
+		return TodoAgent{}
+	}
+	for i := len(t.Agents) - 1; i >= 0; i-- {
+		a := t.Agents[i]
+		if a.Source != sourceSpawned && a.ReleasedAt == nil && a.DismissedAt == nil {
+			return a
+		}
+	}
+	for i := len(t.Agents) - 1; i >= 0; i-- {
+		if t.Agents[i].Source != sourceSpawned {
+			return t.Agents[i]
+		}
+	}
+	return t.Agents[len(t.Agents)-1]
+}

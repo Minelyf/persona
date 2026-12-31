@@ -161,7 +161,7 @@ func (h *busyScheduleHost) EnsureScheduledTodos(context.Context) error { return 
 func (h *busyScheduleHost) ScheduledTodo(string) (ScheduledTodo, bool) {
 	return nil, false
 }
-func (h *busyScheduleHost) CanSuperviseScheduledTodo(context.Context, string, string) bool {
+func (h *busyScheduleHost) CanSuperviseScheduledTodo(context.Context, string, string, string) bool {
 	return false
 }
 func (h *busyScheduleHost) ScheduledTodoAgent(string) (string, string) { return "", "" }

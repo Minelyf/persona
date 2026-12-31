@@ -275,14 +275,17 @@ func (s *Service) outboundGate() *outboundonce.Gate {
 	if g := s.outbound.Load(); g != nil {
 		return g
 	}
-	h := outboundHost{s}
+	h := outboundHost{s: s, TaskOriginResolver: s.schedule()}
 	s.outbound.CompareAndSwap(nil, outboundonce.New(h, h, h, h, delegation.New(h, h, h, h, h), h, usageTables))
 	return s.outbound.Load()
 }
 
 // outboundHost is the gate's and the boundary's sessions, readers, spaces, custody ledger, tasks and owner, each method
 // one provider's answer as it is.
-type outboundHost struct{ s *Service }
+type outboundHost struct {
+	s *Service
+	outboundonce.TaskOriginResolver
+}
 
 func (h outboundHost) Manager() string                 { return h.s.id }
 func (h outboundHost) Canonical(machine string) string { return h.s.canonical(machine) }

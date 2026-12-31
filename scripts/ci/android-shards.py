@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Map literal Gradle project includes to twenty-three balanced CI lanes with disjoint, exhaustive lint and unit tests."""
+"""Map literal Gradle project includes to twenty-four balanced CI lanes with disjoint, exhaustive lint and unit tests."""
 import argparse
 from pathlib import Path
 import re
 import sys
 
 # Each lane is one Gradle invocation, so the upstream tasks its parts share run once per lane. The parts are
-# balanced by measured task time across twenty-three concurrent lanes to keep the critical path <=3m20s even on
-# partial/cold PR cache misses: five disjoint Android lint lanes, split APK assembly (`build-apk`) and
-# Python/build-logic guard checks (`build-guards`), twelve disjoint unit-test lanes splitting `:feature:chat` into
-# complementary Shots/Core shards (`testDebugUnitTestShots` / `testDebugUnitTestCore`), isolating `:feature:assistant`,
-# `:feature:agents`, `:feature:settings`, `:core:hub`, the remaining `:core:*` modules, `:module:*`, and `:app`
-# Debug/Release unit tests, split empty-module-list test and lint lanes, and two parallel disposable real-hub client
-# lanes (core-only and full).
+# balanced by measured task time across twenty-four lanes to keep the critical path <=3m30s even on
+# partial/cold PR cache misses: six disjoint Android lint lanes (splitting heavy `:feature:chat` and `:feature:settings`
+# into dedicated pods and staging `:app` lint lanes behind upstream lint cache warm-up), split APK assembly
+# (`build-apk`) and Python/build-logic guard checks (`build-guards`), twelve disjoint unit-test lanes splitting
+# `:feature:chat` into complementary Shots/Core shards (`testDebugUnitTestShots` / `testDebugUnitTestCore`), isolating
+# `:feature:assistant`, `:feature:agents`, `:feature:settings`, `:core:hub`, the remaining `:core:*` modules,
+# `:module:*`, and `:app` Debug/Release unit tests, split empty-module-list test and lint lanes, and two parallel
+# disposable real-hub client lanes (core-only and full).
 PARTS = {
     "lint-core-module": ("lint-core", "lint-module"),
-    "lint-feature-heavy": ("lint-feature-heavy",),
+    "lint-feature-chat": ("lint-feature-chat",),
+    "lint-feature-settings": ("lint-feature-settings",),
     "lint-feature-other": ("lint-feature-other",),
     "lint-app": ("lint-app",),
     "lint-platform-spacepro": ("lint-platform-other",),
@@ -39,7 +41,10 @@ PARTS = {
     "hub-edition-full": (),
 }
 LANES = ("full", *PARTS)
-HEAVY_LINT_FEATURES = (":feature:chat", ":feature:settings")
+DEDICATED_LINT_FEATURES = {
+    "lint-feature-chat": (":feature:chat",),
+    "lint-feature-settings": (":feature:settings",),
+}
 SHARDED_TEST_FEATURES = {
     "feature-chat-shots": (":feature:chat", ":feature:chat:testDebugUnitTestShots"),
     "feature-chat-core": (":feature:chat", ":feature:chat:testDebugUnitTestCore"),
@@ -168,13 +173,15 @@ def test_part(project):
 def part_tasks(projects, part, *, lint_projects=None):
     if part.startswith("lint-"):
         targets = projects if lint_projects is None else lint_projects
-        if part == "lint-feature-heavy":
-            return [project + ":lint" for project in targets if project in HEAVY_LINT_FEATURES]
+        if part in DEDICATED_LINT_FEATURES:
+            wanted = set(DEDICATED_LINT_FEATURES[part])
+            return [project + ":lint" for project in targets if project in wanted]
         if part == "lint-feature-other":
+            dedicated = {project for group in DEDICATED_LINT_FEATURES.values() for project in group}
             return [
                 project + ":lint"
                 for project in targets
-                if test_part(project) == "feature" and project not in HEAVY_LINT_FEATURES
+                if test_part(project) == "feature" and project not in dedicated
             ]
         if part == "lint-app":
             return [":app:lint"] if ":app" in targets else []

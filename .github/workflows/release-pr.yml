@@ -323,7 +323,8 @@ jobs:
           assert result['status'] == 'verified' and result['verified'] is True
           assert {lane: value['status'] for lane, value in result['lanes'].items()} == {
               'lint-core-module': 'verified',
-              'lint-feature-heavy': 'verified',
+              'lint-feature-chat': 'verified',
+              'lint-feature-settings': 'verified',
               'lint-feature-other': 'verified',
               'lint-app': 'verified',
               'lint-platform-spacepro': 'verified',

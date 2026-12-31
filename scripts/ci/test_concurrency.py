@@ -119,7 +119,8 @@ class ConcurrencyTests(unittest.TestCase):
 
     def test_heavy_matrices_keep_all_shards_with_bounded_parallelism(self):
         for filename, job, maximum, size in [('server-test.yml', 'server', 8, 8),
-                                              ('android-test.yml', 'android', 23, 23),
+                                              ('android-test.yml', 'android', 24, 24),
+                                              ('core-test.yml', 'core', 3, 3),
                                               ('scripts-tests.yml', 'scripts', 8, 8),
                                               ('runtimes-test.yml', 'runtimes', 6, 6)]:
             with self.subTest(filename=filename):
@@ -140,13 +141,94 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(server_build['fail-fast'], 'false')
 
     def test_core_workflow_saves_cargo_cache_on_main_push_and_dispatch(self):
-        steps = workflow('core-test.yml')['jobs']['core']['steps']
+        job = workflow('core-test.yml')['jobs']['core']
+        self.assertEqual(job['strategy']['matrix']['lane'], ['host', 'harmony', 'release'])
+        steps = job['steps']
+        cargo_env = next(step for step in steps if step.get('id') == 'cargo-env')
+        self.assertIn('${CARGO_HOME:-$HOME/.cargo}', cargo_env['run'])
+        restore = next(step for step in steps if step.get('name') == 'Restore Cargo caches')
         save = next(step for step in steps if step.get('name') == 'Save Cargo caches')
+        for step in (restore, save):
+            self.assertIn('${{ steps.cargo-env.outputs.cargo_home }}/registry/index', step['with']['path'])
+            self.assertIn('${{ steps.cargo-env.outputs.cargo_home }}/registry/cache', step['with']['path'])
+            self.assertNotIn('~/.cargo', step['with']['path'])
         cond = save['if']
         self.assertIn("github.event_name == 'workflow_dispatch'", cond)
         self.assertIn("github.event_name == 'push'", cond)
         self.assertIn("github.ref == 'refs/heads/main'", cond)
         self.assertIn("steps.cargo-cache.outputs.cache-hit != 'true'", cond)
+
+    def test_core_sh_lanes_partition_all_checks_disjointly_and_harmony_host_concurrency(self):
+        with tempfile.TemporaryDirectory(prefix='persona-core-sh-') as tmp:
+            root = Path(tmp)
+            for rel in ('scripts/ci', 'native/app-core/target', 'native/app-core/scripts', 'harmony/tests/core-host', 'harmony/tests/domain', 'bin'):
+                (root / rel).mkdir(parents=True, exist_ok=True)
+            for name in ('core.sh', 'harmony-host.sh', 'common.sh', 'run.py'):
+                shutil.copyfile(ROOT / 'scripts/ci' / name, root / 'scripts/ci' / name)
+            (root / 'native/app-core/rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.98.0"\n')
+            (root / 'harmony/tests/a.test.mjs').write_text('')
+            (root / 'harmony/tests/core-host/b.test.mjs').write_text('')
+            (root / 'harmony/tests/domain/c.test.mjs').write_text('')
+            log = root / 'cmd-log.txt'
+            fake_exe.write(
+                root / 'bin/rustup',
+                '#!/usr/bin/env bash\n'
+                'printf \'rustup %s\\n\' "$*" >> "$MOCK_CMD_LOG"\n'
+                'if [[ "$1 $2 $3" == "target list --installed" && "${MOCK_OHOS_INSTALLED:-0}" == "1" ]]; then\n'
+                '  printf \'aarch64-unknown-linux-ohos\\n\'\n'
+                'fi\n',
+            )
+            fake_exe.write(root / 'bin/cargo', '#!/usr/bin/env bash\nprintf \'cargo %s\\n\' "$*" >> "$MOCK_CMD_LOG"\n')
+            fake_exe.write(root / 'bin/node', '#!/usr/bin/env bash\nprintf \'node %s\\n\' "$*" >> "$MOCK_CMD_LOG"\n')
+            fake_exe.write(
+                root / 'bin/python3',
+                '#!/usr/bin/env bash\n'
+                'if [[ "$1" == */run.py ]]; then\n'
+                '  exec ' + sys.executable + ' "$@"\n'
+                'fi\n'
+                'printf \'python3 %s\\n\' "$*" >> "$MOCK_CMD_LOG"\n',
+            )
+            fake_exe.write(
+                root / 'native/app-core/scripts/test-c-abi.sh',
+                '#!/usr/bin/env bash\nprintf \'test-c-abi\\n\' >> "$MOCK_CMD_LOG"\n',
+            )
+            base_env = dict(
+                os.environ,
+                MOCK_CMD_LOG=str(log),
+                PATH=str(root / 'bin') + os.pathsep + os.environ.get('PATH', ''),
+            )
+            base_env.pop('PERSONA_HARMONY_HOST_CONCURRENCY', None)
+
+            def run_core(*args, **extra):
+                log.unlink(missing_ok=True)
+                env = dict(base_env, **extra)
+                res = subprocess.run([host_bash.bash(), str(root / 'scripts/ci/core.sh'), *args],
+                                     cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                return res, (log.read_text().splitlines() if log.exists() else [])
+
+            full_res, full_cmds = run_core()
+            self.assertEqual(full_res.returncode, 0, full_res.stderr)
+            lane_cmds = []
+            for lane in ('host', 'harmony', 'release'):
+                res, cmds = run_core('--lane', lane)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                # Strip toolchain probe calls common to each lane invocation.
+                lane_cmds.extend(c for c in cmds if c != 'rustup run 1.98.0 cargo --version')
+            full_work = [c for c in full_cmds if c != 'rustup run 1.98.0 cargo --version']
+            self.assertEqual(lane_cmds, full_work)
+
+            # Preinstalled ohos target skips rustup target add; PERSONA_HARMONY_HOST_CONCURRENCY forwards --test-concurrency.
+            res, cmds = run_core('--lane', 'harmony', MOCK_OHOS_INSTALLED='1', PERSONA_HARMONY_HOST_CONCURRENCY='12')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn('rustup target add aarch64-unknown-linux-ohos', cmds)
+            node_cmd = next(c for c in cmds if c.startswith('node '))
+            self.assertIn('--test-concurrency=12', node_cmd)
+
+            # Invalid lane or concurrency fails closed.
+            bad_lane, _ = run_core('--lane', 'typo')
+            self.assertEqual(bad_lane.returncode, 2)
+            bad_conc, _ = run_core('--lane', 'harmony', PERSONA_HARMONY_HOST_CONCURRENCY='0')
+            self.assertEqual(bad_conc.returncode, 2)
 
     def test_no_linux_workflows_remain_on_ubuntu_latest(self):
         # Container smoke/publish jobs in release.yml intentionally stay on ubuntu-latest (#50648) for DinD/QEMU binfmt.

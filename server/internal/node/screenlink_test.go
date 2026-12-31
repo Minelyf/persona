@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,12 +51,7 @@ func (m *fakeLinkMedia) EndAll() { m.mu.Lock(); m.ended++; m.mu.Unlock() }
 func (m *fakeLinkMedia) sawObserve(pair string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, p := range m.observed {
-		if p == pair {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.observed, pair)
 }
 
 // linkRig is a node with a Media stand-in and a hub Mux wired to its own, holding the phone's stream end per relay.
@@ -115,6 +111,7 @@ func newLinkRig(t *testing.T) *linkRig {
 	})
 	r.n = &Node{streams: nodeMux, media: r.media}
 	r.n.links.Set(links)
+	t.Cleanup(r.n.links.EndAll)
 	return r
 }
 
@@ -131,14 +128,11 @@ func (r *linkRig) dial(id string, params map[string]any) (net.Conn, map[string]a
 	params["id"] = id
 	mustErr(r.t, r.hub.Open(id))
 	body, _ := json.Marshal(params)
-	res, err := machineops.NewPortDialer(&r.n.ports, r.n.streams, &r.n.links, screenLinksOn, r.n.screenMedia,
-		func(pair string, conn net.Conn) net.Conn {
-			if r.n.inputs != nil {
-				return r.n.inputs.Wrap(pair, conn)
-			}
-			return conn
-		}, awake.watch,
-	).Dial(context.Background(), body)
+	dial, ok := r.n.methods().request("port.dial")
+	if !ok {
+		r.t.Fatal("missing port.dial")
+	}
+	res, err := dial(r.t.Context(), body)
 	if err != nil {
 		r.hub.Abort(id, err)
 		return nil, nil, err
@@ -204,12 +198,18 @@ func TestPortDialWithoutASessionIsTheRawStream(t *testing.T) {
 		t.Run(tc.why, func(t *testing.T) {
 			hubModules.Store(nil)
 			if tc.off {
-				if screenport.New() == nil {
-					t.Skip("the run-time switch case needs the screen-share module in this build")
-				}
+				needsScreenLinkModule(t)
 				setHubModules([]string{moduleswitch.Marker})
 			}
 			r := newLinkRig(t)
+			r.n.links.SetMachine("chosen")
+			_, bound := r.n.BindScreenProvider("chosen", func(context.Context) (net.Conn, error) {
+				t.Fatal("a raw port reached the provider")
+				return nil, nil
+			})
+			if bound != (r.n.screenLinks() != nil) {
+				t.Fatal("provider ignored the module switch")
+			}
 			phone, res, err := r.dial("p1", tc.params)
 			mustErr(t, err)
 			links := r.n.screenLinks()
@@ -286,9 +286,7 @@ func TestPortDialWithLinkCarriesTheSession(t *testing.T) {
 // Switching screen-share off ends the live session, closes relay channels, and rejects RFB/video rejoins; screen.dial
 // then answers video_unavailable instead of reaching the module. Module branch coverage lives in nodescreen.
 func TestScreenDialSwitchedOffEndsSessionsAndAnswersUnavailable(t *testing.T) {
-	if screenport.New() == nil {
-		t.Skip("the run-time switch case needs the screen-share module in this build")
-	}
+	needsScreenLinkModule(t)
 	t.Cleanup(func() { hubModules.Store(nil) })
 	hubModules.Store(nil)
 	r := newLinkRig(t)

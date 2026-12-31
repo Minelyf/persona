@@ -3,11 +3,13 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // hubModules is the run-time module switch as this computer's hub announced it (node.configure's hub_features, by the
@@ -46,8 +48,8 @@ func (n *Node) applyHubModules(features []string) {
 	changed, terms := n.syncExtraEngineHostsLocked(on)
 	n.eng.use.Unlock()
 
-	if !screenport.On(nodeModules()) {
-		n.endScreenLinks()
+	if !screenLinksOn() {
+		n.links.EndAll()
 		screenport.EndAll(n.media)
 	}
 	if wasOn != on {
@@ -68,14 +70,11 @@ func screenLinksOn() bool { return screenport.On(nodeModules()) }
 // the module off: a live screen is then the plain relayed stream, as in a build without it.
 func (n *Node) screenLinks() screenport.Links { return n.links.Active(screenLinksOn()) }
 
-func (n *Node) screenSession(pair string) screenport.Session {
-	if links := n.screenLinks(); links != nil {
-		return links.Get(pair)
-	}
-	return nil
+// BindScreenProvider lets the host offer an owner-approved source after node.configure.
+// Stop it on deselection. A guest cannot bind itself or choose the approved machine.
+func (n *Node) BindScreenProvider(selected wireids.MachineID, dial func(context.Context) (net.Conn, error)) (func(), bool) {
+	return n.links.BindProvider(screenLinksOn, selected, dial)
 }
-
-func (n *Node) endScreenLinks() { n.links.EndAll() }
 
 // nodeScreenHost adapts the live Node to screenport.Host for the screen-share module's per-node service. Every method
 // reads n lazily: n.streams is created when the node starts serving, after New builds the media service.
@@ -92,7 +91,12 @@ func (h *nodeScreenHost) Streams() screenport.StreamHost { return h.n.streams }
 
 func (h *nodeScreenHost) AwakeWatch() func() { return awake.watch() }
 
-func (h *nodeScreenHost) Session(pair string) screenport.Session { return h.n.screenSession(pair) }
+func (h *nodeScreenHost) Session(pair string) screenport.Session {
+	if links := h.n.screenLinks(); links != nil {
+		return links.Get(pair)
+	}
+	return nil
+}
 
 // screenMedia returns the per-node screen-share media service when this build has the module and the hub has it on;
 // nil in a trimmed build or after the switch turns it off. Callers treat nil as "plain RFB relay only".

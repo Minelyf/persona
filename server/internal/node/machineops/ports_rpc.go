@@ -17,20 +17,64 @@ import (
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/streams"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ScreenLinks owns the screen-share link registry and serializes session
 // admission with module shutdown so an in-flight port.dial cannot open a link
 // after EndAll has switched the module off.
 type ScreenLinks struct {
-	mu    sync.Mutex
-	links screenport.Links
+	mu       sync.Mutex
+	links    screenport.Links
+	machine  wireids.MachineID
+	provider *screenProvider
 }
 
 func (g *ScreenLinks) Set(links screenport.Links) {
 	g.mu.Lock()
+	g.endLocked()
 	g.links = links
 	g.mu.Unlock()
+}
+
+// SetMachine follows the authenticated handoff. A different identity needs a fresh selection.
+func (g *ScreenLinks) SetMachine(machine wireids.MachineID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.machine != machine && g.provider != nil {
+		g.endLocked()
+	}
+	g.machine = machine
+}
+
+// A provider supplies only the RFB endpoint. The host owns the grant, pair,
+// session token, routes and shutdown. The context bounds opening, not streaming.
+type screenProvider struct {
+	dial     func(context.Context) (net.Conn, error)
+	lifetime context.Context
+	revoke   context.CancelFunc
+}
+
+// BindProvider is for the trusted host after owner approval. Only a successful
+// binding may be advertised. The returned stop releases exactly that binding.
+// Each dial returns a fresh stream. Close must unblock I/O without calling the node.
+func (g *ScreenLinks) BindProvider(on func() bool, selected wireids.MachineID, dial func(context.Context) (net.Conn, error)) (stop func(), ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if selected == "" || selected != g.machine || dial == nil || g.provider != nil ||
+		g.links == nil || on == nil || !on() || g.links.Len() != 0 {
+		return nil, false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &screenProvider{dial: dial, lifetime: ctx, revoke: cancel}
+	g.provider = p
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.provider == p {
+			g.endLocked()
+		}
+	}, true
 }
 
 func (g *ScreenLinks) Raw() screenport.Links {
@@ -47,9 +91,13 @@ func (g *ScreenLinks) Active(on bool) screenport.Links {
 }
 
 func (g *ScreenLinks) Open(on func() bool, pair string, conn io.ReadWriteCloser) (io.ReadWriteCloser, bool) {
+	return g.open(on, pair, conn, nil)
+}
+
+func (g *ScreenLinks) open(on func() bool, pair string, conn io.ReadWriteCloser, source *screenProvider) (io.ReadWriteCloser, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.links == nil || on == nil || !on() {
+	if g.links == nil || on == nil || !on() || g.provider != source {
 		return nil, false
 	}
 	return g.links.Open(pair, conn), true
@@ -58,6 +106,14 @@ func (g *ScreenLinks) Open(on func() bool, pair string, conn io.ReadWriteCloser)
 func (g *ScreenLinks) EndAll() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.endLocked()
+}
+
+func (g *ScreenLinks) endLocked() {
+	if g.provider != nil {
+		g.provider.revoke()
+		g.provider = nil
+	}
 	if g.links != nil {
 		g.links.EndAll()
 	}
@@ -86,11 +142,18 @@ func NewPortDialer(scanner *PortScanner, mux *streams.Mux, links *ScreenLinks,
 	}
 }
 
-func (d *portDialer) activeLinks() screenport.Links {
+// Snapshot the binding and transport together. Final admission checks the
+// same binding again after the potentially blocking dial.
+func (d *portDialer) activeLinks() (screenport.Links, *screenProvider) {
 	if d.Links == nil || d.ScreenOn == nil {
-		return nil
+		return nil, nil
 	}
-	return d.Links.Active(d.ScreenOn())
+	d.Links.mu.Lock()
+	defer d.Links.mu.Unlock()
+	if !d.ScreenOn() {
+		return nil, nil
+	}
+	return d.Links.links, d.Links.provider
 }
 
 type awakeConn struct {
@@ -103,33 +166,61 @@ func (c *awakeConn) Close() error {
 	return c.Conn.Close()
 }
 
-// Dial serves port.dial: a stream to the port on this machine at the address
-// the scan found it on, else loopback. Only this machine's own addresses are
-// ever dialed.
-func (d *portDialer) Dial(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p devicewire.PortDial
-	if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" || p.Port <= 0 || p.Port > 65535 {
-		return nil, errors.New("port.dial: need id and port")
-	}
-	activeLinks := d.activeLinks()
-	link := p.Link && p.Port == termhost.ScreenSharingPort && p.Pair != "" && activeLinks != nil
-	if link && p.Attach {
-		return ReattachScreen(ctx, p.ID, p.Pair, false, d.Streams, activeLinks)
+// connect never falls back to a different endpoint when an approved source fails.
+// Give the source only a dial deadline and cancellation, without RPC context values.
+func (d *portDialer) connect(ctx context.Context, port int, source *screenProvider) (net.Conn, error) {
+	if source != nil {
+		dialCtx, cancel := context.WithTimeout(source.lifetime, 5*time.Second)
+		defer cancel()
+		stop := context.AfterFunc(ctx, cancel)
+		defer stop()
+		if dialCtx.Err() == nil && ctx.Err() == nil {
+			conn, err := source.dial(dialCtx)
+			if err == nil && conn != nil && dialCtx.Err() == nil && ctx.Err() == nil {
+				return conn, nil
+			}
+			if conn != nil {
+				_ = conn.Close()
+			}
+		}
+		return nil, &rpc.Error{Code: "session_gone", Message: "the screen session ended"}
 	}
 	addr := ""
 	if d.Scanner != nil {
-		if l, ok := d.Scanner.ListedPort(p.Port); ok {
+		if l, ok := d.Scanner.ListedPort(port); ok {
 			addr = l.Addr
 		}
 	}
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, err := portscan.DialPort(dctx, p.Port, addr)
+	conn, err := portscan.DialPort(dctx, port, addr)
 	if err != nil {
 		if d.Scanner != nil {
 			d.Scanner.Recheck()
 		}
-		return nil, &rpc.Error{Code: "port_gone", Message: fmt.Sprintf("nothing is listening on port %d", p.Port)}
+		return nil, &rpc.Error{Code: "port_gone", Message: fmt.Sprintf("nothing is listening on port %d", port)}
+	}
+	return conn, nil
+}
+
+// Dial serves port.dial. Only a paired session can use a bound source.
+// Ordinary ports keep the machine-local address found by the scan or loopback.
+func (d *portDialer) Dial(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p devicewire.PortDial
+	if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" || p.Port <= 0 || p.Port > 65535 {
+		return nil, errors.New("port.dial: need id and port")
+	}
+	var links screenport.Links
+	var source *screenProvider
+	if p.Link && p.Port == termhost.ScreenSharingPort && p.Pair != "" {
+		links, source = d.activeLinks()
+		if p.Attach {
+			return ReattachScreen(ctx, p.ID, p.Pair, false, d.Streams, links)
+		}
+	}
+	conn, err := d.connect(ctx, p.Port, source)
+	if err != nil {
+		return nil, err
 	}
 	if err := d.Streams.Open(p.ID); err != nil {
 		_ = conn.Close()
@@ -138,7 +229,8 @@ func (d *portDialer) Dial(ctx context.Context, raw json.RawMessage) (any, error)
 	if p.KeepAwake && d.AwakeWatch != nil {
 		conn = &awakeConn{Conn: conn, done: d.AwakeWatch()}
 	}
-	if p.Port == termhost.ScreenSharingPort && p.Pair != "" && d.Media != nil {
+	// Only a login to the native server can authorize local capture or input.
+	if source == nil && p.Port == termhost.ScreenSharingPort && p.Pair != "" && d.Media != nil {
 		if media := d.Media(); media != nil {
 			conn = media.Observe(p.Pair, conn) // follow Screen Sharing's login so screen.dial can bind to it (#3954)
 			media.AskPermission(p.Pair, nil)   // once it signs in: macOS asks for the helper's grant, once per version
@@ -147,10 +239,16 @@ func (d *portDialer) Dial(ctx context.Context, raw json.RawMessage) (any, error)
 			conn = d.WrapInput(p.Pair, conn)
 		} // the phone's scroll records out of the stream, to Persona Input (#7775)
 	}
-	if link {
-		if relay, ok := d.Links.Open(d.ScreenOn, p.Pair, conn); ok {
+	if links != nil {
+		if relay, ok := d.Links.open(d.ScreenOn, p.Pair, conn, source); ok {
 			d.Streams.Start(p.ID, relay)
 			return map[string]any{"link": 1}, nil
+		}
+		if source != nil {
+			_ = conn.Close()
+			err := &rpc.Error{Code: "session_gone", Message: "the screen session ended"}
+			d.Streams.Abort(p.ID, err)
+			return nil, err
 		}
 	}
 	if tcp, ok := conn.(streams.HalfCloseConn); ok && p.StreamVersion == devicewire.PortStreamHalfCloseV1 {

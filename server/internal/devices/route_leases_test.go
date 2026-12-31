@@ -585,7 +585,10 @@ func TestRouteEpochFencingAndSingleReroute(t *testing.T) {
 	caps := []string{nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing}
 	r1 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-1", Live: true, Loaded: true}
 	r2 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-2", Live: true, Loaded: true}
-	staleNone := &rpc.Error{Code: proto.CodeStaleRoute, Message: "stale", Data: json.RawMessage(`{"delivered":"none"}`)}
+	stale := func(data string) *rpc.Error {
+		return &rpc.Error{Code: proto.CodeStaleRoute, Message: "stale", Data: json.RawMessage(data)}
+	}
+	staleNone := stale(`{"delivered":"none"}`)
 
 	t.Run("process-scoped epoch prefix is stable and monotonic", func(t *testing.T) {
 		var gen routeEpochGen
@@ -616,7 +619,7 @@ func TestRouteEpochFencingAndSingleReroute(t *testing.T) {
 				// While write 1 was in flight, as-1 went offline so the manager moved the lease to as-2.
 				r1Dead := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-1", Live: false, Loaded: false}
 				pushSessions(t, m, makeMultiAppServerRow("c0de-f1", r1Dead, r2))
-				return staleNone
+				return stale(`{"detail":{"delivered":"unknown"},"delivered":"none","extra":true}`)
 			}
 			return nil
 		}
@@ -720,6 +723,10 @@ func TestRouteEpochFencingAndSingleReroute(t *testing.T) {
 			err  error
 		}{
 			{"stale_route delivered unknown", &rpc.Error{Code: proto.CodeStaleRoute, Message: "unclear", Data: json.RawMessage(`{"delivered":"unknown"}`)}},
+			{"unknown then none", stale(`{"delivered":"unknown","delivered":"none"}`)},
+			{"none then null", stale(`{"delivered":"none","delivered":null}`)},
+			{"case variant", stale(`{"Delivered":"unknown","delivered":"none"}`)},
+			{"repeated none", stale(`{"delivered":"none","delivered":"none"}`)},
 			{"stale_route missing delivered", &rpc.Error{Code: proto.CodeStaleRoute, Message: "no data"}},
 			{"other rpc refusal", &rpc.Error{Code: "codex_writer_busy", Message: "busy", Data: json.RawMessage(`{"delivered":"none"}`)}},
 			{"context deadline exceeded", context.DeadlineExceeded},
@@ -749,7 +756,7 @@ func TestRouteEpochFencingAndSingleReroute(t *testing.T) {
 				got := len(tn.sends)
 				tn.mu.Unlock()
 				if got != 1 {
-					t.Fatalf("%s retried %d times, want 1 (never retry unclear outcome)", tc.name, got)
+					t.Fatalf("node send attempts = %d, want 1 (never retry unclear outcome)", got)
 				}
 			})
 		}

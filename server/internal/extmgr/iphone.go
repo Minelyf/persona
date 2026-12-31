@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -91,20 +92,26 @@ func withoutIPhonePhones(p *extension.Extension, form *extension.Schema) *extens
 	return &out
 }
 
-// iphoneOf is m's proto.Machine.IPhone: nil unless the extension and its module are on, m is a system the bridge runs on
-// and its node has the program (nodeAdvertisesBuiltin, as computerOf: a node too old to list its programs may); else the
-// last devices its node gave (every such computer's while it is on, so the iPhone's own app can find itself before
-// the computer is turned on), with Enabled when it is on for m and each device's Allowed when also that iPhone consented.
+// Device selection and consent always come from the host, including for installed programs.
 func (h *Manager) iphoneOf(m *Machine) *proto.IPhone {
+	p, _ := h.iphoneView(m)
+	return p
+}
+
+func (h *Manager) iphoneView(m *Machine) (*proto.IPhone, nodeslots.Route) {
 	s := h.iphone()
+	if !s.On {
+		return nil, nodeslots.Route{}
+	}
+	route, ok := h.deviceProgram(m, iphoneExtensionID)
 	m.mu.Lock()
-	system, last := m.info.OS, m.iphone
+	system, last, source := m.info.OS, m.iphone, m.iphoneRoute
 	m.mu.Unlock()
-	if !s.On || !slices.Contains(iphoneSystems, system) || !h.nodeAdvertisesBuiltin(m, iphoneExtensionID) {
-		return nil
+	if !ok || !slices.Contains(iphoneSystems, system) {
+		return nil, route
 	}
 	p := proto.IPhone{}
-	if last != nil {
+	if last != nil && source.SameProvider(route) {
 		p = *last
 		p.Devices = slices.Clone(last.Devices)
 	}
@@ -112,7 +119,7 @@ func (h *Manager) iphoneOf(m *Machine) *proto.IPhone {
 	for i := range p.Devices {
 		p.Devices[i].Allowed = p.Enabled && p.Devices[i].ID != "" && slices.Contains(s.Phones, p.Devices[i].ID)
 	}
-	return &p
+	return &p, route
 }
 
 // defaultIPhoneConnectingWaits bounds how often and how long the manager polls iphone.status after seeing any
@@ -141,12 +148,7 @@ type iphoneFollowup struct {
 }
 
 func iphoneHasConnecting(p proto.IPhone) bool {
-	for _, d := range p.Devices {
-		if d.Code == "connecting" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(p.Devices, func(d proto.IPhoneDevice) bool { return d.Code == "connecting" })
 }
 
 func (h *Manager) cancelIPhoneFollowup(machineID string) {
@@ -247,40 +249,28 @@ func (h *Manager) refreshIPhone(ctx context.Context, m *Machine) *proto.IPhone {
 	return h.refreshIPhoneAttempt(ctx, m, 0, 0, false)
 }
 
-// refreshIPhoneFresh asks m's node (iphone.status) with fresh=true, waking parked or backed-off paired sessions
-// and refreshing live device_info. Follow-up convergence polls scheduled afterwards stay passive.
-func (h *Manager) refreshIPhoneFresh(ctx context.Context, m *Machine) *proto.IPhone {
-	return h.refreshIPhoneAttempt(ctx, m, 0, 0, true)
-}
-
 func (h *Manager) refreshIPhoneAttempt(ctx context.Context, m *Machine, nextAttempt int, gen uint64, fresh bool) *proto.IPhone {
-	if p := h.iphoneOf(m); p == nil || !m.isOnline() {
+	current, route := h.iphoneView(m)
+	if current == nil || !m.isOnline() {
 		h.cancelIPhoneFollowup(m.cfg.ID)
-		return p
+		return current
 	}
 	asked := time.Now()
 	var p proto.IPhone
-	hasProg := m.hasIPhoneProgram()
-	if !hasProg {
+	if !route.Ready() {
 		p = proto.IPhone{Note: i18n.T(i18n.Default, "hub-iphone.note_outdated")}
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if err := m.callBuiltin(ctx, "iphone.status", proto.IPhoneStatusRequest{Fresh: fresh}, &p); err != nil {
+		if err := route.Call(ctx, m.call, iphoneExtensionID, "status", proto.IPhoneStatusRequest{Fresh: fresh}, &p); err != nil {
 			if !m.isOnline() || ctx.Err() != nil {
 				h.cancelIPhoneFollowup(m.cfg.ID)
 			}
 			return h.iphoneOf(m)
 		}
 	}
-	p.Enabled = false // the manager's, never the node's word
-	for i := range p.Devices {
-		p.Devices[i].Allowed = false
-	}
-	if h.keepIPhone(m, p, asked) {
-		h.broadcastMachines()
-	}
-	if hasProg && iphoneHasConnecting(p) && m.isOnline() && h.iphoneOf(m) != nil {
+	h.keepIPhone(m, route, p, asked)
+	if route.Ready() && iphoneHasConnecting(p) && m.isOnline() && h.iphoneOf(m) != nil {
 		h.scheduleIPhoneFollowup(m, nextAttempt, gen)
 	} else {
 		h.cancelIPhoneFollowup(m.cfg.ID)
@@ -300,25 +290,35 @@ func requestIPhoneFresh(r *http.Request) bool {
 	return err == nil && ok
 }
 
-// keepIPhone stores what m's node answered unless what is kept is newer (as keepComputer); true when it changed.
-func (h *Manager) keepIPhone(m *Machine, p proto.IPhone, asked time.Time) bool {
+// A late status or job must not publish devices for a different installation.
+func (h *Manager) keepIPhone(m *Machine, route nodeslots.Route, p proto.IPhone, asked time.Time) {
+	if current, now := h.iphoneView(m); current == nil || now != route {
+		return
+	}
+	p.Enabled = false
+	for i := range p.Devices {
+		p.Devices[i].Allowed = false
+	}
 	when := p.Checked
 	if when.IsZero() {
 		when = asked
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if when.Before(m.iphoneAt) {
-		return false
+	old, same := m.iphone, m.iphoneRoute.SameProvider(route)
+	if same && when.Before(m.iphoneAt) {
+		m.mu.Unlock()
+		return
 	}
-	old := m.iphone
-	m.iphone, m.iphoneAt = &p, when
-	if old == nil {
-		return true
+	m.iphone, m.iphoneAt, m.iphoneRoute = &p, when, route
+	m.mu.Unlock()
+	if same && old != nil {
+		a, b := *old, p
+		a.Checked, b.Checked = time.Time{}, time.Time{}
+		if reflect.DeepEqual(a, b) {
+			return
+		}
 	}
-	a, b := *old, p
-	a.Checked, b.Checked = time.Time{}, time.Time{}
-	return !reflect.DeepEqual(a, b)
+	h.broadcastMachines()
 }
 
 // iphoneChanged: the extension was turned on or off, or its computers or iPhones changed: ask them again.
@@ -339,12 +339,7 @@ func (h *Manager) iphoneChanged(ctx context.Context) {
 // Pass ?fresh=1 (or ?fresh=true) to wake parked or backed-off sessions; polled reads without fresh stay passive.
 // 404 while the extension or its module is off, or the bridge does not run there.
 func (h *Manager) getIPhone(w http.ResponseWriter, r *http.Request, m *Machine) {
-	var p *proto.IPhone
-	if requestIPhoneFresh(r) {
-		p = h.refreshIPhoneFresh(r.Context(), m)
-	} else {
-		p = h.refreshIPhone(r.Context(), m)
-	}
+	p := h.refreshIPhoneAttempt(r.Context(), m, 0, 0, requestIPhoneFresh(r))
 	if p == nil {
 		writeErr(w, http.StatusNotFound, i18n.Err("hub-iphone.err_off"))
 		return
@@ -374,12 +369,7 @@ func (h *Manager) putIPhone(w http.ResponseWriter, r *http.Request, m *Machine) 
 		return
 	}
 	h.logf("[%s] iphone control %v", m.cfg.ID, *in.Enabled)
-	var p *proto.IPhone
-	if *in.Enabled {
-		p = h.refreshIPhoneFresh(r.Context(), m)
-	} else {
-		p = h.refreshIPhone(r.Context(), m)
-	}
+	p := h.refreshIPhoneAttempt(r.Context(), m, 0, 0, *in.Enabled)
 	writeJSON(w, i18n.IPhoneStatus(h.requestLang(r), p))
 }
 
@@ -415,7 +405,7 @@ func (h *Manager) postIPhoneJob(w http.ResponseWriter, r *http.Request, m *Machi
 		writeErr(w, http.StatusBadRequest, i18n.Err("hub-iphone.err_no_device"))
 		return
 	}
-	p := h.iphoneOf(m)
+	p, route := h.iphoneView(m)
 	if p == nil {
 		writeErr(w, http.StatusNotFound, i18n.Err("hub-iphone.err_off"))
 		return
@@ -428,7 +418,7 @@ func (h *Manager) postIPhoneJob(w http.ResponseWriter, r *http.Request, m *Machi
 		writeErr(w, http.StatusConflict, i18n.Err("hub-computer.err_offline"))
 		return
 	}
-	if !m.hasIPhoneProgram() {
+	if !route.Ready() {
 		writeErr(w, http.StatusConflict, i18n.Err("hub-iphone.note_outdated"))
 		return
 	}
@@ -461,30 +451,20 @@ func (h *Manager) postIPhoneJob(w http.ResponseWriter, r *http.Request, m *Machi
 		params = map[string]any{"urls": urls, "size": f.Size, "sha256": f.SHA256, "binary_sha256": f.BinarySHA256}
 	}
 	var got proto.IPhone
-	if err := m.callBuiltin(ctx, "iphone."+action, params, &got); err != nil {
+	if current, now := h.iphoneView(m); current == nil || now != route || current.Enabled != p.Enabled {
+		writeErr(w, http.StatusNotFound, i18n.Err("hub-iphone.err_off"))
+		return
+	}
+	if err := route.Call(ctx, m.call, iphoneExtensionID, action, params, &got); err != nil {
 		h.writeComputerErr(w, r, http.StatusConflict, err)
 		return
 	}
 	h.logf("[%s] iphone %s", m.cfg.ID, action) // never which iPhone
-	got.Enabled = false
-	for i := range got.Devices {
-		got.Devices[i].Allowed = false
-	}
-	if h.keepIPhone(m, got, asked) {
-		h.broadcastMachines()
-	}
+	h.keepIPhone(m, route, got, asked)
 	if !iphoneHasConnecting(got) {
 		h.cancelIPhoneFollowup(m.cfg.ID)
 	}
 	writeJSON(w, i18n.IPhoneStatus(h.requestLang(r), h.iphoneOf(m)))
-}
-
-// hasIPhoneProgram: m's node has the built-in program iphone (node.info's builtin_programs); one from before has no
-// way to an iPhone.
-func (m *Machine) hasIPhoneProgram() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Contains(m.info.BuiltinPrograms, iphoneExtensionID)
 }
 
 // iphoneSeen is one iPhone as the app on an iPhone lists them to find itself: the device, the computers that reach it, and
@@ -548,26 +528,7 @@ func (h *Manager) getIPhoneList(w http.ResponseWriter, r *http.Request) {
 	s := h.iphone()
 	out := iphoneList{On: s.On, Devices: []iphoneSeen{}}
 	if s.On {
-		fresh := requestIPhoneFresh(r)
-		var wait []chan struct{}
-		for _, m := range h.machinesNow() {
-			if h.iphoneOf(m) == nil || !m.isOnline() {
-				continue
-			}
-			done := make(chan struct{})
-			wait = append(wait, done)
-			go func() {
-				defer close(done)
-				if fresh {
-					h.refreshIPhoneFresh(r.Context(), m)
-				} else {
-					h.refreshIPhone(r.Context(), m)
-				}
-			}()
-		}
-		for _, c := range wait {
-			<-c
-		}
+		h.refreshIPhones(r.Context(), false, requestIPhoneFresh(r))
 		l := h.requestLang(r)
 		for _, d := range h.iphoneDevices() {
 			d.Note = i18n.ComputerText(l, d.Note)
@@ -724,10 +685,12 @@ func (h *Manager) callIPhoneToolFrom(ctx context.Context, callerMachine, session
 	}
 	// "Ask before every action" goes down with the call: the node asks step by step, with the screen in view; the
 	// manager only shows its approvals and waits for the answer.
-	call := proto.IPhoneCall{Device: d.ID, Session: session, Op: op, Args: raw, TimeoutMS: a.TimeoutMS, Confirm: h.iphone().Confirm,
-		SelfApps: h.iphone().SelfApps, SelfNames: h.iphone().SelfNames}
+	settings := h.iphone()
+	call := proto.IPhoneCall{Device: d.ID, Session: session, Op: op, Args: raw, TimeoutMS: a.TimeoutMS, Confirm: settings.Confirm,
+		SelfApps: settings.SelfApps, SelfNames: settings.SelfNames}
 	start := time.Now()
-	res, err := h.iphoneCall(ctx, m, call)
+	_, route := h.iphoneView(m)
+	res, err := h.iphoneCallVia(ctx, m, route, call)
 	resumed := false
 	for n := 0; err == nil && res.NeedsApproval; n++ {
 		if n == iphoneApprovals || res.ApprovalID == "" || res.Approval == nil {
@@ -743,14 +706,14 @@ func (h *Manager) callIPhoneToolFrom(ctx context.Context, callerMachine, session
 		// Resumed with the approval alone: the node holds the pending do. A phone busy with another call keeps the
 		// approval pending: the same id is tried again, without asking the owner again.
 		call.Args, call.Approved, resumed = nil, res.ApprovalID, true
-		res, err = h.iphoneCall(ctx, m, call)
+		res, err = h.iphoneCallVia(ctx, m, route, call)
 		for try := 1; err != nil && iphoneCode(err) == "busy" && try <= len(iphoneBusyWaits); try++ {
 			select {
 			case <-time.After(iphoneBusyWaits[try-1]):
 			case <-ctx.Done():
 				return proto.TextResult("gave up waiting for "+d.Name+" to be free: the approved step was not done", true)
 			}
-			res, err = h.iphoneCall(ctx, m, call)
+			res, err = h.iphoneCallVia(ctx, m, route, call)
 		}
 	}
 	h.logf("[%s] %s for %s: %s, %v, %s", m.cfg.ID, name, convID(sessionID), what, time.Since(start).Round(time.Millisecond),
@@ -851,20 +814,16 @@ func (h *Manager) iphoneStatus(ctx context.Context, session string) proto.ToolRe
 	return proto.TextResult(string(b), false)
 }
 
-// refreshIPhoneMacs asks every Mac the extension is on for what it reaches now, all at once.
-func (h *Manager) refreshIPhoneMacs(ctx context.Context) {
-	var wait []chan struct{}
+func (h *Manager) refreshIPhoneMacs(ctx context.Context) { h.refreshIPhones(ctx, true, false) }
+
+func (h *Manager) refreshIPhones(ctx context.Context, enabledOnly, fresh bool) {
+	var wait sync.WaitGroup
 	for _, m := range h.machinesNow() {
-		if p := h.iphoneOf(m); p == nil || !p.Enabled || !m.isOnline() {
-			continue
+		if p := h.iphoneOf(m); p != nil && (!enabledOnly || p.Enabled) && m.isOnline() {
+			wait.Go(func() { h.refreshIPhoneAttempt(ctx, m, 0, 0, fresh) })
 		}
-		done := make(chan struct{})
-		wait = append(wait, done)
-		go func() { defer close(done); h.refreshIPhone(ctx, m) }()
 	}
-	for _, c := range wait {
-		<-c
-	}
+	wait.Wait()
 }
 
 // iphoneTarget is the allowed iPhone the assistant named (by id or name; the only one when it named none) and the
@@ -978,25 +937,26 @@ func iphoneSentData(sent string) json.RawMessage {
 // manager waits 5 s more. Every error is an *rpc.Error whose data says whether anything may have reached the iPhone:
 // the node's own as it is, no for a computer that could not be reached, unknown for a call that left with no answer.
 func (h *Manager) iphoneCall(ctx context.Context, m *Machine, call proto.IPhoneCall) (proto.IPhoneResult, error) {
+	_, route := h.iphoneView(m)
+	return h.iphoneCallVia(ctx, m, route, call)
+}
+
+func (h *Manager) iphoneCallVia(ctx context.Context, m *Machine, route nodeslots.Route, call proto.IPhoneCall) (proto.IPhoneResult, error) {
 	var res proto.IPhoneResult
-	p := h.iphoneOf(m)
+	p, now := h.iphoneView(m)
 	switch {
 	case !h.programModuleOn(iphoneExtensionID):
 		return res, iphoneNotSent("module_off", iphoneModuleOff)
-	case p == nil:
+	case p == nil || now != route:
 		return res, iphoneNotSent("iphone_off", "the phone control extension is off, or %s cannot reach iPhones", m.cfg.ID)
 	case !p.Enabled:
 		return res, iphoneNotSent("not_enabled", "phone control is not turned on for %s", m.cfg.ID)
 	case !m.isOnline():
 		return res, iphoneNotSent("offline", "%s is offline", m.cfg.ID)
-	case !m.hasIPhoneProgram():
+	case !route.Ready():
 		return res, iphoneNotSent("outdated", "the personad on %s is too old to operate iPhones: the user redeploys it", m.cfg.ID)
 	}
-	allowed := false
-	for _, d := range p.Devices {
-		allowed = allowed || (d.ID == call.Device && d.Allowed)
-	}
-	if !allowed {
+	if !slices.ContainsFunc(p.Devices, func(d proto.IPhoneDevice) bool { return d.ID == call.Device && d.Allowed }) {
 		return res, iphoneNotSent("not_allowed", "the iPhone %s is not allowed on %s: the user allows it in that iPhone's Persona app", call.Device, m.cfg.ID)
 	}
 	wait := time.Duration(call.TimeoutMS) * time.Millisecond
@@ -1010,7 +970,7 @@ func (h *Manager) iphoneCall(ctx context.Context, m *Machine, call proto.IPhoneC
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait+iphoneTimeoutSlack)
 	defer cancel()
-	if err := m.callBuiltin(ctx, "iphone.call", call, &res); err != nil {
+	if err := route.Call(ctx, m.call, iphoneExtensionID, "call", call, &res); err != nil {
 		var coded *rpc.Error
 		switch {
 		case errors.As(err, &coded) && len(coded.Data) > 0:
@@ -1020,6 +980,9 @@ func (h *Manager) iphoneCall(ctx context.Context, m *Machine, call proto.IPhoneC
 		}
 		// The call left for the node and no answer came back: it may have been done.
 		return res, &rpc.Error{Code: "unknown", Message: err.Error(), Data: iphoneSentData(proto.IPhoneMaybeSent)}
+	}
+	if current, now := h.iphoneView(m); current == nil || !current.Enabled || now != route {
+		return proto.IPhoneResult{}, &rpc.Error{Code: "unknown", Message: errNodeVersionGone.Error(), Data: iphoneSentData(proto.IPhoneMaybeSent)}
 	}
 	return res, nil
 }
@@ -1070,12 +1033,7 @@ func (h *Manager) iphoneNeedsSetup() bool {
 
 // iphoneSomeAllowed says whether some iPhone is allowed now: the assistant can operate it.
 func (h *Manager) iphoneSomeAllowed() bool {
-	for _, d := range h.iphoneDevices() {
-		if d.Allowed {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(h.iphoneDevices(), func(d iphoneSeen) bool { return d.Allowed })
 }
 
 // iphoneLogWhat is the log's account of a call: look, or the steps' actions, never what is typed or tapped.

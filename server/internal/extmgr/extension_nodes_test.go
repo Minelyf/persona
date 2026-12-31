@@ -184,15 +184,11 @@ func extensionNodeMachine(t *testing.T, h *Manager, id, goos, goarch string, old
 
 func extensionNodeMachineServing(t *testing.T, h *Manager, id, goos, goarch string, answer func(string, json.RawMessage) (any, error), old bool, identity ...bool) (*Machine, func() []browserCallSeen) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	h2nR, h2nW := io.Pipe()
-	n2hR, n2hW := io.Pipe()
-	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
 	var mu sync.Mutex
 	var seen []browserCallSeen
 	have := map[string]bool{}
 	bound := map[string]proto.PluginNodeIdentity{}
-	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+	m := attachFakeNode(t, h, id, proto.NodeInfo{OS: goos, Arch: goarch}, func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		var p map[string]any
@@ -245,15 +241,7 @@ func extensionNodeMachineServing(t *testing.T, h *Manager, id, goos, goarch stri
 			return json.RawMessage(`{"echo":` + string(must(json.Marshal(p["params"]))) + `}`), nil
 		}
 		return nil, &rpc.Error{Message: "unknown method " + method}
-	}
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online, m.info = hubSide, true, proto.NodeInfo{OS: goos, Arch: goarch}
-	h.fleetMu.Lock()
-	h.machines, h.byID[id] = append(h.machines, m), m
-	h.fleetMu.Unlock()
+	})
 	return m, func() []browserCallSeen {
 		mu.Lock()
 		defer mu.Unlock()

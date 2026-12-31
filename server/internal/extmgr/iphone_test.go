@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,25 +30,12 @@ type phoneCallSeen struct {
 // says which calls it was asked.
 func iphoneMac(t *testing.T, h *Manager, id string, devices []proto.IPhoneDevice, answer func(proto.IPhoneCall) (proto.IPhoneResult, error)) (*Machine, func() []phoneCallSeen) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	h2nR, h2nW := io.Pipe()
-	n2hR, n2hW := io.Pipe()
-	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
 	var mu sync.Mutex
 	var seen []phoneCallSeen
 	// The node's iphoneStatus includes the current job, so a status answered after a pair cannot erase it.
 	var job *proto.ComputerJob
-	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-		if method != "plugin.node.call" {
-			t.Errorf("%s by its name: the iphone program is asked over plugin.node.call", method)
-			return nil, &rpc.Error{Message: "unknown method " + method}
-		}
-		var c proto.PluginNodeCall
-		_ = json.Unmarshal(params, &c)
-		if c.ID != iphoneExtensionID {
-			t.Errorf("plugin.node.call %s.%s", c.ID, c.Method)
-		}
-		method, params = "iphone."+c.Method, json.RawMessage(c.Params)
+	respond := func(method string, params json.RawMessage) (any, error) {
+		method = "iphone." + method
 		mu.Lock()
 		defer mu.Unlock()
 		switch method {
@@ -85,14 +71,15 @@ func iphoneMac(t *testing.T, h *Manager, id string, devices []proto.IPhoneDevice
 		}
 		return nil, &rpc.Error{Message: "unknown method " + method}
 	}
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online, m.info = hubSide, true, proto.NodeInfo{OS: "darwin", BuiltinPrograms: []string{"cua", "ego", "imessage", iphoneExtensionID}}
-	h.fleetMu.Lock()
-	h.machines, h.byID[id] = append(h.machines, m), m
-	h.fleetMu.Unlock()
+	info := proto.NodeInfo{OS: "darwin", BuiltinPrograms: []string{"cua", "ego", "imessage", iphoneExtensionID}}
+	m := attachFakeNode(t, h, id, info, func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		var c proto.PluginNodeCall
+		if method != "plugin.node.call" || json.Unmarshal(params, &c) != nil || c.ID != iphoneExtensionID {
+			t.Errorf("unexpected %s for %s", method, c.ID)
+			return nil, &rpc.Error{Message: "unknown method " + method}
+		}
+		return respond(c.Method, json.RawMessage(c.Params))
+	})
 	return m, func() []phoneCallSeen {
 		mu.Lock()
 		defer mu.Unlock()
@@ -265,22 +252,34 @@ func TestIPhoneExtension(t *testing.T) {
 func TestIPhoneApprovals(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	ctx := context.Background()
-	pay := &proto.IPhoneApproval{Step: 1, Action: "tap", Needs: []string{"payment"}, App: proto.IPhoneApp{Name: "Wallet", BundleID: "com.example.wallet"},
-		Target: &proto.IPhoneElementRef{N: 4, Role: "button", Label: "Pay ¥36.00"}, Evidence: []string{"label matches pay"}}
-	answer := func(p proto.IPhoneCall) (proto.IPhoneResult, error) {
-		if p.Op == "do" && p.Approved != "ap1" {
-			return proto.IPhoneResult{NeedsApproval: true, ApprovalID: "ap1", Approval: pay}, nil
-		}
-		return proto.IPhoneResult{Text: "paid"}, nil
-	}
-	_, seen := iphoneMac(t, h, "mac", []proto.IPhoneDevice{testIPhone}, answer)
+	_, seen := iphoneMac(t, h, "mac", []proto.IPhoneDevice{testIPhone}, phoneApprovalAnswer)
+	allowTestIPhone(t, h, ctx)
+	h.refreshIPhoneMacs(ctx)
+
+	checkIPhoneApprovals(t, h, seen)
+}
+
+func allowTestIPhone(t *testing.T, h *Manager, ctx context.Context) {
+	t.Helper()
 	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
 		t.Fatal(err)
 	}
-	h.refreshIPhoneMacs(ctx)
+}
+
+func phoneApprovalAnswer(p proto.IPhoneCall) (proto.IPhoneResult, error) {
+	pay := &proto.IPhoneApproval{Step: 1, Action: "tap", Needs: []string{"payment"}, App: proto.IPhoneApp{Name: "Wallet", BundleID: "com.example.wallet"},
+		Target: &proto.IPhoneElementRef{N: 4, Role: "button", Label: "Pay ¥36.00"}, Evidence: []string{"label matches pay"}}
+	if p.Op == "do" && p.Approved != "ap1" {
+		return proto.IPhoneResult{NeedsApproval: true, ApprovalID: "ap1", Approval: pay}, nil
+	}
+	return proto.IPhoneResult{Text: "paid"}, nil
+}
+
+func checkIPhoneApprovals(t *testing.T, h *Manager, seen func() []phoneCallSeen) {
+	ctx := t.Context()
 	steps := json.RawMessage(`{"steps": [{"action": "tap", "target": {"n": 4}}, {"action": "type", "text": "secret words"}], "numbering": 7}`)
 
 	deskOf(h)
@@ -392,12 +391,7 @@ func TestIPhoneApprovalsEnd(t *testing.T) {
 		}
 		return proto.IPhoneResult{NeedsApproval: true, ApprovalID: "again", Approval: &proto.IPhoneApproval{Step: 1, Action: "tap", Needs: []string{"payment"}}}, nil
 	})
-	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
+	allowTestIPhone(t, h, ctx)
 	h.refreshIPhoneMacs(ctx) // the default desk allows every card
 	do := json.RawMessage(`{"steps": [{"action": "tap", "target": {"x": 1, "y": 2}}]}`)
 	if res := h.callIPhoneTool(ctx, "c", "iphone_do", do); !res.IsError || !strings.Contains(res.Content[0].Text, "again and again") {
@@ -472,12 +466,7 @@ func TestIPhoneCallFailures(t *testing.T) {
 		data, _ := json.Marshal(proto.IPhoneErrorData{Sent: sent[p.Op]})
 		return proto.IPhoneResult{}, &rpc.Error{Code: "bridge_failed", Message: "the bridge failed", Data: data}
 	})
-	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
+	allowTestIPhone(t, h, ctx)
 	h.refreshIPhoneMacs(ctx)
 	if res := h.callIPhoneTool(ctx, "c", "iphone_look", nil); !res.IsError || !strings.Contains(res.Content[0].Text, "nothing was sent") {
 		t.Fatalf("%+v", res)
@@ -714,12 +703,7 @@ func TestIPhonePhonesOnlyFromTheConsent(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	ctx := context.Background()
 	mux := h.routes()
-	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
+	allowTestIPhone(t, h, ctx)
 	phones := func() []string { return h.iphone().Phones }
 	for _, body := range []string{
 		`{"config": {"machines": ["mac"], "phones": ["dev-a1", "dev-evil"], "confirm": true}}`, // adding one
@@ -759,12 +743,7 @@ func TestIPhoneDoWaitsItsTurn(t *testing.T) {
 		}
 		return proto.IPhoneResult{Text: "done"}, nil
 	})
-	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
+	allowTestIPhone(t, h, ctx)
 	h.refreshIPhoneMacs(ctx)
 	calls := func() int {
 		n := 0
@@ -884,12 +863,7 @@ func TestIPhoneTypedTextStaysOut(t *testing.T) {
 		}
 		return proto.IPhoneResult{Text: "done"}, nil
 	})
-	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
+	allowTestIPhone(t, h, ctx)
 	h.refreshIPhoneMacs(ctx)
 	deskOf(h)
 	done := make(chan proto.ToolResult, 1)
@@ -943,12 +917,7 @@ func TestIPhoneRefusals(t *testing.T) {
 		}
 		return proto.IPhoneResult{Text: "paid"}, nil
 	})
-	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.extensions.reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines": ["mac"], "phones": ["dev-a1"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
+	allowTestIPhone(t, h, ctx)
 	h.refreshIPhoneMacs(ctx)
 	do := json.RawMessage(`{"steps": [{"action": "tap", "target": {"n": 1}}]}`)
 	cards := func() int { th := hubOf(h); th.mu.Lock(); defer th.mu.Unlock(); return len(th.pending) }
@@ -1004,63 +973,53 @@ func (ft *fakeIPhoneTimer) fire() {
 	}
 }
 
-// iphoneStatusMac is a Mac whose iphone.status answers come from statusFn (one per call).
-func iphoneStatusMac(t *testing.T, h *Manager, id string, statusFn func() proto.IPhone) *Machine {
+func phonePollingHub(t *testing.T, scheduled *[]*fakeIPhoneTimer, waits ...time.Duration) *Manager {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	h2nR, h2nW := io.Pipe()
-	n2hR, n2hW := io.Pipe()
-	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
-	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-		var c proto.PluginNodeCall
-		_ = json.Unmarshal(params, &c)
-		if method == "plugin.node.call" && c.ID == iphoneExtensionID && c.Method == "status" {
-			return statusFn(), nil
-		}
-		return nil, &rpc.Error{Message: "unexpected " + method}
+	h, _ := extensionTestHub(t)
+	if err := h.extensions.reg.SetEnabled(t.Context(), iphoneExtensionID, true, "test"); err != nil {
+		t.Fatal(err)
 	}
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online, m.info = hubSide, true, proto.NodeInfo{OS: "darwin", BuiltinPrograms: []string{iphoneExtensionID}}
-	h.fleetMu.Lock()
-	h.machines, h.byID[id] = append(h.machines, m), m
-	h.fleetMu.Unlock()
-	return m
+	h.iphoneFollowup.waits = waits
+	h.iphoneFollowup.afterFunc = func(d time.Duration, f func()) iphoneFollowupTimer {
+		ft := &fakeIPhoneTimer{delay: d, fn: f}
+		*scheduled = append(*scheduled, ft)
+		return ft
+	}
+	return h
+}
+
+func phoneStatus(ready bool) proto.IPhone {
+	d := proto.IPhoneDevice{ID: "dev-1", Name: "Phone", Paired: true, State: "connecting", Code: "connecting"}
+	if ready {
+		d.State, d.Code, d.Connected, d.Ready = "connected", "", true, true
+	}
+	return proto.IPhone{Checked: time.Now(), Devices: []proto.IPhoneDevice{d}}
+}
+
+// iphoneStatusMac is a Mac whose iphone.status answers come from statusFn (one per call).
+func iphoneStatusMac(t *testing.T, h *Manager, id string, statusFn func(bool) proto.IPhone) *Machine {
+	t.Helper()
+	info := proto.NodeInfo{OS: "darwin", BuiltinPrograms: []string{iphoneExtensionID}}
+	return attachFakeNode(t, h, id, info, func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		var c proto.PluginNodeCall
+		var req proto.IPhoneStatusRequest
+		if method != "plugin.node.call" || json.Unmarshal(params, &c) != nil || c.ID != iphoneExtensionID || c.Method != "status" || json.Unmarshal(c.Params, &req) != nil {
+			return nil, &rpc.Error{Message: "unexpected " + method}
+		}
+		return statusFn(req.Fresh), nil
+	})
 }
 
 func TestIPhoneConnectingFollowupConvergenceAndBounds(t *testing.T) {
 	t.Run("converges from connecting to ready and stops polling", func(t *testing.T) {
-		h, _ := extensionTestHub(t)
-		ctx := context.Background()
-		if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-			t.Fatal(err)
-		}
-
 		var scheduled []*fakeIPhoneTimer
-		h.iphoneFollowup.waits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
-		h.iphoneFollowup.afterFunc = func(d time.Duration, f func()) iphoneFollowupTimer {
-			ft := &fakeIPhoneTimer{delay: d, fn: f}
-			scheduled = append(scheduled, ft)
-			return ft
-		}
+		h := phonePollingHub(t, &scheduled, 2*time.Second, 4*time.Second, 8*time.Second)
+		ctx := t.Context()
 
 		calls := 0
-		mac := iphoneStatusMac(t, h, "mac", func() proto.IPhone {
+		mac := iphoneStatusMac(t, h, "mac", func(bool) proto.IPhone {
 			calls++
-			switch calls {
-			case 1, 2:
-				return proto.IPhone{
-					Checked: time.Now(),
-					Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connecting", Code: "connecting"}},
-				}
-			default:
-				return proto.IPhone{
-					Checked: time.Now(),
-					Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connected", Connected: true, Ready: true}},
-				}
-			}
+			return phoneStatus(calls > 2)
 		})
 
 		p := h.refreshIPhone(ctx, mac)
@@ -1088,27 +1047,14 @@ func TestIPhoneConnectingFollowupConvergenceAndBounds(t *testing.T) {
 	})
 
 	t.Run("bounded by max followups when stuck connecting", func(t *testing.T) {
-		h, _ := extensionTestHub(t)
-		ctx := context.Background()
-		if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-			t.Fatal(err)
-		}
-
 		var scheduled []*fakeIPhoneTimer
-		h.iphoneFollowup.waits = []time.Duration{time.Second, 2 * time.Second}
-		h.iphoneFollowup.afterFunc = func(d time.Duration, f func()) iphoneFollowupTimer {
-			ft := &fakeIPhoneTimer{delay: d, fn: f}
-			scheduled = append(scheduled, ft)
-			return ft
-		}
+		h := phonePollingHub(t, &scheduled, time.Second, 2*time.Second)
+		ctx := t.Context()
 
 		calls := 0
-		mac := iphoneStatusMac(t, h, "mac", func() proto.IPhone {
+		mac := iphoneStatusMac(t, h, "mac", func(bool) proto.IPhone {
 			calls++
-			return proto.IPhone{
-				Checked: time.Now(),
-				Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connecting", Code: "connecting"}},
-			}
+			return phoneStatus(false)
 		})
 
 		h.refreshIPhone(ctx, mac)
@@ -1121,27 +1067,14 @@ func TestIPhoneConnectingFollowupConvergenceAndBounds(t *testing.T) {
 	})
 
 	t.Run("cancels timer on shutdown and offline", func(t *testing.T) {
-		h, _ := extensionTestHub(t)
-		ctx := context.Background()
-		if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-			t.Fatal(err)
-		}
-
 		var scheduled []*fakeIPhoneTimer
-		h.iphoneFollowup.waits = []time.Duration{time.Second, 2 * time.Second}
-		h.iphoneFollowup.afterFunc = func(d time.Duration, f func()) iphoneFollowupTimer {
-			ft := &fakeIPhoneTimer{delay: d, fn: f}
-			scheduled = append(scheduled, ft)
-			return ft
-		}
+		h := phonePollingHub(t, &scheduled, time.Second, 2*time.Second)
+		ctx := t.Context()
 
 		calls := 0
-		mac := iphoneStatusMac(t, h, "mac", func() proto.IPhone {
+		mac := iphoneStatusMac(t, h, "mac", func(bool) proto.IPhone {
 			calls++
-			return proto.IPhone{
-				Checked: time.Now(),
-				Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connecting", Code: "connecting"}},
-			}
+			return phoneStatus(false)
 		})
 
 		h.refreshIPhone(ctx, mac)
@@ -1200,23 +1133,28 @@ func TestIPhoneStatusFreshFlagRouting(t *testing.T) {
 			<-time.After(5 * time.Millisecond)
 		}
 
+		statusFreshFlags := func(before int) []bool {
+			t.Helper()
+			var flags []bool
+			for _, c := range seen()[before:] {
+				if c.Method != "iphone.status" {
+					continue
+				}
+				var req proto.IPhoneStatusRequest
+				if err := json.Unmarshal(c.Raw, &req); err != nil {
+					t.Fatalf("unmarshal iphone.status params %s: %v", c.Raw, err)
+				}
+				flags = append(flags, req.Fresh)
+			}
+			return flags
+		}
 		lastStatusFresh := func(before int) bool {
 			t.Helper()
-			calls := seen()[before:]
-			var found []phoneCallSeen
-			for _, c := range calls {
-				if c.Method == "iphone.status" {
-					found = append(found, c)
-				}
+			flags := statusFreshFlags(before)
+			if len(flags) != 1 {
+				t.Fatalf("expected 1 iphone.status call, got %v", flags)
 			}
-			if len(found) != 1 {
-				t.Fatalf("expected 1 iphone.status call, got %d (%+v)", len(found), found)
-			}
-			var req proto.IPhoneStatusRequest
-			if err := json.Unmarshal(found[0].Raw, &req); err != nil {
-				t.Fatalf("unmarshal iphone.status params %s: %v", found[0].Raw, err)
-			}
-			return req.Fresh
+			return flags[0]
 		}
 
 		// Background passive refresh stays fresh=false.
@@ -1255,21 +1193,6 @@ func TestIPhoneStatusFreshFlagRouting(t *testing.T) {
 
 		// Enabling a machine via PUT sends a fresh=true status call (an async passive iphoneChanged refresh
 		// may also run in parallel); disabling sends only passive fresh=false calls.
-		statusFreshFlags := func(before int) []bool {
-			t.Helper()
-			var flags []bool
-			for _, c := range seen()[before:] {
-				if c.Method != "iphone.status" {
-					continue
-				}
-				var req proto.IPhoneStatusRequest
-				if err := json.Unmarshal(c.Raw, &req); err != nil {
-					t.Fatalf("unmarshal iphone.status params %s: %v", c.Raw, err)
-				}
-				flags = append(flags, req.Fresh)
-			}
-			return flags
-		}
 
 		before = len(seen())
 		if code, out := call(t, mux, "PUT", "/api/v1/machines/mac/iphone", h.cfg.Token, `{"enabled": true}`); code != 200 {
@@ -1288,59 +1211,18 @@ func TestIPhoneStatusFreshFlagRouting(t *testing.T) {
 	})
 
 	t.Run("fresh request schedules passive followup until ready", func(t *testing.T) {
-		h, _ := extensionTestHub(t)
-		ctx := context.Background()
-		mux := h.routes()
-		if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
-			t.Fatal(err)
-		}
-
 		var scheduled []*fakeIPhoneTimer
-		h.iphoneFollowup.waits = []time.Duration{2 * time.Second, 4 * time.Second}
-		h.iphoneFollowup.afterFunc = func(d time.Duration, f func()) iphoneFollowupTimer {
-			ft := &fakeIPhoneTimer{delay: d, fn: f}
-			scheduled = append(scheduled, ft)
-			return ft
-		}
+		h := phonePollingHub(t, &scheduled, 2*time.Second, 4*time.Second)
+		mux := h.routes()
 
 		var mu sync.Mutex
 		var freshFlags []bool
-		ctxNode, cancelNode := context.WithCancel(context.Background())
-		h2nR, h2nW := io.Pipe()
-		n2hR, n2hW := io.Pipe()
-		hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
-		nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-			var c proto.PluginNodeCall
-			_ = json.Unmarshal(params, &c)
-			if method == "plugin.node.call" && c.ID == iphoneExtensionID && c.Method == "status" {
-				var req proto.IPhoneStatusRequest
-				_ = json.Unmarshal(json.RawMessage(c.Params), &req)
-				mu.Lock()
-				freshFlags = append(freshFlags, req.Fresh)
-				n := len(freshFlags)
-				mu.Unlock()
-				if n == 1 {
-					return proto.IPhone{
-						Checked: time.Now(),
-						Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connecting", Code: "connecting"}},
-					}, nil
-				}
-				return proto.IPhone{
-					Checked: time.Now(),
-					Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connected", Connected: true, Ready: true}},
-				}, nil
-			}
-			return nil, &rpc.Error{Message: "unexpected " + method}
-		}
-		go func() { _ = hubSide.Serve(ctxNode, n2hR) }()
-		go func() { _ = nodeSide.Serve(ctxNode, h2nR) }()
-		t.Cleanup(func() { cancelNode(); _ = h2nW.Close(); _ = n2hW.Close() })
-
-		m := newMachine(h, MachineConfig{ID: "mac", Name: "mac"})
-		m.peer, m.online, m.info = hubSide, true, proto.NodeInfo{OS: "darwin", BuiltinPrograms: []string{iphoneExtensionID}}
-		h.fleetMu.Lock()
-		h.machines, h.byID["mac"] = append(h.machines, m), m
-		h.fleetMu.Unlock()
+		m := iphoneStatusMac(t, h, "mac", func(fresh bool) proto.IPhone {
+			mu.Lock()
+			defer mu.Unlock()
+			freshFlags = append(freshFlags, fresh)
+			return phoneStatus(len(freshFlags) > 1)
+		})
 
 		if code, out := call(t, mux, "GET", "/api/v1/machines/mac/iphone?fresh=1", h.cfg.Token, ""); code != 200 {
 			t.Fatalf("GET ?fresh=1: %d %v", code, out)
@@ -1360,4 +1242,130 @@ func TestIPhoneStatusFreshFlagRouting(t *testing.T) {
 			t.Fatalf("expected converged Ready device, got %+v", got)
 		}
 	})
+}
+
+const phoneProviderManifest = `{
+	"manifest_version":1,"id":"phone-extra","name":"Test controls","version":"1.0.0",
+	"engines":{"plugin_protocol":1},
+	"node":{"command":{"linux-amd64":"phone-extra"},"machines":"computers"},
+	"contributes":{"iphone":[{"id":"phone-extra","name":"Test controls"}]},
+	"configuration":{"type":"object","properties":{"computers":{"type":"array","title":"Computers",
+		"items":{"type":"string","format":"machine","x-os":["linux"]}}}}
+}`
+
+func TestInstalledIPhoneProvider(t *testing.T) {
+	ctx := t.Context()
+	h, phone, _ := marketHub(t)
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	reg := h.extensions.reg
+	signedProvider(t, h, key, testPhoneExtraModule, "1.0.0", []byte(phoneProviderManifest))
+	mustDo := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustDo(reg.SetConfig(ctx, testPhoneExtraModule, json.RawMessage(`{"computers":["mac"]}`), "owner"))
+	mustDo(reg.SetEnabled(ctx, iphoneExtensionID, true, "owner"))
+	mustDo(reg.SetConfig(ctx, iphoneExtensionID, json.RawMessage(`{"machines":["mac","other"]}`), "owner"))
+	paired := false // The fake node keeps the pairing across program changes.
+	answer := func(method string, raw json.RawMessage) (any, error) {
+		switch method {
+		case "status", "pair":
+			d := testIPhone
+			paired = paired || method == "pair" && strings.Contains(string(raw), testIPhone.ID)
+			d.Paired, d.Allowed = paired, true
+			return proto.IPhone{Devices: []proto.IPhoneDevice{d}}, nil
+		case "call":
+			var in proto.IPhoneCall
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return nil, err
+			}
+			return phoneApprovalAnswer(in)
+		}
+		return nil, &rpc.Error{Message: "unexpected " + method}
+	}
+	mac, seen := extensionNodeMachineServing(t, h, "mac", "linux", "amd64", answer, false)
+	other, wrong := extensionNodeMachine(t, h, "other", "linux", "amd64", false)
+	for _, m := range []*Machine{mac, other} {
+		m.mu.Lock()
+		m.info.BuiltinHandoffs = []string{"imessage"} // Neither node has built-in programs.
+		m.mu.Unlock()
+		mustDo(h.syncExtensionNodes(ctx, m))
+	}
+	mux := h.routes()
+	pair := func(m *Machine, want int) {
+		t.Helper()
+		if code, out := call(t, mux, "POST", "/api/v1/machines/"+m.cfg.ID+"/iphone/pair", phone, `{"device":"dev-a1"}`); code != want {
+			t.Fatalf("pair: %d %v", code, out)
+		}
+	}
+	denied := func(m *Machine) {
+		t.Helper()
+		pair(m, 404)
+		if _, err := h.iphoneCall(ctx, m, proto.IPhoneCall{Device: testIPhone.ID, Op: "look"}); iphoneSentOf(err) != proto.IPhoneNotSent || shownIPhone(t, h, m) != nil || len(h.iphoneTools()) != 0 {
+			t.Fatalf("still available: %v", err)
+		}
+	}
+	denied(other)
+	for _, c := range wrong() {
+		if c.Method == "plugin.node.call" || c.Method == "plugin.node.start" {
+			t.Fatal(c.Method)
+		}
+	}
+	pair(mac, 200)
+	if got := h.iphoneOf(mac); got == nil || len(got.Devices) != 1 || !got.Devices[0].Paired || len(h.iphoneTools()) != 0 {
+		t.Fatalf("pairing before consent: %+v", got)
+	}
+	for token, want := range map[string]int{h.cfg.Token: 403, phone: 200} {
+		if code, _ := call(t, mux, "PUT", "/api/v1/iphone/consent", token, `{"device":"dev-a1","allowed":true}`); code != want {
+			t.Fatalf("consent: %d", code)
+		}
+	}
+	checkIPhoneApprovals(t, h, func() []phoneCallSeen {
+		var calls []phoneCallSeen
+		for _, c := range seen() {
+			if c.Method != "plugin.node.call" {
+				continue
+			}
+			if c.Params["id"] != testPhoneExtraModule || c.Params["version"] != "1.0.0" || c.Params["identity_revision"] == nil {
+				t.Fatalf("unbound call: %v", c.Params)
+			}
+			var in proto.IPhoneCall
+			mustDo(json.Unmarshal(must(json.Marshal(c.Params["params"])), &in))
+			calls = append(calls, phoneCallSeen{Method: "iphone." + c.Params["method"].(string), Call: in})
+		}
+		return calls
+	})
+	mustDo(reg.SetContribution(ctx, testPhoneExtraModule, iphoneExtensionID, testPhoneExtraModule, false, "owner"))
+	denied(mac)
+	mustDo(reg.SetContribution(ctx, testPhoneExtraModule, iphoneExtensionID, testPhoneExtraModule, true, "owner"))
+	mustDo(reg.SetEnabled(ctx, testPhoneExtraModule, false, "owner"))
+	denied(mac)
+	mustDo(reg.SetEnabled(ctx, testPhoneExtraModule, true, "owner"))
+	mustDo(h.syncExtensionNodes(ctx, mac))
+	waitLong(t, "tools after re-enable", func() bool { return len(h.iphoneTools()) == 3 })
+	_, before := h.iphoneView(mac)
+	signedProvider(t, h, key, testPhoneExtraModule, "2.0.0", []byte(phoneProviderManifest))
+	mustDo(h.syncExtensionNodes(ctx, mac))
+	waitLong(t, "tools after upgrade", func() bool { return len(h.iphoneTools()) == 3 })
+	if _, err := h.iphoneCallVia(ctx, mac, before, proto.IPhoneCall{Device: testIPhone.ID, Op: "do", Approved: "ap1"}); iphoneSentOf(err) != proto.IPhoneNotSent {
+		t.Fatalf("approval crossed revisions: %v", err)
+	}
+	_, err := reg.Rollback(ctx, testPhoneExtraModule, "owner")
+	mustDo(err)
+	mustDo(h.syncExtensionNodes(ctx, mac))
+	if p := h.refreshIPhone(ctx, mac); p == nil || len(p.Devices) != 1 || !p.Devices[0].Paired || !p.Devices[0].Allowed {
+		t.Fatal("rollback lost pairing")
+	}
+	mustDo(reg.Uninstall(ctx, testPhoneExtraModule, true, "owner"))
+	denied(mac)
+	if s := h.iphone(); len(s.Phones) != 1 || s.Phones[0] != testIPhone.ID || !s.Confirm {
+		t.Fatal("removal changed consent or settings")
+	}
+	signedProvider(t, h, newMarketKey(t), testPhoneExtraModule, "1.0.0", []byte(phoneProviderManifest))
+	mustDo(reg.SetConfig(ctx, testPhoneExtraModule, json.RawMessage(`{"computers":["mac"]}`), "owner"))
+	mustDo(h.syncExtensionNodes(ctx, mac))
+	denied(mac)
 }

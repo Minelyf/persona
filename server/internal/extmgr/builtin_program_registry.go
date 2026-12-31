@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -119,14 +120,15 @@ func modernBuiltinProgramInfo(info proto.NodeInfo) bool {
 // A non-empty list is authoritative for every generation: a trimmed node omits the programs its build lacks even when
 // the hub is full and its own switch is on.
 func (h *Manager) nodeAdvertisesBuiltin(m *Machine, programID string) bool {
+	_, ok := m.builtinRoute(programID)
+	return ok
+}
+
+func (m *Machine) builtinRoute(point string) (nodeslots.Route, bool) {
 	m.mu.Lock()
-	programs := m.info.BuiltinPrograms
-	modern := modernBuiltinProgramInfo(m.info)
-	m.mu.Unlock()
-	if len(programs) == 0 {
-		return !modern
-	}
-	return slices.Contains(programs, programID)
+	defer m.mu.Unlock()
+	has := slices.Contains(m.info.BuiltinPrograms, point)
+	return nodeslots.Builtin(has), has || len(m.info.BuiltinPrograms) == 0 && !modernBuiltinProgramInfo(m.info)
 }
 
 // builtinProgramSupportsOS reports whether goos is an eligible platform for programID according to its registered
@@ -203,4 +205,23 @@ func (h *Manager) builtinProgramAvailableOnConfigured(programID string, machineI
 		// Known supported-platform machine with a non-empty list omitting the program: trimmed; keep checking other machines.
 	}
 	return false
+}
+
+// Only the registered owner's signed package can replace a native program.
+// The node selection and live lease are independent of the native device switch.
+func (h *Manager) deviceProgram(m *Machine, point string) (nodeslots.Route, bool) {
+	owner, _ := builtinProgramModule(point)
+	ps := h.extensions
+	p := ps.reg.SnapshotExact(owner)
+	if !nodeslots.Claims(p, point) || !officialPackage(p.Record, h.marketSpec) {
+		return m.builtinRoute(point)
+	}
+	if !m.isOnline() || !ps.nodeSelected(p, m) || !sameExtensionRevision(ps.reg.SnapshotExact(owner), p) {
+		return nodeslots.Route{}, false
+	}
+	pn := &ps.nodes
+	pn.mu.Lock()
+	st, until := pn.states[owner][m.cfg.ID], pn.grants[owner][m.cfg.ID]
+	pn.mu.Unlock()
+	return nodeslots.Bind(p, point, st, until.After(h.leaseNow()))
 }

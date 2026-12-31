@@ -67,13 +67,14 @@ func (h *Manager) postIPhoneTry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	_, route := h.iphoneView(m)
 	set := h.iphone()
 	base := proto.IPhoneCall{Device: d.ID, Session: "persona-setup", SelfApps: set.SelfApps, SelfNames: set.SelfNames}
 	out := iphoneTryResult{App: iphoneTryApp}
 
 	look := base
 	look.Op, look.Args = "look", json.RawMessage(`{"screenshot":true}`)
-	res, err := h.iphoneCall(ctx, m, look)
+	res, err := h.iphoneCallVia(ctx, m, route, look)
 	if err != nil {
 		h.logf("[%s] iphone try: look failed (%s)", m.cfg.ID, iphoneCode(err))
 		out.Error = i18n.T(h.requestLang(r), "hub-iphone.try_look_failed")
@@ -85,7 +86,7 @@ func (h *Manager) postIPhoneTry(w http.ResponseWriter, r *http.Request) {
 	open := base
 	open.Op = "do"
 	open.Args, _ = json.Marshal(map[string]any{"steps": []map[string]any{{"action": "launch", "app": iphoneTryApp}}, "screenshot": false})
-	res, err = h.iphoneCall(ctx, m, open)
+	res, err = h.iphoneCallVia(ctx, m, route, open)
 	if err == nil && res.NeedsApproval {
 		a := res.Approval
 		if a == nil || res.ApprovalID == "" || a.Action != "launch" || a.LaunchApp != iphoneTryApp || len(a.Steps) > 1 {
@@ -96,7 +97,7 @@ func (h *Manager) postIPhoneTry(w http.ResponseWriter, r *http.Request) {
 		}
 		resume := base
 		resume.Op, resume.Approved = "do", res.ApprovalID
-		res, err = h.iphoneCall(ctx, m, resume)
+		res, err = h.iphoneCallVia(ctx, m, route, resume)
 	}
 	switch {
 	case err != nil:

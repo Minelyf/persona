@@ -138,7 +138,17 @@ func (ps *extensions) keepNodeStateLocked(id, version, machine string, st proto.
 			ps.h.imessageArchive.rotate()
 		}
 	}
+	previous := ps.nodes.states[id][machine]
 	ps.nodes.set(id, machine, st)
+	if owner, _ := builtinProgramModule(iphoneExtensionID); id == owner && ps.h != nil && nodeslots.Claims(current, iphoneExtensionID) &&
+		(previous.Revision != st.Revision || previous.State != st.State) {
+		go func() {
+			if m := ps.h.machineByID(machine); m != nil {
+				ps.h.refreshIPhone(ps.runtimeContext(context.Background()), m)
+				ps.h.broadcastMachines()
+			}
+		}()
+	}
 }
 
 // set records st; pn.mu is held.

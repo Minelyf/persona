@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -60,8 +61,9 @@ type Machine struct {
 	browser   *proto.Browser
 	browserAt time.Time
 	// iphone, iphoneAt: the same for the iPhones it reaches (iphone.status, the extension iphone; iphone.go).
-	iphone   *proto.IPhone
-	iphoneAt time.Time
+	iphone      *proto.IPhone
+	iphoneAt    time.Time
+	iphoneRoute nodeslots.Route
 	// desktop, desktopAt: the same for a Linux or Windows computer's VNC (desktop.status, the screen-share module; desktop.go).
 	desktop   *proto.Desktop
 	desktopAt time.Time

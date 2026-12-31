@@ -129,10 +129,17 @@ describe("core/conversation.task-tray placements (#28869 Phase 8-2)", () => {
     vi.restoreAllMocks();
   });
 
-  it("projects default visibility & order and supports hiding bar or reordering capsules", () => {
-    expect(projectConversationTaskTray(undefined, "regular")).toEqual(DEFAULT_CONVERSATION_TASK_TRAY);
+  it.each(["regular", "compact"] as const)("projects default visibility, hidden bars and reordered capsules (%s)", (formFactor) => {
+    const scope = uIPlacementScope(`web:${formFactor}`);
+    expect(projectConversationTaskTray(undefined, formFactor)).toEqual(DEFAULT_CONVERSATION_TASK_TRAY);
+    expect(DEFAULT_CONVERSATION_TASK_TRAY).toEqual({
+      showBar: true,
+      capsuleOrder: ["needs", "running", "verify", "review"],
+      showDecisionReplyImages: false,
+    });
 
     const reordered = makeTraySnapshot({
+      scope,
       order: [
         uIPlacementID(CONVERSATION_TASK_TRAY_RUNNING),
         uIPlacementID(CONVERSATION_TASK_TRAY_FINISHED),
@@ -140,33 +147,32 @@ describe("core/conversation.task-tray placements (#28869 Phase 8-2)", () => {
       ],
       entries: [{ id: uIPlacementID(CONVERSATION_TASK_TRAY_PARKED), visibility: "hidden" }],
     });
-    const projected = projectConversationTaskTray(reordered, "regular");
-    expect(projected.showBar).toBe(true);
-    expect(projected.capsuleOrder.indexOf("running")).toBeLessThan(projected.capsuleOrder.indexOf("finished"));
-    expect(projected.capsuleOrder.indexOf("finished")).toBeLessThan(projected.capsuleOrder.indexOf("needs"));
-    expect(projected.capsuleOrder).not.toContain("parked");
+    expect(projectConversationTaskTray(reordered, formFactor)).toEqual({
+      showBar: true,
+      capsuleOrder: ["running", "finished", "verify", "review", "needs", "wrapup", "summary"],
+      showDecisionReplyImages: false,
+    });
 
     const hiddenBar = makeTraySnapshot({
+      scope,
       entries: [{ id: uIPlacementID(CONVERSATION_TASK_TRAY_BAR), visibility: "hidden" }],
     });
-    expect(projectConversationTaskTray(hiddenBar, "regular")).toEqual({
+    expect(projectConversationTaskTray(hiddenBar, formFactor)).toEqual({
       showBar: false,
       capsuleOrder: [],
       showDecisionReplyImages: false,
     });
   });
 
-  it("ignores region limit (including 0 and 1) because Web task tray has no More menu", () => {
-    const capped = projectConversationTaskTray(makeTraySnapshot({ limit: 2 }), "regular");
-    expect(capped.showBar).toBe(true);
-    expect(capped.capsuleOrder).toEqual(["needs", "running", "verify", "parked", "review", "finished", "wrapup", "summary"]);
-
-    const zero = projectConversationTaskTray(makeTraySnapshot({ limit: 0 }), "regular");
-    expect(zero).toEqual({
-      showBar: true,
-      capsuleOrder: ["needs", "running", "verify", "parked", "review", "finished", "wrapup", "summary"],
-      showDecisionReplyImages: false,
-    });
+  it.each(["regular", "compact"] as const)("ignores region limits because the Web task tray has no More menu (%s)", (formFactor) => {
+    const scope = uIPlacementScope(`web:${formFactor}`);
+    for (const limit of [0, 1, 2]) {
+      expect(projectConversationTaskTray(makeTraySnapshot({ scope, limit }), formFactor), `limit=${limit}`).toEqual({
+        showBar: true,
+        capsuleOrder: ["needs", "running", "verify", "parked", "review", "finished", "wrapup", "summary"],
+        showDecisionReplyImages: false,
+      });
+    }
   });
 
   it("applies projected order & visibility in AssistantActionBar and safely closes hidden trays while keeping next_unanswered intact", async () => {

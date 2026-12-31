@@ -190,6 +190,40 @@ func TestChannelRepeatedGatewayEnvUsesLastAssignmentForCredentials(t *testing.T)
 	}
 }
 
+func TestChannelIndependentGatewayEnv(t *testing.T) {
+	const stored = "https://gateway.example.com/v1"
+	const blank = "ANTHROPIC_BASE_URL="
+	const local = "OPENAI_BASE_URL=http://localhost:8000/v1"
+	for _, tc := range []struct {
+		name, env, wantRemote string
+	}{
+		{"blank first", blank + "\n" + local, stored},
+		{"blank last", local + "\n" + blank, stored},
+		{"final loopback", blank + "\nOPENAI_BASE_URL=\n" + local, stored},
+		{"final blank", local + "\nOPENAI_BASE_URL=", ""},
+		{"final public", local + "\nOPENAI_BASE_URL=https://other.example.com/v1", "https://other.example.com/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := tieredService(t)
+			body := `{"base_url":"` + stored + `","api_key":"test","endpoints":["anthropic_messages","openai_responses"],"env":"` + strings.ReplaceAll(tc.env, "\n", `\n`) + `"}`
+			if w := request(s, "PUT", "/api/v1/execution/channels/demo", body); w.Code != 200 {
+				t.Fatal(w.Code, w.Body)
+			}
+			hub, err := pull(t, s, "server", "demo-codex")
+			if err != nil || hub.Env != tc.env {
+				t.Fatalf("hub env %q, want %q, error %v", hub.Env, tc.env, err)
+			}
+			remote, err := pull(t, s, "mac", "demo-codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := EnvValue(remote.Env, "OPENAI_BASE_URL"); !ok || got != tc.wantRemote || remote.BaseURL != stored {
+				t.Fatalf("remote base %q, env %q, want base %q and OPENAI_BASE_URL=%q", remote.BaseURL, remote.Env, stored, tc.wantRemote)
+			}
+		})
+	}
+}
+
 func envValueMap(env, name string) string {
 	v, _ := EnvValue(env, name)
 	return v

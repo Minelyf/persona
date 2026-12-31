@@ -107,16 +107,9 @@ func (c *Component) deliveredBaseFor(l StoredLauncher, machine string) delivered
 		if env, err := c.OpenKey(l.EnvSealed); err == nil {
 			for _, name := range baseEnvNames(l.ChannelAlias) {
 				base, ok := EnvValue(env, name)
-				if !ok {
+				// A final blank clears only this key's override. Another runtime may still use loopback.
+				if !ok || (l.ChannelAlias != "" && base == "") {
 					continue
-				}
-				if l.ChannelAlias != "" && strings.TrimSpace(base) == "" {
-					// A blank final assignment clears an earlier custom override and restores the stored/generated
-					// channel address, matching the node's last-assignment-wins environment merge.
-					if strings.TrimSpace(stored) != "" {
-						effective = stored
-					}
-					break
 				}
 				if l.ChannelAlias == "" || loopbackBase(base) {
 					effective = base

@@ -121,10 +121,10 @@ Declare `//persona:layer` in each new server package. Use `python3 scripts/gen/n
   The [PICO Space Pro APK](android/spacepro/CLAUDE.md) stands alone outside phone `feature` and `module` directories. Its temporary
   `android` root at `android/spacepro/` keeps all 22 exclusions governed, including 11 registered window hosts, conversation/composer,
   top-level Settings, host control builders and 5 protected names.
-- Meet the quality bar of a top App Store app. Inspect light and dark simulator screenshots of every changed screen (watch included)
-  via DEBUG launch args and `xcrun simctl io <udid> screenshot` (`docs/operations/testing.md`). Show review captures in the PR body or
-  comments, never committed to `main` or separate branches (`artifacts/*`, `pr-assets/*`, `docs/operations/collaboration.md`,
-  "Screenshots in PRs"); only `docs/assets/` and app resources belong in git (`scripts/test/test_no_committed_screenshots.py`).
+- Meet the quality bar of a top App Store app. Check changed screens on every affected client, OS and form factor (including watch).
+  Headless Linux cannot replace real OS/device checks. Inspect scrubbed light/dark screenshots for each target and attach them
+  to the PR body or comments, never in git. Missing coverage or screenshots must block merge (P1).
+  See [UI evidence](docs/review/ux-invariants.md#ui-acceptance-by-platform-p1) and `docs/operations/testing.md` for Apple captures.
 
 ## Build and verify
 

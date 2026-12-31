@@ -22,10 +22,24 @@ Otherwise (panel, module, docs or tests only) delete this section. -->
 
 ## Verification
 
-<!-- Commands you ran and their results; screenshots for UI changes (light and dark), shown here and not committed. Say what was not run. -->
+<!-- List commands, results and skipped checks. Complete the platform table for UI changes. -->
 
 Domain model: a new server package declares its layer; each declared package it changes passes `go test ./<pkg>/...` (its domain rules); no getter, exported field, primitive or untyped seam added; or N/A.
 
+
+## UI acceptance and screenshots by platform
+
+<!-- For non-UI changes write "Not applicable" and delete the table and checklist.
+     For UI changes, including interactions and server projections, repeat the row for every affected client,
+     OS and form factor. Follow docs/review/ux-invariants.md. Block merge (P1) if verification or screenshots are missing. -->
+
+| Client and screen or flow | OS and device or browser | What you checked and result | Light screenshots | Dark screenshots |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
+- [ ] Verified real rendering on every affected target. Headless Linux cannot replace real OS/device checks.
+- [ ] Covered macOS, Windows, Linux, iOS WebKit and Android Chrome where web rendering can differ, all affected native form factors and every client consuming a changed projection.
+- [ ] Inspected and attached scrubbed images per row in this PR body or linked review comments, never in git. Included before and after for existing UI and both CJK and Latin for typography, spacing or copy changes.
 
 ## Apple performance
 
@@ -50,5 +64,5 @@ Domain model: a new server package declares its layer; each declared package it 
 - [ ] 5 Model and product separate: names which of speed, model, persona and features it touches; the others are unaffected.
 - [ ] 6 Checkable: the issue's acceptance criteria are met, with evidence for each item above.
 - [ ] 7 Fast, local-first and stateful: immediate local feedback, hub-confirmed Processing, recoverable failure; isolated before/after feedback and execution timings, with light/dark screenshots.
-- [ ] Other platforms: done / issue #N / not applicable (reason)
+- [ ] Other platforms: done / issue #N / not applicable (reason). A parity follow-up cannot defer evidence for affected platforms.
 - [ ] Cross-client tracking updated (`spec/cross-client-tracking.yaml` + regenerated `docs/cross-client-tracking.md`), or `n/a` for UI-only or single-client changes

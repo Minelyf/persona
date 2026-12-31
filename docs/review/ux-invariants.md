@@ -64,11 +64,33 @@ Report only diff-introduced defects, anchored to a changed head line with `input
 - **R4 [P1] Main-thread work is bounded.** Never grow with chat, history or list size (`native/app-core/README.md`); move work to workers or bounded caches.
 - **R5 [P1] Web CLS, INP and client budgets hold.** Attach before/after measurements for perf-sensitive UI changes (`docs/apple/performance.md`, `docs/operations/testing.md`) and keep `changed_ratchets.py --ui-only` and `ui_placement_ratchet.py` green.
 
+### UI acceptance by platform [P1]
+
+For every UI change (including styling, layout, typography, themes, interactions and navigation), derive the
+affected clients, operating systems and form factors from the diff. Verify each changed screen and flow on each
+target with real OS or device rendering. Headless Linux checks cover automation and computed styles only.
+They cannot verify platform font fallback or rasterization.
+
+- **Web, Desktop, Site and browser extension.** Whenever rendering, fonts, themes, layout or responsive behavior
+  can differ, check macOS, Windows, Linux, iOS WebKit and Android Chrome wherever the surface runs.
+- **Shared flows, cards and server UI projections.** Trace each change through every affected consumer across
+  Web, Desktop, Apple, Android, HarmonyOS, browser extension and Site, even when no client file changed.
+- **Native UI.** Check every affected target, including phones, tablets, foldables, macOS, watchOS, visionOS
+  and SpacePro where applicable. Compare sibling clients for unintended differences.
+
+For each target, record the result and attach inspected, scrubbed **light and dark screenshots** of each changed
+screen in the PR body or review comments. Show before and after for existing UI and both CJK and Latin for
+typography, spacing or copy changes. Never commit review captures (`scripts/test/test_no_committed_screenshots.py`).
+
+Human reviewers, `ma-review` and the local watcher (`pr_watch_review.py`) must request changes and block merge
+at **P1** for any missing target verification or required screenshot. Anchor the gap to the UI change and name
+the missing evidence. Text alone cannot waive it. If a device or OS is unavailable, keep the PR blocked until
+another contributor or maintainer supplies the verification and screenshots on the PR.
+
 ### Review boundaries
 
 - Keep shared product truth on the Go server (`docs/architecture/server-first-logic.md`); clients own presentation, transient UI state, native capabilities and offline/low-latency UX.
 - Ship every new user-facing string in `en`, `zh-Hans` and `ja` together (`docs/protocol/i18n.md`); skip `zh-Hans`/`ja` prose unless placeholders, formatters or parity break.
-- Put light/dark before/after screenshots in the PR body/comment, never in git (`scripts/test/test_no_committed_screenshots.py`). Missing required evidence on visible UI changes is P1.
 - Standalone business pages inside an audited `page_roots` root (outside `exclude`) skip per-file audit; launchers, shells, navigation and conversation surfaces stay governed.
 - P2/P3 notes never conceal a P1 finding; report at most two non-blocking P2 suggestions per PR.
 <!-- END persona-ux-invariants -->

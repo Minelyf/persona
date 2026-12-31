@@ -97,11 +97,15 @@ Run any of them locally with `python3 scripts/test/<name>.py`.
 Run the privacy scan for every change and the checks for each area you touched.
 [Build and verify](docs/operations/development-workflow.md#build-and-verify) lists the portable CI scripts and the full set of local docs checks.
 
-`git config core.hooksPath scripts/hooks` runs the privacy scan on every commit and push. UI changes need screenshots in
-light and dark, which you actually looked at ([`docs/operations/testing.md`](docs/operations/testing.md)), shown in the PR and
-never committed ([`docs/operations/collaboration.md`](docs/operations/collaboration.md), "Screenshots in PRs"), plus the
-"UI change self-check" from [`docs/design/DESIGN_SYSTEM.md`](docs/design/DESIGN_SYSTEM.md). Say in the PR which checks you
-couldn't run (a missing toolchain, no device) rather than leaving them out.
+`git config core.hooksPath scripts/hooks` runs the privacy scan on every commit and push. List skipped checks in the PR.
+
+For UI changes, complete the [UI change self-check](docs/design/DESIGN_SYSTEM.md#ui-change-self-check) and
+[verify each affected client, OS and form factor](docs/review/ux-invariants.md#ui-acceptance-by-platform-p1).
+Headless Linux cannot replace [real OS or device checks](docs/operations/testing.md). Inspect and
+[attach scrubbed light and dark screenshots](docs/operations/collaboration.md#screenshots-in-prs) for each target
+in the PR body or comments, never in git. Include before and after for existing UI and both CJK and Latin for
+typography, spacing or copy changes. **Block merge (P1) if verification or screenshots are missing.** If you lack a
+device, ask a contributor or maintainer to verify that target and attach the missing screenshots on the PR.
 
 ## Rules that catch most first PRs
 

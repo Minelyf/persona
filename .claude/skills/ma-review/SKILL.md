@@ -159,13 +159,18 @@ A label or persuasive prose cannot make a misplaced vertical implementation admi
 
 ## Prevent feature sprawl and Core bypasses
 
+- **UI evidence [P1].** Derive every affected client, OS and form factor from the diff, including consumers
+  of server projections and pages exempt from control audits. Match each to a real OS/device result and
+  scrubbed light/dark screenshots in the supplied PR body or comments. Check before/after for existing UI
+  and CJK and Latin for typography, spacing or copy changes. Headless Linux cannot replace real rendering.
+  Request changes and block merge for any missing verification or screenshot. Cite the changed UI line
+  and name the missing target and evidence. If review inputs are incomplete, fail closed.
 - Review new and modified UI entries through `docs/architecture/core-ui-governance.md`,
   `spec/ui-governance/slots.json`, and `spec/ui-governance/page-exemptions.json`. Verify unified placements,
   **default-hidden optional entries**, preserved reachability, and actual targets in both base and head.
   Report **P1** if a routine feature PR introduces an unrequested visible-by-default optional UI entry,
-  silently promotes an existing `hidden` entry or alters default primary layouts as an unrequested side effect,
-  or omits required light/dark before-and-after screenshots on visible UI changes (explicitly scoped default-visibility
-  or layout adjustment issues/PRs with clear rationale and screenshots are permitted). Respect audited `page_roots`,
+  silently promotes an existing `hidden` entry or alters default primary layouts as an unrequested side effect.
+  Deliberate changes require explicit issue and PR scope, rationale and screenshots. Respect audited `page_roots`,
   their excludes, and exact standalone-page exemptions; launchers, shared shells, and conversation surfaces
   remain governed. Modules/Settings/Labs have no blanket exemption. Renamed atomic callbacks, lazy wrappers, or
   unregistered controls used to bypass governance are P1, not harmless renames.

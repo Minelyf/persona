@@ -2,6 +2,7 @@
 // options of all of them, such as windowsHide (#24417). It reads source text and runs nothing.
 
 const STARTERS = new Set(['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'])
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** The local names a file binds to child_process starters: named imports, and promisify(name) wrappers of them. */
 function starterNames(source) {
@@ -15,7 +16,7 @@ function starterNames(source) {
     }
   }
   for (const name of [...names]) {
-    for (const m of source.matchAll(new RegExp(`([\\w$]+)\\s*=\\s*promisify\\(\\s*${name}\\s*\\)`, 'g'))) names.add(m[1])
+    for (const m of source.matchAll(new RegExp(`([\\w$]+)\\s*=\\s*promisify\\(\\s*${escapeRegExp(name)}\\s*\\)`, 'g'))) names.add(m[1])
   }
   return names
 }
@@ -31,7 +32,7 @@ export function childProcessCalls(source) {
   const names = starterNames(source)
   const calls = []
   for (const name of names) {
-    for (const m of source.matchAll(new RegExp(`(?<![\\w$.])${name}\\(`, 'g'))) {
+    for (const m of source.matchAll(new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\(`, 'g'))) {
       let depth = 0
       let quote = ''
       let i = m.index + name.length

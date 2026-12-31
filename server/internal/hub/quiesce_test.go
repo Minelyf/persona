@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/push"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/webpush"
@@ -98,7 +99,7 @@ func TestDevelopmentPauseDefersDeviceSessionWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.quiesce.resume()
-	h.finishDeviceSession(7, time.Now(), "closed", 30)
+	h.deviceFinishes.Finish(h.deviceSessionWriter(), 7, time.Now(), "closed", 30)
 	h.nodeWorkers.Wait()
 	if store.finished != 0 {
 		t.Fatal("a device session was finished while writes were paused")
@@ -106,7 +107,7 @@ func TestDevelopmentPauseDefersDeviceSessionWrites(t *testing.T) {
 	// A connection that arrives now is served without a session row.
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/ws", nil)
 	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, principal{ID: "dev_fixture", Role: roleFull}))
-	if c := h.deviceSessionConnected(r, &client{}); c != nil {
+	if c := h.deviceSessionConnected(r); c != nil {
 		t.Fatal("a device session was inserted while writes were paused")
 	}
 	if store.inserted != 0 {
@@ -598,7 +599,7 @@ func TestPauseDevelopmentWritersFailureWakesDeferredWorkers(t *testing.T) {
 				a.SeenAt = time.Now()
 				return a
 			})
-			h.finishDeviceSession(42, time.Now(), "closed", 30)
+			h.deviceFinishes.Finish(h.deviceSessionWriter(), 42, time.Now(), "closed", 30)
 
 			waitFor(t, "ext report deferred while paused", func() bool {
 				h.ext.saveMu.Lock()
@@ -726,87 +727,6 @@ func TestExtReportSaveResumeInterleaving(t *testing.T) {
 			return err == nil && ok && slices.Equal(got.Features, want.Features)
 		})
 	})
-}
-
-// Finding #5 (devicesessions.go): deterministic interleavings between
-// finishDeviceSession and resumeDevelopmentWriters, preserving FIFO order.
-func TestDeviceSessionFinishResumeInterleavingAndOrder(t *testing.T) {
-	for _, point := range []string{"after-append", "in-beginOrDefer", "after-refuse"} {
-		t.Run(point, func(t *testing.T) {
-			h := newTestHub(t)
-			store := &orderedDeviceSessionWrites{meshStore: newMeshStore()}
-			h.store = store
-			ctx := context.Background()
-			if err := h.quiesce.pause(ctx); err != nil {
-				t.Fatal(err)
-			}
-			reached := make(chan struct{})
-			release := make(chan struct{})
-			var once sync.Once
-			hook := func() {
-				once.Do(func() {
-					close(reached)
-					<-release
-				})
-			}
-			switch point {
-			case "after-append":
-				h.testAfterFinishAppend = hook
-			case "in-beginOrDefer":
-				h.quiesce.testOnPauseDefer = hook
-			default:
-				h.testAfterFinishRefuse = hook
-			}
-
-			finish1Done := make(chan struct{})
-			go func() {
-				h.finishDeviceSession(7, time.Now(), "first", 30)
-				close(finish1Done)
-			}()
-			select {
-			case <-reached:
-			case <-time.After(time.Second):
-				t.Fatalf("finishDeviceSession did not reach %s", point)
-			}
-
-			// Resume races right at the interleaving point, and a second session
-			// ends right after resume starts.
-			resumeDone := startResume(t, h)
-			close(release)
-			select {
-			case <-finish1Done:
-			case <-time.After(time.Second):
-				t.Fatal("finishDeviceSession(7) did not return")
-			}
-			select {
-			case <-resumeDone:
-			case <-time.After(time.Second):
-				t.Fatal("resumeDevelopmentWriters did not return")
-			}
-
-			h.finishDeviceSession(8, time.Now(), "second", 30)
-			h.nodeWorkers.Wait()
-
-			store.mu.Lock()
-			got := slices.Clone(store.ids)
-			store.mu.Unlock()
-			if !slices.Equal(got, []int64{7, 8}) {
-				t.Fatalf("finished session ids = %v, want [7 8]", got)
-			}
-		})
-	}
-}
-
-type orderedDeviceSessionWrites struct {
-	*meshStore
-	ids []int64
-}
-
-func (s *orderedDeviceSessionWrites) FinishDeviceSession(_ context.Context, id int64, _ time.Time, _ string, _ int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ids = append(s.ids, id)
-	return nil
 }
 
 type busSeenRecord struct {
@@ -1837,7 +1757,7 @@ func TestFinishDeviceSessionIsNonBlockingAndSerialized(t *testing.T) {
 		burstDone := make(chan struct{})
 		go func() {
 			for id := int64(1); id <= 4; id++ {
-				h.finishDeviceSession(id, time.Now(), "closed", 30)
+				h.deviceFinishes.Finish(h.deviceSessionWriter(), id, time.Now(), "closed", 30)
 			}
 			close(burstDone)
 		}()
@@ -1845,7 +1765,7 @@ func TestFinishDeviceSessionIsNonBlockingAndSerialized(t *testing.T) {
 		awaitDone(t, entered, time.Second, "background flush worker did not start")
 
 		// Second schedule call while worker is running must not spawn another worker.
-		h.scheduleDeviceSessionFinishes()
+		h.deviceFinishes.Schedule(h.deviceSessionWriter())
 		close(release)
 		h.nodeWorkers.Wait()
 
@@ -1859,10 +1779,7 @@ func TestFinishDeviceSessionIsNonBlockingAndSerialized(t *testing.T) {
 		if maxConc != 1 {
 			t.Fatalf("max concurrent FinishDeviceSession = %d, want 1", maxConc)
 		}
-		h.deviceFinishesMu.Lock()
-		running := h.deviceFinishesRunning
-		queued := len(h.deviceFinishes)
-		h.deviceFinishesMu.Unlock()
+		queued, running, _ := h.deviceFinishes.Pending()
 		if running || queued != 0 {
 			t.Fatalf("after drain: running=%v queued=%d, want false/0", running, queued)
 		}
@@ -1902,8 +1819,8 @@ func TestFinishDeviceSessionIsNonBlockingAndSerialized(t *testing.T) {
 			return h.quiesce.paused
 		})
 
-		h.finishDeviceSession(10, time.Now(), "closed", 30)
-		h.finishDeviceSession(11, time.Now(), "closed", 30)
+		h.deviceFinishes.Finish(h.deviceSessionWriter(), 10, time.Now(), "closed", 30)
+		h.deviceFinishes.Finish(h.deviceSessionWriter(), 11, time.Now(), "closed", 30)
 		h.nodeWorkers.Wait()
 
 		// Wait for pauseDevelopmentWriters to observe cancellation before ending
@@ -2344,4 +2261,133 @@ func goroutineWaitsOnLockIn(id, fn string) bool {
 		return strings.Contains(header, "Mutex") || strings.Contains(header, "semacquire")
 	}
 	return false
+}
+
+type orderedDeviceSessionWrites struct {
+	*meshStore
+	mu  sync.Mutex
+	ids []int64
+}
+
+func (s *orderedDeviceSessionWrites) FinishDeviceSession(_ context.Context, id int64, _ time.Time, _ string, _ int) error {
+	s.mu.Lock()
+	s.ids = append(s.ids, id)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *orderedDeviceSessionWrites) finishedIDs() []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ids)
+}
+
+// TestDeviceSessionFinishResumeInterleavingAndOrder drives every interleaving through the real
+// Finish entry and the Hub's real quiesce/resume path. No test-only queue append or production hook
+// is used; writer wrappers only block at an existing admission boundary.
+func TestDeviceSessionFinishResumeInterleavingAndOrder(t *testing.T) {
+	for _, point := range []string{"after-append-before-begin", "in-beginOrDefer", "after-refuse"} {
+		t.Run(point, func(t *testing.T) {
+			h := newTestHub(t)
+			store := &orderedDeviceSessionWrites{meshStore: newMeshStore()}
+			h.store = store
+			if err := h.quiesce.pause(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+
+			reached := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			hook := func() {
+				once.Do(func() {
+					close(reached)
+					<-release
+				})
+			}
+			base := h.deviceSessionWriter()
+			begin := h.quiesce.beginOrDefer
+			if point == "in-beginOrDefer" {
+				begin = func(onPaused func()) bool {
+					return h.quiesce.beginOrDefer(func() {
+						onPaused()
+						queued, running, resumeNeeded := h.deviceFinishes.Pending()
+						if queued != 1 || running || !resumeNeeded {
+							t.Errorf("inside paused callback: queued=%d running=%v resumeNeeded=%v", queued, running, resumeNeeded)
+						}
+						hook()
+					})
+				}
+			}
+			if point == "after-append-before-begin" {
+				begin = func(onPaused func()) bool {
+					hook()
+					return h.quiesce.beginOrDefer(onPaused)
+				}
+			}
+			if point == "after-refuse" {
+				begin = func(onPaused func()) bool {
+					ok := h.quiesce.beginOrDefer(onPaused)
+					if !ok {
+						hook()
+					}
+					return ok
+				}
+			}
+			w := httpauth.NewDeviceSessionWriter(store, begin, h.quiesce.end, func(run func()) {
+				h.nodeWorkers.Add(1)
+				go func() {
+					defer h.nodeWorkers.Done()
+					run()
+				}()
+			}, h.logf)
+
+			finishDone := make(chan struct{})
+			go func() {
+				h.deviceFinishes.Finish(w, 7, time.Now(), "first", 30)
+				close(finishDone)
+			}()
+			select {
+			case <-reached:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("finish did not reach %s", point)
+			}
+			queued, running, resumeNeeded := h.deviceFinishes.Pending()
+			if queued != 1 {
+				t.Fatalf("at %s: queued=%d, want the first entry still pending", point, queued)
+			}
+			if point != "after-append-before-begin" && (running || !resumeNeeded) {
+				t.Fatalf("at %s: running=%v resumeNeeded=%v, want false/true", point, running, resumeNeeded)
+			}
+
+			resumeDone := startResume(t, h)
+			if point != "in-beginOrDefer" {
+				select {
+				case <-resumeDone:
+				case <-time.After(3 * time.Second):
+					t.Fatalf("resume did not return at %s", point)
+				}
+			}
+			close(release)
+			select {
+			case <-finishDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("Finish did not return")
+			}
+			select {
+			case <-resumeDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("resume did not return")
+			}
+			h.nodeWorkers.Wait()
+
+			if got := store.finishedIDs(); !slices.Equal(got, []int64{7}) {
+				t.Fatalf("first entry after resume = %v, want [7] without a second Finish", got)
+			}
+			h.deviceFinishes.Finish(base, 8, time.Now(), "second", 30)
+			h.nodeWorkers.Wait()
+			if got := store.finishedIDs(); !slices.Equal(got, []int64{7, 8}) {
+				t.Fatalf("FIFO writes = %v, want [7 8]", got)
+			}
+		})
+	}
 }

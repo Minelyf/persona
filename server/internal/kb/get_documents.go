@@ -17,9 +17,36 @@ const (
 	documentFileBytes  = 4 << 20
 )
 
+// ArchiveHiddenItem applies the archive deletion fence to an already-loaded item
+// without triggering an unbounded full-file decode from disk.
+func (e *Engine) ArchiveHiddenItem(it *Item) bool {
+	if e == nil || e.ArchiveFence == nil {
+		return false
+	}
+	exclusions := e.ArchiveFence()
+	if len(exclusions) == 0 {
+		return false
+	}
+	if it == nil || it.ID == "" {
+		return true
+	}
+	switch it.Kind {
+	case KindDoc, KindMeeting, KindEvent:
+	default:
+		return false
+	}
+	owner, chat := it.Source, it.Where
+	for _, x := range exclusions {
+		if x.source == "" || sourceOwns(x.source, append([]string{x.source}, x.aliases...), owner, "", it.ID) {
+			return true
+		}
+	}
+	return owner == "" && chat != "" && e.ArchiveHidden(KindChat, chat)
+}
+
 // GetDocuments reads only the requested files. Reserve space for every status
 // before filling rows so even an oversized first document cannot hide later IDs.
-func (s *Store) GetDocuments(ctx context.Context, p assistantwire.KBGetParams, hidden func(bool, string) bool, archiveHidden func(string, string) bool) (out *assistantwire.KBGetResult, err error) {
+func (s *Store) GetDocuments(ctx context.Context, p assistantwire.KBGetParams, hidden func(bool, string) bool, archiveHidden func(*Item) bool) (out *assistantwire.KBGetResult, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -61,10 +88,7 @@ func (s *Store) GetDocuments(ctx context.Context, p assistantwire.KBGetParams, h
 	return out, ctx.Err()
 }
 
-func (s *Store) batchDocument(ctx context.Context, id string, body bool, hidden func(bool, string) bool, archiveHidden func(string, string) bool) *Item {
-	if archiveHidden != nil && archiveHidden(KindDoc, id) {
-		return nil
-	}
+func (s *Store) batchDocument(ctx context.Context, id string, body bool, hidden func(bool, string) bool, archiveHidden func(*Item) bool) *Item {
 	path := filepath.Join(s.Dir, KindDoc, SafeID(id)+".json")
 	dir, err := os.Lstat(filepath.Dir(path))
 	if err != nil || !dir.IsDir() {
@@ -76,7 +100,7 @@ func (s *Store) batchDocument(ctx context.Context, id string, body bool, hidden 
 	}
 	visible := func(it *Item) bool {
 		return it.Kind == KindDoc && it.ID == id &&
-			(archiveHidden == nil || !archiveHidden(KindDoc, id)) &&
+			(archiveHidden == nil || !archiveHidden(it)) &&
 			!hidden(SensitivityOfItem(it))
 	}
 	it, ok, err := s.itemMetadataAt(ctx, path, info)

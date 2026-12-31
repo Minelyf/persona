@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/causaltrace"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	devicerelay "github.com/nwverse/persona/server/internal/hub/device/relay"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/federation/voice"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -1131,17 +1132,17 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 	}
 	switch p.Method {
 	case extwire.HubDeviceRelayCall, extwire.HubDeviceRelayCancel:
-		relayOrigin, originErr := h.verifyDeviceRelayOrigin(from, a.Extension, a.Origin, a.OriginProof)
+		relayOrigin, originErr := devicerelay.VerifyOrigin(h.busProofKey(from), from, a.Extension, a.Origin, a.OriginProof)
 		if originErr != nil {
 			return nil, true, originErr
 		}
 		if p.Method == extwire.HubDeviceRelayCall {
-			out, err = h.hubDeviceRelayCallOrigin(ctx, from, a.Extension, a.Request, relayOrigin)
+			out, err = h.deviceRelay.Call(ctx, from, a.Extension, a.Request, relayOrigin, h.phoneKnownForRelay)
 		} else {
-			out, err = h.hubDeviceRelayCancelOrigin(from, a.Extension, a.Request, relayOrigin)
+			out, err = h.deviceRelay.Cancel(from, a.Extension, a.Request, relayOrigin)
 		}
 	case extwire.HubDeviceRelayDevices:
-		out, err = h.hubDeviceRelayDevices(a.Request)
+		out, err = h.deviceRelayDevices(a.Request)
 	case extwire.HubPushLocalized:
 		if localizedPayload(a.Payloads, i18n.Default) == nil {
 			return nil, true, errors.New("hub: push.localized without a payload in any language")

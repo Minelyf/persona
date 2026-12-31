@@ -905,6 +905,12 @@ export function buildReorderOps(
 ): UIPlacementEdit[] {
   if (!supportsWorkbenchReorder(regionId)) return [];
   const desired = reorderedIds(currentOrder, fromId, toId, position);
+  if (!desired.length) return [];
+  // Move the selected control without rewriting its neighbors. Only a move to the end lacks an anchor.
+  const before_id = desired[desired.indexOf(fromId) + 1];
+  if (before_id !== undefined) {
+    return [{ op: "move_before", target: { region_id: regionId, id: fromId }, before_id }];
+  }
   return placementOrderEdits(regionId, currentOrder, desired);
 }
 

@@ -268,6 +268,7 @@ func take(ctx context.Context, p Port, logf func(string, ...any), s snapshot) (r
 	if name == "" {
 		name = RefName(session, turn)
 	}
+	cleanStaleCheckpointRefLock(commonDir, name, time.Now())
 	keep, err := CreateRef(ctx, p.Git, root, name, commit, cfg.refTimeout)
 	published = published && !keep
 	if err != nil {
@@ -277,7 +278,7 @@ func take(ctx context.Context, p Port, logf func(string, ...any), s snapshot) (r
 		// The prune has its own deadline, not what the capture left of its own.
 		pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.refTimeout)
 		defer pcancel()
-		if err := Prune(pctx, p.Git, p.GitInput, root, session, cfg.keep); err != nil {
+		if err := pruneWithCommonDir(pctx, p.Git, p.GitInput, root, commonDir, session, cfg.keep); err != nil {
 			logf("checkpoint %s: prune: %v", sessionLabel(session), err)
 		}
 	}

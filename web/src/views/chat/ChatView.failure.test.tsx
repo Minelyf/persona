@@ -2947,9 +2947,12 @@ describe("timeline placement of terminal failed Session.undelivered (#38509 Web 
   });
 
   it("interleaves local failed outbox and server failed undelivered chronologically before the same anchor turn", async () => {
+    // Keep both local failures inside the outbox retention window.
+    const start = Date.now() - 20 * 60_000;
+    const atMinute = (offset: number) => start + offset * 60_000;
     transcript.items = [
-      { id: "u1", seq: 1, role: "user", kind: "text", text: "Earlier turn", ts: "2026-12-24T10:00:00Z" },
-      { id: "u2", seq: 2, role: "user", kind: "text", text: "Later turn", ts: "2026-12-24T10:20:00Z" },
+      { id: "u1", seq: 1, role: "user", kind: "text", text: "Earlier turn", ts: new Date(start).toISOString() },
+      { id: "u2", seq: 2, role: "user", kind: "text", text: "Later turn", ts: new Date(atMinute(20)).toISOString() },
     ];
     captured.session = {
       machine_id: "hub",
@@ -2960,12 +2963,12 @@ describe("timeline placement of terminal failed Session.undelivered (#38509 Web 
       status: "idle",
       assistant: true,
       undelivered: [
-        { id: "u_mid", text: "Server failed middle", at: "2026-12-24T10:06:00Z", state: "failed", error: "server failed" },
+        { id: "u_mid", text: "Server failed middle", at: new Date(atMinute(6)).toISOString(), state: "failed", error: "server failed" },
       ],
     } as Session;
     setOutbox(outboxKey("hub", "c1"), [
-      { id: "o_first", text: "Local failed first", images: [], at: Date.parse("2026-12-24T10:04:00Z"), state: "failed", error: "offline" },
-      { id: "o_last", text: "Local failed third", images: [], at: Date.parse("2026-12-24T10:08:00Z"), state: "failed", error: "offline" },
+      { id: "o_first", text: "Local failed first", images: [], at: atMinute(4), state: "failed", error: "offline" },
+      { id: "o_last", text: "Local failed third", images: [], at: atMinute(8), state: "failed", error: "offline" },
     ]);
     await letKeptChunkIn();
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant />)); await flush();

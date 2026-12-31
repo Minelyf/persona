@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Map literal Gradle project includes to twenty-one balanced CI lanes with disjoint, exhaustive lint and unit tests."""
+"""Map literal Gradle project includes to twenty-three balanced CI lanes with disjoint, exhaustive lint and unit tests."""
 import argparse
 from pathlib import Path
 import re
 import sys
 
 # Each lane is one Gradle invocation, so the upstream tasks its parts share run once per lane. The parts are
-# balanced by measured task time across twenty-one concurrent lanes to keep the warm critical path <=3m30s:
-# five disjoint Android lint lanes, split APK assembly (`build-apk`) and Python/build-logic guard checks
-# (`build-guards`), ten disjoint unit-test lanes isolating :core:hub, the remaining :core:* modules, :module:*,
-# the heaviest Robolectric features, and :app Debug/Release unit tests, split empty-module-list test and lint
-# lanes, and two parallel disposable real-hub client lanes (core-only and full).
+# balanced by measured task time across twenty-three concurrent lanes to keep the critical path <=3m20s even on
+# partial/cold PR cache misses: five disjoint Android lint lanes, split APK assembly (`build-apk`) and
+# Python/build-logic guard checks (`build-guards`), twelve disjoint unit-test lanes splitting `:feature:chat` into
+# complementary Shots/Core shards (`testDebugUnitTestShots` / `testDebugUnitTestCore`), isolating `:feature:assistant`,
+# `:feature:agents`, `:feature:settings`, `:core:hub`, the remaining `:core:*` modules, `:module:*`, and `:app`
+# Debug/Release unit tests, split empty-module-list test and lint lanes, and two parallel disposable real-hub client
+# lanes (core-only and full).
 PARTS = {
     "lint-core-module": ("lint-core", "lint-module"),
     "lint-feature-heavy": ("lint-feature-heavy",),
@@ -19,9 +21,11 @@ PARTS = {
     "lint-platform-spacepro": ("lint-platform-other",),
     "build-apk": ("build",),
     "build-guards": (),
-    "test-feature-chat": ("feature-chat",),
+    "test-feature-chat-shots": ("feature-chat-shots",),
+    "test-feature-chat-core": ("feature-chat-core",),
     "test-feature-settings": ("feature-settings",),
-    "test-feature-assistant-agents": ("feature-assistant-agents",),
+    "test-feature-assistant": ("feature-assistant",),
+    "test-feature-agents": ("feature-agents",),
     "test-feature-other": ("feature-other",),
     "test-core-hub": ("core-hub",),
     "test-core-other": ("core-other",),
@@ -36,10 +40,14 @@ PARTS = {
 }
 LANES = ("full", *PARTS)
 HEAVY_LINT_FEATURES = (":feature:chat", ":feature:settings")
+SHARDED_TEST_FEATURES = {
+    "feature-chat-shots": (":feature:chat", ":feature:chat:testDebugUnitTestShots"),
+    "feature-chat-core": (":feature:chat", ":feature:chat:testDebugUnitTestCore"),
+}
 DEDICATED_TEST_FEATURES = {
-    "feature-chat": (":feature:chat",),
     "feature-settings": (":feature:settings",),
-    "feature-assistant-agents": (":feature:agents", ":feature:assistant"),
+    "feature-assistant": (":feature:assistant",),
+    "feature-agents": (":feature:agents",),
 }
 DEDICATED_TEST_CORES = {
     "core-hub": (":core:hub",),
@@ -182,11 +190,16 @@ def part_tasks(projects, part, *, lint_projects=None):
         # The debug APK proves the app still assembles; the module guard keeps core projects off :module:*
         # (docs/android/android.md "Modules").
         return [":app:assembleDebug", GUARD]
+    if part in SHARDED_TEST_FEATURES:
+        project, task = SHARDED_TEST_FEATURES[part]
+        return [task] if project in projects else []
     if part in DEDICATED_TEST_FEATURES:
         wanted = set(DEDICATED_TEST_FEATURES[part])
         return [project + ":test" for project in projects if project in wanted]
     if part == "feature-other":
-        dedicated = {project for group in DEDICATED_TEST_FEATURES.values() for project in group}
+        dedicated = {project for group in DEDICATED_TEST_FEATURES.values() for project in group} | {
+            project for project, _ in SHARDED_TEST_FEATURES.values()
+        }
         return [
             project + ":test"
             for project in projects

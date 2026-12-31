@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -222,6 +223,13 @@ func (s *memoryStore) DeleteExtension(_ context.Context, id string) error {
 func (*memoryStore) ExtensionSecrets(context.Context, string) (map[string]string, error) {
 	return nil, nil
 }
+
+// ExtensionCapabilityOwners reports no extension-owned capability, so uninstalling the
+// contributor is allowed as it was before the fail-closed owner check.
+func (*memoryStore) ExtensionCapabilityOwners(context.Context) ([]capabilitywire.Tenure, error) {
+	return nil, nil
+}
+
 func (*memoryStore) PutExtensionSecret(context.Context, string, string, string) error { return nil }
 func (*memoryStore) DeleteExtensionSecret(context.Context, string, string) error      { return nil }
 func (*memoryStore) AddExtensionAudit(context.Context, string, string, string, json.RawMessage) error {

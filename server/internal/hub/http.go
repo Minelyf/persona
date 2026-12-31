@@ -32,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	devicerelay "github.com/nwverse/persona/server/internal/hub/device/relay"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
@@ -1812,7 +1813,7 @@ type client struct {
 	phoneID        string
 	phoneToolNames map[string]bool
 	phonePhysical  bool
-	relayChannels  map[string]*deviceRelayChannel
+	relay          *devicerelay.Connection
 	activeAt       time.Time
 	sim            bool // a simulator registered as phone: only used when no real iPhone is connected
 	// runtimeCLI: the phone's DEBUG app offers its runtime CLI (runtime_cli.go); never one of the phone's tools.
@@ -1821,7 +1822,6 @@ type client struct {
 	desktop bool
 	// device, role and kind: whose credential opened the connection (devicetokens.go); device is empty for the pairing token.
 	device, role, kind string
-	devicePrefs        devicePrefSocket
 	scopes             []string
 	expiresAt          time.Time
 	uiConnection       string // hub-owned identity for targeted extension page transport
@@ -2414,7 +2414,6 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		urlFeatures: urlFeatures(r), acceptLang: i18n.FromRequest(r), meta: requestClientOf(r.Context()).socketMeta(ctx.Done())}
 	c.extSocket = extsocket.New(who.Manager, c.scopes, who.Role == roleExtension && h.spacesHidden(r), h.machineOwner,
 		h.extensionSessionSpace, c.socketSubscribed, h.toldTo(r).Socket())
-	c.devicePrefs.target.Name = clip(who.Name, 80)
 	appCtx := ctx
 	if c.role == roleReadOnly {
 		// A 4001 handshake owns the transport until its close frame goes out.
@@ -2455,7 +2454,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	putEntry(&h.wsConnections, c, struct{}{})
 	h.mu.Unlock()
-	var session *deviceSessionConnection
+	var session *httpauth.DeviceSession
 	var writerDone chan struct{}
 	defer func() {
 		cancel()
@@ -2464,7 +2463,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 			<-writerDone
 		}
 		c.rotateSocketTraffic(time.Now(), true)
-		session.disconnected(err)
+		h.deviceSessionDisconnected(session, c, err)
 		h.dropClient(c)
 		c.mu.Lock()
 		subs := c.subs
@@ -2490,11 +2489,11 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// Track registration too: shutdown must not miss a newly hijacked connection.
-	session = h.deviceSessionConnected(r.WithContext(ctx), c)
+	session = h.deviceSessionConnected(r.WithContext(ctx))
 	if session != nil {
 		// Normal client cancellation is not a hub shutdown.
-		session.ctx = r.Context()
-		c.deviceSessionID = session.id
+		session.SetContext(r.Context())
+		c.deviceSessionID = session.ID()
 	}
 	if !h.registerAndReplay(r, c, h.helloFor(who)) {
 		if c.role == roleReadOnly {
@@ -2510,8 +2509,8 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(writerDone)
 		defer c.cancel()
-		session.writerStopped(c.writeWS(ctx, conn, func(hb heartbeatConfig) {
-			session.heartbeat(hb)
+		session.WriterStopped(c.writeWS(ctx, conn, func(hb heartbeatConfig) {
+			session.Heartbeat(h.deviceSessionWriter(), hb.Interval)
 			if err := setHeartbeatKeepAlive(upgrade.conn, hb); err != nil {
 				h.logf("websocket keepalive: %v", err)
 			}
@@ -2630,12 +2629,13 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	}
 	h.mu.Lock()
 	c.activeAt = time.Now()
+	h.syncDeviceRelayPresence(c)
 	h.mu.Unlock()
 	switch msg.Type {
 	case string(devicewire.DevicePrefFrameDevicePrefReady):
-		c.readyDevicePrefs(data)
+		h.readyDevicePrefs(c, data)
 	case string(devicewire.DevicePrefFrameDevicePrefReceipt):
-		c.receiveDevicePref(data)
+		c.relay.Receipt(data)
 	case "extension_ui_stream":
 		h.forwardUIStream(ctx, c, data)
 	case string(extwire.ExtTerminalActionOpen), string(extwire.ExtTerminalActionSubscribe), string(extwire.ExtTerminalActionInput), string(extwire.ExtTerminalActionResize), string(extwire.ExtTerminalActionClose):
@@ -2752,6 +2752,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 			h.mu.Lock()
 			wasPhone := c.phone
 			c.runtimeCLI, c.sim, c.name, c.since = true, simulator, msg.DeviceName, time.Now()
+			h.syncDeviceRelayPresence(c)
 			c.phone, c.phonePhysical, c.phoneToolNames = false, false, nil
 			h.ext.phoneReady.Drop(c, c.device, c.since)
 			h.mu.Unlock()
@@ -2765,6 +2766,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		h.mu.Lock()
 		c.phone, c.sim, c.name, c.since, c.pushDevice = true, simulator, msg.DeviceName, time.Now(), msg.DeviceID
 		c.runtimeCLI, c.phoneID = cli, deviceID
+		h.syncDeviceRelayPresence(c)
 		c.phonePhysical = msg.Simulator != nil && !simulator && userDeviceWrite(principalOf(ctx))
 		c.phoneToolNames = map[string]bool{}
 		for _, tool := range tools {
@@ -2808,9 +2810,9 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	case "device_relay_register":
 		h.onDeviceRelayRegister(c, data)
 	case "device_relay_unregister":
-		h.onDeviceRelayUnregister(c, data)
+		h.deviceRelay.Unregister(c.relay, data)
 	case "device_relay_result":
-		h.onDeviceRelayResult(c, data)
+		h.deviceRelay.Result(c.relay, data)
 	}
 }
 

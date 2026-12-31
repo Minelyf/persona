@@ -131,7 +131,7 @@ func TestDevicePrefThroughHub(t *testing.T) {
 	}
 	requireNoError(t, browser.Close(websocket.StatusNormalClosure, "closed"))
 	eventually(t, time.Second, "browser is no longer an available target", func() bool {
-		return len(h.devicePrefTargets().Targets) == 1
+		return len(h.deviceRelay.Targets().Targets) == 1
 	})
 	got := decode(tool(fmt.Sprintf(`{"action":"get","key":"device.theme","target":%q}`, target)))
 	if got.Status != devicewire.DevicePrefStatusOffline {

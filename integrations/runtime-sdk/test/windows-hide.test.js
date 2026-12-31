@@ -29,4 +29,6 @@ test('childProcessCalls finds named, aliased and promisified starters and skips 
   assert.deepEqual(calls.map(c => [c.name, hidesWindow(c.text)]), [['sp', true], ['execFile', false], ['run', false]])
   assert.equal(calls.find(c => c.name === 'execFile').text, 'execFile(p,[],(e)=>{f("x)")})')
   assert.deepEqual(childProcessCalls('import { readFileSync } from "node:fs"; spawn("x")'), { imports: false, calls: [] })
+  const minified = 'import{execFile as $d}from"node:child_process";const $p=promisify($d);$d("a",[],{windowsHide:!0});$p("b",[],{windowsHide:!0})'
+  assert.deepEqual(childProcessCalls(minified).calls.map(c => [c.name, hidesWindow(c.text)]), [['$d', true], ['$p', true]])
 })

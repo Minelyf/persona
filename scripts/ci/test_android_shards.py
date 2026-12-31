@@ -31,6 +31,10 @@ def expected_tasks(source, android_root=None):
             # :app splits its two configured variants (Debug and Release, enabled via -Ppersona.releaseUnitTests=true)
             # across test-app-debug and test-app-release so both variants run in parallel.
             unit_tests.extend([":app:testDebugUnitTest", ":app:testReleaseUnitTest"])
+        elif project == ":feature:chat":
+            # :feature:chat splits its 500+ debug unit-test classes across two complementary, cacheable Test tasks
+            # (include vs exclude **/*Shots*.class) so both halves run in parallel (#51464).
+            unit_tests.extend([":feature:chat:testDebugUnitTestShots", ":feature:chat:testDebugUnitTestCore"])
         else:
             unit_tests.append(project + ":test")
     return (
@@ -41,7 +45,7 @@ def expected_tasks(source, android_root=None):
 
 
 class ShardTests(unittest.TestCase):
-    def test_twenty_one_lanes_run_every_test_lint_and_build_task_disjointly(self):
+    def test_twenty_three_lanes_run_every_test_lint_and_build_task_disjointly(self):
         synthetic = (
             'include(":app", ":core:hub", ":core:new", ":feature:chat", ":feature:settings", '
             '":feature:agents", ":feature:assistant", ":feature:a", ":feature:b", '
@@ -58,7 +62,7 @@ class ShardTests(unittest.TestCase):
         projects = shards.modules(SETTINGS)
         lintable = shards.lintable_modules(projects, ANDROID_ROOT)
         lanes = {lane: shards.tasks(SETTINGS, lane, android_root=ANDROID_ROOT) for lane in CI_LANES}
-        self.assertEqual(len(lanes), 21)
+        self.assertEqual(len(lanes), 23)
         for task in expected_tasks(SETTINGS, android_root=ANDROID_ROOT):
             self.assertEqual(sum(task in selected for selected in lanes.values()), 1, task)
         special_empty = ("build-guards", "core-alone-test", "core-alone-lint", "hub-edition-core-only", "hub-edition-full")
@@ -75,9 +79,11 @@ class ShardTests(unittest.TestCase):
         self.assertIn(":platform:notify:lint", lanes["lint-platform-spacepro"])
         self.assertEqual(lanes["build-apk"], [":app:assembleDebug", ":app:moduleGuard"])
         self.assertEqual(lanes["build-guards"], [])
-        self.assertEqual(lanes["test-feature-chat"], [":feature:chat:test"])
+        self.assertEqual(lanes["test-feature-chat-shots"], [":feature:chat:testDebugUnitTestShots"])
+        self.assertEqual(lanes["test-feature-chat-core"], [":feature:chat:testDebugUnitTestCore"])
         self.assertEqual(lanes["test-feature-settings"], [":feature:settings:test"])
-        self.assertEqual(lanes["test-feature-assistant-agents"], [":feature:agents:test", ":feature:assistant:test"])
+        self.assertEqual(lanes["test-feature-assistant"], [":feature:assistant:test"])
+        self.assertEqual(lanes["test-feature-agents"], [":feature:agents:test"])
         self.assertIn(":feature:inbox:test", lanes["test-feature-other"])
         self.assertIn(":feature:terminal:test", lanes["test-feature-other"])
         self.assertEqual(lanes["test-core-hub"], [":core:hub:test"])
@@ -112,9 +118,11 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(shards.tasks(source, "lint-platform-spacepro"), [":core:lint", ":new:lint", ":platform:new:lint"])
         self.assertEqual(shards.tasks(source, "build-apk"), [":app:assembleDebug", ":app:moduleGuard"])
         self.assertEqual(shards.tasks(source, "build-guards"), [])
-        self.assertEqual(shards.tasks(source, "test-feature-chat"), [])
+        self.assertEqual(shards.tasks(source, "test-feature-chat-shots"), [])
+        self.assertEqual(shards.tasks(source, "test-feature-chat-core"), [])
         self.assertEqual(shards.tasks(source, "test-feature-settings"), [])
-        self.assertEqual(shards.tasks(source, "test-feature-assistant-agents"), [])
+        self.assertEqual(shards.tasks(source, "test-feature-assistant"), [])
+        self.assertEqual(shards.tasks(source, "test-feature-agents"), [])
         self.assertEqual(shards.tasks(source, "test-feature-other"), [":feature:new:deep:test"])
         self.assertEqual(shards.tasks(source, "test-core-hub"), [":core:hub:test"])
         self.assertEqual(shards.tasks(source, "test-core-other"), [":core:new:test"])
@@ -184,10 +192,15 @@ class ShardTests(unittest.TestCase):
         self.assertIn("scripts/ci/android_result.py bind", workflow)
         self.assertIn("cache-disabled: ${{ steps.preinstalled.outputs.remote_gradle_cache == 'true' }}", workflow)
         self.assertIn("cache-read-only: ${{ (github.event_name != 'workflow_dispatch' && github.event_name != 'push') || github.ref != 'refs/heads/main' }}", workflow)
+        self.assertIn("validate-wrappers: ${{ matrix.lane == 'build-guards' }}", workflow)
         self.assertIn("~/.gradle/caches/modules-2/files-2.1", workflow)
         self.assertIn("~/.gradle/caches/modules-2/metadata-*", workflow)
         self.assertIn("~/.gradle/caches/9.8.2/generated-gradle-jars", workflow)
+        self.assertIn("spacepro-v2", workflow)
         self.assertIn("-gradle-deps-v2-", workflow)
+        self.assertIn("ANDROID_CI_TEST_FORK_EVERY:", workflow)
+        self.assertIn("ANDROID_CI_TEST_MAX_HEAP:", workflow)
+        self.assertIn("ANDROID_CI_LINT_HEAP_SIZE:", workflow)
         self.assertIn("android/build-logic/build/reports/profile/", workflow)
         self.assertIn("id: terminal-vt-cache", workflow)
         self.assertIn("path: ~/.cache/persona/terminal-vt/artifacts", workflow)
@@ -309,6 +322,9 @@ class ShellLaneTests(unittest.TestCase):
         self.env.pop("ANDROID_CI_GRADLE_JVMARGS", None)
         self.env.pop("ANDROID_CI_KOTLIN_JVMARGS", None)
         self.env.pop("ANDROID_CI_TEST_FORKS", None)
+        self.env.pop("ANDROID_CI_TEST_FORK_EVERY", None)
+        self.env.pop("ANDROID_CI_TEST_MAX_HEAP", None)
+        self.env.pop("ANDROID_CI_LINT_HEAP_SIZE", None)
 
     def calls(self):
         """Each Gradle invocation's arguments, in order (the mock appends one record per call)."""
@@ -390,17 +406,30 @@ class ShellLaneTests(unittest.TestCase):
         self.env.pop("ANDROID_CI_GRADLE_JVMARGS", None)
         self.env.pop("ANDROID_CI_KOTLIN_JVMARGS", None)
         self.env.pop("ANDROID_CI_TEST_FORKS", None)
+        self.env.pop("ANDROID_CI_TEST_FORK_EVERY", None)
+        self.env.pop("ANDROID_CI_TEST_MAX_HEAP", None)
+        self.env.pop("ANDROID_CI_LINT_HEAP_SIZE", None)
         result = self.run_lane("--lane", "lint-feature-heavy")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(
-            arg.startswith(("-Dorg.gradle.jvmargs=", "-Pkotlin.daemon.jvmargs=", "-Ppersona.testMaxParallelForks="))
+            arg.startswith((
+                "-Dorg.gradle.jvmargs=",
+                "-Pkotlin.daemon.jvmargs=",
+                "-Ppersona.testMaxParallelForks=",
+                "-Ppersona.testForkEvery=",
+                "-Ppersona.testMaxHeapSize=",
+                "-Pandroid.experimental.lint.heapSize=",
+            ))
             for call in self.calls() for arg in call
         ))
-        # High-memory CI runners can override daemon heaps and test forks via environment variables.
+        # High-memory CI runners can override daemon heaps, test forks/recycling/heap, and lint heap via environment variables.
         self.env["ANDROID_CI_GRADLE_JVMARGS"] = "-Xmx12g -Xss2m -Dfile.encoding=UTF-8"
         self.env["ANDROID_CI_KOTLIN_JVMARGS"] = "-Xmx10g -Xss2m"
-        self.env["ANDROID_CI_TEST_FORKS"] = "6"
-        for lane in ("lint-feature-heavy", "build-apk", "build-guards", "test-feature-chat", "core-alone-test", "core-alone-lint"):
+        self.env["ANDROID_CI_TEST_FORKS"] = "12"
+        self.env["ANDROID_CI_TEST_FORK_EVERY"] = "120"
+        self.env["ANDROID_CI_TEST_MAX_HEAP"] = "2048m"
+        self.env["ANDROID_CI_LINT_HEAP_SIZE"] = "4g"
+        for lane in ("lint-feature-heavy", "build-apk", "build-guards", "test-feature-chat-shots", "test-feature-chat-core", "core-alone-test", "core-alone-lint"):
             with self.subTest(lane=lane):
                 result = self.run_lane("--lane", lane)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -409,13 +438,27 @@ class ShellLaneTests(unittest.TestCase):
                 for call in calls:
                     self.assertIn("-Dorg.gradle.jvmargs=-Xmx12g -Xss2m -Dfile.encoding=UTF-8", call)
                     self.assertIn("-Pkotlin.daemon.jvmargs=-Xmx10g -Xss2m", call)
-                    self.assertIn("-Ppersona.testMaxParallelForks=6", call)
-        # Non-positive ANDROID_CI_TEST_FORKS fails closed before launching Gradle.
-        self.env["ANDROID_CI_TEST_FORKS"] = "0"
-        result = self.run_lane("--lane", "test-feature-chat")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("ANDROID_CI_TEST_FORKS", result.stderr)
-        self.assertFalse(self.log.exists())
+                    self.assertIn("-Ppersona.testMaxParallelForks=12", call)
+                    self.assertIn("-Ppersona.testForkEvery=120", call)
+                    self.assertIn("-Ppersona.testMaxHeapSize=2048m", call)
+                    self.assertIn("-Pandroid.experimental.lint.heapSize=4g", call)
+        # Invalid overrides fail closed before launching Gradle.
+        for key, bad in (
+            ("ANDROID_CI_TEST_FORKS", "0"),
+            ("ANDROID_CI_TEST_FORK_EVERY", "0"),
+            ("ANDROID_CI_TEST_MAX_HEAP", "2gb"),
+            ("ANDROID_CI_LINT_HEAP_SIZE", "abc"),
+        ):
+            with self.subTest(key=key, bad=bad):
+                saved = self.env[key]
+                self.env[key] = bad
+                try:
+                    result = self.run_lane("--lane", "test-feature-chat-shots")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(key, result.stderr)
+                    self.assertFalse(self.log.exists())
+                finally:
+                    self.env[key] = saved
 
     def test_compile_release_lane_compiles_only_the_release_kotlin(self):
         # #27133's PR check: the release APK's Kotlin compile, with no NDK, Rust, checkers, tests or hub.
@@ -496,6 +539,7 @@ class ShellLaneTests(unittest.TestCase):
         for args in (["--lane"], ["--lane", "typo"], ["--lane", "test-core"], ["--lane", "lint"],
                      ["--lane", "lint-build"], ["--lane", "lint-feature"], ["--lane", "lint-app-platform"],
                      ["--lane", "build-checks"], ["--lane", "test-core-module"],
+                     ["--lane", "test-feature-chat"], ["--lane", "test-feature-assistant-agents"],
                      ["--lane", "test-feature-0"], ["--lane", "test-feature-1-app"], ["--lane", "test-app-platform"],
                      ["--lane", "test-app"],
                      ["--lane", "core-alone"], ["--lane", "core-only-hub"], ["--lane", "hub-editions"],

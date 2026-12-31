@@ -420,7 +420,7 @@ func (c *Component) kbGetRPC(ctx context.Context, get assistantwire.KBGetParams)
 	}
 	read := func(rctx context.Context, grant DocGrant) (*assistantwire.KBGetResult, error) {
 		if get.IDs != nil {
-			return e.Store.GetDocuments(rctx, get, (&grantHider{grant: grant}).entryHidden, e.ArchiveHidden)
+			return e.Store.GetDocuments(rctx, get, (&grantHider{grant: grant}).entryHidden, e.ArchiveHiddenItem)
 		}
 		if kbEntityHiddenForGrant(e, grant, get.Kind.String(), get.ID.String()) {
 			return nil, kbRPCError(kb.ErrNotFound)

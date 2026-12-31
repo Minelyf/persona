@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -46,12 +47,14 @@ type kbExtReadKey struct {
 }
 
 type kbExtReadFlightKey struct {
-	key     kbExtReadKey
-	version uint64
+	key      kbExtReadKey
+	version  uint64
+	purgeRev uint64
 }
 
 type kbExtReadEntry struct {
 	version   uint64
+	purgeRev  uint64
 	expiresAt time.Time
 	size      int64
 	value     any
@@ -146,14 +149,14 @@ func (r *kbExtReadCache) removeLocked(k kbExtReadKey) {
 	delete(r.entries, k)
 }
 
-func (r *kbExtReadCache) get(k kbExtReadKey, version uint64, now time.Time) (any, bool) {
+func (r *kbExtReadCache) get(k kbExtReadKey, version, purgeRev uint64, now time.Time) (any, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.entries[k]
 	if !ok {
 		return nil, false
 	}
-	if e.version != version || !now.Before(e.expiresAt) {
+	if e.version != version || e.purgeRev != purgeRev || !now.Before(e.expiresAt) {
 		r.removeLocked(k)
 		return nil, false
 	}
@@ -163,7 +166,15 @@ func (r *kbExtReadCache) get(k kbExtReadKey, version uint64, now time.Time) (any
 	return e.value, true
 }
 
-func (r *kbExtReadCache) put(k kbExtReadKey, version uint64, expiresAt time.Time, size int64, value any) {
+func (r *kbExtReadCache) drop(k kbExtReadKey, version, purgeRev uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.entries[k]; ok && e.version == version && e.purgeRev == purgeRev {
+		r.removeLocked(k)
+	}
+}
+
+func (r *kbExtReadCache) put(k kbExtReadKey, version, purgeRev uint64, expiresAt time.Time, size int64, value any) {
 	maxEntries, maxBytes := r.limits()
 	if size <= 0 {
 		size = kbExtReadEntryFixedBytes
@@ -194,6 +205,7 @@ func (r *kbExtReadCache) put(k kbExtReadKey, version uint64, expiresAt time.Time
 	elem := r.order.PushFront(k)
 	r.entries[k] = &kbExtReadEntry{
 		version:   version,
+		purgeRev:  purgeRev,
 		expiresAt: expiresAt,
 		size:      size,
 		value:     value,
@@ -346,6 +358,10 @@ func docGrantCacheKey(grant DocGrant) (uint8, bool) {
 	return mask, true
 }
 
+func archiveFenced(e *kb.Engine) bool {
+	return e != nil && e.ArchiveFence != nil && len(e.ArchiveFence()) > 0
+}
+
 // doExtRead runs an extension read RPC through the short-TTL mutation-version cache, singleflight coalescing, and
 // #39089 backpressure gate. Foreground calls (empty EntriesReader) run directly without touching this cache.
 // The reader's DocGrant is sampled once per call and passed into run so cache keys and returned visibility always match.
@@ -365,14 +381,22 @@ func doExtRead[T any](
 	}
 	grant := c.kbRPCReaderGrant(ctx)
 	grantMask, cacheable := docGrantCacheKey(grant)
-	fenced := e != nil && e.ArchiveFence != nil && len(e.ArchiveFence()) > 0
+	purgeRev := memorypurge.Revision()
+	fenced := archiveFenced(e)
 	if !cacheable || fenced {
 		release, err := c.acquireExtReadGate(ctx, e)
 		if err != nil {
 			return nil, kbRPCError(err)
 		}
 		defer release()
-		return run(ctx, grant)
+		out, runErr := run(ctx, grant)
+		if memorypurge.Revision() != purgeRev || (!fenced && archiveFenced(e)) {
+			return nil, kbRPCError(memorypurge.ErrRevoked)
+		}
+		return out, runErr
+	}
+	revoked := func() bool {
+		return memorypurge.Revision() != purgeRev || archiveFenced(e)
 	}
 	r := &c.extReads
 	key := kbExtReadKey{
@@ -384,13 +408,21 @@ func doExtRead[T any](
 		grantMask: grantMask,
 	}
 	for {
+		if revoked() {
+			return nil, kbRPCError(memorypurge.ErrRevoked)
+		}
 		curVer := e.Store.MutationVersion()
 		now := r.now()
-		if cached, ok := r.get(key, curVer, now); ok {
+		if cached, ok := r.get(key, curVer, purgeRev, now); ok {
+			out := clone(cached.(*T))
+			if revoked() {
+				r.drop(key, curVer, purgeRev)
+				return nil, kbRPCError(memorypurge.ErrRevoked)
+			}
 			r.hits.Add(1)
-			return clone(cached.(*T)), nil
+			return out, nil
 		}
-		fk := kbExtReadFlightKey{key: key, version: curVer}
+		fk := kbExtReadFlightKey{key: key, version: curVer, purgeRev: purgeRev}
 		r.mu.Lock()
 		if r.inFlight == nil {
 			r.inFlight = make(map[kbExtReadFlightKey]*kbExtReadFlight)
@@ -406,6 +438,9 @@ func doExtRead[T any](
 			case <-ctx.Done():
 				return nil, kbRPCError(ctx.Err())
 			}
+			if revoked() {
+				return nil, kbRPCError(memorypurge.ErrRevoked)
+			}
 			if existing.err != nil {
 				// If the leader failed only because its own context was canceled while ours is still live, retry.
 				if ctx.Err() == nil && (errors.Is(existing.err, context.Canceled) || errors.Is(existing.err, context.DeadlineExceeded)) {
@@ -413,8 +448,12 @@ func doExtRead[T any](
 				}
 				return nil, existing.err
 			}
+			out := clone(existing.value.(*T))
+			if revoked() {
+				return nil, kbRPCError(memorypurge.ErrRevoked)
+			}
 			r.coalesced.Add(1)
-			return clone(existing.value.(*T)), nil
+			return out, nil
 		}
 		flight := &kbExtReadFlight{done: make(chan struct{})}
 		r.inFlight[fk] = flight
@@ -432,6 +471,11 @@ func doExtRead[T any](
 				r.mu.Unlock()
 				close(flight.done)
 			}()
+			if revoked() {
+				completed = true
+				flight.err = kbRPCError(memorypurge.ErrRevoked)
+				return nil, flight.err
+			}
 			release, gateErr := c.acquireExtReadGate(ctx, e)
 			if gateErr != nil {
 				completed = true
@@ -439,17 +483,38 @@ func doExtRead[T any](
 				return nil, flight.err
 			}
 			defer release()
+			if revoked() {
+				completed = true
+				flight.err = kbRPCError(memorypurge.ErrRevoked)
+				return nil, flight.err
+			}
 			out, runErr := run(ctx, grant)
 			if method == assistantwire.MethodKBSearch && ctx.Err() != nil {
 				out, runErr = nil, searchContextError(ctx.Err())
+			}
+			if revoked() {
+				completed = true
+				flight.err = kbRPCError(memorypurge.ErrRevoked)
+				return nil, flight.err
 			}
 			var shared *T
 			if runErr == nil && out != nil {
 				shared = clone(out)
 				curMask, curCacheable := docGrantCacheKey(c.kbRPCReaderGrant(ctx))
-				if curCacheable && curMask == grantMask && e.Store.MutationVersion() == curVer && (e.ArchiveFence == nil || len(e.ArchiveFence()) == 0) {
-					r.put(key, curVer, r.now().Add(r.cacheTTL()), cost(shared), shared)
+				if curCacheable && curMask == grantMask && e.Store.MutationVersion() == curVer && !revoked() {
+					r.put(key, curVer, purgeRev, r.now().Add(r.cacheTTL()), cost(shared), shared)
+					if revoked() {
+						r.drop(key, curVer, purgeRev)
+						completed = true
+						flight.err = kbRPCError(memorypurge.ErrRevoked)
+						return nil, flight.err
+					}
 				}
+			}
+			if revoked() {
+				completed = true
+				flight.err = kbRPCError(memorypurge.ErrRevoked)
+				return nil, flight.err
 			}
 			flight.value = shared
 			flight.err = runErr

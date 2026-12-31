@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -450,14 +451,15 @@ func eventually(t *testing.T, d time.Duration, what string, ok func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// memStore is the settings in memory.
 type memStore struct {
 	mu       sync.Mutex
 	settings map[string]json.RawMessage
 }
 
 func newMemStore() *memStore { return &memStore{settings: map[string]json.RawMessage{}} }
-
+func (*memStore) ExtensionCapabilityOwners(context.Context) ([]capabilitywire.Tenure, error) {
+	return nil, nil
+}
 func (s *memStore) Setting(_ context.Context, key string, out any) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -467,7 +469,6 @@ func (s *memStore) Setting(_ context.Context, key string, out any) (bool, error)
 	}
 	return true, json.Unmarshal(raw, out)
 }
-
 func (s *memStore) PutSetting(_ context.Context, key string, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -481,7 +482,6 @@ func (s *memStore) PutSetting(_ context.Context, key string, v any) error {
 	s.settings[key] = raw
 	return nil
 }
-
 func (s *memStore) UpdateSetting(_ context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

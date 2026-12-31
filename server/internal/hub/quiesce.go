@@ -209,7 +209,7 @@ func (h *Hub) resumeDevelopmentWriters() {
 	h.resumeExtReportSave()
 	h.wakeHelloWriters()
 	h.wakePhoneWrites()
-	h.scheduleDeviceSessionFinishes()
+	h.deviceFinishes.Schedule(h.deviceSessionWriter())
 	h.lockTests.wake()
 	h.resumeMachineEntries()
 	h.resumePushWriters()

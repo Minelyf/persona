@@ -906,6 +906,7 @@ go server/internal/hub/artifacts/rules core
 go server/internal/hub/clientop core
 go server/internal/hub/clientop/clientoptest core
 go server/internal/hub/clientop/integration core
+go server/internal/hub/device/relay core
 go server/internal/hub/extterminal core
 go server/internal/hub/extterminal/extsocket core
 go server/internal/hub/extterminal/extsocket/extsockettest core

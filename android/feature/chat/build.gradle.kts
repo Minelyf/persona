@@ -1,3 +1,5 @@
+import com.android.build.gradle.tasks.factory.AndroidUnitTest
+
 plugins {
     id("persona.android.library")
     // Its tests expect CoreText in Simplified Chinese (CoreTextFallback).
@@ -63,3 +65,62 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
+
+// Complementary, build-cacheable debug unit-test shards for CI (#51464):
+//   - testDebugUnitTestShots: include("**/*Shots*.class") (~134 classes / ~805 tests)
+//   - testDebugUnitTestCore:  exclude("**/*Shots*.class") (~370 classes / ~2,419 tests)
+// Because both tasks use the exact same pattern as include vs exclude, every compiled test class belongs to
+// exactly one shard with zero omissions or overlap, while `:feature:chat:test` and `:feature:chat:testDebugUnitTest`
+// stay untouched for local whole-suite and `--tests` runs.
+val chatShotsTestPattern = "**/*Shots*.class"
+
+fun registerChatDebugUnitTestShard(taskName: String, includeShots: Boolean) =
+    tasks.register<Test>(taskName) {
+        group = "verification"
+        description = if (includeShots) {
+            "Runs :feature:chat debug unit tests matching $chatShotsTestPattern."
+        } else {
+            "Runs :feature:chat debug unit tests excluding $chatShotsTestPattern."
+        }
+        maxHeapSize = "1536m"
+        forkEvery = 40
+        systemProperty("java.awt.headless", "true")
+        jvmArgs(
+            "--add-opens=java.base/java.io=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "-XX:+ExitOnOutOfMemoryError",
+        )
+        if (includeShots) {
+            include(chatShotsTestPattern)
+        } else {
+            exclude(chatShotsTestPattern)
+        }
+        reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/$taskName"))
+        reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/$taskName"))
+    }
+
+val chatShotsShard = registerChatDebugUnitTestShard("testDebugUnitTestShots", includeShots = true)
+val chatCoreShard = registerChatDebugUnitTestShard("testDebugUnitTestCore", includeShots = false)
+
+// Wire upstream inputs directly from `testDebugUnitTest`'s FileCollections/Providers inside `afterEvaluate` rather than
+// `baseProvider.map { ... }`, because `TaskProvider.map` implicitly adds `dependsOn(testDebugUnitTest)` and would run
+// the entire unsharded suite before every shard.
+afterEvaluate {
+    val base = tasks.named("testDebugUnitTest", AndroidUnitTest::class.java).get()
+    for (shardProvider in listOf(chatShotsShard, chatCoreShard)) {
+        shardProvider.configure {
+            testClassesDirs = base.testClassesDirs
+            classpath = base.classpath
+            inputs.files(base.testConfigInputs.resourceApk)
+                .withPropertyName("androidResourceApk")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            inputs.files(base.testConfigInputs.mergedAssets)
+                .withPropertyName("androidMergedAssets")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            inputs.files(base.testConfigInputs.mergedManifest)
+                .withPropertyName("androidMergedManifest")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+    }
+}
+

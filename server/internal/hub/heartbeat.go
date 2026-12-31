@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/proxyproto"
 )
@@ -143,7 +144,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 			}
 			continue
 		case <-pongDeadline:
-			return errDeviceSessionPongTimeout
+			return httpauth.ErrDeviceSessionPongTimeout
 		default:
 		}
 		if pongDeadline == nil {
@@ -202,7 +203,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 					}
 					continue
 				case <-pongDeadline:
-					return errDeviceSessionPongTimeout
+					return httpauth.ErrDeviceSessionPongTimeout
 				}
 			}
 		}

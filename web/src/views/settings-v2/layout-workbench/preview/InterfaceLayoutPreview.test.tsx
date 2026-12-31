@@ -19,6 +19,7 @@ CONVERSATION_SESSION_OVERVIEW, CONVERSATION_SHARE, CONVERSATION_TASKS,
 } from "../../../chat/conversation-header-placements";
 import {
   NAV_CONVERSATION_CREATE as create, NAV_CONVERSATION_DISPLAY as display,
+  NAV_CONVERSATION_DIRECTION_TODO_TREE as directionTree,
   NAV_CONVERSATION_PINNED_SECTION as pinned, NAV_CONVERSATION_TAG_GROUPS as tags,
   NAV_CONVERSATION_WAITING_SECTION as waiting, NAV_CONVERSATION_RECENT_SECTION as recent,
   SIDEBAR_CONVERSATIONS_REGION, projectSidebarConversations, sidebarConversationsPlacementBinding,
@@ -86,7 +87,7 @@ function renderChat(
 
 const RELEASED_HIDDEN = new Set([
   "core/navigation.conversation-row-machine", "core/navigation.conversation-create-direction", "core/navigation.conversation-status-counts",
-  "core/navigation.conversation-row-direction-badge", "core/navigation.conversation-row-origin",
+  "core/navigation.conversation-row-direction-badge", "core/navigation.conversation-row-origin", directionTree,
 ]);
 
 describe("sidebar conversation placement fidelity", () => {
@@ -123,6 +124,7 @@ describe("sidebar conversation placement fidelity", () => {
     const { regionsById } = withNavigationPreferences(regions, [], false);
     const rows = regionsById.get(region_id)!.items;
     const runtime = projectSidebarConversations(snapshot, "regular");
+    expect(runtime.showDirectionTodoTree).toBe(adopted.includes(directionTree));
     expect(runtime.actions).toEqual(hidden.length ? [display] : order.length ? [create, display] : [display, create]);
     expect(runtime.sectionOrder).toEqual(sections);
     expect(rows.filter(({ source }) => source === "adoptable").map(({ item }) => item.id))

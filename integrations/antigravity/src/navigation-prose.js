@@ -134,6 +134,8 @@ export function extractNavItems(items, priorRelevantToolUseIds = null, priorTurn
   const toolUseById = new Map();
   let turnAnswerCount = priorTurnAnswers.count || 0;
   let turnAnswerChars = priorTurnAnswers.chars || 0;
+  let priorHasNarration = !!priorTurnAnswers.hasNarration && turnAnswerCount === 0;
+  let replacesPriorNarration = false;
   let lastNarrationIdx = -1;
   let bytes = 0;
   for (let i = 0; i < items.length; i++) {
@@ -192,6 +194,7 @@ export function extractNavItems(items, priorRelevantToolUseIds = null, priorTurn
     if (it.role === "user" && (it.kind === "text" || it.kind === "image") && !it.tool_use_id) {
       turnAnswerCount = 0;
       turnAnswerChars = 0;
+      priorHasNarration = false;
       lastNarrationIdx = -1;
       const compact = {
         id: it.id,
@@ -220,6 +223,7 @@ export function extractNavItems(items, priorRelevantToolUseIds = null, priorTurn
       if (it.wake === true) {
         turnAnswerCount = 0;
         turnAnswerChars = 0;
+        priorHasNarration = false;
         lastNarrationIdx = -1;
       }
       const compact = {
@@ -251,6 +255,10 @@ export function extractNavItems(items, priorRelevantToolUseIds = null, priorTurn
             bytes -= itemWeight(answers[lastNarrationIdx]);
             answers[lastNarrationIdx] = compact;
           } else {
+            if (priorHasNarration) {
+              replacesPriorNarration = true;
+              priorHasNarration = false;
+            }
             lastNarrationIdx = answers.length;
             answers.push(compact);
           }
@@ -263,6 +271,7 @@ export function extractNavItems(items, priorRelevantToolUseIds = null, priorTurn
         bytes += itemWeight(compact);
         turnAnswerCount++;
         turnAnswerChars += prose.length;
+        priorHasNarration = false;
       }
     }
   }
@@ -272,7 +281,37 @@ export function extractNavItems(items, priorRelevantToolUseIds = null, priorTurn
     relevantToolUseIds,
     itemSeqById,
     toolUseById,
-    turnAnswers: { count: turnAnswerCount, chars: turnAnswerChars },
+    turnAnswers: {
+      count: turnAnswerCount,
+      chars: turnAnswerChars,
+      hasNarration: turnAnswerCount === 0 && (lastNarrationIdx >= 0 || priorHasNarration),
+    },
+    replacesPriorNarration,
+    bytes,
+  };
+}
+
+export function flattenNavHighlightEntry(entry) {
+  let bytes = entry.baseBytes || 0;
+  if (entry.windowReplacesPriorNarration && entry.baseAnswers.length > 0 &&
+      entry.baseAnswers[entry.baseAnswers.length - 1]?.narration) {
+    bytes -= itemWeight(entry.baseAnswers.pop());
+  }
+  for (let i = 0; i < entry.windowEvents.length; i++) entry.baseEvents.push(entry.windowEvents[i]);
+  for (let i = 0; i < entry.windowAnswers.length; i++) entry.baseAnswers.push(entry.windowAnswers[i]);
+  if (entry.windowRelevantToolUseIds) {
+    for (const tid of entry.windowRelevantToolUseIds) entry.baseRelevantToolUseIds.add(tid);
+  }
+  for (const [id, seq] of entry.windowItemSeqById) entry.baseItemSeqById.set(id, seq);
+  for (const [tid, rec] of entry.windowToolUseById) entry.baseToolUseById.set(tid, rec);
+  bytes = Math.max(0, bytes + (entry.windowBytes || 0));
+  return {
+    events: entry.baseEvents,
+    answers: entry.baseAnswers,
+    relevantToolUseIds: entry.baseRelevantToolUseIds,
+    itemSeqById: entry.baseItemSeqById,
+    toolUseById: entry.baseToolUseById,
+    turnAnswers: entry.endTurnAnswers || entry.baseTurnAnswers,
     bytes,
   };
 }
@@ -305,7 +344,10 @@ export function buildCompactNavResponse(nav, params, history, closed) {
       out.push({ ...it });
       if (it.id) emittedIds.add(it.id);
     };
-    for (let i = 0; i < nav.baseAnswers.length; i++) includeAns(nav.baseAnswers[i]);
+    const baseAnsLen = nav.windowReplacesPriorNarration && nav.baseAnswers.length > 0 &&
+      nav.baseAnswers[nav.baseAnswers.length - 1]?.narration
+      ? nav.baseAnswers.length - 1 : nav.baseAnswers.length;
+    for (let i = 0; i < baseAnsLen; i++) includeAns(nav.baseAnswers[i]);
     for (let i = 0; i < nav.windowAnswers.length; i++) includeAns(nav.windowAnswers[i]);
   }
   if (highlights) {

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
+	"github.com/nwverse/persona/server/internal/hub/device/relay"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -41,7 +42,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/update"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type Hub struct {
@@ -86,22 +86,16 @@ type Hub struct {
 	quiesce       writeQuiescer
 	assistantProc updateprogram.AssistantGate
 	healthMon     healthMonitor // readiness & four-threshold self-heal circuit (#18578)
-	// deviceFinishes: device sessions that ended while a snapshot paused
-	// writes, written on resume (devicesessions.go).
-	deviceFinishesMu      sync.Mutex
-	deviceFinishesFlushMu sync.Mutex
-	deviceFinishes        []deviceSessionFinish
-	deviceFinishesRunning bool
-	testAfterFinishAppend func()
-	testAfterFinishRefuse func()
-	clientOps             clientOpsWake
-	codexQueue            codexinventory.Queue
-	looksGoneState        personas.LooksGone[lookView]
-	assistantProfileSave  assistantProfileSaveState
-	logger                *log.Logger
-	traffic               trafficLog // privacy-safe minute counters, flushed to the journal
-	machines              []*Machine
-	byID                  map[string]*Machine
+	// deviceFinishes: device session ends waiting for a snapshot pause to lift.
+	deviceFinishes       httpauth.DeviceSessionFinishQueue
+	clientOps            clientOpsWake
+	codexQueue           codexinventory.Queue
+	looksGoneState       personas.LooksGone[lookView]
+	assistantProfileSave assistantProfileSaveState
+	logger               *log.Logger
+	traffic              trafficLog // privacy-safe minute counters, flushed to the journal
+	machines             []*Machine
+	byID                 map[string]*Machine
 	// fs.watch: generation fences stale node writes, and forced replays survive machine-ID recreation.
 	fsWatchGenMu         sync.Mutex
 	fsWatchGen           map[string]uint64
@@ -177,19 +171,16 @@ type Hub struct {
 	slot *hubedge.Slot
 	// deltas: the live text of each session's message being generated, as last relayed (machine, session -> text): a
 	// client subscribing in the middle of it gets it after the backlog instead of waiting for the next token.
-	deltas              map[[2]string]string
-	deltaItems          map[[2]string]string
-	ttft                hubttft.Tracker
-	sessionCache        sessioncache.Cache
-	phoneTools          map[string]db.PhoneToolRegistration
-	clientOS            map[string]string // credential -> latest client_hello.os.name ("iOS", "iPadOS", …); guarded by mu
-	phoneReplies        socketflow.PhoneReplies
-	deviceRelayCalls    map[string]*deviceRelayPending
-	deviceRelaySeen     map[wireids.DeviceID]bool
-	deviceRelayByExt    map[string]int
-	deviceRelayByDevice map[wireids.DeviceID]int
-	wokeAt              map[string]time.Time // device -> last silent push to wake it for a tool call
-	live                *liveActivities      // the lock screen / Dynamic Island activity (liveactivity.go)
+	deltas       map[[2]string]string
+	deltaItems   map[[2]string]string
+	ttft         hubttft.Tracker
+	sessionCache sessioncache.Cache
+	phoneTools   map[string]db.PhoneToolRegistration
+	clientOS     map[string]string // credential -> latest client_hello.os.name ("iOS", "iPadOS", …); guarded by mu
+	phoneReplies socketflow.PhoneReplies
+	deviceRelay  relay.Registry       // channel registrations and in-flight device calls; own lock
+	wokeAt       map[string]time.Time // device -> last silent push to wake it for a tool call
+	live         *liveActivities      // the lock screen / Dynamic Island activity (liveactivity.go)
 	// primaryPhone: the device the owner chose to take phone calls first (phone_primary.go); the zero value is
 	// Automatic. Under mu; primaryPhoneMu keeps one choice written at a time.
 	primaryPhone   phonePrimary

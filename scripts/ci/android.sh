@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 usage() {
   printf '%s\n' \
-    'Usage: scripts/ci/android.sh [--lane full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-apk|build-guards|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-hub|test-core-other|test-modules|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release] [--profile]' \
+    'Usage: scripts/ci/android.sh [--lane full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-apk|build-guards|test-feature-chat-shots|test-feature-chat-core|test-feature-settings|test-feature-assistant|test-feature-agents|test-feature-other|test-core-hub|test-core-other|test-modules|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release] [--profile]' \
     '       scripts/ci/android.sh --help' \
     'Requires Bash, Python 3, timeout (or gtimeout), JAVA_HOME pointing to JDK 21,' \
     'and ANDROID_HOME (or ANDROID_SDK_ROOT) pointing to an installed Android SDK.' \
@@ -17,14 +17,15 @@ usage() {
     'Install the Android Rust targets: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android' \
     'Accept SDK licenses using sdkmanager --licenses if required by your SDK tools.' \
     'Toolchain versions are read from android/gradle/libs.versions.toml.' \
-    'No arguments runs the original complete verification. Twenty-one CI lanes partition every check cleanly:' \
+    'No arguments runs the original complete verification. Twenty-three CI lanes partition every check cleanly:' \
     'five disjoint lint lanes (lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro);' \
     'build-apk (debug APK and :app:moduleGuard) and build-guards (parallel checker tests and guards, build-logic :convention:test);' \
-    'ten disjoint unit-test lanes (test-feature-chat, test-feature-settings, test-feature-assistant-agents,' \
-    'test-feature-other, test-core-hub, test-core-other, test-modules, test-app-debug, test-app-release, test-platform-spacepro);' \
+    'twelve disjoint unit-test lanes (test-feature-chat-shots, test-feature-chat-core, test-feature-settings,' \
+    'test-feature-assistant, test-feature-agents, test-feature-other, test-core-hub, test-core-other, test-modules,' \
+    'test-app-debug, test-app-release, test-platform-spacepro);' \
     'split empty-module-list lanes (core-alone-test and core-alone-lint); and split disposable real-hub client lanes' \
     '(hub-edition-core-only and hub-edition-full).' \
-    'Together the twenty-one lanes run every included module test once (release unit tests included) and every Android module lint once.' \
+    'Together the twenty-three lanes run every included module test once (release unit tests included) and every Android module lint once.' \
     'compile-release compiles only the Kotlin the release APK compiles (:app:compileReleaseKotlin and the' \
     'modules it depends on), as the PR-time check does (#27133): no NDK, Rust, lint, tests or signing.' \
     '--profile writes Gradle timing reports to android/build/reports/profile/.' \
@@ -32,6 +33,9 @@ usage() {
     'ANDROID_CI_TIMEOUT_SECONDS: timeout per check (default 3600; kill grace 30s).' \
     'ANDROID_CI_MAX_WORKERS: Gradle worker limit (default 2).' \
     'ANDROID_CI_TEST_FORKS: optional intra-module Test maxParallelForks override (default 1).' \
+    'ANDROID_CI_TEST_FORK_EVERY: optional Robolectric Test forkEvery override for tasks with forkEvery > 1 (default from module).' \
+    'ANDROID_CI_TEST_MAX_HEAP: optional Test maxHeapSize override such as 2048m or 2g (default from module).' \
+    'ANDROID_CI_LINT_HEAP_SIZE: optional android.experimental.lint.heapSize override such as 4g (default AGP).' \
     'ANDROID_CI_GRADLE_JVMARGS: optional override for -Dorg.gradle.jvmargs (default from android/gradle.properties).' \
     'ANDROID_CI_KOTLIN_JVMARGS: optional override for -Pkotlin.daemon.jvmargs (default from android/gradle.properties).' \
     'PERSONA_TERMINAL_VT_JOBS: jobs per Terminal VT native build (1..16, default 2).' \
@@ -62,7 +66,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $LANE in
-  full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-apk|build-guards|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-hub|test-core-other|test-modules|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release) ;;
+  full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-apk|build-guards|test-feature-chat-shots|test-feature-chat-core|test-feature-settings|test-feature-assistant|test-feature-agents|test-feature-other|test-core-hub|test-core-other|test-modules|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release) ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -94,6 +98,18 @@ fi
 if [[ -n ${ANDROID_CI_TEST_FORKS:-} ]]; then
   [[ ${ANDROID_CI_TEST_FORKS} =~ ^[1-9][0-9]*$ ]] || fail 'ANDROID_CI_TEST_FORKS must be a positive integer'
   GRADLE_JVM_OVERRIDES+=("-Ppersona.testMaxParallelForks=${ANDROID_CI_TEST_FORKS}")
+fi
+if [[ -n ${ANDROID_CI_TEST_FORK_EVERY:-} ]]; then
+  [[ ${ANDROID_CI_TEST_FORK_EVERY} =~ ^[1-9][0-9]*$ ]] || fail 'ANDROID_CI_TEST_FORK_EVERY must be a positive integer'
+  GRADLE_JVM_OVERRIDES+=("-Ppersona.testForkEvery=${ANDROID_CI_TEST_FORK_EVERY}")
+fi
+if [[ -n ${ANDROID_CI_TEST_MAX_HEAP:-} ]]; then
+  [[ ${ANDROID_CI_TEST_MAX_HEAP} =~ ^[1-9][0-9]*[mMgG]$ ]] || fail 'ANDROID_CI_TEST_MAX_HEAP must look like 2048m or 2g'
+  GRADLE_JVM_OVERRIDES+=("-Ppersona.testMaxHeapSize=${ANDROID_CI_TEST_MAX_HEAP}")
+fi
+if [[ -n ${ANDROID_CI_LINT_HEAP_SIZE:-} ]]; then
+  [[ ${ANDROID_CI_LINT_HEAP_SIZE} =~ ^[1-9][0-9]*[mMgG]$ ]] || fail 'ANDROID_CI_LINT_HEAP_SIZE must look like 4096m or 4g'
+  GRADLE_JVM_OVERRIDES+=("-Pandroid.experimental.lint.heapSize=${ANDROID_CI_LINT_HEAP_SIZE}")
 fi
 
 # Avoid a Python TOML dependency so the entry point works with Python 3.9 too.

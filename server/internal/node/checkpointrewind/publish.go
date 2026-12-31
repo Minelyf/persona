@@ -96,8 +96,14 @@ func DropBroken(ctx context.Context, git gitFunc, gitIn gitInFunc, root string) 
 	if len(dropped) == 0 {
 		return nil, nil
 	}
+	if commonDir := resolveCommonDir(ctx, git, root); commonDir != "" {
+		now := time.Now()
+		for _, refName := range dropped {
+			cleanStaleCheckpointRefLock(commonDir, refName, now)
+		}
+	}
 	if _, err := gitIn(ctx, root, nil, strings.NewReader(in.String()), "update-ref", "--stdin"); err != nil {
-		return nil, err
+		return nil, summarizeGitError(err)
 	}
 	return dropped, nil
 }

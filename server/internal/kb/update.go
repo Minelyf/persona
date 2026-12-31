@@ -512,15 +512,15 @@ var ErrNotFound = kbwire.ErrNotFound
 // Get reads one entity. recentChars bounds a chat's latest messages in bytes, a recording's transcript in characters
 // (0: none).
 func (e *Engine) Get(kind, id string, recentChars int) (detail *Detail, err error) {
-	if e.ArchiveHidden(kind, id) {
-		return nil, ErrNotFound
-	}
 	revision := memorypurge.Revision()
 	defer func() {
 		if revision != memorypurge.Revision() {
 			detail, err = nil, memorypurge.ErrRevoked
 		}
 	}()
+	if e.ArchiveHidden(kind, id) {
+		return nil, ErrNotFound
+	}
 	if kind == KindRecording {
 		id, _ = RecordingID(id) // the phone's UUID in any case
 	}

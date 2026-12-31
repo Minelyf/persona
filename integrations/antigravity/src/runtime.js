@@ -1,4 +1,4 @@
-import { MAX_ROLLING_TAIL_ENTRY_BYTES, MAX_ROLLING_WINDOW_BYTES, buildCompactNavResponse, collectTailExtFiles, extractNavItems, findBlockByMaxSeq, findLastBlockAtOrBeforeSeq, findLastBlockBeforeSeq, fitRollingTailEntry, itemsPriority, joinCoalescedFlight, missingNativeTailFromMeta, priorityName, projectCompactNavItems, splitWindowItems, stepEvidenceToTranscriptEvidence, tailWindowSlideOffset, trimTailItems } from "./navigation-prose.js";
+import { MAX_ROLLING_TAIL_ENTRY_BYTES, MAX_ROLLING_WINDOW_BYTES, buildCompactNavResponse, collectTailExtFiles, extractNavItems, findBlockByMaxSeq, findLastBlockAtOrBeforeSeq, findLastBlockBeforeSeq, fitRollingTailEntry, flattenNavHighlightEntry, itemsPriority, joinCoalescedFlight, missingNativeTailFromMeta, priorityName, projectCompactNavItems, splitWindowItems, stepEvidenceToTranscriptEvidence, tailWindowSlideOffset, trimTailItems } from "./navigation-prose.js";
 import { isMemoryNote, memoryPrompt } from "../../runtime-sdk/lib/assistant-memory.js";
 import { AGY_RULE_MAX_BYTES } from "./policy.js";
 import { execFile } from "node:child_process";
@@ -1611,10 +1611,17 @@ function mapTranscriptItemsOpts(rawId, transcript, { full = false, includeMedia 
   const isSteeredInput = steeredInputFor(rawId);
   if (transcript.live && !full && includeMedia && !(minSeq > 0)) {
     const liveTail = rollingTails.get(rawId);
+    const liveNav = navHighlightIndexes.get(rawId);
+    const curMode = modeNotices.get(rawId) || null;
     if (!liveTail || liveTail.live?.deref() !== transcript.live ||
         liveTail.history !== transcript.history ||
         liveTail.offset !== transcript.immutablePrefix ||
-        liveTail.sentMsgVersion !== sentMsgVersion) {
+        liveTail.sentMsgVersion !== sentMsgVersion ||
+        !liveNav || liveNav.live?.deref() !== transcript.live ||
+        liveNav.history !== transcript.history ||
+        liveNav.offset !== transcript.immutablePrefix ||
+        liveNav.sentMsgVersion !== sentMsgVersion ||
+        liveNav.modeNotice !== curMode) {
       captureStateAt = transcript.immutablePrefix;
     }
   }
@@ -1633,11 +1640,46 @@ function rememberLiveBase(rawId, transcript, opts, mapped) {
   const turn = transcript.live;
   if (turn && !(opts.minSeq > 0) && mapped.capturedState && turn === liveOverlay(toPersonaId(rawId)) &&
       opts.sentMsgVersion === sentMsgVersionOf(rawId)) {
-    const base = trimTailItems(mapped.capturedItems, MAX_ROLLING_TAIL_ENTRY_BYTES - 4096);
-    saveRollingTail(rawId, {
-      ...base, bytes: base.bytes + 4096, live: new WeakRef(turn), sentMsgVersion: opts.sentMsgVersion,
-      history: transcript.history, offset: transcript.immutablePrefix, windowBaseState: mapped.capturedState,
-    });
+    const liveTail = rollingTails.get(rawId);
+    if (!liveTail || liveTail.live?.deref() !== turn || liveTail.history !== transcript.history ||
+        liveTail.offset !== transcript.immutablePrefix || liveTail.sentMsgVersion !== opts.sentMsgVersion) {
+      const base = trimTailItems(mapped.capturedItems, MAX_ROLLING_TAIL_ENTRY_BYTES - 4096);
+      saveRollingTail(rawId, {
+        ...base, bytes: base.bytes + 4096, live: new WeakRef(turn), sentMsgVersion: opts.sentMsgVersion,
+        history: transcript.history, offset: transcript.immutablePrefix, windowBaseState: mapped.capturedState,
+      });
+    }
+    const curMode = modeNotices.get(rawId) || null;
+    const liveNav = navHighlightIndexes.get(rawId);
+    if (!liveNav || liveNav.live?.deref() !== turn || liveNav.history !== transcript.history ||
+        liveNav.offset !== transcript.immutablePrefix || liveNav.sentMsgVersion !== opts.sentMsgVersion ||
+        liveNav.modeNotice !== curMode) {
+      const baseExt = extractNavItems(mapped.capturedItems);
+      saveNavHighlightIndex(rawId, {
+        live: new WeakRef(turn),
+        sentMsgVersion: opts.sentMsgVersion,
+        history: transcript.history,
+        offset: transcript.immutablePrefix,
+        modeNotice: curMode,
+        windowBaseState: mapped.capturedState,
+        baseEvents: baseExt.events,
+        baseAnswers: baseExt.answers,
+        baseRelevantToolUseIds: baseExt.relevantToolUseIds,
+        baseItemSeqById: baseExt.itemSeqById,
+        baseToolUseById: baseExt.toolUseById,
+        baseTurnAnswers: baseExt.turnAnswers,
+        baseBytes: baseExt.bytes,
+        baseToSeq: mapped.capturedState.maxSeq,
+        cursor: null,
+        windowEvents: [],
+        windowAnswers: [],
+        windowItemSeqById: new Map(),
+        windowToolUseById: new Map(),
+        windowBytes: 0,
+        toSeq: mapped.capturedState.maxSeq,
+        bytes: 4096 + baseExt.bytes,
+      });
+    }
   }
   return mapped;
 }
@@ -2750,6 +2792,7 @@ function seedNavHighlightIndex(rawId, raw, fullCursor, mapped, exported, revisio
     revisionRecord: revisionRecord || touchTranscriptRevision(cursor.target),
     sentMsgVersion: sentMsgVersionOf(rawId),
     windowBaseState,
+    endState: mapped.endState ?? null,
     baseEvents: baseExt.events,
     baseAnswers: baseExt.answers,
     baseRelevantToolUseIds: baseExt.relevantToolUseIds,
@@ -2759,8 +2802,11 @@ function seedNavHighlightIndex(rawId, raw, fullCursor, mapped, exported, revisio
     baseBytes: baseExt.bytes,
     windowEvents: winExt.events,
     windowAnswers: winExt.answers,
+    windowRelevantToolUseIds: winExt.relevantToolUseIds,
     windowItemSeqById: winExt.itemSeqById,
     windowToolUseById: winExt.toolUseById,
+    windowReplacesPriorNarration: winExt.replacesPriorNarration,
+    endTurnAnswers: winExt.turnAnswers,
     windowBytes: winExt.bytes,
     windowBaseMeta,
     meta,
@@ -3608,9 +3654,13 @@ const streamTranscriptBytes = typeof options.streamTranscriptBytes === "number" 
 async function advanceNavHighlightIndexAsync(rawId, opts = {}) {
   const initial = navHighlightIndexes.get(rawId);
   if (stopped || archived.has(rawId) || !initial || initial.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
+  if (!initial.cursor) {
+    if (initial.live) deleteNavHighlightIndex(rawId);
+    return null;
+  }
   return joinCoalescedFlight(navAdvanceFlights, rawId, opts.priority || "high", opts.signal, async (ctrl) => {
     const entry = navHighlightIndexes.get(rawId);
-    if (stopped || archived.has(rawId) || !entry || entry.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
+    if (stopped || archived.has(rawId) || !entry || !entry.cursor || entry.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
     const stillValid = () => !stopped && !archived.has(rawId) &&
       navHighlightIndexes.get(rawId) === entry && entry.sentMsgVersion === sentMsgVersionOf(rawId) && rollingEligible(rawId);
     if (entry.revisionRecord) touchTranscriptRevision(entry.cursor.target, entry.revisionRecord);
@@ -3629,6 +3679,12 @@ async function advanceNavHighlightIndexAsync(rawId, opts = {}) {
       entry.cursor = res.cursor;
       entry.verified = res.verified;
       entry.revisionRecord = touchTranscriptRevision(res.cursor.target) || entry.revisionRecord;
+      if (entry.live) {
+        entry.live = undefined;
+        entry.offset = undefined;
+        entry.history = undefined;
+        entry.modeNotice = undefined;
+      }
       navHighlightIndexes.delete(rawId);
       navHighlightIndexes.set(rawId, entry);
       return entry;
@@ -3666,13 +3722,17 @@ async function advanceNavHighlightIndexAsync(rawId, opts = {}) {
       const evictedItems = mapped.capturedItems ?? mapped.rawItems.slice(0, mapped.capturedItemCount);
       remainingItems = splitWindowItems(evictedItems, mapped.rawItems, mapped.capturedItemCount);
       const evExt = extractNavItems(evictedItems, entry.baseRelevantToolUseIds, baseTurnAnswers);
+      if (evExt.replacesPriorNarration && entry.baseAnswers.length > 0 &&
+          entry.baseAnswers[entry.baseAnswers.length - 1]?.narration) {
+        baseBytes -= itemWeight(entry.baseAnswers.pop());
+      }
       for (const ev of evExt.events) entry.baseEvents.push(ev);
       for (const ans of evExt.answers) entry.baseAnswers.push(ans);
       for (const tid of evExt.relevantToolUseIds) entry.baseRelevantToolUseIds.add(tid);
       for (const [id, seq] of evExt.itemSeqById) entry.baseItemSeqById.set(id, seq);
       for (const [tid, rec] of evExt.toolUseById) entry.baseToolUseById.set(tid, rec);
       baseTurnAnswers = evExt.turnAnswers;
-      baseBytes += evExt.bytes;
+      baseBytes = Math.max(0, baseBytes + evExt.bytes);
       nextBaseState = mapped.capturedState;
       nextBaseMeta = computeStepMeta(nextBaseMeta, evictedSteps, 0, evictedSteps.length, nextCursor.windowStartIndex);
       nextCursor = {
@@ -3691,6 +3751,7 @@ async function advanceNavHighlightIndexAsync(rawId, opts = {}) {
       revisionRecord: touchTranscriptRevision(nextCursor.target) || entry.revisionRecord,
       sentMsgVersion: entry.sentMsgVersion,
       windowBaseState: nextBaseState,
+      endState: mapped.endState ?? null,
       baseEvents: entry.baseEvents,
       baseAnswers: entry.baseAnswers,
       baseRelevantToolUseIds: entry.baseRelevantToolUseIds,
@@ -3700,8 +3761,11 @@ async function advanceNavHighlightIndexAsync(rawId, opts = {}) {
       baseBytes,
       windowEvents: winExt.events,
       windowAnswers: winExt.answers,
+      windowRelevantToolUseIds: winExt.relevantToolUseIds,
       windowItemSeqById: winExt.itemSeqById,
       windowToolUseById: winExt.toolUseById,
+      windowReplacesPriorNarration: winExt.replacesPriorNarration,
+      endTurnAnswers: winExt.turnAnswers,
       windowBytes: winExt.bytes,
       windowBaseMeta: nextBaseMeta,
       meta,
@@ -4090,6 +4154,70 @@ async function liveTailPage(rawId, params, signal, priority) {
   return out;
 }
 
+async function liveNavCompactAsync(rawId, params, signal, priority, closed) {
+  if (params?.strict_read) return null;
+  const pid = toPersonaId(rawId);
+  const live = liveOverlay(pid);
+  if (!live || awaitingEcho(pid)) return null;
+  const pendingQueue = queueChecks.get(rawId);
+  if (pendingQueue) {
+    promoteWorkCtrl(pendingQueue.ctrl, normalizePriority(priority));
+    await awaitWithAbort(pendingQueue, signal);
+    if (signal?.aborted) throw abortErr(signal);
+    if (liveOverlay(pid) !== live || awaitingEcho(pid)) return null;
+  }
+  const transcript = withModeNotice(rawId, transcriptOf(rawId));
+  if (transcript.live !== live) return null;
+  const offset = transcript.immutablePrefix;
+  if (offset === 0) {
+    const mapped = await stepsToItemsAsync(transcript.steps, {
+      ...mapTranscriptItemsOpts(rawId, transcript),
+      captureStateAt: undefined,
+      skipCache: true,
+      signal,
+      priority,
+    });
+    if (signal?.aborted) throw abortErr(signal);
+    return projectCompactNavItems(mapped.items, params, transcript.history, mapped.toSeq, closed || archived.has(rawId));
+  }
+  const entry = navHighlightIndexes.get(rawId);
+  const sentVer = sentMsgVersionOf(rawId);
+  const curMode = modeNotices.get(rawId) || null;
+  if (!entry || entry.live?.deref() !== live || entry.sentMsgVersion !== sentVer ||
+      entry.history !== transcript.history || entry.offset !== offset || entry.modeNotice !== curMode ||
+      !entry.windowBaseState) {
+    return null;
+  }
+  const mapped = await stepsToItemsAsync(transcript.steps.slice(offset), {
+    ...mapTranscriptItemsOpts(rawId, transcript),
+    captureStateAt: undefined,
+    stepOffset: offset,
+    immutablePrefix: 0,
+    resumeState: entry.windowBaseState,
+    resumeItems: [],
+    signal,
+    priority,
+  });
+  if (signal?.aborted) throw abortErr(signal);
+  if (navHighlightIndexes.get(rawId) === entry) {
+    navHighlightIndexes.delete(rawId);
+    navHighlightIndexes.set(rawId, entry);
+  }
+  const liveExt = extractNavItems(mapped.items, entry.baseRelevantToolUseIds, entry.baseTurnAnswers);
+  return buildCompactNavResponse({
+    baseEvents: entry.baseEvents,
+    baseAnswers: entry.baseAnswers,
+    baseItemSeqById: entry.baseItemSeqById,
+    baseToolUseById: entry.baseToolUseById,
+    windowEvents: liveExt.events,
+    windowAnswers: liveExt.answers,
+    windowItemSeqById: liveExt.itemSeqById,
+    windowToolUseById: liveExt.toolUseById,
+    windowReplacesPriorNarration: liveExt.replacesPriorNarration,
+    toSeq: Math.max(entry.baseToSeq ?? 0, mapped.toSeq),
+  }, params, transcript.history, closed || archived.has(rawId));
+}
+
 function loadItemsSnapshot(rawId, { full = false, includeMedia = true, cold, signal, priority = "normal" } = {}) {
   const key = [rawId, Number(full), Number(includeMedia)].join(":");
   return joinCoalescedFlight(itemsFlights, key, priority, signal, async (ctrl) => {
@@ -4321,6 +4449,10 @@ let unknownReport="",unknownOtherKey="",unknownBehindCount=0,unknownBehindAt=0;c
   const priority = itemsPriority(params, ctx);
   if (params?.user_inputs && params?.compact_events) {
     const pid = toPersonaId(rawId);
+    if (!params?.strict_read && liveOverlay(pid)) {
+      const liveOut = await liveNavCompactAsync(rawId, params, ctx?.signal, priority, closed);
+      if (liveOut) return liveOut;
+    }
     if (rollingEligible(rawId, pid) && navHighlightIndexes.has(rawId)) {
       const navEntry = await advanceNavHighlightIndexAsync(rawId, { signal: ctx?.signal, priority });
       if (navEntry && rollingEligible(rawId, pid)) {
@@ -4337,7 +4469,7 @@ let unknownReport="",unknownOtherKey="",unknownBehindCount=0,unknownBehindAt=0;c
       priority,
     });
     const nav = navHighlightIndexes.get(rawId);
-    if (nav && nav.toSeq === toSeq && nav.sentMsgVersion === sentMsgVersionOf(rawId) &&
+    if (nav && !nav.live && nav.toSeq === toSeq && nav.sentMsgVersion === sentMsgVersionOf(rawId) &&
         projectedHistory(rawId, nav.exportedHistory, [], false) === history) {
       return buildCompactNavResponse(nav, params, history, closed || archived.has(rawId));
     }
@@ -4573,7 +4705,23 @@ function imageDiskVersionKey(rawId, ver) {
   if (!ver) return "";
   const notice = modeNotices.get(rawId);
   const noticeKey = notice ? `${notice.at}:${notice.created_at || ""}` : "";
-  return `${ver.target}|${ver.dev}|${ver.ino}|${ver.size}|${ver.fileMeta}|${ver.receiptVersion}|m${sentMsgVersionOf(rawId)}|n${noticeKey}`;
+  return `${ver.target}|${ver.sourceFull ? 1 : 0}|${ver.size}|${ver.fileMeta}|${ver.receiptVersion}|m${sentMsgVersionOf(rawId)}|n${noticeKey}`;
+}
+
+function imageMediaSourceMatchesVersion(raw, transcript, ver) {
+  if (!raw || !ver || transcript.synthetic) return false;
+  if (Boolean(raw.compact) !== !ver.sourceFull) return false;
+  if (verifiedTranscriptVersion(raw, ver)) return true;
+  const cursor = captureTranscriptCursor(raw);
+  if (cursor) {
+    return (
+      cursor.target === ver.target &&
+      cursor.fileMeta === ver.fileMeta &&
+      cursor.receiptVersion === ver.receiptVersion &&
+      Boolean(cursor.compact) === !ver.sourceFull
+    );
+  }
+  return transcript.steps.length > 0 || ver.size === 0;
 }
 
 function getCachedImageMedia(rawId, versionKey) {
@@ -4696,11 +4844,18 @@ async function loadCoalescedImageMediaAsync(rawId, bDir, signal) {
       priority: priorityName(ctrl.prio),
       _ctrl: ctrl,
     });
+    const raw = preparedSources.get(transcript)?.raw;
     const verAfter = transcriptVersion(bDir, true);
     const keyAfter = imageDiskVersionKey(rawId, verAfter);
-    const stableKey = !transcript.synthetic && keyBefore && keyBefore === keyAfter ? keyAfter : "";
+    const trustworthy = imageMediaSourceMatchesVersion(raw, transcript, verAfter);
+    const stableKey = trustworthy && keyBefore && keyBefore === keyAfter ? keyAfter : "";
     if (stableKey) saveCachedImageMedia(rawId, stableKey, media);
-    return { media, versionKey: stableKey || keyAfter, synthetic: !!transcript.synthetic };
+    return {
+      media,
+      versionKey: stableKey || (trustworthy ? keyAfter : ""),
+      synthetic: !!transcript.synthetic,
+      incomplete: !trustworthy,
+    };
   });
 }
 
@@ -4741,7 +4896,7 @@ async function image(params, ctx = {}) {
       const keyNow = !liveNow && !unexportedTurns.has(rawId)
         ? imageDiskVersionKey(rawId, transcriptVersion(bDir, true))
         : "";
-      if (liveNow !== hasLive || indexed.synthetic || (keyNow && keyNow !== indexed.versionKey)) {
+      if (liveNow !== hasLive || indexed.synthetic || indexed.incomplete || (keyNow && keyNow !== indexed.versionKey)) {
         indexed = await loadCoalescedImageMediaAsync(rawId, bDir, ctx?.signal);
         media = indexed.media.get(itemId);
       }
@@ -5032,7 +5187,7 @@ if (signal?.aborted && !creationAttempted) {
 }
 throw preExecAuthError(error)}}function hasLiveWork(pid){return activeTurns.has(pid)||autonomousTurns.has(pid)}function liveTurnOf(pid){return promptTurns.get(pid)||autonomousTurns.get(pid)}function missedWake(rawId,now){const missed=missedWakes.get(rawId);if(missed?.expiresAt>now&&missed.skip)return missed;missed&&missedWakes.delete(rawId)}function isSysStep(s){return s?.type==="SYSTEM_MESSAGE"||s?.type==="CORTEX_STEP_TYPE_SYSTEM_MESSAGE"}function pushWake(turn,ts,idx){if(idx!==void 0)turn.nextStepIndex=Math.max(idx+1,turn.nextStepIndex+1);turn.liveSteps.push({step_index:turn.nextStepIndex,type:"PERSONA_AUTONOMOUS_WAKE",created_at:ts})}
 function liveTurnForUpdate(acp,rawId,pid,start2=!0,toolCallId){if(stopped||archived.has(rawId)||checkTurns.has(rawId))return;const prompt=promptTurns.get(pid);if (prompt) return !prompt.cancelled && activeTurns.get(pid)?.acp === acp ? prompt : undefined;
-if(activeTurns.has(pid)||rewinding.has(pid)||forking.has(pid)||cancelling.has(rawId)||!sessionCwds.has(rawId))return;const now=Date.now();let turn=autonomousTurns.get(pid);const missed=missedWake(rawId,now);if(toolCallId&&missed?.toolIds.includes(toolCallId)&&(missed.skip--,missed.toolIds=[],delete missed.observed),!turn){if(!start2)return;turn={seq:nextTurnSeq++,streamingText:"",acp},prepareLiveTurn(rawId,turn),wakeEnds.delete(rawId),turn.historySeq=turn.seq;const{base,steps,...pending}=unexportedTurns.get(rawId)??{},lastBase=turn.priorPending.at(-1)??turn.base.steps.at(-1);turn.wakeCursor={after:turn.exportedBaseMax,skip:0,pending:turn.priorPending.length?pending:void 0},turn.wakeGap=!isSysStep(lastBase),pushWake(turn,turn.startedIso),settledTurns.delete(rawId),noCutChecks.delete(rawId),deleteListedTranscript(rawId),workerBgCache.delete(rawId),deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId),writePrivate(brainDirOf(rawId),TURN_COMPLETION,""),autonomousTurns.set(pid,turn),installCarriedRollingTail(rawId,pid,turn,sentMsgVersionOf(rawId)),lastPushedSeq.has(pid)||lastPushedSeq.set(pid,0),syncTranscriptAppend(rawId),clearStaleWorking(rawId),turn.ownerMarked=markLiveOwner(rawId,turn.acp?.proc?.pid),promptFailures.delete(rawId),rt.sessionsChanged(0),turn.pollTimer=setInterval(()=>pollAutonomousTurn(rawId,turn),exportPollMs),turn.pollTimer.unref?.()}return turn.lastUpdate=now,turn}function isUncachedHugeTranscript(rawId){const ver=transcriptVersion(brainDirOf(rawId),!0);return!!(ver&&!hasCachedTranscript(ver.target)&&ver.size>HUGE_TRANSCRIPT_READ_BYTES)}function refreshTurnExportAsync(rawId,turn,key,onDone){if(stopped||archived.has(rawId)||!turn)return;if(onDone){turn._exportRefreshWaiters??=new Map;turn._exportRefreshWaiters.set(key||onDone,onDone)}if(turn.exportRefreshFlight)return;const bDir=brainDirOf(rawId),pid=toPersonaId(rawId),p=readTranscriptAsync(bDir,!0,{priority:"normal"}).then(raw=>{if(stopped||archived.has(rawId)||liveTurnOf(pid)!==turn){turn._exportRefreshWaiters?.clear();return}if(!turn.exportCursor&&!turn.priorPending?.length&&!nativeCuts.has(rawId)&&!promptRetriesFor(rawId)&&!promptNoticesFor(rawId)&&!forkSeeds.has(rawId)&&Number.isInteger(turn.exportedBaseMax)){const baseLen=turn.base?.steps?.length??0;if(raw.steps.length>=baseLen&&(baseLen===0?turn.exportedBaseMax===-1:raw.steps[baseLen-1]?.step_index===turn.exportedBaseMax)){const deltaCount=raw.steps.length-baseLen,rawCursor=captureTranscriptCursor(raw,deltaCount,Math.max(MAX_ROLLING_WINDOW_BYTES,stepsWeightRange(raw.steps,baseLen)+64*1024));rawCursor&&!rawCursor.trailingSteps.length&&rawCursor.windowStartIndex===baseLen&&(turn.exportCursor=rawCursor,turn.exportDeltaSteps=null)}}const snap={raw,exported:exportedTranscriptOf(rawId,raw)},waiters=turn._exportRefreshWaiters?[...turn._exportRefreshWaiters.values()]:[];reconcileTurnInput(rawId,turn,snap.exported);turn._exportRefreshWaiters?.clear();for(const fn of waiters)try{fn(snap)}catch{}}).catch(()=>{turn._exportRefreshWaiters?.clear()}).finally(()=>{turn.exportRefreshFlight===p&&(turn.exportRefreshFlight=null)});turn.exportRefreshFlight=p}function pollAutonomousTurn(rawId,turn,snapshotOverride){let snapshot=snapshotOverride,baseInputs=0,fullSteps=snapshot?.exported?.steps;const retireIfIdle=()=>{if(permissionAsks.get(rawId)?.size)return!1;const now0=Date.now();if(now0-turn.lastUpdate<autonomousIdleMs)return!1;const native0=readConversationStates().get(rawId),plannerRunning0=s=>!s?.killed&&s?.status==="CASCADE_RUN_STATUS_RUNNING";if(!plannerRunning0(native0)){const missed0=missedWake(rawId,now0),cursor0=missed0??(turn.observedMissed?.observed?turn.observedMissed:turn.wakeCursor),next0=missed0??turn.wakeCursor,{observed:obs0}=cursor0;missedWakes.set(rawId,{after:obs0?.after??next0.after,pending:obs0?void 0:next0.pending,skip:(missed0?obs0?.remaining??missed0.skip:0)+1,expiresAt:now0+exportSettleTimeoutMs,toolIds:[...turn.liveToolsById.keys()]})}retireAutonomousTurn(rawId,native0);return!0};if(!snapshot){const delta=turn.liveSteps.length?pollTurnExportDeltaSync(rawId,turn):null;if(delta){const nativeNow=readConversationStates().get(rawId),plannerRunningNow=s=>!s?.killed&&s?.status==="CASCADE_RUN_STATUS_RUNNING";if(nativeNow&&!plannerRunningNow(nativeNow)&&nativeNow.step_count>turn.exportedBaseMax&&delta.steps.length>0){if(!turn.priorPending?.length){const combined=[...turn.base.steps,...delta.steps];snapshot={exported:{steps:combined,branch:turn.exportBranch,history:turn.base.history}},fullSteps=combined}else if(isUncachedHugeTranscript(rawId)){if(retireIfIdle())return;refreshTurnExportAsync(rawId,turn,"autonomous",snap=>{!stopped&&!archived.has(rawId)&&autonomousTurns.get(toPersonaId(rawId))===turn&&pollAutonomousTurn(rawId,turn,snap)});return}else snapshot=readTurnExport(rawId),fullSteps=snapshot.exported.steps}else snapshot={exported:{steps:delta.steps,branch:turn.exportBranch}},baseInputs=turn.exportBaseInputs||0}else if(isUncachedHugeTranscript(rawId)){if(retireIfIdle())return;refreshTurnExportAsync(rawId,turn,"autonomous",snap=>{!stopped&&!archived.has(rawId)&&autonomousTurns.get(toPersonaId(rawId))===turn&&pollAutonomousTurn(rawId,turn,snap)});return}else snapshot=readTurnExport(rawId),fullSteps=snapshot.exported.steps}const{exported}=snapshot;if(calibrateTurnLive(rawId,turn,exported),permissionAsks.get(rawId)?.size)return;const now=Date.now(),missed=missedWake(rawId,now);if(!missed&&turn.observedMissed?.skip&&turn.observedMissed.observed){const{after}=turn.observedMissed.observed;turn.observedMissed={after,skip:0,observed:{after,remaining:0}}}const cursor2=missed??(turn.observedMissed?.observed?turn.observedMissed:turn.wakeCursor),native=readConversationStates().get(rawId),plannerRunning=s=>!s?.killed&&s?.status==="CASCADE_RUN_STATUS_RUNNING";if(native&&!plannerRunning(native)&&native.step_count>turn.exportedBaseMax&&fullSteps){const steps=fullSteps,first=steps.findIndex((step,index)=>(step.step_index??index)>turn.exportedBaseMax);if(first>=0&&native.step_count>maxStepIndex(steps)){const{after,skip,pending}=cursor2;reconcilePendingInput(rawId,pending,exported);let remaining=skip,prior=pending;const wake=steps.findIndex((step,index)=>step.type!=="SYSTEM_MESSAGE"||(step.step_index??index)<=after||prior&&!pendingReplaced(rawId,prior,{...exported,steps:steps.slice(0,index)})?!1:(prior&&prior.seq===unexportedTurns.get(rawId)?.seq&&unexportedTurns.delete(rawId),prior=void 0,remaining--===0?!0:(cursor2.observed={after:step.step_index??index,remaining},turn.observedMissed=cursor2,!1)));let resumed=wake>=0?Math.max(first,wake+1):-1;if(wake<0&&!skip&&!cursor2.observed){if(!pending)resumed=first;else if(pending.hasReply&&turn.streamingText.trim()){let inputs=0;for(let i=0;i<steps.length-1;i++){const step=steps[i];if(explicitInput(step)&&inputs++,i>=first&&inputs===pending.inputCount&&step.type==="PLANNER_RESPONSE"&&step.status==="DONE"&&!step.tool_calls?.length&&step.content?.trim()===pending.replyText.trim()){resumed=i+1;break}}resumed>=0&&steps.slice(resumed).some(explicitInput)&&(resumed=-1)}}if(resumed>=0&&autonomousExported(turn,steps.slice(resumed))){wake<0&&(rememberObservedWake(brainDirOf(rawId),steps,resumed),pending&&pending.seq===unexportedTurns.get(rawId)?.seq&&unexportedTurns.delete(rawId)),missedWakes.delete(rawId),rememberWakeEnd(rawId,steps),retireAutonomousTurn(rawId,void 0,!0);return}}}if(syncLiveWake(rawId,toPersonaId(rawId),turn,!1,snapshot,baseInputs),now-turn.lastUpdate>=autonomousIdleMs){if(!plannerRunning(native)){const next=missed??turn.wakeCursor,{observed}=cursor2;missedWakes.set(rawId,{after:observed?.after??next.after,pending:observed?void 0:next.pending,skip:(missed?observed?.remaining??missed.skip:0)+1,expiresAt:now+exportSettleTimeoutMs,toolIds:[...turn.liveToolsById.keys()]})}retireAutonomousTurn(rawId,native)}}function matchesReply(text,step){const want2=typeof text=="string"?text.trim():"",got=typeof step?.content=="string"?step.content.trim():"";if(!want2||!got)return!1;if(got===want2)return!0;if(!step.truncated_fields?.includes("content"))return!1;const parts=step.content.split(/<truncated \d+ bytes>/);return parts.length===2&&want2.startsWith(parts[0].trimEnd())&&want2.endsWith(parts[1].trimStart())}
+if(activeTurns.has(pid)||rewinding.has(pid)||forking.has(pid)||cancelling.has(rawId)||!sessionCwds.has(rawId))return;const now=Date.now();let turn=autonomousTurns.get(pid);const missed=missedWake(rawId,now);if(toolCallId&&missed?.toolIds.includes(toolCallId)&&(missed.skip--,missed.toolIds=[],delete missed.observed),!turn){if(!start2)return;turn={seq:nextTurnSeq++,streamingText:"",acp},prepareLiveTurn(rawId,turn),wakeEnds.delete(rawId),turn.historySeq=turn.seq;const{base,steps,...pending}=unexportedTurns.get(rawId)??{},lastBase=turn.priorPending.at(-1)??turn.base.steps.at(-1);turn.wakeCursor={after:turn.exportedBaseMax,skip:0,pending:turn.priorPending.length?pending:void 0},turn.wakeGap=!isSysStep(lastBase),pushWake(turn,turn.startedIso),settledTurns.delete(rawId),noCutChecks.delete(rawId),deleteListedTranscript(rawId),workerBgCache.delete(rawId),deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId),writePrivate(brainDirOf(rawId),TURN_COMPLETION,""),autonomousTurns.set(pid,turn),installCarriedRollingTail(rawId,pid,turn,sentMsgVersionOf(rawId)),installCarriedNavHighlight(rawId,pid,turn,sentMsgVersionOf(rawId)),lastPushedSeq.has(pid)||lastPushedSeq.set(pid,0),syncTranscriptAppend(rawId),clearStaleWorking(rawId),turn.ownerMarked=markLiveOwner(rawId,turn.acp?.proc?.pid),promptFailures.delete(rawId),rt.sessionsChanged(0),turn.pollTimer=setInterval(()=>pollAutonomousTurn(rawId,turn),exportPollMs),turn.pollTimer.unref?.()}return turn.lastUpdate=now,turn}function isUncachedHugeTranscript(rawId){const ver=transcriptVersion(brainDirOf(rawId),!0);return!!(ver&&!hasCachedTranscript(ver.target)&&ver.size>HUGE_TRANSCRIPT_READ_BYTES)}function refreshTurnExportAsync(rawId,turn,key,onDone){if(stopped||archived.has(rawId)||!turn)return;if(onDone){turn._exportRefreshWaiters??=new Map;turn._exportRefreshWaiters.set(key||onDone,onDone)}if(turn.exportRefreshFlight)return;const bDir=brainDirOf(rawId),pid=toPersonaId(rawId),p=readTranscriptAsync(bDir,!0,{priority:"normal"}).then(raw=>{if(stopped||archived.has(rawId)||liveTurnOf(pid)!==turn){turn._exportRefreshWaiters?.clear();return}if(!turn.exportCursor&&!turn.priorPending?.length&&!nativeCuts.has(rawId)&&!promptRetriesFor(rawId)&&!promptNoticesFor(rawId)&&!forkSeeds.has(rawId)&&Number.isInteger(turn.exportedBaseMax)){const baseLen=turn.base?.steps?.length??0;if(raw.steps.length>=baseLen&&(baseLen===0?turn.exportedBaseMax===-1:raw.steps[baseLen-1]?.step_index===turn.exportedBaseMax)){const deltaCount=raw.steps.length-baseLen,rawCursor=captureTranscriptCursor(raw,deltaCount,Math.max(MAX_ROLLING_WINDOW_BYTES,stepsWeightRange(raw.steps,baseLen)+64*1024));rawCursor&&!rawCursor.trailingSteps.length&&rawCursor.windowStartIndex===baseLen&&(turn.exportCursor=rawCursor,turn.exportDeltaSteps=null)}}const snap={raw,exported:exportedTranscriptOf(rawId,raw)},waiters=turn._exportRefreshWaiters?[...turn._exportRefreshWaiters.values()]:[];reconcileTurnInput(rawId,turn,snap.exported);turn._exportRefreshWaiters?.clear();for(const fn of waiters)try{fn(snap)}catch{}}).catch(()=>{turn._exportRefreshWaiters?.clear()}).finally(()=>{turn.exportRefreshFlight===p&&(turn.exportRefreshFlight=null)});turn.exportRefreshFlight=p}function pollAutonomousTurn(rawId,turn,snapshotOverride){let snapshot=snapshotOverride,baseInputs=0,fullSteps=snapshot?.exported?.steps;const retireIfIdle=()=>{if(permissionAsks.get(rawId)?.size)return!1;const now0=Date.now();if(now0-turn.lastUpdate<autonomousIdleMs)return!1;const native0=readConversationStates().get(rawId),plannerRunning0=s=>!s?.killed&&s?.status==="CASCADE_RUN_STATUS_RUNNING";if(!plannerRunning0(native0)){const missed0=missedWake(rawId,now0),cursor0=missed0??(turn.observedMissed?.observed?turn.observedMissed:turn.wakeCursor),next0=missed0??turn.wakeCursor,{observed:obs0}=cursor0;missedWakes.set(rawId,{after:obs0?.after??next0.after,pending:obs0?void 0:next0.pending,skip:(missed0?obs0?.remaining??missed0.skip:0)+1,expiresAt:now0+exportSettleTimeoutMs,toolIds:[...turn.liveToolsById.keys()]})}retireAutonomousTurn(rawId,native0);return!0};if(!snapshot){const delta=turn.liveSteps.length?pollTurnExportDeltaSync(rawId,turn):null;if(delta){const nativeNow=readConversationStates().get(rawId),plannerRunningNow=s=>!s?.killed&&s?.status==="CASCADE_RUN_STATUS_RUNNING";if(nativeNow&&!plannerRunningNow(nativeNow)&&nativeNow.step_count>turn.exportedBaseMax&&delta.steps.length>0){if(!turn.priorPending?.length){const combined=[...turn.base.steps,...delta.steps];snapshot={exported:{steps:combined,branch:turn.exportBranch,history:turn.base.history}},fullSteps=combined}else if(isUncachedHugeTranscript(rawId)){if(retireIfIdle())return;refreshTurnExportAsync(rawId,turn,"autonomous",snap=>{!stopped&&!archived.has(rawId)&&autonomousTurns.get(toPersonaId(rawId))===turn&&pollAutonomousTurn(rawId,turn,snap)});return}else snapshot=readTurnExport(rawId),fullSteps=snapshot.exported.steps}else snapshot={exported:{steps:delta.steps,branch:turn.exportBranch}},baseInputs=turn.exportBaseInputs||0}else if(isUncachedHugeTranscript(rawId)){if(retireIfIdle())return;refreshTurnExportAsync(rawId,turn,"autonomous",snap=>{!stopped&&!archived.has(rawId)&&autonomousTurns.get(toPersonaId(rawId))===turn&&pollAutonomousTurn(rawId,turn,snap)});return}else snapshot=readTurnExport(rawId),fullSteps=snapshot.exported.steps}const{exported}=snapshot;if(calibrateTurnLive(rawId,turn,exported),permissionAsks.get(rawId)?.size)return;const now=Date.now(),missed=missedWake(rawId,now);if(!missed&&turn.observedMissed?.skip&&turn.observedMissed.observed){const{after}=turn.observedMissed.observed;turn.observedMissed={after,skip:0,observed:{after,remaining:0}}}const cursor2=missed??(turn.observedMissed?.observed?turn.observedMissed:turn.wakeCursor),native=readConversationStates().get(rawId),plannerRunning=s=>!s?.killed&&s?.status==="CASCADE_RUN_STATUS_RUNNING";if(native&&!plannerRunning(native)&&native.step_count>turn.exportedBaseMax&&fullSteps){const steps=fullSteps,first=steps.findIndex((step,index)=>(step.step_index??index)>turn.exportedBaseMax);if(first>=0&&native.step_count>maxStepIndex(steps)){const{after,skip,pending}=cursor2;reconcilePendingInput(rawId,pending,exported);let remaining=skip,prior=pending;const wake=steps.findIndex((step,index)=>step.type!=="SYSTEM_MESSAGE"||(step.step_index??index)<=after||prior&&!pendingReplaced(rawId,prior,{...exported,steps:steps.slice(0,index)})?!1:(prior&&prior.seq===unexportedTurns.get(rawId)?.seq&&unexportedTurns.delete(rawId),prior=void 0,remaining--===0?!0:(cursor2.observed={after:step.step_index??index,remaining},turn.observedMissed=cursor2,!1)));let resumed=wake>=0?Math.max(first,wake+1):-1;if(wake<0&&!skip&&!cursor2.observed){if(!pending)resumed=first;else if(pending.hasReply&&turn.streamingText.trim()){let inputs=0;for(let i=0;i<steps.length-1;i++){const step=steps[i];if(explicitInput(step)&&inputs++,i>=first&&inputs===pending.inputCount&&step.type==="PLANNER_RESPONSE"&&step.status==="DONE"&&!step.tool_calls?.length&&step.content?.trim()===pending.replyText.trim()){resumed=i+1;break}}resumed>=0&&steps.slice(resumed).some(explicitInput)&&(resumed=-1)}}if(resumed>=0&&autonomousExported(turn,steps.slice(resumed))){wake<0&&(rememberObservedWake(brainDirOf(rawId),steps,resumed),pending&&pending.seq===unexportedTurns.get(rawId)?.seq&&unexportedTurns.delete(rawId)),missedWakes.delete(rawId),rememberWakeEnd(rawId,steps),retireAutonomousTurn(rawId,void 0,!0);return}}}if(syncLiveWake(rawId,toPersonaId(rawId),turn,!1,snapshot,baseInputs),now-turn.lastUpdate>=autonomousIdleMs){if(!plannerRunning(native)){const next=missed??turn.wakeCursor,{observed}=cursor2;missedWakes.set(rawId,{after:observed?.after??next.after,pending:observed?void 0:next.pending,skip:(missed?observed?.remaining??missed.skip:0)+1,expiresAt:now+exportSettleTimeoutMs,toolIds:[...turn.liveToolsById.keys()]})}retireAutonomousTurn(rawId,native)}}function matchesReply(text,step){const want2=typeof text=="string"?text.trim():"",got=typeof step?.content=="string"?step.content.trim():"";if(!want2||!got)return!1;if(got===want2)return!0;if(!step.truncated_fields?.includes("content"))return!1;const parts=step.content.split(/<truncated \d+ bytes>/);return parts.length===2&&want2.startsWith(parts[0].trimEnd())&&want2.endsWith(parts[1].trimStart())}
 function pollTurnExportDeltaSync(rawId,turn){if(!turn?.exportCursor||nativeCuts.has(rawId)||promptRetriesFor(rawId)||promptNoticesFor(rawId)||forkSeeds.has(rawId))return null;const bDir=brainDirOf(rawId),ver=transcriptVersion(bDir,!0);if(hasCachedTranscript(ver?.target))return null;const delta=readTranscriptDeltaSync(bDir,!0,turn.exportCursor);if(delta.kind==="fallback")return turn.exportCursor=turn.exportDeltaSteps=null;turn.exportCursor=delta.cursor;const steps=delta.kind==="delta"?turn.exportDeltaSteps=delta.allWindowSteps:turn.exportDeltaSteps??=delta.cursor.trailingSteps.length?[...delta.cursor.windowSteps,...delta.cursor.trailingSteps]:delta.cursor.windowSteps;return{kind:delta.kind,steps}}
 function publishSteeredInput(pid,turn,exportedInput,previousReply){const{input}=turn.deferredSteers[0];if(comparableInput(cleanUserText(exportedInput.content||""))!==comparableInput(input.content))return!1;const streamed=previousReply&&!turn.liveTextCommitted&&turn.streamingText.trimStart();if(streamed){const reply=previousReply.content.trim();if(reply!==streamed&&reply.startsWith(streamed))return!1;const hasPrefix=streamed.startsWith(reply);if(hasPrefix||replyMatchesStep(previousReply,streamed.trim())){const rest=hasPrefix?streamed.slice(reply.length):"";rest.trim()&&(turn.streamingText=reply),commitLiveText(pid,turn),turn.streamingText=rest,rest.trim()&&(turn.liveTextCommitted=turn.newMessage=!1,rt.stream(pid,cleanAssistantText(rest,!0)))}}return turn.deferredSteers.shift(),appendLiveInput(turn,input),!0}
 function readTurnExport(rawId){const raw=readTranscript(brainDirOf(rawId),!0);return{raw,exported:exportedTranscriptOf(rawId,raw)}}
@@ -5058,6 +5213,8 @@ function reconcileBackgroundLiveTools(rawId,turn,exported,steps=exported?.steps)
 function calibrateTurnLive(rawId,turn,exported){if(!turn?.live||turn.live.closed||!Number.isInteger(turn.exportedBaseMax))return;try{let steps=exported?.steps;if(!steps&&turn.liveSteps?.length>0){const delta=pollTurnExportDeltaSync(rawId,turn);delta&&(steps=delta.steps)}if(!steps){if(isUncachedHugeTranscript(rawId)){refreshTurnExportAsync(rawId,turn);return}steps=exportedTranscriptOf(rawId).steps}reconcileBackgroundLiveTools(rawId,turn,exported,steps);if(turn.calibratedSteps?.deref()===steps)return;turn.calibratedSteps=new WeakRef(steps),turn.live.retry(turnRetryFromSteps(steps,turn.exportedBaseMax));const total=turnOutputTokensFromSteps(steps,turn.exportedBaseMax);total>0&&turn.live.calibrate(total)}catch{}}
 function captureCarriedRollingTail(rawId,turn,baseRaw,base,priorPending,rawCursor){const entry=turn._preStartTail??rollingTails.get(rawId);turn._preStartTail=void 0;if(!entry||entry.live||!entry.cursor||!entry.endState||entry.sentMsgVersion!==sentMsgVersionOf(rawId)||priorPending.length||nativeCuts.has(rawId)||promptRetriesFor(rawId)||promptNoticesFor(rawId)||modeNotices.has(rawId)||forkSeeds.has(rawId)||base.history!==entry.exportedHistory||base.steps.length!==entry.meta?.count||entry.compact!==!!baseRaw.compact)return null;const ver=transcriptVersion(brainDirOf(rawId),!0);if(!ver||entry.cursor.target!==ver.target||entry.cursor.fileMeta!==ver.fileMeta||entry.cursor.receiptVersion!==ver.receiptVersion||entry.cursor.byteLength!==ver.size||!entry.cursor.metaStable&&!(rawCursor&&entry.cursor.hash===rawCursor.hash))return null;if(entry.meta.count>0){const lastBase=base.steps[base.steps.length-1];if(entry.meta.lastStep?.step_index!==lastBase?.step_index||entry.meta.lastStep?.created_at!==lastBase?.created_at)return null}return{entry,sentMsgVersion:entry.sentMsgVersion}}
 function installCarriedRollingTail(rawId,pid,turn,expectedSentMsgVersion){const carried=turn._carriedTail;turn._carriedTail=void 0;if(!carried?.entry||liveOverlay(pid)!==turn||sentMsgVersionOf(rawId)!==expectedSentMsgVersion)return;const liveTr=withModeNotice(rawId,transcriptOf(rawId));if(!liveTr||liveTr.live!==turn||liveTr.immutablePrefix!==carried.entry.meta.count)return;const prev=carried.entry,base=trimTailItems(prev.items,MAX_ROLLING_TAIL_ENTRY_BYTES-4096,prev);saveRollingTail(rawId,{...base,bytes:base.bytes+4096,live:new WeakRef(turn),sentMsgVersion:expectedSentMsgVersion,history:liveTr.history,offset:liveTr.immutablePrefix,windowBaseState:prev.endState})}
+function captureCarriedNavHighlight(rawId,turn,baseRaw,base,priorPending,rawCursor){const entry=turn._preStartNav??navHighlightIndexes.get(rawId);turn._preStartNav=void 0;if(!entry||entry.live||!entry.cursor||!entry.endState||entry.sentMsgVersion!==sentMsgVersionOf(rawId)||priorPending.length||nativeCuts.has(rawId)||promptRetriesFor(rawId)||promptNoticesFor(rawId)||modeNotices.has(rawId)||forkSeeds.has(rawId)||base.history!==entry.exportedHistory||base.steps.length!==entry.meta?.count||entry.compact!==!!baseRaw.compact)return null;const ver=transcriptVersion(brainDirOf(rawId),!0);if(!ver||entry.cursor.target!==ver.target||entry.cursor.fileMeta!==ver.fileMeta||entry.cursor.receiptVersion!==ver.receiptVersion||entry.cursor.byteLength!==ver.size||!entry.cursor.metaStable&&!(rawCursor&&entry.cursor.hash===rawCursor.hash))return null;if(entry.meta.count>0){const lastBase=base.steps[base.steps.length-1];if(entry.meta.lastStep?.step_index!==lastBase?.step_index||entry.meta.lastStep?.created_at!==lastBase?.created_at)return null}const diskCursor=rawCursor&&!rawCursor.trailingSteps.length&&rawCursor.windowStartIndex===entry.meta.count?rawCursor:null;return{entry,sentMsgVersion:entry.sentMsgVersion,diskCursor}}
+function installCarriedNavHighlight(rawId,pid,turn,expectedSentMsgVersion){const carried=turn._carriedNav;turn._carriedNav=void 0;if(!carried?.entry||liveOverlay(pid)!==turn||sentMsgVersionOf(rawId)!==expectedSentMsgVersion)return;const liveTr=withModeNotice(rawId,transcriptOf(rawId));if(!liveTr||liveTr.live!==turn||liveTr.immutablePrefix!==carried.entry.meta.count)return;const prev=carried.entry,flat=flattenNavHighlightEntry(prev),diskCursor=carried.diskCursor;saveNavHighlightIndex(rawId,{live:new WeakRef(turn),sentMsgVersion:expectedSentMsgVersion,history:liveTr.history,offset:liveTr.immutablePrefix,modeNotice:modeNotices.get(rawId)||null,windowBaseState:prev.endState,endState:prev.endState,baseEvents:flat.events,baseAnswers:flat.answers,baseRelevantToolUseIds:flat.relevantToolUseIds,baseItemSeqById:flat.itemSeqById,baseToolUseById:flat.toolUseById,baseTurnAnswers:flat.turnAnswers,baseBytes:flat.bytes,baseToSeq:prev.toSeq,cursor:diskCursor,verified:diskCursor?diskCursor.unverifiedAppends===0:!1,revisionRecord:prev.revisionRecord,windowEvents:[],windowAnswers:[],windowRelevantToolUseIds:new Set,windowItemSeqById:new Map,windowToolUseById:new Map,windowReplacesPriorNarration:!1,endTurnAnswers:flat.turnAnswers,windowBytes:0,windowBaseMeta:prev.meta,meta:prev.meta,toSeq:prev.toSeq,branch:prev.branch,revision:prev.revision,compact:prev.compact,exportedHistory:prev.exportedHistory,sourceRevision:prev.sourceRevision,bytes:4096+flat.bytes})}
 // Where an autonomous wake's own steps begin. A wake is noticed from its first update, but Antigravity can already
 // have written some or all of its answer by then. Those steps must be cut from the history baseline: counted as
 // history, the runtime waits for steps that never come and shows working until the idle limit. The boundary is the
@@ -5073,7 +5230,7 @@ function wakeStart(rawId,{steps,history}){
 }
 function stepStamp(step){return `${step.step_index}|${step.created_at}`}
 function rememberWakeEnd(rawId,steps){const last=lastRelevantStep(steps);if(last&&completedReply(last))putLru(wakeEnds,rawId,stepStamp(last),512)}
-function prepareLiveTurn(rawId,turn){turn.releaseTranscript=protectActiveTranscript(brainDirOf(rawId));const baseRaw=readTranscript(brainDirOf(rawId),!0);let base=exportedTranscriptOf(rawId,baseRaw);const wakeAt=turn.userText===void 0?wakeStart(rawId,base):base.steps.length,wakeEarly=wakeAt<base.steps.length;if(wakeEarly){base={...base,steps:base.steps.slice(0,wakeAt)};const projection=projections.get(rawId);if(projection&&projection.lastFull!==void 0){projection.token=projection.next??newToken(),projection.next=void 0,projection.rotateReason="wake-steps-shown",projection.rotateDetail="",projectionHandoffs.delete(rawId);writePrivate(brainDirOf(rawId),HISTORY_EPOCH,projection.token)&&(projection.file=projection.token)}}const curMax=maxStepIndex(base.steps),previous=promptFailures.get(rawId);turn.previousDeadline=previous?.deadlineIndex!==void 0&&previous.input===inputKey(rawId,base)&&!completedReply(lastRelevantStep(base.steps,previous.deadlineIndex-1)??{});let pending=unexportedTurns.get(rawId);pending&&pendingReplaced(rawId,pending,base,curMax)&&(unexportedTurns.delete(rawId),pending=void 0);const priorPending=pending?.steps??[],rawCursor=!wakeEarly&&!nativeCuts.has(rawId)&&!promptRetriesFor(rawId)&&!promptNoticesFor(rawId)&&!forkSeeds.has(rawId)?captureTranscriptCursor(baseRaw,0,0):null;turn._carriedTail=captureCarriedRollingTail(rawId,turn,baseRaw,base,priorPending,rawCursor);const baseMax=maxStepIndex([...base.steps,...priorPending]);turn.base=priorPending.length?pending.base:base,Object.assign(turn,captureTurnInputCursor(base,curMax,pending?.inputCount)),turn.priorPending=priorPending;
+function prepareLiveTurn(rawId,turn){turn.releaseTranscript=protectActiveTranscript(brainDirOf(rawId));const baseRaw=readTranscript(brainDirOf(rawId),!0);let base=exportedTranscriptOf(rawId,baseRaw);const wakeAt=turn.userText===void 0?wakeStart(rawId,base):base.steps.length,wakeEarly=wakeAt<base.steps.length;if(wakeEarly){base={...base,steps:base.steps.slice(0,wakeAt)};const projection=projections.get(rawId);if(projection&&projection.lastFull!==void 0){projection.token=projection.next??newToken(),projection.next=void 0,projection.rotateReason="wake-steps-shown",projection.rotateDetail="",projectionHandoffs.delete(rawId);writePrivate(brainDirOf(rawId),HISTORY_EPOCH,projection.token)&&(projection.file=projection.token)}}const curMax=maxStepIndex(base.steps),previous=promptFailures.get(rawId);turn.previousDeadline=previous?.deadlineIndex!==void 0&&previous.input===inputKey(rawId,base)&&!completedReply(lastRelevantStep(base.steps,previous.deadlineIndex-1)??{});let pending=unexportedTurns.get(rawId);pending&&pendingReplaced(rawId,pending,base,curMax)&&(unexportedTurns.delete(rawId),pending=void 0);const priorPending=pending?.steps??[],rawCursor=!wakeEarly&&!nativeCuts.has(rawId)&&!promptRetriesFor(rawId)&&!promptNoticesFor(rawId)&&!forkSeeds.has(rawId)?captureTranscriptCursor(baseRaw,0,0):null;turn._carriedTail=captureCarriedRollingTail(rawId,turn,baseRaw,base,priorPending,rawCursor);turn._carriedNav=captureCarriedNavHighlight(rawId,turn,baseRaw,base,priorPending,rawCursor);const baseMax=maxStepIndex([...base.steps,...priorPending]);turn.base=priorPending.length?pending.base:base,Object.assign(turn,captureTurnInputCursor(base,curMax,pending?.inputCount)),turn.priorPending=priorPending;
   const bg = backgroundTasks(rawId, base.steps);
   turn.hadBackground = bg.running.length > 0;
   if (turn.compaction && !turn.hadBackground) {
@@ -5126,7 +5283,7 @@ function trackTurnLive(pid,startedAtMs){return createTurnLiveTracker({startedAtM
 function markForeground(rawId,pid,turn,at=workClock(),work=!0){if(turn.foregroundAt===void 0||turn.cancelled)return;const effects=markForegroundActivity(turn,at,work);turn.workProbed=!1,applyCycleEffects(rawId,pid,turn,effects)}
 function liveUserInput(content,clientMsgId,createdAt,images){return{type:"USER_INPUT",source:"USER_EXPLICIT",status:"DONE",created_at:createdAt,content,client_msg_id:clientMsgId,...images.length?{media:images.map(({mimeType,data})=>({mime_type:mimeType,data}))}:{}}}
 function appendLiveInput(turn,input){turn.activeThoughtStep=turn.liveStep=null;turn.pendingThought="";input.step_index=turn.nextStepIndex++;turn.liveSteps.push(input)}
-function finishSteerInputs(rawId,pid,turn){if(!turn.deferredSteers?.length)return!1;syncLiveWake(rawId,pid,turn);if(!turn.deferredSteers.length)return!1;commitLiveText(pid,turn);for(const{input}of turn.deferredSteers)appendLiveInput(turn,input);return!0}function clearSessionReadFlights(rawId){for(const k of itemsFlights.keys())k.startsWith(`${rawId}:`)&&itemsFlights.delete(k);for(const k of prepareFlights.keys())k.startsWith(`${rawId}:`)&&prepareFlights.delete(k);cursorFlights.delete(rawId),deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId)}function beginLiveTurn(rawId,pid,turn,images){missedWakes.delete(rawId),clearExportPoll(rawId),!turn.startedIso&&prepareLiveTurn(rawId,turn);let bumpedSent=!1,evictedOwnSent=!1;if((turn.userText||images.length)&&(appendLiveInput(turn,liveUserInput(turn.userText,turn.clientMsgId,turn.startedIso,images)),turn.clientMsgId)){for(sentMsgIds.set(`${rawId}:${turn.inputCount}`,{text:comparableInput(turn.userText),clientMsgId:turn.clientMsgId});sentMsgIds.size>512;){const oldest=sentMsgIds.keys().next().value;oldest.startsWith(`${rawId}:`)&&(evictedOwnSent=!0),sentMsgIds.delete(oldest)}bumpSentMsgVersion(rawId),bumpedSent=!0}evictedOwnSent&&(turn._carriedTail=void 0);const expectedSentVer=turn._carriedTail?turn._carriedTail.sentMsgVersion+(bumpedSent?1:0):-1;promptFailures.delete(rawId),promptTurns.set(pid,turn),clearSessionReadFlights(rawId),expectedSentVer>=0&&installCarriedRollingTail(rawId,pid,turn,expectedSentVer),rt.streamEnd(pid),syncTranscriptAppend(rawId),rt.sessionsChanged(0)}
+function finishSteerInputs(rawId,pid,turn){if(!turn.deferredSteers?.length)return!1;syncLiveWake(rawId,pid,turn);if(!turn.deferredSteers.length)return!1;commitLiveText(pid,turn);for(const{input}of turn.deferredSteers)appendLiveInput(turn,input);return!0}function clearSessionReadFlights(rawId){for(const k of itemsFlights.keys())k.startsWith(`${rawId}:`)&&itemsFlights.delete(k);for(const k of prepareFlights.keys())k.startsWith(`${rawId}:`)&&prepareFlights.delete(k);cursorFlights.delete(rawId),deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId)}function beginLiveTurn(rawId,pid,turn,images){missedWakes.delete(rawId),clearExportPoll(rawId),!turn.startedIso&&prepareLiveTurn(rawId,turn);let bumpedSent=!1,evictedOwnSent=!1;if((turn.userText||images.length)&&(appendLiveInput(turn,liveUserInput(turn.userText,turn.clientMsgId,turn.startedIso,images)),turn.clientMsgId)){for(sentMsgIds.set(`${rawId}:${turn.inputCount}`,{text:comparableInput(turn.userText),clientMsgId:turn.clientMsgId});sentMsgIds.size>512;){const oldest=sentMsgIds.keys().next().value;oldest.startsWith(`${rawId}:`)&&(evictedOwnSent=!0),sentMsgIds.delete(oldest)}bumpSentMsgVersion(rawId),bumpedSent=!0}evictedOwnSent&&(turn._carriedTail=void 0,turn._carriedNav=void 0);const expectedSentVer=turn._carriedTail?turn._carriedTail.sentMsgVersion+(bumpedSent?1:0):-1,expectedNavSentVer=turn._carriedNav?turn._carriedNav.sentMsgVersion+(bumpedSent?1:0):-1;promptFailures.delete(rawId),promptTurns.set(pid,turn),clearSessionReadFlights(rawId),expectedSentVer>=0&&installCarriedRollingTail(rawId,pid,turn,expectedSentVer),expectedNavSentVer>=0&&installCarriedNavHighlight(rawId,pid,turn,expectedNavSentVer),rt.streamEnd(pid),syncTranscriptAppend(rawId),rt.sessionsChanged(0)}
   function promptRetriesFor(rawId) {
     const existing = promptRetries.get(rawId);
     if (existing) return existing;
@@ -5480,7 +5637,7 @@ const turn={pin,seq:nextTurnSeq++,historySeq:void 0,userText,compaction,clientMs
 if (!continuation) {
 const cur=isAsst?assistantAcps.get(rawId):void 0;runner.acp=void 0,runner.nativePrompt=void 0,runner.activeIsAsst=isAsst,runner.activePolicy=nextPolicy,runner.activeEnvKey=isAsst?envKey(desiredEnv(cur,cleanEnv(params.env),entry.envSeq)??cur?.assistantEnv):"",runner.activeChannelKey=params.channel?normalizeChannel(params.channel,providerEnv,agyDir).key:(isAsst?cur?.channelSpec?.key:acpPool.sessionPools.has(rawId)?acpOf(rawId)?.channelSpec?.key:void 0)||(personaSessions.get(rawId)?.channel?savedChannelKey(rawId):defaultChannel.key),runner.activeGuest=!1,runner.activeInbox=!1,runner.activeGuestPolicyKey="",runner.activeInboxPolicyKey="",runner.heldSince=void 0,runner.activeModel=params.model||sessionModels.get(rawId)||readStoredModel(rawId)||configuredModel()||"",runner.activeMode=params.mode||effectiveModeOf(rawId),runner.activeEffort=params.effort||readStoredMode(rawId)?.effort||"";try{const g=wantGuestOf(rawId,params.guest_policy,params.origin),i=!g&&(params.origin!==void 0?params.origin===INBOX_ORIGIN:isInboxSession(rawId));runner.activeGuest=g,runner.activeInbox=i,g&&(runner.activeGuestPolicyKey=JSON.stringify(normalizeGuestPolicy(params.guest_policy??guestSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.guest_policy))),i&&(runner.activeInboxPolicyKey=JSON.stringify(normalizeInboxPolicy(params.inbox_policy??inboxSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.inbox_policy,agyDir,home)))}catch{}try{runner.activeOrchestrator=validateOrchestratorParam(params.orchestrator)}catch{runner.activeOrchestrator={planner:"",executor:""}}
 }
-let wasCancelled=!1;const prevAcp=isAsst?assistantAcps.get(rawId):void 0,prevPoolKey=isAsst?void 0:acpPool.sessionPools.get(rawId),savedCh=(personaSessions.get(rawId)??personaSessionStore.read(rawId))?.channel,migratingNative=!continuation&&params.channel?.migrate===!0&&savedCh?.id===defaultChannel.id&&savedCh.auth_mode!==defaultChannel.authMode;try{const isCompact=!!turn.compaction;let prepared=!1,earlyPrepared=!1,compactPrompted=!1,compactErr="";const startLive=()=>{cancelling.delete(rawId),clearStaleWorking(rawId),completedTurns.delete(pid),settledTurns.delete(rawId),noCutChecks.delete(rawId),deleteListedTranscript(rawId),workerBgCache.delete(rawId);if(!turn._carriedTail){const prevTail=rollingTails.get(rawId);prevTail&&!prevTail.live&&prevTail.cursor&&prevTail.endState&&(turn._preStartTail=prevTail)}deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId),writePrivate(brainDirOf(rawId),TURN_COMPLETION,""),beginLiveTurn(rawId,pid,turn,blocks.filter(block=>block.type==="image"))};let acp = continuation?.acp;
+let wasCancelled=!1;const prevAcp=isAsst?assistantAcps.get(rawId):void 0,prevPoolKey=isAsst?void 0:acpPool.sessionPools.get(rawId),savedCh=(personaSessions.get(rawId)??personaSessionStore.read(rawId))?.channel,migratingNative=!continuation&&params.channel?.migrate===!0&&savedCh?.id===defaultChannel.id&&savedCh.auth_mode!==defaultChannel.authMode;try{const isCompact=!!turn.compaction;let prepared=!1,earlyPrepared=!1,compactPrompted=!1,compactErr="";const startLive=()=>{cancelling.delete(rawId),clearStaleWorking(rawId),completedTurns.delete(pid),settledTurns.delete(rawId),noCutChecks.delete(rawId),deleteListedTranscript(rawId),workerBgCache.delete(rawId);if(!turn._carriedTail){const prevTail=rollingTails.get(rawId);prevTail&&!prevTail.live&&prevTail.cursor&&prevTail.endState&&(turn._preStartTail=prevTail)}if(!turn._carriedNav){const prevNav=navHighlightIndexes.get(rawId);prevNav&&!prevNav.live&&prevNav.cursor&&prevNav.endState&&(turn._preStartNav=prevNav)}deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId),writePrivate(brainDirOf(rawId),TURN_COMPLETION,""),beginLiveTurn(rawId,pid,turn,blocks.filter(block=>block.type==="image"))};let acp = continuation?.acp;
 const rollbackMigrate=()=>{if(!migratingNative||prepared||!acp)return;if(acp.isAsst){if(acp!==prevAcp&&assistantAcps.get(rawId)===acp)return retireAssistantAcp(acp,void 0,"migrate_failed")}else if(acp.poolKey!==prevPoolKey&&acpPool.sessionPools.get(rawId)===acp.poolKey)prevPoolKey?acpPool.sessionPools.set(rawId,prevPoolKey):acpPool.sessionPools.delete(rawId)};
 try {
 if (!acp) {

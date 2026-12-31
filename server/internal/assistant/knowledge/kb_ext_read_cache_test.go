@@ -291,13 +291,13 @@ func TestKBExtReadCacheByteBoundEvictsLRU(t *testing.T) {
 	k2 := kbExtReadKey{dir: "/d", method: "kb.list", reader: "e", params: "p=2"}
 	k3 := kbExtReadKey{dir: "/d", method: "kb.list", reader: "e", params: "p=3"}
 
-	r.put(k1, 1, now.Add(time.Minute), 500, "v1")
-	r.put(k2, 1, now.Add(time.Minute), 500, "v2")
+	r.put(k1, 1, 0, now.Add(time.Minute), 500, "v1")
+	r.put(k2, 1, 0, now.Add(time.Minute), 500, "v2")
 	// Touch k1 so k2 becomes least-recently-used.
-	if v, ok := r.get(k1, 1, now); !ok || v != "v1" {
+	if v, ok := r.get(k1, 1, 0, now); !ok || v != "v1" {
 		t.Fatalf("k1 hit = %v, %v", v, ok)
 	}
-	r.put(k3, 1, now.Add(time.Minute), 500, "v3")
+	r.put(k3, 1, 0, now.Add(time.Minute), 500, "v3")
 
 	r.mu.Lock()
 	retained := r.bytes
@@ -305,13 +305,13 @@ func TestKBExtReadCacheByteBoundEvictsLRU(t *testing.T) {
 	if retained > r.maxBytes {
 		t.Fatalf("cache bytes %d exceeded cap %d", retained, r.maxBytes)
 	}
-	if _, ok := r.get(k2, 1, now); ok {
+	if _, ok := r.get(k2, 1, 0, now); ok {
 		t.Fatal("expected LRU entry k2 to be evicted")
 	}
-	if _, ok := r.get(k1, 1, now); !ok {
+	if _, ok := r.get(k1, 1, 0, now); !ok {
 		t.Fatal("expected MRU entry k1 to remain cached")
 	}
-	if _, ok := r.get(k3, 1, now); !ok {
+	if _, ok := r.get(k3, 1, 0, now); !ok {
 		t.Fatal("expected newly inserted entry k3 to remain cached")
 	}
 }
@@ -577,7 +577,7 @@ func TestKBGetRetainsOnlyChargedJSONAndExpiresWhileIdle(t *testing.T) {
 		}
 		want := costKBGetCached(shared) + int64(len(key.method)+len(key.params))
 		r.maxBytes = want - 1
-		r.put(key, 1, time.Now().Add(kbExtReadCacheTTL), costKBGetCached(shared), shared)
+		r.put(key, 1, 0, time.Now().Add(kbExtReadCacheTTL), costKBGetCached(shared), shared)
 		r.mu.Lock()
 		count := len(r.entries)
 		r.mu.Unlock()
@@ -585,7 +585,7 @@ func TestKBGetRetainsOnlyChargedJSONAndExpiresWhileIdle(t *testing.T) {
 			t.Fatal("oversized buffer admitted")
 		}
 		r.maxBytes = want
-		r.put(key, 1, time.Now().Add(kbExtReadCacheTTL), costKBGetCached(shared), shared)
+		r.put(key, 1, 0, time.Now().Add(kbExtReadCacheTTL), costKBGetCached(shared), shared)
 		r.mu.Lock()
 		entry := r.entries[key]
 		retained := r.bytes == want && entry != nil && entry.value == shared
@@ -610,7 +610,7 @@ func TestKBExtReadCacheCloseStopsExpiryAndRejectsLateResults(t *testing.T) {
 		r := &c.extReads
 		key := kbExtReadKey{method: "kb.get", params: "notes"}
 		deadline := time.Now().Add(kbExtReadCacheTTL)
-		r.put(key, 1, deadline, 512, "original")
+		r.put(key, 1, 0, deadline, 512, "original")
 		r.mu.Lock()
 		timer := r.expiry
 		r.mu.Unlock()
@@ -626,15 +626,15 @@ func TestKBExtReadCacheCloseStopsExpiryAndRejectsLateResults(t *testing.T) {
 		}
 
 		// The old reader may still finish after the same directory reopens.
-		r.put(key, 1, deadline, 512, "late")
-		if _, ok := r.get(key, 1, time.Now()); ok {
+		r.put(key, 1, 0, deadline, 512, "late")
+		if _, ok := r.get(key, 1, 0, time.Now()); ok {
 			t.Fatal("result from the closed store was admitted")
 		}
 		next := key
 		next.epoch = r.epoch.Load()
-		r.put(next, 1, deadline, 512, "reopened")
+		r.put(next, 1, 0, deadline, 512, "reopened")
 		r.expire(key.epoch)
-		if value, ok := r.get(next, 1, time.Now()); !ok || value != "reopened" {
+		if value, ok := r.get(next, 1, 0, time.Now()); !ok || value != "reopened" {
 			t.Fatal("reopened cache did not retain its own result")
 		}
 		<-time.After(kbExtReadCacheTTL)

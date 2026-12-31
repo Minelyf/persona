@@ -444,9 +444,9 @@ func (h *Hub) assistantAppCall(ctx context.Context, from string, p assistantwire
 		}
 		out, err = h.assistantReviewsGet(ctx, from, req)
 	case assistantwire.AppSettings + " " + assistantwire.SettingsDevicePrefTargets:
-		out = h.devicePrefTargets()
+		out = h.deviceRelay.Targets()
 	case assistantwire.AppSettings + " " + assistantwire.SettingsDevicePref:
-		out, err = h.relayDevicePref(ctx, p.Params)
+		out, err = h.deviceRelay.Relay(ctx, p.Params)
 	default:
 		return nil, false, nil
 	}

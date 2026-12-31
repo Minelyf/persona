@@ -30,6 +30,45 @@ final class ShellTests: XCTestCase {
 
     @MainActor private func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
 
+    /// Opts built-in sidebar pages in for Demo Mode: all built-in sidebar pages default to hidden (#44588, #45632),
+    /// so tests exercising drawer-opened places enable them via Settings › Sidebar Pages (`-openAppearance sidebarPages`).
+    @MainActor private func enableSidebarPages(_ pageIDs: [String]) {
+        see(button("assistant-sidebar-button"), "☰", timeout: 15).tapCenter()
+        see(app.drawerSettingsButton, "设置 at the drawer's foot").tap()
+        for pageID in pageIDs {
+            let restore = button("sidebar-page-restore-\(pageID)")
+            for _ in 0..<5 where !(restore.exists && restore.isHittable) {
+                if restore.waitForExistence(timeout: 2), restore.isHittable { break }
+                app.swipeUp()
+            }
+            see(restore, "Show \(pageID) in Sidebar Pages").tap()
+            XCTAssertTrue(restore.waitForNonExistence(timeout: 5), "\(pageID) did not leave Hidden from Sidebar")
+        }
+        for _ in 0..<3 where !button("settings-close").exists {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            if back.waitForExistence(timeout: 2) { back.tap() }
+            _ = button("settings-close").waitForExistence(timeout: 2)
+        }
+        see(button("settings-close"), "设置's × after enabling sidebar pages").tap()
+        let close = app.descendants(matching: .any)["assistant-drawer-close"].firstMatch
+        if close.waitForExistence(timeout: 2) {
+            close.tap()
+            _ = close.waitForNonExistence(timeout: 5)
+        }
+    }
+
+    /// Leaves a place opened from the shell: a place's root has ☰ (`shell-place-sidebar`) and no Back (#8221),
+    /// so returning to the conversation goes through the place's drawer (`sidebar-main`).
+    @MainActor private func returnFromPlace(_ page: XCUIElement, _ what: String) {
+        for _ in 0..<3 where page.exists {
+            sleep(1) // once the push has settled (a tap during its animation can be lost)
+            see(page.buttons["shell-place-sidebar"].firstMatch, "☰ on \(what)").tap()
+            see(button("sidebar-main"), "the conversation in \(what)'s drawer").tap()
+            _ = page.waitForNonExistence(timeout: 3)
+        }
+        XCTAssertFalse(page.exists, "still on \(what) after returning via the drawer")
+    }
+
     @MainActor func testSwitchBetweenChatAndWork() {
         launch()
         see(button("shell-assistant"), "the 助手 | Agents switch", timeout: 15)
@@ -41,9 +80,7 @@ final class ShellTests: XCTestCase {
         } else {
             see(button("shell-needs-more"), "the remaining needs-you actions").tap()
             let inbox = see(app.navigationBars["收件箱"], "Inbox reached from the needs-you overflow")
-            sleep(1)
-            inbox.buttons["BackButton"].tap()
-            XCTAssertTrue(inbox.waitForNonExistence(timeout: 5), "back from the overflow's Inbox")
+            returnFromPlace(inbox, "the overflow's Inbox")
             see(button("shell-assistant"), "the switch after returning from Inbox")
         }
         let finger = ShellFinger(app)
@@ -59,21 +96,15 @@ final class ShellTests: XCTestCase {
     }
 
     @MainActor func testDrawerOpensTheInboxAndSettings() {
-        launch()
+        launch(["-openAppearance", "sidebarPages"])
+        enableSidebarPages(["inbox"])
         see(button("assistant-sidebar-button"), "☰", timeout: 15).tapCenter()
         see(button("sidebar-inbox"), "收件箱 in the drawer").tap()
-        see(app.navigationBars["收件箱"], "the inbox pushed on 助手")
-        // Back once the push has settled (a tap during the push's animation can be lost).
-        let inbox = app.navigationBars["收件箱"]
-        for _ in 0..<2 where inbox.exists {
-            sleep(1)
-            inbox.buttons["BackButton"].tap()
-            _ = inbox.waitForNonExistence(timeout: 3)
-        }
-        XCTAssertFalse(inbox.exists, "still on 收件箱 after back")
+        let inbox = see(app.navigationBars["收件箱"], "the inbox pushed on 助手")
+        returnFromPlace(inbox, "收件箱")
         see(button("assistant-sidebar-button"), "☰ again").tapCenter()
         // The drawer's hosting view names every element in it "assistant-sidebar": find Settings by its label.
-        see(app.buttons.matching(NSPredicate(format: "label == '设置'")).firstMatch, "设置 at the drawer's foot").tap()
+        see(app.drawerSettingsButton, "设置 at the drawer's foot").tap()
         see(button("settings-close"), "设置's ×").tap()
         XCTAssertTrue(button("shell-assistant").waitForExistence(timeout: 5), "back on 助手 after closing 设置")
     }
@@ -81,9 +112,10 @@ final class ShellTests: XCTestCase {
     /// Machines in the drawer: the one machines page (agents and monitoring together, docs/server/machines.md「App」), and a card
     /// opens the machine with its agents and charts on one page.
     @MainActor func testDrawerOpensMachines() {
-        launch()
+        launch(["-openAppearance", "sidebarPages"])
+        enableSidebarPages(["machines"])
         see(button("assistant-sidebar-button"), "☰", timeout: 15).tapCenter()
-        see(button("sidebar-machines"), "机器 in the drawer").tap()
+        see(button("sidebar-machines"), "资源 in the drawer").tap()
         see(app.navigationBars["资源"], "资源 pushed on 助手")
         app.showComputers()
         // The token summary repeats the name; only the machine card is a navigation button.
@@ -107,17 +139,17 @@ final class ShellTests: XCTestCase {
     }
 
     @MainActor func testDrawerRowsKeepTheirSizeWhenReentered() {
-        launch()
+        launch(["-openAppearance", "sidebarPages"])
+        enableSidebarPages(["inbox"])
         let toggle = see(button("assistant-sidebar-button"), "☰", timeout: 15)
         var heights: [CGFloat] = []
-        // From Assistant: out, push Inbox, back, out again.
+        // From Assistant: out, push Inbox, back via the place drawer, out again.
         for entry in 1...5 {
             toggle.tapCenter()
             heights.append(inboxRowHeight(entry, "from 助手"))
             button("sidebar-inbox").tap()
             let inbox = see(app.navigationBars["收件箱"], "the inbox pushed")
-            sleep(2)
-            inbox.buttons["BackButton"].tap()
+            returnFromPlace(inbox, "收件箱")
             see(toggle, "☰ again after the inbox")
         }
         // From Agents' avatar: out and closed with a tap beside it.

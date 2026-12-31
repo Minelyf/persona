@@ -22,6 +22,7 @@ import { agentsLaunchBarPlacementBinding } from "../agents/agents-launch-bar-pla
 import { WORKBENCH_REGIONS, isAdvancedItem, isAdvancedRegion } from "./interface-layout-catalog";
 import {
   applyOptimisticPlacementEdits,
+  buildReorderOps,
   buildResetRegionOps,
   buildEntryVariantOps,
   buildAdoptAndReorderOps,
@@ -95,6 +96,28 @@ describe("limit writes", () => {
 });
 
 describe("workbench catalog order", () => {
+  it("moves only the selected live control when its new position has a successor", () => {
+    const region_id = uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION);
+    const pinned = uIPlacementID(NAV_CONVERSATION_PINNED_SECTION);
+    const waiting = uIPlacementID(NAV_CONVERSATION_WAITING_SECTION);
+    const recent = uIPlacementID(NAV_CONVERSATION_RECENT_SECTION);
+    const order = [pinned, waiting, recent];
+    expect(buildReorderOps(region_id, order, waiting, pinned, "before")).toEqual([
+      { op: "move_before", target: { region_id, id: waiting }, before_id: pinned },
+    ]);
+    expect(buildReorderOps(region_id, order, pinned, waiting, "after")).toEqual([
+      { op: "move_before", target: { region_id, id: pinned }, before_id: recent },
+    ]);
+
+    const { snapshot } = resolve(SIDEBAR_CONVERSATIONS_REGION, order);
+    const end = buildReorderOps(region_id, order, pinned, recent, "after");
+    const moved = applyOptimisticPlacementEdits(snapshot, uIPlacementScope("web:regular"), end);
+    expect(moved.layout.overrides[0]?.order).toEqual([waiting, recent, pinned]);
+    expect(buildReorderOps(region_id, order, waiting, recent, "before")).toEqual([]);
+    expect(buildReorderOps(region_id, order, waiting, waiting)).toEqual([]);
+    expect(buildReorderOps(region_id, order, recent, uIPlacementID(NAV_CONVERSATION_CREATE))).toEqual([]);
+  });
+
   it("anchors ordinary unadopted and protected entries through a local move", () => {
     for (const pair of [[NAV_THEME, NAV_FULLSCREEN], [NAV_FULLSCREEN, NAV_THEME]]) {
       const { ids, resolved } = resolve(SIDEBAR_HEADER_REGION, [NAV_SEARCH_CHATS, ...pair]);

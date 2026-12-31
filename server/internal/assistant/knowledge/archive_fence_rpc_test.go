@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -318,20 +321,27 @@ func TestPropertyKBRPCArchiveFenceIsolation(t *testing.T) {
 		sensDayBlocked     int
 	)
 
-	rapid.Check(t, func(rt *rapid.T) {
+	check := func(rt *rapid.T, anchors []string) {
 		iter++
 		activeFence = nil
 
 		fencedSources := make(map[string]bool)
 		var fence []kb.ArchiveExclusion
 		for _, src := range sources {
-			if rapid.Bool().Draw(rt, "fence_"+src) {
+			fenced := rapid.Bool().Draw(rt, "fence_"+src)
+			if len(anchors) != 0 && (src == anchors[0] || src == anchors[1]) {
+				fenced = src == anchors[0]
+			}
+			if fenced {
 				fencedSources[src] = true
 				fence = append(fence, kb.ExcludeArchive(src, nil))
 			}
 		}
 
 		reader := rapid.SampledFrom(readers).Draw(rt, "reader")
+		if len(anchors) != 0 {
+			reader = "plain-ext"
+		}
 		var grant DocGrant
 		if reader != "" {
 			grant = f.grants[reader]
@@ -345,6 +355,9 @@ func TestPropertyKBRPCArchiveFenceIsolation(t *testing.T) {
 
 		// Seed chats for this iteration and remove their directories on return to bound disk footprint.
 		numChats := rapid.IntRange(2, 4).Draw(rt, "num_chats")
+		if len(anchors) != 0 {
+			numChats = max(numChats, 3)
+		}
 		type chatSpec struct {
 			id         string
 			token      string
@@ -355,6 +368,12 @@ func TestPropertyKBRPCArchiveFenceIsolation(t *testing.T) {
 		for i := range numChats {
 			src := rapid.SampledFrom(sources).Draw(rt, fmt.Sprintf("chat_%d_src", i))
 			cat := rapid.SampledFrom(categories).Draw(rt, fmt.Sprintf("chat_%d_cat", i))
+			if len(anchors) != 0 && i < 3 {
+				src, cat = anchors[min(i, 1)], ""
+				if i == 2 {
+					cat = "finance"
+				}
+			}
 			id := fmt.Sprintf("%s:p-%d-%d", src, iter, i)
 			tok := fmt.Sprintf("day-tok-%d-%d-%s", iter, i, src)
 			c := &kb.Chat{ID: id, Name: "Chat " + id, Kind: "dm", Source: src, Connector: src, LastAt: at}
@@ -409,13 +428,23 @@ func TestPropertyKBRPCArchiveFenceIsolation(t *testing.T) {
 				At:        at,
 				Seen:      at,
 			}
+			covered := len(anchors) != 0 && i < 3
+			if covered {
+				it.Sensitive, it.Category = i == 2, ""
+			}
 			var isFenced bool
 			if linkChat {
-				linked := chats[rapid.IntRange(0, len(chats)-1).Draw(rt, fmt.Sprintf("doc_%d_chat", i))]
-				it.Where = linked.id
-				isFenced = linked.fenced
+				idx := rapid.IntRange(0, len(chats)-1).Draw(rt, fmt.Sprintf("doc_%d_chat", i))
+				if covered {
+					idx = min(i, 1)
+				}
+				it.Where = chats[idx].id
+				isFenced = chats[idx].fenced
 			} else {
 				src := rapid.SampledFrom(sources).Draw(rt, fmt.Sprintf("doc_%d_src", i))
+				if covered {
+					src = anchors[min(i, 1)]
+				}
 				it.Source = src
 				isFenced = fencedSources[src]
 			}
@@ -531,6 +560,11 @@ func TestPropertyKBRPCArchiveFenceIsolation(t *testing.T) {
 				}
 			}
 		}
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		check(rt, nil)
+		// Alongside arbitrary grants and fences, cover every visibility outcome in each trial.
+		check(rt, rapid.Permutation(sources).Draw(rt, "coverage_sources")[:2])
 	})
 
 	minHits := 20
@@ -541,5 +575,491 @@ func TestPropertyKBRPCArchiveFenceIsolation(t *testing.T) {
 		fencedDayBlocked < minHits || visibleDayOK < minHits || sensDayBlocked < minHits {
 		t.Fatalf("property test under-exercised (short=%v min=%d): iter=%d fencedBatch=%d visibleBatch=%d sensBatch=%d fencedDay=%d visibleDay=%d sensDay=%d",
 			testing.Short(), minHits, iter, fencedBatchBlocked, visibleBatchOK, sensBatchBlocked, fencedDayBlocked, visibleDayOK, sensDayBlocked)
+	}
+}
+
+func TestDoExtReadRevokesOnConcurrentPurgeDuringCacheHitAndSingleflight(t *testing.T) {
+	t.Run("cache_hit_after_purge_commits", func(t *testing.T) {
+		ctx := t.Context()
+		st := newKBStore()
+		f := rootDayHub()
+		f.grants = map[string]DocGrant{"owner-ext": docGrant{owner: true}}
+		s := kbServiceOn(t, f, st, t.TempDir(), nil)
+		e := kbEng(t, s)
+
+		at := time.Date(2026, 1, 2, 12, 0, 0, 0, e.Store.Zone())
+		chat := &kb.Chat{ID: "imessage:cache-race-chat", Name: "Cache Race", Kind: "dm", Source: "imessage", Connector: "imessage", LastAt: at}
+		if err := e.Store.PutChat(chat); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Store.AppendMessages(chat, []kb.Line{{At: at, Sender: "Alice", Text: "cached-fenced-secret"}}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Install nowFn before any cache entry starts an expiry timer; mutate only the guarded hook.
+		s.extReads.ttl = time.Hour
+		var nowMu sync.Mutex
+		var nowHook func() time.Time
+		s.extReads.nowFn = func() time.Time {
+			nowMu.Lock()
+			fn := nowHook
+			nowMu.Unlock()
+			if fn != nil {
+				return fn()
+			}
+			return time.Now()
+		}
+
+		extCtx := assistantwire.WithEntriesReader(ctx, "owner-ext")
+		req := json.RawMessage(`{"id":"imessage:cache-race-chat","day":"2026-01-02"}`)
+
+		// Pre-warm extension read cache while unfenced.
+		out, ok, err := s.Request(extCtx, assistantwire.MethodKBDay, req)
+		if !ok || err != nil {
+			t.Fatalf("prewarm kb.day: ok=%v err=%v", ok, err)
+		}
+		raw, _ := json.Marshal(out)
+		if !strings.Contains(string(raw), "cached-fenced-secret") {
+			t.Fatalf("prewarm missing secret: %s", raw)
+		}
+
+		// Commit a purge right after doExtRead samples the pre-cache fence check (inside r.now before r.get).
+		var once sync.Once
+		now := time.Date(2026, 1, 2, 12, 1, 0, 0, time.UTC)
+		nowMu.Lock()
+		nowHook = func() time.Time {
+			once.Do(func() {
+				if _, accErr := memorypurge.Accept(ctx, st, "purge-cache-hit-race", assistantwire.PurgeSelector{Source: "imessage"}, nil); accErr != nil {
+					t.Errorf("memorypurge.Accept: %v", accErr)
+				}
+			})
+			return now
+		}
+		nowMu.Unlock()
+
+		racedOut, handled, racedErr := s.Request(extCtx, assistantwire.MethodKBDay, req)
+		if !handled || !errors.Is(racedErr, memorypurge.ErrRevoked) {
+			racedRaw, _ := json.Marshal(racedOut)
+			t.Fatalf("raced cache hit: handled=%v err=%v out=%s, want ErrRevoked", handled, racedErr, racedRaw)
+		}
+		if racedOut != nil {
+			t.Fatalf("raced cache hit returned non-nil result: %+v", racedOut)
+		}
+
+		// Subsequent call must observe the active fence and return not_found.
+		nowMu.Lock()
+		nowHook = nil
+		nowMu.Unlock()
+		afterOut, handled, afterErr := s.Request(extCtx, assistantwire.MethodKBDay, req)
+		var re *rpc.Error
+		if !handled || !errors.As(afterErr, &re) || re.Code != "not_found" {
+			afterRaw, _ := json.Marshal(afterOut)
+			t.Fatalf("post-purge kb.day: handled=%v err=%v out=%s, want not_found", handled, afterErr, afterRaw)
+		}
+	})
+
+	t.Run("singleflight_leader_and_follower_during_purge", func(t *testing.T) {
+		ctx := t.Context()
+		st := newKBStore()
+		f := newFakeHub()
+		f.grants = map[string]DocGrant{"owner-ext": docGrant{owner: true}}
+		s := kbServiceOn(t, f, st, t.TempDir(), nil)
+		e := kbEng(t, s)
+
+		extCtx := assistantwire.WithEntriesReader(ctx, "owner-ext")
+		started := make(chan struct{})
+		release := make(chan struct{})
+		joined := make(chan struct{}, 1)
+		s.extReads.onJoinFlight = func() {
+			joined <- struct{}{}
+		}
+		t.Cleanup(func() { s.extReads.onJoinFlight = nil })
+
+		run := func(context.Context, DocGrant) (*assistantwire.KBDayResult, error) {
+			close(started)
+			<-release
+			return &assistantwire.KBDayResult{
+				Day:      "2026-01-02",
+				Messages: []kb.DayMessage{{N: 1, Text: "09:00 Alice: in-flight-secret"}},
+			}, nil
+		}
+
+		var leaderRes *assistantwire.KBDayResult
+		var leaderErr error
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			leaderRes, leaderErr = doExtRead(s, extCtx, e, "synthetic.day", "id=imessage:sf|d=2026-01-02", cloneKBDayResult, costKBDayResult, run)
+		}()
+		<-started
+
+		var followerRes *assistantwire.KBDayResult
+		var followerErr error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			followerRes, followerErr = doExtRead(s, extCtx, e, "synthetic.day", "id=imessage:sf|d=2026-01-02", cloneKBDayResult, costKBDayResult, run)
+		}()
+		<-joined
+
+		// Commit purge while both leader and follower are in singleflight.
+		intent, err := memorypurge.Accept(ctx, st, "purge-sf-race", assistantwire.PurgeSelector{Source: "imessage"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		wg.Wait()
+
+		if !errors.Is(leaderErr, memorypurge.ErrRevoked) || leaderRes != nil {
+			t.Fatalf("leader = res:%+v err:%v, want nil and ErrRevoked", leaderRes, leaderErr)
+		}
+		if !errors.Is(followerErr, memorypurge.ErrRevoked) || followerRes != nil {
+			t.Fatalf("follower = res:%+v err:%v, want nil and ErrRevoked", followerRes, followerErr)
+		}
+
+		// Even after the purge archive step settles, the revoked result must not have polluted the cache.
+		if _, err := memorypurge.ArchiveDone(ctx, st, intent.Tombstone, assistantwire.KBForgotten{}); err != nil {
+			t.Fatal(err)
+		}
+		var freshCalls atomic.Int32
+		freshRes, freshErr := doExtRead(s, extCtx, e, "synthetic.day", "id=imessage:sf|d=2026-01-02", cloneKBDayResult, costKBDayResult, func(context.Context, DocGrant) (*assistantwire.KBDayResult, error) {
+			freshCalls.Add(1)
+			return &assistantwire.KBDayResult{Day: "2026-01-02", Messages: []kb.DayMessage{}}, nil
+		})
+		if freshErr != nil || freshRes == nil || freshCalls.Load() != 1 || len(freshRes.Messages) != 0 {
+			t.Fatalf("post-settle read = calls:%d res:%+v err:%v, want fresh miss with empty messages", freshCalls.Load(), freshRes, freshErr)
+		}
+	})
+
+	t.Run("singleflight_follower_revoked_when_purge_commits_after_leader_finishes", func(t *testing.T) {
+		ctx := t.Context()
+		st := newKBStore()
+		f := newFakeHub()
+		f.grants = map[string]DocGrant{"owner-ext": docGrant{owner: true}}
+		s := kbServiceOn(t, f, st, t.TempDir(), nil)
+		e := kbEng(t, s)
+
+		extCtx := assistantwire.WithEntriesReader(ctx, "owner-ext")
+		started := make(chan struct{})
+		release := make(chan struct{})
+		leaderDone := make(chan struct{})
+
+		s.extReads.onJoinFlight = func() {
+			// Let the leader complete cleanly and populate flight.value + cache BEFORE the purge commits,
+			// then commit the purge before the follower receives the coalesced result.
+			close(release)
+			<-leaderDone
+			if _, err := memorypurge.Accept(ctx, st, "purge-after-leader", assistantwire.PurgeSelector{Source: "imessage"}, nil); err != nil {
+				t.Errorf("memorypurge.Accept: %v", err)
+			}
+		}
+		t.Cleanup(func() { s.extReads.onJoinFlight = nil })
+
+		run := func(context.Context, DocGrant) (*assistantwire.KBDayResult, error) {
+			close(started)
+			<-release
+			return &assistantwire.KBDayResult{
+				Day:      "2026-01-02",
+				Messages: []kb.DayMessage{{N: 1, Text: "09:00 Alice: pre-purge-leader-secret"}},
+			}, nil
+		}
+
+		go func() {
+			defer close(leaderDone)
+			_, _ = doExtRead(s, extCtx, e, "synthetic.day", "id=imessage:sf2|d=2026-01-02", cloneKBDayResult, costKBDayResult, run)
+		}()
+		<-started
+
+		followerRes, followerErr := doExtRead(s, extCtx, e, "synthetic.day", "id=imessage:sf2|d=2026-01-02", cloneKBDayResult, costKBDayResult, run)
+		if !errors.Is(followerErr, memorypurge.ErrRevoked) || followerRes != nil {
+			t.Fatalf("follower after post-leader purge = res:%+v err:%v, want nil and ErrRevoked", followerRes, followerErr)
+		}
+	})
+}
+
+func TestPropertyExtReadCacheAndPurgeRevisionInvariants(t *testing.T) {
+	ctx := t.Context()
+	st := newKBStore()
+	f := rootDayHub()
+	f.grants = map[string]DocGrant{
+		"owner-ext": docGrant{owner: true},
+		"plain-ext": docGrant{},
+	}
+	s := kbServiceOn(t, f, st, t.TempDir(), nil)
+	e := kbEng(t, s)
+
+	sources := []string{"alpha", "beta", "gamma", "delta"}
+	readers := []string{"owner-ext", "plain-ext"}
+	day := "2026-05-06"
+	at := time.Date(2026, 5, 6, 14, 0, 0, 0, e.Store.Zone())
+
+	isNotFound := func(err error) bool {
+		var re *rpc.Error
+		return errors.As(err, &re) && re.Code == "not_found"
+	}
+
+	s.extReads.ttl = time.Hour
+	var (
+		hookMu   sync.Mutex
+		nowHook  func() time.Time
+		joinHook func()
+	)
+	s.extReads.nowFn = func() time.Time {
+		hookMu.Lock()
+		fn := nowHook
+		hookMu.Unlock()
+		if fn != nil {
+			return fn()
+		}
+		return time.Now()
+	}
+	s.extReads.onJoinFlight = func() {
+		hookMu.Lock()
+		fn := joinHook
+		hookMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
+	setNowHook := func(fn func() time.Time) {
+		hookMu.Lock()
+		nowHook = fn
+		hookMu.Unlock()
+	}
+	setJoinHook := func(fn func()) {
+		hookMu.Lock()
+		joinHook = fn
+		hookMu.Unlock()
+	}
+
+	var (
+		iter                int
+		cacheHitRevoked     int
+		sfDuringRevoked     int
+		sfPostLeaderRevoked int
+		steadyFencedBlocked int
+		visibleAllowed      int
+		postSettleFresh     int
+	)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		iter++
+		setNowHook(nil)
+		setJoinHook(nil)
+
+		fencedIdx := rapid.IntRange(0, len(sources)-1).Draw(rt, "fenced_src_idx")
+		visibleIdx := (fencedIdx + rapid.IntRange(1, len(sources)-1).Draw(rt, "vis_offset")) % len(sources)
+		fencedSrc := sources[fencedIdx]
+		visibleSrc := sources[visibleIdx]
+		reader := rapid.SampledFrom(readers).Draw(rt, "reader")
+
+		fencedChatID := fmt.Sprintf("%s:prop-chat-%d", fencedSrc, iter)
+		visibleChatID := fmt.Sprintf("%s:prop-chat-%d", visibleSrc, iter)
+		fencedToken := fmt.Sprintf("fenced-msg-%d-%s", iter, fencedSrc)
+		visibleToken := fmt.Sprintf("visible-msg-%d-%s", iter, visibleSrc)
+
+		for _, spec := range []struct {
+			id, src, tok string
+		}{
+			{fencedChatID, fencedSrc, fencedToken},
+			{visibleChatID, visibleSrc, visibleToken},
+		} {
+			c := &kb.Chat{ID: spec.id, Name: "Chat " + spec.id, Kind: "dm", Source: spec.src, Connector: spec.src, LastAt: at}
+			if err := e.Store.PutChat(c); err != nil {
+				rt.Fatal(err)
+			}
+			if err := e.Store.AppendMessages(c, []kb.Line{{At: at, Sender: "User", Text: spec.tok}}); err != nil {
+				rt.Fatal(err)
+			}
+			defer os.RemoveAll(filepath.Join(e.Store.Dir, kb.KindChat, kb.SafeID(spec.id)))
+		}
+
+		fencedDocID := fmt.Sprintf("prop-fdoc-%d", iter)
+		visibleDocID := fmt.Sprintf("prop-vdoc-%d", iter)
+		fencedTitle := fmt.Sprintf("FTitle-%d", iter)
+		visibleTitle := fmt.Sprintf("VTitle-%d", iter)
+		for _, it := range []*kb.Item{
+			{ID: fencedDocID, Kind: kb.KindDoc, Source: fencedSrc, Title: fencedTitle, Revision: 2, Content: "fbody-" + fencedDocID, At: at, Seen: at},
+			{ID: visibleDocID, Kind: kb.KindDoc, Source: visibleSrc, Title: visibleTitle, Revision: 3, Content: "vbody-" + visibleDocID, At: at, Seen: at},
+		} {
+			if err := e.Store.PutItem(it); err != nil {
+				rt.Fatal(err)
+			}
+			defer os.Remove(filepath.Join(e.Store.Dir, kb.KindDoc, kb.SafeID(it.ID)+".json"))
+		}
+
+		extCtx := assistantwire.WithEntriesReader(ctx, reader)
+		fencedDayReq, _ := json.Marshal(assistantwire.KBDayParams{ID: assistantwire.KBEntityID(fencedChatID), Day: day})
+		visibleDayReq, _ := json.Marshal(assistantwire.KBDayParams{ID: assistantwire.KBEntityID(visibleChatID), Day: day})
+		batchReq, _ := json.Marshal(assistantwire.KBGetParams{
+			Kind:        kb.KindDoc,
+			IDs:         []assistantwire.KBDocID{assistantwire.KBDocID(fencedDocID), assistantwire.KBDocID(visibleDocID)},
+			IncludeBody: rapid.Bool().Draw(rt, "include_body"),
+		})
+
+		// 1. Pre-warm extension read cache and verify cache-hit revocation on concurrent purge.
+		if _, ok, err := s.Request(extCtx, assistantwire.MethodKBDay, fencedDayReq); !ok || err != nil {
+			rt.Fatalf("prewarm fenced kb.day: ok=%v err=%v", ok, err)
+		}
+		if _, ok, err := s.Request(extCtx, assistantwire.MethodKBGet, batchReq); !ok || err != nil {
+			rt.Fatalf("prewarm kb.get batch: ok=%v err=%v", ok, err)
+		}
+
+		purgeCacheID := assistantwire.PurgeID(fmt.Sprintf("prop-purge-cache-%d-%s", iter, fencedSrc))
+		var intentCache assistantwire.PurgeIntent
+		var once sync.Once
+		var acceptErr error
+		fixedNow := at.UTC().Add(time.Second)
+		setNowHook(func() time.Time {
+			once.Do(func() {
+				intentCache, acceptErr = memorypurge.Accept(ctx, st, purgeCacheID, assistantwire.PurgeSelector{Source: fencedSrc}, nil)
+			})
+			return fixedNow
+		})
+		racedMethod := assistantwire.MethodKBDay
+		racedReq := fencedDayReq
+		if rapid.Bool().Draw(rt, "race_batch") {
+			racedMethod = assistantwire.MethodKBGet
+			racedReq = batchReq
+		}
+		racedOut, ok, racedErr := s.Request(extCtx, racedMethod, racedReq)
+		setNowHook(nil)
+		if acceptErr != nil {
+			rt.Fatalf("memorypurge.Accept(cache): %v", acceptErr)
+		}
+		if !ok || !errors.Is(racedErr, memorypurge.ErrRevoked) || racedOut != nil {
+			rt.Fatalf("cache_hit_race (%s): ok=%v out=%+v err=%v, want nil and ErrRevoked", racedMethod, ok, racedOut, racedErr)
+		}
+		cacheHitRevoked++
+
+		// While fenced, fenced entities must never leak and visible entities must stay accessible.
+		if dayOut, ok, dayErr := s.Request(extCtx, assistantwire.MethodKBDay, fencedDayReq); !ok || !isNotFound(dayErr) {
+			raw, _ := json.Marshal(dayOut)
+			rt.Fatalf("fenced kb.day: ok=%v err=%v out=%s, want not_found", ok, dayErr, raw)
+		}
+		steadyFencedBlocked++
+		if visOut, ok, visErr := s.Request(extCtx, assistantwire.MethodKBDay, visibleDayReq); !ok || visErr != nil {
+			rt.Fatalf("visible kb.day: ok=%v err=%v", ok, visErr)
+		} else if raw, _ := json.Marshal(visOut); !strings.Contains(string(raw), visibleToken) {
+			rt.Fatalf("visible kb.day missing token: %s", raw)
+		}
+		visibleAllowed++
+
+		batchOut, ok, batchErr := s.Request(extCtx, assistantwire.MethodKBGet, batchReq)
+		if !ok || batchErr != nil {
+			rt.Fatalf("fenced kb.get batch: ok=%v err=%v", ok, batchErr)
+		}
+		gotBatch := batchOut.(assistantwire.KBGetResult)
+		if gotBatch.Documents[0].Status != "not_found" || gotBatch.Documents[0].Title != "" || gotBatch.Documents[0].Revision != 0 || gotBatch.Documents[0].Body != "" {
+			rt.Fatalf("fenced doc leaked in batch: %+v", gotBatch.Documents[0])
+		}
+		if gotBatch.Documents[1].Status != "ok" || gotBatch.Documents[1].Title != visibleTitle {
+			rt.Fatalf("visible doc corrupted in batch: %+v", gotBatch.Documents[1])
+		}
+
+		// Settle the first purge and ensure deleted chat never serves a stale pre-purge cache entry.
+		if _, err := memorypurge.ArchiveDone(ctx, st, intentCache.Tombstone, assistantwire.KBForgotten{}); err != nil {
+			rt.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(e.Store.Dir, kb.KindChat, kb.SafeID(fencedChatID))); err != nil {
+			rt.Fatal(err)
+		}
+		if afterOut, ok, afterErr := s.Request(extCtx, assistantwire.MethodKBDay, fencedDayReq); !ok || !isNotFound(afterErr) {
+			raw, _ := json.Marshal(afterOut)
+			rt.Fatalf("post-settle deleted chat served stale cache: ok=%v err=%v out=%s", ok, afterErr, raw)
+		}
+		postSettleFresh++
+
+		// 2. Singleflight leader + follower during concurrent purge.
+		{
+			sfKey := fmt.Sprintf("sf-during-%d", iter)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			joined := make(chan struct{}, 1)
+			setJoinHook(func() { joined <- struct{}{} })
+			run := func(context.Context, DocGrant) (*assistantwire.KBDayResult, error) {
+				close(started)
+				<-release
+				return &assistantwire.KBDayResult{Day: day, Messages: []kb.DayMessage{{N: 1, Text: fencedToken}}}, nil
+			}
+			var lRes, fRes *assistantwire.KBDayResult
+			var lErr, fErr error
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				lRes, lErr = doExtRead(s, extCtx, e, "synthetic.prop", sfKey, cloneKBDayResult, costKBDayResult, run)
+			}()
+			<-started
+			go func() {
+				defer wg.Done()
+				fRes, fErr = doExtRead(s, extCtx, e, "synthetic.prop", sfKey, cloneKBDayResult, costKBDayResult, run)
+			}()
+			<-joined
+			purgeSF1 := assistantwire.PurgeID(fmt.Sprintf("prop-purge-sf1-%d-%s", iter, fencedSrc))
+			intentSF1, err := memorypurge.Accept(ctx, st, purgeSF1, assistantwire.PurgeSelector{Source: fencedSrc}, nil)
+			if err != nil {
+				rt.Fatal(err)
+			}
+			close(release)
+			wg.Wait()
+			setJoinHook(nil)
+			if !errors.Is(lErr, memorypurge.ErrRevoked) || lRes != nil || !errors.Is(fErr, memorypurge.ErrRevoked) || fRes != nil {
+				rt.Fatalf("singleflight_during_purge: leader=(%+v,%v) follower=(%+v,%v)", lRes, lErr, fRes, fErr)
+			}
+			sfDuringRevoked++
+			if _, err := memorypurge.ArchiveDone(ctx, st, intentSF1.Tombstone, assistantwire.KBForgotten{}); err != nil {
+				rt.Fatal(err)
+			}
+		}
+
+		// 3. Singleflight follower when purge commits right after leader completes.
+		{
+			sfKey := fmt.Sprintf("sf-post-%d", iter)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			leaderDone := make(chan struct{})
+			var intentSF2 assistantwire.PurgeIntent
+			var sf2Err error
+			purgeSF2 := assistantwire.PurgeID(fmt.Sprintf("prop-purge-sf2-%d-%s", iter, fencedSrc))
+			setJoinHook(func() {
+				close(release)
+				<-leaderDone
+				intentSF2, sf2Err = memorypurge.Accept(ctx, st, purgeSF2, assistantwire.PurgeSelector{Source: fencedSrc}, nil)
+			})
+			run := func(context.Context, DocGrant) (*assistantwire.KBDayResult, error) {
+				close(started)
+				<-release
+				return &assistantwire.KBDayResult{Day: day, Messages: []kb.DayMessage{{N: 1, Text: fencedToken}}}, nil
+			}
+			go func() {
+				defer close(leaderDone)
+				_, _ = doExtRead(s, extCtx, e, "synthetic.prop", sfKey, cloneKBDayResult, costKBDayResult, run)
+			}()
+			<-started
+			fRes, fErr := doExtRead(s, extCtx, e, "synthetic.prop", sfKey, cloneKBDayResult, costKBDayResult, run)
+			setJoinHook(nil)
+			if sf2Err != nil {
+				rt.Fatal(sf2Err)
+			}
+			if !errors.Is(fErr, memorypurge.ErrRevoked) || fRes != nil {
+				rt.Fatalf("singleflight_post_leader_purge: follower=(%+v,%v)", fRes, fErr)
+			}
+			sfPostLeaderRevoked++
+			if _, err := memorypurge.ArchiveDone(ctx, st, intentSF2.Tombstone, assistantwire.KBForgotten{}); err != nil {
+				rt.Fatal(err)
+			}
+		}
+	})
+
+	minHits := 20
+	if testing.Short() {
+		minHits = 5
+	}
+	if iter < minHits || cacheHitRevoked < minHits || sfDuringRevoked < minHits || sfPostLeaderRevoked < minHits ||
+		steadyFencedBlocked < minHits || visibleAllowed < minHits || postSettleFresh < minHits {
+		t.Fatalf("property test under-exercised (short=%v min=%d): iter=%d cacheHit=%d sfDuring=%d sfPostLeader=%d steady=%d visible=%d settle=%d",
+			testing.Short(), minHits, iter, cacheHitRevoked, sfDuringRevoked, sfPostLeaderRevoked, steadyFencedBlocked, visibleAllowed, postSettleFresh)
 	}
 }

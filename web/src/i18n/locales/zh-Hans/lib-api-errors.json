@@ -11,6 +11,7 @@
   "failed": "模型请求失败",
   "not_logged_in": "Claude Code 尚未登录",
   "bad_key": "模型 Key 无效或已过期",
+  "account_restricted": "该账号已被停用或受限",
   "bad_model": "该模型当前不可用",
   "safeguards": "模型的安全检查拦截了这条消息",
   "conversation_invalid": "该会话已失效：压缩后的上下文属于其他账号，请新建会话继续。",

@@ -294,6 +294,7 @@ func nodePreparationTimeout(err error) bool {
 func isPermanentTurnCode(code string) bool {
 	switch code {
 	case proto.TurnErrorNotLoggedIn,
+		proto.TurnErrorAccountRestricted,
 		proto.TurnErrorModelRoute,
 		proto.TurnErrorModelFallbackUnavailable,
 		proto.TurnErrorImagesTooLarge,

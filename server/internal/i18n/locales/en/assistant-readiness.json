@@ -23,6 +23,8 @@
   "auth_failed_title": "The model's key doesn't work",
   "auth_failed_launcher_title": "Model not connected: the key for {launcher} is wrong",
   "auth_failed_detail": "The model's key is wrong or has expired. Use one that works.",
+  "account_restricted_title": "This account is suspended or disabled",
+  "account_restricted_detail": "The model provider restricted this account. Automatic retries and failover won't fix it; check the account or choose another setup.",
   "model_fallback_unavailable_title": "The refusal fallback model is unavailable",
   "model_fallback_unavailable_detail": "The upstream refused the request, so Claude Code switched this session to a fallback model that the service cannot use. Start a new conversation, or use /model in the Claude Code terminal to choose the original model. Nothing is resent automatically; the request may be refused again.",
   "tool_search_unsupported_title": "The gateway refused on-demand tool loading",

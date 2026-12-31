@@ -83,10 +83,8 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
         self.assertIn("weekly-review", default_off)
         self.assertIn("imessage", default_off)
         self.assertIn("cache-monitor", default_off)
-        self.assertIn("openai-speech", default_off)
-        self.assertIn("volc", default_off)
         # Default-on modules and standard extensions must not be marked default-off.
-        for active_by_default in ("voice", "knowledge-ui", "briefing", "knowledge-history", "second-opinion", "web-publishing"):
+        for active_by_default in ("voice", "knowledge-ui", "knowledge-history"):
             self.assertNotIn(active_by_default, default_off)
 
     def test_validate_proof_handles_default_off_carried_modules(self):

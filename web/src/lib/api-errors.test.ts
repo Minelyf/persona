@@ -6,9 +6,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  ACCOUNT_RESTRICTED_CODE,
   CONTEXT_TOO_LONG_CODE,
   MEDIA_BUDGET_CODE,
   RUNTIME_STEP_DESYNC_CODE,
+  accountRestrictedError,
   compactResendKind,
   contextTooLongError,
   inlineMediaBudgetError,
@@ -605,5 +607,97 @@ describe("embedded HTTP status extraction and provider error classification (#50
     expect(info.status).toBe(429);
     expect(info.reason).toBe(t("lib-usage-limit.short"));
     expect(info.transient).toBe(false);
+  });
+});
+
+describe("explicit account restrictions wrapped in 429 or 503 (#51866)", () => {
+  it.each([
+    ['API Error: 429 {"error":{"type":"account_suspended"}}', 429],
+    ['API Error: 503 {"error":{"code":"account_disabled"}}', 503],
+    ['API Error: 429 {"type":"error","error":{"type":"account_suspended","message":"Suspended"}}', 429],
+    ['API Error: 503 {"error":{"code":503,"status":"UNAVAILABLE","details":[{"reason":"CONSUMER_SUSPENDED"}]}}', 503],
+    ['API Error: 429 {"error":{"code":"ACCOUNT-DISABLED"}} · Request id: req_12345678', 429],
+    ['API Error: ⚠ RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}', 429],
+    ['API Error: ⚠ UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}', 503],
+    ['⚠ RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}', 429],
+    ['⚠ UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}', 503],
+    ['RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}', 429],
+    ['UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}', 503],
+  ] as const)("marks %s as non-transient account_restricted", (raw, expectedStatus) => {
+    const retryInput = raw.startsWith("API Error: ") ? raw.slice("API Error: ".length) : raw;
+    for (const info of [parseAPIError(raw), parseRetryAPIError(retryInput)]) {
+      expect(info).not.toBeNull();
+      expect(info!.status).toBe(expectedStatus);
+      expect(info!.code).toBe(ACCOUNT_RESTRICTED_CODE);
+      expect(info!.transient).toBe(false);
+      expect(retryable(info!)).toBe(false);
+      expect(info!.reason).toBe(t("lib-api-errors.account_restricted"));
+    }
+  });
+
+  it("localizes account_restricted distinctly from auth expiry and rate limits", async () => {
+    for (const [locale, expected] of [
+      ["en", "This account is suspended or disabled"],
+      ["zh-Hans", "该账号已被停用或受限"],
+      ["ja", "このアカウントは停止または無効化されています"],
+    ] as const) {
+      await initI18n(locale);
+      const info = parseAPIError('API Error: 429 {"error":{"type":"account_suspended"}}')!;
+      expect(info.reason).toBe(expected);
+      expect(info.reason).not.toBe(t("lib-api-errors.bad_key"));
+      expect(info.reason).not.toBe(t("lib-api-errors.login_expired"));
+      expect(info.reason).not.toBe(t("lib-api-errors.rate_limited"));
+      expect(info.reason).not.toBe(t("lib-api-errors.safeguards"));
+    }
+    await initI18n("zh-Hans");
+  });
+
+  it("preserves ordinary 429/503 recovery, auth expiry, refusal, and never matches prose or tool output", () => {
+    const rateLimit = parseAPIError("API Error: 429 Too Many Requests")!;
+    expect(rateLimit.transient).toBe(true);
+    expect(retryable(rateLimit)).toBe(true);
+    expect(rateLimit.code).toBeUndefined();
+
+    const rateLimitWithProse = parseAPIError('API Error: 429 {"error":{"type":"rate_limit_error","message":"see docs about account_suspended"}}')!;
+    expect(rateLimitWithProse.transient).toBe(true);
+    expect(rateLimitWithProse.code).toBeUndefined();
+
+    const temp503 = parseAPIError("API Error: 503 temporarily unavailable")!;
+    expect(temp503.transient).toBe(true);
+    expect(retryable(temp503)).toBe(true);
+    expect(temp503.code).toBeUndefined();
+
+    const cliTemp503 = parseAPIError("API Error: ⚠ UNAVAILABLE (code 503): temporarily unavailable")!;
+    expect(cliTemp503.status).toBe(503);
+    expect(cliTemp503.transient).toBe(true);
+    expect(retryable(cliTemp503)).toBe(true);
+    expect(cliTemp503.code).toBeUndefined();
+
+    const authExpired = parseAPIError("API Error: 401 OAuth token has expired")!;
+    expect(authExpired.code).toBe("auth_failed");
+    expect(authExpired.transient).toBe(false);
+
+    const refusal = parseAPIError("API Error: 400 Request blocked due to prohibited content guidelines.")!;
+    expect(refusal.code).toBe("safeguards");
+    expect(refusal.transient).toBe(false);
+
+    for (const nonEnvelope of [
+      "The fixture checked account_suspended and account_disabled.",
+      'I read API Error: 429 {"error":{"type":"account_suspended"}} from the test log.',
+      'grep: test.json:1: {"error":{"code":"account_disabled"}}',
+      'Status report: {"status":"ok","code":"account_disabled"}',
+      'Error handling: {"code":"account_disabled"}',
+      'Error: I ran grep {"error":{"code":"account_disabled"}}',
+      'INFO: {"status":"ok","code":"account_disabled"}',
+      '⚠ Careful: {"error":{"code":"account_disabled"}}',
+      '{"status":"ok","code":"account_disabled"}',
+      '{"note":"account_suspended"}',
+    ]) {
+      expect(accountRestrictedError(nonEnvelope)).toBe(false);
+      expect(parseAPIError(nonEnvelope)).toBeNull();
+      const viaRetry = parseRetryAPIError(nonEnvelope);
+      expect(viaRetry?.code).not.toBe(ACCOUNT_RESTRICTED_CODE);
+      expect(viaRetry?.transient).not.toBe(false);
+    }
   });
 });

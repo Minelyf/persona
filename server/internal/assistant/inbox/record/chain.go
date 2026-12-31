@@ -246,6 +246,9 @@ type InboxSuggestion struct {
 	AutoStartPaused string `json:"auto_start_paused,omitempty"`
 	// TargetStale is set on the listed copy when this non-mail reply answers an earlier source position or destination.
 	TargetStale bool `json:"target_stale,omitempty"`
+	// TargetToken names the item's current reply target on the listed copy while TargetStale is true, so a full client
+	// can explicitly confirm against the exact state the owner reviewed (any later message changes the token).
+	TargetToken string `json:"target_token,omitempty"`
 	// Cwd is where an agent suggestion's Agent starts (the tool's cwd; "" home): kept, not listed.
 	Cwd string `json:"cwd,omitempty"`
 	// MailTarget is the message a reply suggestion answered when it was created: kept, not listed. Reading that mail

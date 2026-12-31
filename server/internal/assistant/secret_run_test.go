@@ -754,10 +754,20 @@ func TestSecretRunNamesTheComputerUnambiguously(t *testing.T) {
 			r.f.mu.Unlock()
 			args, want := secretArgs, "Mac mini (mac)"
 			if name == "same name" {
-				if res := <-r.call(secretArgs); !res.IsError || !strings.Contains(resultText(res), "unknown machine") {
-					t.Fatalf("duplicate name = %+v, want refusal", res)
+				select {
+				case res := <-r.call(secretArgs):
+					if !res.IsError || !strings.Contains(resultText(res), "unknown machine") {
+						t.Fatalf("duplicate name = %+v, want refusal", res)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for secret_run to refuse the duplicate name")
 				}
-				r.wantNoRun()
+				if pending := len(r.s.pendingQuestions()); pending != 0 {
+					t.Fatalf("duplicate name left %d pending questions", pending)
+				}
+				if checks, runs, owner := r.counts(); checks != 0 || runs != 0 || owner != 0 {
+					t.Fatalf("duplicate name triggered %d node checks, %d runs and %d owner actions", checks, runs, owner)
+				}
 				args = strings.Replace(secretArgs, `"Mac mini"`, `"mac"`, 1)
 			} else if name == "no other match" {
 				want = "Mac mini"

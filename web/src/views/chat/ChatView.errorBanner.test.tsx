@@ -1065,3 +1065,57 @@ it("reconciles the reply warning when the current launcher's aliases arrive", as
     act(() => resetModelListsForTests());
   }
 });
+
+describe("explicit account restrictions in ChatView (#51866)", () => {
+  it.each([
+    'API Error: 429 {"error":{"type":"account_suspended"}}',
+    'API Error: 503 {"error":{"code":"account_disabled"}}',
+  ])("hides Retry while preserving an existing draft, selected model, and pending receipts across error arrival for %s", async (raw) => {
+    // 1. Mount while working with selected model and pending receipt, then enter a draft BEFORE the error arrives.
+    const baseSession: Session = {
+      ...IDLE,
+      assistant: true,
+      status: "working",
+      state: "working",
+      launcher: "example-launcher",
+      model: "example-model",
+      model_pick: { launcher: "example-launcher", model: "example-model" },
+      undelivered: [{ id: "undeliv-1", text: "Queued follow-up", state: "waiting", at: "2026-12-31T16:00:00Z" }],
+    };
+    captured.session = baseSession;
+    transcript.items = [msg("u1", 1, "user", "Check account")];
+    await draw(true);
+
+    const textarea = host.querySelector("textarea")!;
+    expect(textarea).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(textarea, "Keep my unsent draft");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(textarea.value).toBe("Keep my unsent draft");
+
+    // 2. Inject the account-restricted failure (even with a stale transient kind) and re-render the mounted chat.
+    captured.session = {
+      ...baseSession,
+      status: "idle",
+      state: "idle",
+      turn_error: raw,
+      turn_error_kind: "transient",
+      turn_error_code: "account_restricted",
+    };
+    transcript.items = [msg("u1", 1, "user", "Check account"), msg("e1", 2, "assistant", raw)];
+    await draw(true);
+    await waitFor(() => expect(banner()).not.toBeNull());
+    expect(banner()!.textContent).toContain("该账号已被停用或受限");
+    expect(button(banner(), "重试")).toBeUndefined();
+    expect(button(banner(), "修复")).toBeUndefined();
+    expect(button(banner(), "重新发送")).toBeUndefined();
+
+    // 3. Existing draft, selected model, and pending receipt survive the error arrival intact.
+    expect(host.querySelector("textarea")?.value).toBe("Keep my unsent draft");
+    expect(captured.session.model_pick).toEqual({ launcher: "example-launcher", model: "example-model" });
+    expect(host.textContent).toContain("Queued follow-up");
+    expect(bodies).toHaveLength(0);
+  });
+});

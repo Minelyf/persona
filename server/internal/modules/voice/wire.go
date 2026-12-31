@@ -293,7 +293,7 @@ func callEvents(id, name, args string) []event {
 	return []event{
 		{kind: evDelegation, id: id},
 		{kind: evToolCall, id: id, callID: id, name: name, args: args,
-			call: &typedFunctionCall{callID: callID(id), Name: name, Arguments: args}},
+			call: &typedFunctionCall{CallID: callID(id), Name: name, Arguments: args}},
 	}
 }
 
@@ -320,11 +320,11 @@ func liveResponseEvent(delegation string, raw json.RawMessage) []event {
 	switch e.Type {
 	case "function_call":
 		return []event{{kind: evToolCall, id: delegation, callID: e.CallID, name: e.Name, args: e.Args,
-			call: &typedFunctionCall{callID: callID(e.CallID), Name: e.Name, Arguments: e.Args}}}
+			call: &typedFunctionCall{CallID: callID(e.CallID), Name: e.Name, Arguments: e.Args}}}
 	case "response.output_item.done":
 		if e.Item.Type == "function_call" {
 			return []event{{kind: evToolCall, id: delegation, callID: e.Item.CallID, name: e.Item.Name, args: e.Item.Args,
-				call: &typedFunctionCall{callID: callID(e.Item.CallID), Name: e.Item.Name, Arguments: e.Item.Args}}}
+				call: &typedFunctionCall{CallID: callID(e.Item.CallID), Name: e.Item.Name, Arguments: e.Item.Args}}}
 		}
 	case "response.output_text.delta":
 		return []event{{kind: evAssistant, text: e.Delta, name: "text"}}

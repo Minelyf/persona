@@ -9,12 +9,18 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 )
 
 func TestModuleReplacementApprovalPostgres(t *testing.T) {
 	aliases := []string{"cache-monitor", "second-opinion"}
+	for _, id := range aliases {
+		if _, ok := builtinext.LookupProgram(id); !ok {
+			t.Skipf("%s built-in is retired in this build", id)
+		}
+	}
 	const mixed = `{"disabled":["glasses"],"enabled":["cache-monitor"]}`
 	check := func(service *assistant.Service, want string) {
 		t.Helper()

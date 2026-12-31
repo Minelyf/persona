@@ -4062,6 +4062,10 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.host.Logf("task %s run %s: the provider refused the turn on safeguards; not sent again", t.ID, run.ID)
 		return
 	}
+	if cmp.Or(sessionCode, textCode) == proto.TurnErrorAccountRestricted || modelretry.AccountRestricted(full) {
+		c.host.Logf("task %s run %s: explicit account restriction; skipping automatic retry", t.ID, run.ID)
+		return
+	}
 	if !briefing && (alreadyNotified || (!transientTurn && isNonRetryableTurnFailure(failedSession, sessionCode, textCode, full))) {
 		c.host.Logf("task %s run %s: non-retryable or already-notified failure; skipping automatic retry", t.ID, run.ID)
 		return

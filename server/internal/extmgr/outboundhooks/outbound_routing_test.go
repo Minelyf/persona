@@ -12,6 +12,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -19,8 +22,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
-	outboundstyle "github.com/nwverse/persona/server/extensions/outbound-style"
-	proposalbrief "github.com/nwverse/persona/server/extensions/proposal-brief"
 	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
@@ -105,8 +106,45 @@ func (c *extTestOutboundCaller) snapshot() []outboundCallRecord {
 	return append([]outboundCallRecord(nil), c.records...)
 }
 
-func newRoutingCaller(t *testing.T, manifest []byte, run exttest.Run) *extTestOutboundCaller {
+var (
+	routingBinOnce sync.Once
+	routingBinDir  string
+	routingBinErr  error
+	routingBuilt   sync.Map // id -> binary path
+)
+
+func standaloneOutboundProgram(t *testing.T, id string) ([]byte, exttest.Run) {
 	t.Helper()
+	extDir, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(extDir, "persona-extension.json"))
+	if err != nil {
+		t.Fatalf("read %s manifest: %v", id, err)
+	}
+	routingBinOnce.Do(func() {
+		routingBinDir, routingBinErr = os.MkdirTemp("", "outbound-routing-*")
+	})
+	if routingBinErr != nil {
+		t.Fatal(routingBinErr)
+	}
+	binPath := filepath.Join(routingBinDir, id)
+	if _, loaded := routingBuilt.LoadOrStore(id, binPath); !loaded {
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
+		cmd.Dir = extDir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			routingBuilt.Delete(id)
+			t.Fatalf("build extensions/%s: %v\n%s", id, err, out)
+		}
+	}
+	return manifest, exttest.Program(t, binPath)
+}
+
+func newRoutingCaller(t *testing.T, id string) *extTestOutboundCaller {
+	t.Helper()
+	manifest, run := standaloneOutboundProgram(t, id)
 	host := exttest.Start(t, manifest, run)
 	return &extTestOutboundCaller{host: host, observed: make(chan struct{}, 16)}
 }
@@ -139,7 +177,7 @@ func waitObserved(t *testing.T, ch <-chan struct{}) {
 // travels Dispatcher -> extmgr adapter -> real outbound-style program and the
 // normalized candidate maps back through the contract.
 func TestOutboundRoutingStyleMessageThroughDispatcher(t *testing.T) {
-	caller := newRoutingCaller(t, outboundstyle.Manifest, exttest.Serve(t, outboundstyle.Program()))
+	caller := newRoutingCaller(t, "outbound-style")
 	provider := &outboundProvider{id: "outbound-style", caller: caller}
 	logs := newRoutingLogCapture()
 	disp := routingDispatcher(t, provider, logs)
@@ -198,7 +236,8 @@ func TestOutboundRoutingStyleExternalScopesReachModel(t *testing.T) {
 		outboundhookwire.PrivacyPublic,
 	} {
 		t.Run(string(scope), func(t *testing.T) {
-			host := exttest.Start(t, outboundstyle.Manifest, exttest.Serve(t, outboundstyle.Program()))
+			manifest, run := standaloneOutboundProgram(t, "outbound-style")
+			host := exttest.Start(t, manifest, run)
 			caller := &extTestOutboundCaller{host: host, observed: make(chan struct{}, 16)}
 			modelCalls := 0
 			host.Answer("model.complete", func(json.RawMessage) (any, error) {
@@ -252,7 +291,7 @@ func TestOutboundRoutingStyleExternalScopesReachModel(t *testing.T) {
 // caller observes an empty result set, never an error; the fault log contains
 // only the fixed classification and never the outbound text.
 func TestOutboundRoutingStyleFaultFailsOpenAndNeverLogsText(t *testing.T) {
-	caller := newRoutingCaller(t, outboundstyle.Manifest, exttest.Serve(t, outboundstyle.Program()))
+	caller := newRoutingCaller(t, "outbound-style")
 	provider := &outboundProvider{id: "outbound-style", caller: caller}
 	logs := newRoutingLogCapture()
 	disp := routingDispatcher(t, provider, logs)
@@ -282,7 +321,7 @@ func TestOutboundRoutingStyleFaultFailsOpenAndNeverLogsText(t *testing.T) {
 // document observations with an opaque reference are accepted while a
 // missing reference is rejected by the real extension.
 func TestOutboundRoutingProposalBriefDocumentThroughDispatcher(t *testing.T) {
-	caller := newRoutingCaller(t, proposalbrief.Manifest, exttest.Serve(t, proposalbrief.Program()))
+	caller := newRoutingCaller(t, "proposal-brief")
 	provider := &outboundProvider{id: "proposal-brief", caller: caller}
 	logs := newRoutingLogCapture()
 	disp := routingDispatcher(t, provider, logs)

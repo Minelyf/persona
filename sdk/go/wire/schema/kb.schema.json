@@ -897,6 +897,11 @@
         "max_bytes": {"type": "integer", "minimum": 2, "maximum": 4194304, "description": "Must be even: the audio is 16-bit mono samples."}
       }
     },
+    "KBRecordingAudioUploadComplete": {
+      "type": "boolean",
+      "x-tristate": "KBRecordingAudioUploadComplete",
+      "description": "Whether the uploader marked an active day-audio staging window complete."
+    },
     "KBReadRecordingAudioResult": {
       "type": "object",
       "additionalProperties": false,
@@ -911,7 +916,7 @@
         "bytes": {"type": "integer", "description": "Number of decoded PCM bytes before base64 encoding."},
         "held": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Every currently held audio span [start, end] in recording seconds."},
         "next_from_seconds": {"type": "number", "x-go-pointer": true, "description": "The next position to request: the current position while more contiguous audio may remain, or the next held span after a gap. Absent when no held audio remains at or after this read."},
-        "audio_upload_complete": {"type": "boolean", "x-go-pointer": true, "description": "Present for an active day-audio staging window: whether the uploader marked the set complete. Absent for meetings and after the window closes or expires."},
+        "audio_upload_complete": {"type": "boolean", "x-tristate": "KBRecordingAudioUploadComplete", "description": "Present for an active day-audio staging window: whether the uploader marked the set complete. Absent for meetings and after the window closes or expires."},
         "audio_sealed_at": {"type": "string", "description": "RFC 3339 time of the first completion mark; present only when audio_upload_complete is true."},
         "audio_until": {"type": "string", "description": "RFC 3339 deadline of the active day-audio staging window; absent for meetings and after closure or expiry."}
       }

@@ -5,6 +5,8 @@
   "review_new_messages": "查看新消息",
   "redraft": "重新起草",
   "dismiss_draft": "忽略草稿",
+  "send_anyway": "仍要发送",
+  "send_anyway_hint": "请确认已查看最新消息后再发送；若发送前又有新消息，仍会再次拦截。",
   "redraft_ask": "请查看这条收件箱会话的最新消息，据此重新起草回复，并保存为回复建议供我查看。",
   "redraft_failed": "无法请求重新起草（{error}）",
   "preparing": "AI 正在准备建议",

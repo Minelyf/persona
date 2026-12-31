@@ -23,6 +23,8 @@
   "auth_failed_title": "模型的 Key 不对",
   "auth_failed_launcher_title": "模型没接好：{launcher} 的 Key 不对",
   "auth_failed_detail": "模型的 Key 不对或过期了，换一个能用的。",
+  "account_restricted_title": "该账号已被停用或受限",
+  "account_restricted_detail": "模型服务商限制了当前账号，自动重试或切换备用线路无法解决。请先处理账号状态，或改用其他可用配置。",
   "model_fallback_unavailable_title": "拒绝后切换的备用模型不可用",
   "model_fallback_unavailable_detail": "上游拒绝了请求，Claude Code 随后把此会话切换到了服务不支持的备用模型。请新开对话，或在 Claude Code 终端中用 /model 选择原模型。不会自动重发内容；原请求仍可能再次被拒绝。",
   "tool_search_unsupported_title": "网关不支持按需加载工具",

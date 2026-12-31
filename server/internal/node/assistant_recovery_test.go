@@ -55,6 +55,54 @@ done
 	}
 }
 
+// Explicit account-restriction envelopes whose message also mentions "Model not available" must stop node recovery
+// immediately without recording model-route unavailability or resending the request (#51866).
+func TestAssistantAccountRestrictedWithModelUnavailableWordingDoesNotRetry(t *testing.T) {
+	const errText = `API Error: 503 {\"error\":{\"code\":\"account_disabled\",\"message\":\"Model not available for this account\"}}`
+	f := cliTest(t)
+	script := `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
+echo '{"type":"system","subtype":"init"}'
+while IFS= read -r line; do
+  case "$line" in *'"type":"user"'*)
+    printf '%s\n' "$line" >> "$CLI_FAKE_DIR/user.jsonl"
+    count=$(cat "$CLI_FAKE_DIR/failures" 2>/dev/null || echo 0)
+    if [ "$count" -eq 0 ]; then
+      echo 1 > "$CLI_FAKE_DIR/failures"
+      echo '{"type":"stream_event","event":{"type":"message_start","message":{"model":"primary-model","usage":{"input_tokens":5}}},"parent_tool_use_id":null}'
+      echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"first answer"}},"parent_tool_use_id":null}'
+      printf '{"type":"assistant","uuid":"first","timestamp":"2026-11-10T00:00:00Z","message":{"role":"assistant","model":"primary-model","content":[{"type":"text","text":"first answer"}]}}\n' >> "$CLI_FAKE_DIR/transcript.jsonl"
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"first answer"}'
+    else
+      echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"` + errText + `"}'
+    fi ;;
+  esac
+done
+`
+	replaceFakeClaude(t, script)
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "original request"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	f.n.localTranscripts.Paths().SetNow(id, filepath.Join(f.dir, "transcript.jsonl"))
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: t.TempDir(), launcher: "claude", text: "next request"}); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	got := f.file("user.jsonl")
+	if strings.Count(got, `"type":"user"`) != 2 || strings.Count(got, "next request") != 1 || strings.Contains(got, "temporary model-service error") {
+		t.Fatalf("node retried an explicit account_disabled error with model-unavailable wording: %s", got)
+	}
+	raw := `API Error: 503 {"error":{"code":"account_disabled","message":"Model not available for this account"}}`
+	if assistantrecovery.ModelRouteUnavailable(raw) {
+		t.Fatalf("ModelRouteUnavailable(%q) = true, want false", raw)
+	}
+	v := assistantrecovery.ClassifyFailure(true, false, false, false, false, false, "claude", raw, "primary-model", time.Now(), time.Now(), time.Hour, []string{proto.TurnErrorTransient})
+	if !v.Stop() || v.Missing() || v.Ordinary() || v.DeferScheduler() {
+		t.Fatalf("ClassifyFailure(%q) = %+v, want stop-only verdict", raw, v)
+	}
+}
+
 // A model that answered moments ago can be transiently missing at the gateway; the real stream-json seam retries it once without repeating the owner's message (#5234).
 func TestAssistantTransientErrorRetriesAModelThatJustAnswered(t *testing.T) {
 	f := cliTest(t)

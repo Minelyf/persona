@@ -569,9 +569,9 @@ platform compiles cannot hide a violation (`TestModuleGuardsSeeEveryBuild` prove
 
 ### The briefing pilot
 
-The daily briefing is a default-on standard extension (#30994). `server/extensions/briefing` and
-`server/cmd/briefing` ship the same manifest and program. The legacy switch selects the active installation,
-including an official market replacement. The old module is not registered alongside it.
+The daily briefing is a default-on standard extension (#30994, retired from bundled copies in #51770).
+`extensions/briefing` ships the standalone official manifest and program. The legacy switch selects the active
+installation, including an official market replacement. The old module is not registered alongside it.
 
 - **Facts.** `server/internal/assistant/briefingadapt` reads the existing bounded sources once per run. The program
   receives only counts, timestamps and flags, never conversation text, task identifiers, credentials or a hub grant.
@@ -588,7 +588,7 @@ including an official market replacement. The old module is not registered along
 ### Volcengine speech
 
 The [Volcengine speech extension](../extensions/volcengine-speech.md) owns its manifest, form, voices, models, status
-page and service client in `server/extensions/volc`. `server/cmd/volc` runs that same program independently. The host
+page and service client in `extensions/volc` (bundled copy retired in #51770). The host
 binds the standard speech provider's meeting switch to Recording settings. The hub keeps only the read-only
 `GET /api/v1/extensions/-/speech-setup` readiness route for rolling-upgrade clients; no vendor wording stays in its catalogs
 (#41174). Voice remains a separate extension. `volc` is also the first id of `modapi.ExtensionModules` ("Modules from extensions" below): once the
@@ -1039,7 +1039,7 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
 ### Weekly review
 
 The [weekly review](../assistant/weekly-review.md) runs as a standard extension
-(`server/extensions/weekly-review`, #30447). It owns preparation, scheduling, the meeting clock and settings. It
+(`extensions/weekly-review`, #30447, bundled copy retired in #51770). It owns preparation, scheduling, the meeting clock and settings. It
 uses the public contracts for activity, storage and appointments. The kernel registers no jobs for it.
 
 The manager imports previous records before activation. Its N-1 bridge (#30273) presents the installation's live

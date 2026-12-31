@@ -1,4 +1,4 @@
-//go:build !persona_without_recording && !persona_without_openai_speech && !persona_without_task_workspace && !persona_core_only
+//go:build !persona_without_recording && !persona_without_task_workspace && !persona_core_only
 
 package all
 
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,9 +24,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
-	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -33,6 +34,79 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
+
+var (
+	recordingSpeechOnce sync.Once
+	recordingSpeechDir  string
+	recordingSpeechErr  error
+)
+
+func recordingSpeechPackage(t *testing.T) string {
+	t.Helper()
+	recordingSpeechOnce.Do(func() {
+		extDir, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", "openai-speech"))
+		if err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		bundle, err := os.MkdirTemp("", "rec-speech-*")
+		if err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		rawAuthor, err := os.ReadFile(filepath.Join(extDir, extension.ManifestFile))
+		if err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		var parsed extension.Manifest
+		if err := json.Unmarshal(rawAuthor, &parsed); err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		binRel := "openai-speech"
+		if parsed.Runtime != nil && parsed.Runtime.Command.ByPlatform != nil {
+			if p := parsed.Runtime.Command.ByPlatform[extension.Platform()]; p != "" {
+				binRel = p
+			}
+		}
+		binary := filepath.Join(bundle, filepath.FromSlash(binRel))
+		if err := os.MkdirAll(filepath.Dir(binary), 0700); err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		build := exec.Command("go", "build", "-o", binary, ".")
+		build.Dir = extDir
+		build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			recordingSpeechErr = fmt.Errorf("build extensions/openai-speech: %w: %s", err, out)
+			return
+		}
+		manifest, err := exec.Command(binary, "manifest").Output()
+		if err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		manifest, err = extension.PackagedManifest(manifest, false)
+		if err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(bundle, extension.ManifestFile), manifest, 0600); err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		if err := os.CopyFS(filepath.Join(bundle, extension.L10nDir), os.DirFS(filepath.Join(extDir, extension.L10nDir))); err != nil {
+			recordingSpeechErr = err
+			return
+		}
+		recordingSpeechDir = bundle
+	})
+	if recordingSpeechErr != nil {
+		t.Fatal(recordingSpeechErr)
+	}
+	return recordingSpeechDir
+}
 
 // the meeting of the tests on a recordingHub
 const hubMeeting = "77777777-7777-4777-8777-777777777777"
@@ -84,8 +158,14 @@ func newRecordingHub(t *testing.T) *recordingHub {
 			t.Logf(format, args...)
 		}
 	}
-	store := &platformtest.MemStore{}
+	store := &marketRecordingStore{
+		rows:    map[string]extension.Record{},
+		markets: map[string]extension.MarketRecord{},
+	}
 	if err := store.PutSetting(t.Context(), settings.ProfileKey, assistant.Settings{MachineID: "m1", Main: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutSetting(t.Context(), "extension_sandbox", map[string]any{"on": map[string]bool{"openai-speech": false}}); err != nil {
 		t.Fatal(err)
 	}
 	computer := &roomComputer{sent: make(chan map[string]any, 64)}
@@ -93,12 +173,12 @@ func newRecordingHub(t *testing.T) *recordingHub {
 		KB: &knowledge.Options{Dir: h.kb}, Modules: []modapi.Module{}, Logf: logf})
 	var off []string
 	for _, program := range builtinext.StandardExtensions(moduleswitch.Set{}) {
-		if program.Module != "recording" && program.Module != "openai-speech" {
+		if program.Module != "recording" {
 			off = append(off, program.Module)
 		}
 	}
 	opts := extmgr.Options{
-		Dir: filepath.Join(dir, "m"), Config: &extmgr.Config{Listen: ":18660", Token: "test"}, Modules: moduleswitch.Off(off...),
+		Dir: filepath.Join(dir, "m"), Store: store, Config: &extmgr.Config{Listen: ":18660", Token: "test"}, Modules: moduleswitch.Off(off...),
 		Lang: func() i18n.Lang { return i18n.En }, Logf: logf,
 		RecordingBridge:  svc.RecordingBridge,
 		RecordingCapture: func() any { return svc.RecordingCapture() },
@@ -126,11 +206,14 @@ func newRecordingHub(t *testing.T) *recordingHub {
 			svc.ServeHTTP(w, r)
 			return
 		}
+		r.Header.Set(extwire.HeaderOwner, "1")
 		r.Header.Set(extwire.HeaderRole, "full")
 		manager.ServeHTTP(w, r)
 	}))
 	t.Cleanup(h.srv.Close)
 
+	pv := h.ok("POST", "/api/v1/extensions/-/preview", fmt.Sprintf(`{"source":"dir:%s"}`, recordingSpeechPackage(t)))
+	h.ok("POST", "/api/v1/extensions/-/install", fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, pv["preview_id"], pv["permissions_digest"]))
 	h.ok("PUT", "/api/v1/extensions/openai-speech/-/enabled", `{"enabled":true}`)
 	h.ok("PUT", "/api/v1/extensions/openai-speech/-/config", fmt.Sprintf(`{"config":{"stt_url":%q,"stt_model":"whisper-1","read_answers":false}}`, stt.URL+"/v1"))
 	var named time.Time

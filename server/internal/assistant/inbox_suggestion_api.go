@@ -44,12 +44,13 @@ type suggestionReq struct {
 	// selection; a non-nil empty slice explicitly deselects every stored move.
 	Changes *[]DocChange `json:"changes,omitempty"`
 	// Due is a to-do suggestion's due time as the user left it (a day or a moment, "" none); absent keeps the suggestion's.
-	Due            *string         `json:"due"`
-	Section        *string         `json:"section,omitempty"`
-	StartNew       *bool           `json:"start_new,omitempty"`
-	Readonly       *bool           `json:"readonly,omitempty"`
-	ClientID       string          `json:"client_id"`
-	SelectedSender proto.SenderKey `json:"selected_sender,omitempty"`
+	Due               *string         `json:"due"`
+	Section           *string         `json:"section,omitempty"`
+	StartNew          *bool           `json:"start_new,omitempty"`
+	Readonly          *bool           `json:"readonly,omitempty"`
+	ClientID          string          `json:"client_id"`
+	SelectedSender    proto.SenderKey `json:"selected_sender,omitempty"`
+	AcknowledgeTarget string          `json:"acknowledge_target,omitempty"`
 }
 
 var errAnswerOnly = requestrole.ErrAnswerOnly
@@ -99,13 +100,10 @@ func (s *Service) inboxSuggestionRoutes() {
 // instruction at version 0 is also accepted when no suggestion is current. full is false for an answer-only device
 // (the watch): it may only confirm a reply or a conclusion, as text.
 func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionReq, full bool) (record.InboxItem, error) {
-	if in.SelectedSender != "" {
-		if !full {
-			return record.InboxItem{}, errAnswerOnly
-		}
-		if in.Action != suggestConfirm || !validSelectedSenderKey(in.SelectedSender) {
-			return record.InboxItem{}, record.ErrInvalidSender
-		}
+	ackTarget, err := inboxcontext.ValidateSuggestionActionFields(in.Action, suggestConfirm, in.AcknowledgeTarget, in.SelectedSender != "", full,
+		func() bool { return validSelectedSenderKey(in.SelectedSender) }, errAnswerOnly, record.ErrInvalidSender, record.ErrSuggestionStale)
+	if err != nil {
+		return record.InboxItem{}, err
 	}
 	inboxCfg := s.inboxConfig(ctx)
 	haveFreshCfg := false
@@ -133,7 +131,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 			}
 		}
 	}
-	answer := ledger.NewResponse(in.Version, in.Text, ledger.NewReplyRules(inboxCfg.ReplyPolicy, inboxCfg.Visibility))
+	answer := ledger.NewResponse(in.Version, in.Text, ledger.NewReplyRules(inboxCfg.ReplyPolicy, inboxCfg.Visibility)).AcknowledgeTarget(ackTarget)
 	if !full {
 		answer = answer.AnswerOnly(haveFreshCfg && !inboxCfg.AgentPrefixesUnreadable, inboxCfg.AgentPrefixes)
 	}

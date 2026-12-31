@@ -11,11 +11,11 @@ import (
 	"pgregory.net/rapid"
 )
 
-// The shipped built-in manifest is the frozen host entry sample; variants are
+// The shipped manifest is the frozen retired built-in manifest; variants are
 // mutated from it and parsed by the real strict manifest parser.
 func shippedManifest(t *testing.T, program string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "extensions", program, "manifest.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "modules", "all", "retired_manifests", program+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -327,6 +327,8 @@ func install(e *env, args []string) error {
 		rewriteSiblingSystemdUnits(filepath.Dir(unit), oldName, unitName)
 		_, _ = e.systemctl("daemon-reload")
 		fmt.Fprintf(e.stdout, "Migrated link service %s -> %s.\n", oldName, unitName)
+	} else if healCanonicalSystemdService(e, unit, unitName, []string{legacyLinkUnit}, false, true) {
+		_, _ = e.systemctl("daemon-reload")
 	}
 	fmt.Fprintln(e.stdout, terminalText("link-cli.systemd_installed", i18n.Args{"unit": unitName, "path": unit}))
 	if e.uid == 0 {

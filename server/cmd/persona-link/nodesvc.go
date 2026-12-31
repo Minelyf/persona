@@ -435,6 +435,11 @@ func migrateExistingNodeService(e *env, oldFile string) (string, error) {
 	case "linux":
 		canonicalFile := e.canonicalNodeUnitPath()
 		if oldFile == canonicalFile {
+			if healCanonicalSystemdService(e, canonicalFile, nodeUnitName, []string{legacyNodeUnit, transitionalNodeUnit}, true, true) {
+				if e.systemdMissing() == "" {
+					_, _ = e.systemctl("daemon-reload")
+				}
+			}
 			return "", nil
 		}
 		if why := e.systemdMissing(); why != "" {

@@ -376,6 +376,7 @@
   "inbox-inboxevent.auto_start_paused_work_hours",
   "inbox-inboxevent.auto_start_soon",
   "inbox-inboxevent.reply_target_changed",
+  "inbox-inboxevent.send_anyway",
   "lib-answered.allowed",
   "lib-answered.always_allowed",
   "lib-answered.approved",

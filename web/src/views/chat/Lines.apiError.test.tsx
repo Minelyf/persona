@@ -615,3 +615,23 @@ describe("an Antigravity quota refusal (#26984)", () => {
     expect(html).toContain("用量上限 · 15:00 重置");
   });
 });
+
+describe("explicit account restrictions wrapped in 429 or 503 (#51866)", () => {
+  it.each([
+    'API Error: 429 {"error":{"type":"account_suspended"}}',
+    'API Error: 503 {"error":{"code":"account_disabled"}}',
+  ])("suppresses Retry and distinguishes from auth key and safeguards cards: %s", (raw) => {
+    const html = banner(raw, true, { turnErrorCode: "account_restricted" });
+    expect(html).toContain("该账号已被停用或受限");
+    expect(html).toContain("重试无法解决");
+    expect(html).not.toContain(">重试</button>");
+    expect(html).not.toContain("修复");
+    expect(html).not.toContain("换个模型");
+    expect(html).not.toContain("重新发送");
+  });
+
+  it("keeps Retry available for ordinary 429 and 503 temporarily unavailable", () => {
+    expect(banner("API Error: 429 Too Many Requests", false)).toContain(">重试</button>");
+    expect(banner("API Error: 503 temporarily unavailable", false)).toContain(">重试</button>");
+  });
+});

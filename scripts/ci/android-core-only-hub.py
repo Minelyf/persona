@@ -65,9 +65,10 @@ def default_off_standard_extension_ids():
 
 
 def default_off_module_ids():
-    """Modules that stay off on a fresh default hub: manifest opt-in ids plus default-off standard extensions
-    that do not still have a default-on built-in module manifest."""
-    opt_in = set(smoke.opt_in_ids())
+    """Modules that stay off on a fresh default hub: manifest opt-in ids, retired/legacy opt-in
+    extension aliases, plus default-off standard extensions that do not still have a default-on
+    built-in module manifest."""
+    opt_in = set(smoke.opt_in_ids()) | set(smoke._legacy_opt_in_alias_ids())
     active_builtin = set()
     for manifest in (ROOT / "server/internal/modules").glob("*/module.json"):
         data = json.loads(manifest.read_text())

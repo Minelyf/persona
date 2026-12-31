@@ -52,6 +52,11 @@ func loadReplacementManager(t *testing.T, store *db.DB) *Manager {
 }
 
 func TestModuleReplacementPostgres(t *testing.T) {
+	for _, id := range []string{monitorID, secondAlias} {
+		if _, ok := builtinext.LookupProgram(id); !ok {
+			t.Skipf("%s built-in is retired in this build", id)
+		}
+	}
 	const mixed = `{"disabled":["glasses"],"enabled":["cache-monitor"]}`
 	for _, scenario := range []string{
 		"commit", "mixed insert and update", "second enable refused", "second write failed", "unchanged alias moved",

@@ -163,6 +163,16 @@ class SourceFilesTest(unittest.TestCase):
         self.assertFalse(sources.recent(None, self.since))
         self.assertFalse(sources.recent(True, self.since))
 
+    def test_oncall_fractional_seconds_preserve_the_lookback_boundary(self):
+        second = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        for fraction, millis in (("1", 100), ("01", 10), ("58", 580), ("580", 580), ("001", 1)):
+            with self.subTest(fraction=fraction):
+                timestamp = f"2026-01-02T03:04:05.{fraction}Z"
+                cutoff = second + timedelta(milliseconds=millis)
+                self.assertTrue(sources.recent(timestamp, cutoff))
+                self.assertFalse(sources.recent(timestamp, cutoff + timedelta(microseconds=1)))
+        self.assertFalse(sources.recent("2026-01-02T03:04:05.5xZ", second))
+
     def test_admit_requires_allowlisted_group_metadata(self):
         self.assertTrue(sources.admit("chat_demo_1", " Group ", {"chat_demo_1"}))
         self.assertFalse(sources.admit("chat_demo_1", "p2p", {"chat_demo_1"}))

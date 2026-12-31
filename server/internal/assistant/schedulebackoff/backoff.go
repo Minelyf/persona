@@ -30,6 +30,7 @@ func IsCode(code string) bool {
 	switch code {
 	case proto.TurnErrorModelRoute,
 		proto.TurnErrorAuthFailed,
+		proto.TurnErrorAccountRestricted,
 		proto.TurnErrorNotLoggedIn,
 		proto.TurnErrorModelFallbackUnavailable:
 		return true

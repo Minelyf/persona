@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/extensions/briefing"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -33,12 +32,7 @@ func needsBriefingModule(t testing.TB) {
 	}
 }
 func testBriefing(context.Context) briefingadapt.Call {
-	return func(ctx context.Context, data json.RawMessage, result any) error {
-		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/prepare", strings.NewReader(string(data)))
-		response := httptest.NewRecorder()
-		briefing.Program().HTTP.ServeHTTP(response, request)
-		return json.Unmarshal(response.Body.Bytes(), result)
-	}
+	return nil
 }
 func TestBuildWithoutBriefingLoadsNone(t *testing.T) {
 	if briefingCompiled() {

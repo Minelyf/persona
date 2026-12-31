@@ -17,6 +17,8 @@ func TestClassifyAgyTurnErrorKindQuotaAndTransient(t *testing.T) {
 		{"signed-out UNAUTHENTICATED status", "⚠ UNAUTHENTICATED (code 401): Please sign in again.", proto.TurnErrorUser},
 		{"verification required", "⚠ Verification Required", proto.TurnErrorUser},
 		{"503 UNAVAILABLE remains transient", "⚠ UNAVAILABLE (code 503): Slow down.", proto.TurnErrorTransient},
+		{"429 RESOURCE_EXHAUSTED account_suspended is user", `⚠ RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}`, proto.TurnErrorUser},
+		{"503 UNAVAILABLE account_disabled is user", `⚠ UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}`, proto.TurnErrorUser},
 		{"generic 429 rate limit remains transient", "API Error: 429 Too Many Requests", proto.TurnErrorTransient},
 		{"context overflow is a user error", "prompt length 1202961 exceeds max length 1040384", proto.TurnErrorUser},
 		{"classic prompt too long is a user error", "Prompt is too long", proto.TurnErrorUser},

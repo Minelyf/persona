@@ -1,6 +1,8 @@
 package record
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"time"
@@ -160,6 +162,13 @@ func SuggestionReplyTarget(it *InboxItem) string {
 
 func ReplySuggestionTargetChanged(it *InboxItem, g *InboxSuggestion) bool {
 	return g.Kind == SuggestReply && g.SourceOf != "" && g.SourceOf != SuggestionReplyTarget(it)
+}
+
+// ReplyTargetToken is an opaque, domain-separated token naming the item's current reply target. Listed only while
+// TargetStale is true so a full client can acknowledge the exact state the owner reviewed without exposing SourceOf.
+func ReplyTargetToken(it *InboxItem) string {
+	sum := sha256.Sum256([]byte("inbox-reply-target-ack\x00" + SuggestionReplyTarget(it)))
+	return hex.EncodeToString(sum[:16])
 }
 
 // AnswerOnlyMay reports whether an answer-only device (the watch) may confirm g with text: only a reply or a conclusion,

@@ -49,7 +49,7 @@ func SafeguardsRefusal(result string) bool {
 // no record classified the failure. With a record, a gateway's "upstream account quota usage limit has been reached"
 // 429 is an ordinary throttle another model gets past (#3788).
 func RecoverableError(failed bool, result string, limitWords bool) bool {
-	if !failed {
+	if !failed || modelretry.AccountRestricted(result) {
 		return false
 	}
 	t := strings.ToLower(strings.TrimSpace(result))
@@ -83,6 +83,9 @@ var ModelRouteRe = lazyre.New(`(?i)bare claude model name|cannot be routed|no ac
 // routed on this launcher (model_not_found / model_route), excluding tool-search refusals and transient upstream
 // outages/pool exhaustion.
 func ModelRouteUnavailable(result string) bool {
+	if modelretry.AccountRestricted(result) {
+		return false
+	}
 	if ModelUnavailable(result) {
 		return true
 	}
@@ -97,7 +100,7 @@ func ModelRouteUnavailable(result string) bool {
 // continuation that an immediate retry cannot spend back, and authentication, a model route, a bad request, or a
 // safeguards refusal are the user's to act on.
 func Recoverable(failed bool, result string, kinds []string) bool {
-	if !failed || SafeguardsRefusal(result) {
+	if !failed || SafeguardsRefusal(result) || modelretry.AccountRestricted(result) {
 		return false
 	}
 	if len(kinds) > 0 {

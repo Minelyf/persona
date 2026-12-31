@@ -59,6 +59,10 @@ func TestForegroundUnconfirmedReadinessDoesNotBlock(t *testing.T) {
 	checkChatRecovery(t, proto.TurnErrorForegroundUnconfirmed)
 }
 
+func TestAccountRestrictedReadinessDoesNotBlock(t *testing.T) {
+	checkChatRecovery(t, proto.TurnErrorAccountRestricted)
+}
+
 func checkChatRecovery(t *testing.T, code string) {
 	t.Helper()
 	if Blocks(ReadinessStep{State: StepProblem, Code: code}) {

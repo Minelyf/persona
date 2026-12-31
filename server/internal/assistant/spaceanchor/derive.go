@@ -195,13 +195,13 @@ func deriveRelations(ctx context.Context, knowledge Knowledge, opt DeriveOptions
 	filtered := make([]kbwire.Relation, 0, len(edges))
 	for _, edge := range kbrel.Sort(edges) {
 		if !visible(edge) || !allowed[edge.From] || !allowed[edge.To] || edge.From == edge.To ||
-			!validRelationKind(edge.Kind) {
+			!validRelationKind(string(edge.Kind)) {
 			continue
 		}
 		filtered = append(filtered, edge)
 	}
 	sort.SliceStable(filtered, func(i, j int) bool {
-		ri, rj := relationPriority(filtered[i].Kind), relationPriority(filtered[j].Kind)
+		ri, rj := relationPriority(string(filtered[i].Kind)), relationPriority(string(filtered[j].Kind))
 		return ri < rj
 	})
 	if len(filtered) > MaxRelationTop {

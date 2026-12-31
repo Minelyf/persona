@@ -1,4 +1,4 @@
-//go:build !persona_core_only && persona_without_weekly_review
+//go:build !persona_core_only
 
 package all
 

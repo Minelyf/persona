@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -52,6 +53,9 @@ func (client *marketClient) handoff(test *testing.T) {
 
 func TestPublishingHandoffAndRestart(test *testing.T) {
 	const id = webpublishadapt.ID
+	if _, ok := builtinext.LookupProgram(id); !ok {
+		test.Skip("web-publishing built-in is retired in this build")
+	}
 	ctx := test.Context()
 	store := integration.Database(test)
 	ca := integration.SignedMarket(test, store, "../../..", id)
@@ -172,6 +176,9 @@ func TestPublishingHandoffAndRestart(test *testing.T) {
 }
 
 func TestPublishingInheritsLegacyOptOut(test *testing.T) {
+	if _, ok := builtinext.LookupProgram(webpublishadapt.ID); !ok {
+		test.Skip("web-publishing built-in is retired in this build")
+	}
 	ctx := test.Context()
 	store := integration.Database(test)
 	integration.Check(test, store.PutSetting(ctx, db.ModulesSettingKey, db.ModuleSwitch{Disabled: []string{webpublishadapt.ID, "other"}}))

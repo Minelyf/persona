@@ -2572,15 +2572,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/extensions/web-publishing/program_validation_test.go": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "JARVIS_EXTENSION_SOCKET",
-        "JARVIS_PLUGIN_SOCKET"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "server/internal/shellread/personad_rpc_bypass_test.go": {
       "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
       "tokens": [

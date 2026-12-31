@@ -105,6 +105,8 @@ export interface InboxSuggestion extends InboxSuggestionOffers {
   handback?: boolean;
   /** The Hub has newer conversation content than this reply answers. */
   target_stale?: boolean;
+  /** Opaque token naming the item's current reply target while `target_stale` is true. */
+  target_token?: string;
   machine_id?: string;
   /** The existing conversation proposed by a handoff suggestion, or the linked Agent session an agent suggestion proposes continuing. */
   session_id?: string;

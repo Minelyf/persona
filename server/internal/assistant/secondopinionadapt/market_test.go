@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	secondopinion "github.com/nwverse/persona/server/extensions/second-opinion"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -40,15 +39,21 @@ func checkReview(test *testing.T, err error) {
 
 func reviewPackage(test *testing.T) string {
 	test.Helper()
-	source, bundle := test.TempDir(), test.TempDir()
-	for _, dir := range []string{"extensions/second-opinion", "cmd/second-opinion"} {
-		checkReview(test, os.CopyFS(filepath.Join(source, dir), os.DirFS(filepath.Join("../../..", dir))))
-	}
-	sdk, err := filepath.Abs("../../../../sdk/go")
+	bundle := test.TempDir()
+	extDir, err := filepath.Abs("../../../../extensions/second-opinion")
 	checkReview(test, err)
-	module := fmt.Sprintf("module github.com/nwverse/persona/server\n\ngo 1.27.1\nrequire github.com/nwverse/persona/sdk/go v0.0.0\nreplace github.com/nwverse/persona/sdk/go => %q\n", sdk)
-	checkReview(test, os.WriteFile(filepath.Join(source, "go.mod"), []byte(module), 0600))
-	binary := filepath.Join(bundle, secondopinionadapt.ID)
+	rawAuthor, err := os.ReadFile(filepath.Join(extDir, extension.ManifestFile))
+	checkReview(test, err)
+	var parsed extension.Manifest
+	checkReview(test, json.Unmarshal(rawAuthor, &parsed))
+	binRel := secondopinionadapt.ID
+	if parsed.Runtime != nil && parsed.Runtime.Command.ByPlatform != nil {
+		if p := parsed.Runtime.Command.ByPlatform[extension.Platform()]; p != "" {
+			binRel = p
+		}
+	}
+	binary := filepath.Join(bundle, filepath.FromSlash(binRel))
+	checkReview(test, os.MkdirAll(filepath.Dir(binary), 0700))
 	args := []string{"build"}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, option := range info.Settings {
@@ -57,24 +62,17 @@ func reviewPackage(test *testing.T) string {
 			}
 		}
 	}
-	build := exec.CommandContext(test.Context(), "go", append(args, "-o", binary, "./cmd/second-opinion")...)
-	build.Dir, build.Env = source, append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	build := exec.CommandContext(test.Context(), "go", append(args, "-o", binary, ".")...)
+	build.Dir, build.Env = extDir, append(os.Environ(), "GOWORK=off", "GOPROXY=off")
 	if output, err := build.CombinedOutput(); err != nil {
 		test.Fatalf("standalone build: %v: %s", err, output)
 	}
 	manifest, err := exec.CommandContext(test.Context(), binary, "manifest").Output()
 	checkReview(test, err)
-	if !bytes.Equal(manifest, secondopinion.Manifest) {
-		test.Fatal("standalone manifest differs from the built-in")
-	}
 	manifest, err = extension.PackagedManifest(manifest, false)
 	checkReview(test, err)
 	checkReview(test, os.WriteFile(filepath.Join(bundle, extension.ManifestFile), manifest, 0600))
-	locales := filepath.Join(bundle, extension.L10nDir)
-	checkReview(test, os.Mkdir(locales, 0700))
-	for lang, raw := range secondopinion.Locales {
-		checkReview(test, os.WriteFile(filepath.Join(locales, lang+".json"), raw, 0600))
-	}
+	checkReview(test, os.CopyFS(filepath.Join(bundle, extension.L10nDir), os.DirFS(filepath.Join(extDir, extension.L10nDir))))
 	return bundle
 }
 

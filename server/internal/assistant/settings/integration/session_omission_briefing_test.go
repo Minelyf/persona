@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -72,6 +73,9 @@ func (h *briefingOmissionHub) DeviceCall(ctx context.Context, call assistant.Dev
 }
 
 func TestBriefDirectionsFailsClosedOnIncompleteSnapshot(t *testing.T) {
+	if _, ok := builtinext.LookupProgram("briefing"); !ok {
+		t.Skip("briefing built-in is retired in this build")
+	}
 	ctx := t.Context()
 	store := moduleSettingsStore(t)
 	if err := store.PutSetting(ctx, db.ModulesSettingKey, db.ModuleSwitch{}); err != nil {

@@ -30,12 +30,12 @@ func TestVerificationFeedbackWait(t *testing.T) {
 				}
 				<-release // A node send has its own longer deadline.
 				return assistantwire.FeedItem{ID: "sent"}, nil
-			}, nil, nil, nil, func(err error, answer bool) {
-				if !answer {
+			}, nil, nil, nil, func(_ http.ResponseWriter, err error, keys map[string]string) {
+				if keys["kind"] != "answer" {
 					t.Error("missing round")
 				}
 				failure = err
-			})
+			}, map[string]string{"kind": "route"}, map[string]string{"kind": "answer"}, nil, nil)
 			if slow {
 				close(release)
 				synctest.Wait()

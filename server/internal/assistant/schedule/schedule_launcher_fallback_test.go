@@ -223,6 +223,54 @@ func fallbackRerunsOnceThenEscalates(t *testing.T, relay bool) {
 	})
 }
 
+func TestLauncherFallbackSkipsPreDispatchAccountRestrictedError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "429_account_suspended",
+			err:  rpc.NotSent(errors.New(`API Error: 429 {"error":{"type":"account_suspended"}}`)),
+		},
+		{
+			name: "503_account_disabled",
+			err:  rpc.NotSent(errors.New(`API Error: 503 {"error":{"code":"account_disabled"}}`)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runCtx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				c, h := newFallbackHarness(t, true, runCtx)
+				h.starts["claude"] = tc.err
+				h.sendUnknown = func(error) bool { return false }
+				now := time.Now().UTC()
+				task := fallbackTask(now)
+				task.RunSessionID, task.RunLauncher = "", ""
+				c.sched.Tasks = []Task{task}
+				if _, err := c.RunTask(task, now, now, false, false); err == nil {
+					t.Fatal("the run should fail")
+				}
+				started, asked, kept, inboxed := h.snapshot()
+				if strings.Join(started, ",") != "claude" {
+					t.Fatalf("started %v, want only claude (no fallbackRerun on account restriction)", started)
+				}
+				if len(asked) != 0 {
+					t.Fatalf("FallbackLaunchers asked %v, want none", asked)
+				}
+				if len(kept) != 0 || len(inboxed) != 0 {
+					t.Fatalf("unexpected escalation kept=%+v inboxed=%+v", kept, inboxed)
+				}
+				if len(c.sched.Runs) != 1 || c.sched.Runs[0].Status != RunFailed || c.sched.Runs[0].fallbackFrom != "" {
+					t.Fatalf("runs = %+v, want one failed run without fallback", c.sched.Runs)
+				}
+				cancel()
+				synctest.Wait()
+			})
+		})
+	}
+}
+
 // A failure the fallback neither reruns nor escalates (the role has no other launcher, first failure) is relayed once.
 func TestLauncherFallbackLeavesAFailureItDoesNotHandleToTheRelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

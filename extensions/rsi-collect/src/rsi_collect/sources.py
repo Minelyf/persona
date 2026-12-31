@@ -63,6 +63,12 @@ def recent(value, since):
     try:
         if isinstance(value, (float, int)):
             return value >= since.timestamp()
+        # Go's RFC3339Nano drops trailing zeros from On-Call milliseconds.
+        # Python 3.10 needs three or six fractional digits for fromisoformat.
+        if isinstance(value, str) and value.endswith("Z"):
+            short = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.([0-9]{1,2})Z", value)
+            if short:
+                value = f"{short[1]}.{short[2].ljust(3, '0')}Z"
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)) >= since
     except (AttributeError, ValueError, OverflowError):

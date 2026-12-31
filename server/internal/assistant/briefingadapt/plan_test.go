@@ -4,21 +4,59 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/extensions/briefing"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 func testResolve(context.Context) Call {
-	return func(ctx context.Context, raw json.RawMessage, result any) error {
-		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/prepare", bytes.NewReader(raw))
-		response := httptest.NewRecorder()
-		briefing.Program().HTTP.ServeHTTP(response, request)
-		return json.Unmarshal(response.Body.Bytes(), result)
+	return func(_ context.Context, raw json.RawMessage, result any) error {
+		var facts projection
+		if err := json.Unmarshal(raw, &facts); err != nil {
+			return err
+		}
+		waiting := max(facts.Waiting, 0)
+		accept := max(facts.Accept, 0)
+		out := plan{
+			FallbackOnly: facts.Report,
+			Checkpoint:   !facts.Report && !facts.Truncated,
+			WaitingRows:  min(waiting, ModelRows),
+			AcceptRows:   min(accept, ModelRows),
+		}
+		add := func(section string, total int) {
+			if total > 0 {
+				out.Summary = append(out.Summary, section)
+			}
+		}
+		if !facts.WaitingUnknown {
+			add("waiting", waiting)
+		}
+		add("failed", facts.Failed)
+		add("done", facts.Done)
+		add("accept", accept)
+		add("later", facts.Later)
+		add("topics", facts.Topics)
+		if facts.Incomplete || facts.Truncated {
+			out.Summary = append(out.Summary, "incomplete")
+		}
+		recentDisable := facts.UndatedDisable || (facts.DisabledAt != nil && !facts.DisabledAt.IsZero() && !facts.DisabledAt.Before(facts.At.Add(-12*time.Hour)))
+		out.Quiet = !facts.Report && !facts.WaitingUnknown && len(out.Summary) == 0 &&
+			facts.Progress <= 0 && facts.Decisions <= 0 && facts.Followups <= 0 && facts.Changes <= 0 &&
+			facts.Captures <= 0 && facts.Suggestions <= 0 && facts.Contributions <= 0 && !facts.Day &&
+			!facts.Activity && !facts.Confirmations && !facts.LeaderUpdate && !facts.DirectionUpdate && !recentDisable
+		if len(out.Summary) == 0 {
+			if facts.WaitingUnknown {
+				out.Summary = []string{"waiting_unknown"}
+			} else {
+				out.Summary = []string{"none"}
+			}
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(b, result)
 	}
 }
 

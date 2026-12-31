@@ -36,6 +36,8 @@ extension Theme {
         static let someday = "moon.stars.fill"
         /// An agent that only waits on background commands (Waiting in the Background, #6045): the mark in place of its dot.
         static let backgroundWaiting = "clock.fill"
+        /// A conversation whose own turn ended while background tasks, workflows, or subordinate Agents keep running (#51731).
+        static let backgroundWorking = monitor
         /// Agents grouped or ordered by their state (the Agents list's By Status grouping and its Priority order).
         static let byState = "circle.grid.2x1"
         /// Agents ordered in stable structural order (the Agents list's Fixed order, #18770).

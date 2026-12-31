@@ -602,18 +602,29 @@ extension AssistantSidebar {
             if selected && drawsShade { SidebarSelectedShade() }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([named, counts, running ? AgentState.working.label : nil]
+        .accessibilityLabel([named, counts, running ? AgentViewWords.backgroundWorking : nil]
             .compactMap { $0 }.joined(separator: String(localized: ", ", comment: "Separator between parts of an accessibility label")))
         .accessibilityIdentifier("sidebar-outside-direction")
     }
 
-    /// The row's state as VoiceOver says it: its mark's (`RowStateMark`), so a lead that spins for what runs under it
-    /// (`under`) says Working too.
-    func stateWord(_ s: Session, under: Bool = false) -> String? {
-        switch s.state {
-        case .working: s.isBackgroundWorking || s.waitsInBackground ? s.stateLabel : s.state.label
-        case .needsYou, .unread: s.state.label
-        default: under ? AgentState.working.label : s.updatedAt.map { WhenText.text(of: $0) }
+    /// Pure VoiceOver state label matching `RowStateMark.Kind` (#51731): foreground replies speak Working,
+    /// background-only work (own background tasks/workflows or subordinate Agents under an idle row) speaks
+    /// Working (Background), pure background waiting speaks Waiting in the background, and attention dots speak their
+    /// own state labels.
+    static func stateWord(for s: Session, under: Bool = false) -> String? {
+        switch RowStateMark.resolve(s, working: under) {
+        case .needsYou: AgentState.needsYou.label
+        case .unread: AgentState.unread.label
+        case .foregroundWorking: AgentState.working.label
+        case .backgroundWorking: AgentViewWords.backgroundWorking
+        case .backgroundWaiting: AgentViewWords.backgroundWaiting
+        case .none: s.updatedAt.map { WhenText.text(of: $0) }
         }
+    }
+
+    /// The row's state as VoiceOver says it: matches `RowStateMark` so screen readers distinguish foreground replies
+    /// from background tasks and subordinate Agent work.
+    func stateWord(_ s: Session, under: Bool = false) -> String? {
+        Self.stateWord(for: s, under: under)
     }
 }

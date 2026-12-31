@@ -25,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/extensions/briefing"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -42,13 +41,21 @@ const briefingAdmin = "/api/v1/extensions/" + briefingadapt.ID + "/-/"
 
 func briefingPackage(test *testing.T) string {
 	test.Helper()
-	root, bundle := test.TempDir(), test.TempDir()
-	// Build the shipped module with just its command and the public SDK.
-	source := filepath.Join(root, "server/extensions/briefing")
-	check(test, os.CopyFS(source, os.DirFS("../../../extensions/briefing")))
-	check(test, os.CopyFS(filepath.Join(source, "cmd/briefing"), os.DirFS("../../../cmd/briefing")))
-	check(test, os.CopyFS(filepath.Join(root, "sdk/go"), os.DirFS("../../../../sdk/go")))
-	binary := filepath.Join(bundle, briefingadapt.ID)
+	bundle := test.TempDir()
+	extDir, err := filepath.Abs("../../../../extensions/briefing")
+	check(test, err)
+	rawAuthor, err := os.ReadFile(filepath.Join(extDir, extension.ManifestFile))
+	check(test, err)
+	var parsed extension.Manifest
+	check(test, json.Unmarshal(rawAuthor, &parsed))
+	binRel := briefingadapt.ID
+	if parsed.Runtime != nil && parsed.Runtime.Command.ByPlatform != nil {
+		if p := parsed.Runtime.Command.ByPlatform[extension.Platform()]; p != "" {
+			binRel = p
+		}
+	}
+	binary := filepath.Join(bundle, filepath.FromSlash(binRel))
+	check(test, os.MkdirAll(filepath.Dir(binary), 0700))
 	args := []string{"build"}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, option := range info.Settings {
@@ -57,24 +64,17 @@ func briefingPackage(test *testing.T) string {
 			}
 		}
 	}
-	build := exec.CommandContext(test.Context(), "go", append(args, "-o", binary, "./cmd/briefing")...)
-	build.Dir, build.Env = source, append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	build := exec.CommandContext(test.Context(), "go", append(args, "-o", binary, ".")...)
+	build.Dir, build.Env = extDir, append(os.Environ(), "GOWORK=off", "GOPROXY=off")
 	if output, err := build.CombinedOutput(); err != nil {
 		test.Fatalf("standalone build: %v: %s", err, output)
 	}
 	manifest, err := exec.CommandContext(test.Context(), binary, "manifest").Output()
 	check(test, err)
-	if !bytes.Equal(manifest, briefing.Manifest) {
-		test.Fatal("standalone manifest differs from the built-in")
-	}
 	manifest, err = extension.PackagedManifest(manifest, false)
 	check(test, err)
 	check(test, os.WriteFile(filepath.Join(bundle, extension.ManifestFile), manifest, 0600))
-	locales := filepath.Join(bundle, extension.L10nDir)
-	check(test, os.Mkdir(locales, 0700))
-	for lang, raw := range briefing.Locales {
-		check(test, os.WriteFile(filepath.Join(locales, lang+".json"), raw, 0600))
-	}
+	check(test, os.CopyFS(filepath.Join(bundle, extension.L10nDir), os.DirFS(filepath.Join(extDir, extension.L10nDir))))
 	return bundle
 }
 
@@ -375,12 +375,6 @@ func testBriefingProvider(test *testing.T, marketID string) {
 }
 
 func TestMain(main *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == briefingadapt.ID {
-		if err := briefing.Run(context.Background(), "dev"); err != nil {
-			panic(err)
-		}
-		return
-	}
 	os.Exit(dbtest.Main(main))
 }
 

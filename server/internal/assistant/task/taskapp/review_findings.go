@@ -177,9 +177,7 @@ func FindingsTakeoverInventoryCheck(sup, invID, invRuntime string, list []proto.
 
 // ValidInvestigationFindingID reports whether id is a valid 1-48 ASCII identifier for a finding.
 func ValidInvestigationFindingID(id string) bool {
-	return id != "" && len(id) <= 48 && !strings.ContainsFunc(id, func(c rune) bool {
-		return !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '-' || c == '_')
-	})
+	return assistantwire.ValidInvestigationFindingID(id)
 }
 
 // FindingDropID extracts the finding identifier from an owner drop question.
@@ -411,58 +409,17 @@ func CleanFindingDisposition(id, followUp string, followUps []string, waitTarget
 // DecodeReportedFinding accepts alternate action names only at report ingress.
 // The ledger and the tool schema always use next.
 func DecodeReportedFinding(raw json.RawMessage, seen map[string]bool) (string, string, string, string, error) {
-	var f struct {
-		ID         string `json:"id"`
-		Summary    string `json:"summary"`
-		Next       string `json:"next"`
-		Source     string `json:"source"`
-		NextStep   string `json:"next_step"`
-		NextAction string `json:"next_action"`
-	}
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return "", "", "", "", fmt.Errorf("findings require id, summary, next and source: %w", err)
-	}
-	for _, alias := range []string{f.NextStep, f.NextAction} {
-		if alias == "" {
-			continue
-		}
-		if f.Next != "" && strings.TrimSpace(f.Next) != strings.TrimSpace(alias) {
-			return "", "", "", "", fmt.Errorf("finding %q has conflicting next actions. Send only findings[].next", f.ID)
-		}
-		f.Next = alias
-	}
-	return CleanInvestigationFinding(f.ID, f.Summary, f.Next, f.Source, seen)
+	return clipReportedFinding(assistantwire.DecodeReportedFinding(raw, seen))
 }
 
 // CleanInvestigationFinding normalizes and validates one reported investigation finding.
 func CleanInvestigationFinding(id, summary, next, source string, seen map[string]bool) (string, string, string, string, error) {
-	id = strings.TrimSpace(id)
-	summary = textfmt.Clip(textfmt.OneLine(summary), 200)
-	next = textfmt.OneLine(next)
-	source = textfmt.Clip(textfmt.OneLine(source), 600)
-	if !ValidInvestigationFindingID(id) {
-		return "", "", "", "", fmt.Errorf(`a finding id must be 1–48 ASCII letters, digits, hyphens or underscores (e.g. "finding-1"); expected {"id":"finding-1","summary":"...","next":"...","source":"..."}`)
-	}
-	var problems []string
-	if seen[id] {
-		problems = append(problems, "duplicate id")
-	}
-	if summary == "" {
-		problems = append(problems, "missing summary")
-	}
-	if next == "" {
-		problems = append(problems, "missing next")
-	} else if textfmt.Clip(next, 200) != next {
-		problems = append(problems, "next exceeds 200 characters")
-	}
-	if source == "" {
-		problems = append(problems, "missing source")
-	}
-	if len(problems) > 0 {
-		return "", "", "", "", fmt.Errorf(`finding %q (%s) needs a unique id, summary, next (the action, up to 200 characters), and source; expected {"id":"finding-1","summary":"...","next":"...","source":"..."}`, id, strings.Join(problems, ", "))
-	}
-	seen[id] = true
-	return id, summary, next, source, nil
+	return clipReportedFinding(assistantwire.CleanInvestigationFinding(id, summary, next, source, seen))
+}
+
+// clipReportedFinding bounds the ledger fields without truncating the validated action.
+func clipReportedFinding(id, summary, next, source string, err error) (string, string, string, string, error) {
+	return id, textfmt.Clip(summary, 200), next, textfmt.Clip(source, 600), err
 }
 
 // OwnerCancellationCard reports whether d is a verified card-backed owner decision

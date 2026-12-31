@@ -1,5 +1,3 @@
-//go:build persona_core_only || persona_without_briefing
-
 package assistant
 
 import "testing"

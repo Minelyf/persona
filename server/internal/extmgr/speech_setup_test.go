@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -35,10 +36,17 @@ func speechSetupIn(t *testing.T, mux http.Handler, l i18n.Lang, token string) ex
 	return out
 }
 
-// The compatibility GET answers readiness only and never emits a vendor offer, even with the built-in Volcengine
-// extension present and meetings not ready (#41174). The write routes the offer's button used are gone.
+// The compatibility GET answers readiness only and never emits a vendor offer (#41174). The write routes the offer's
+// button used are gone.
 func TestSpeechSetupReadinessOnly(t *testing.T) {
-	h, _, choice := volcHub(t)
+	h := newTestManager(t)
+	h.store = newExtensionStore()
+	a := withAssistant(h)
+	choice := &assistantwire.MeetingTranscriptionChoice{Default: "device"}
+	a.on(assistantwire.MethodMeetingTranscriptionChoice, func(json.RawMessage) (any, error) {
+		return *choice, nil
+	})
+	startTestExtensions(t, h)
 	mux := h.routes()
 	tok := h.cfg.Token
 

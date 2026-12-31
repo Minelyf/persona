@@ -54,7 +54,19 @@ func loadProviders(t *testing.T, h *Manager, compiled ...string) *extension.Regi
 
 func providerManifest(t *testing.T, id string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("../../extensions", id, "manifest.json"))
+	for _, path := range []string{
+		filepath.Join("../../extensions", id, "manifest.json"),
+		filepath.Join("../modules/all/retired_manifests", id+".json"),
+	} {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			return raw
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join("../../../extensions", id, "persona-extension.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

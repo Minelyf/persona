@@ -17,8 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/wireids"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The apps put a todo in a knowledge-base project and take it out (#2581): by slug or name (a merged project's name
@@ -393,7 +393,7 @@ func TestDirectionProjectSyncsWithConversationProjectBook(t *testing.T) {
 	projectStores(t, func(t *testing.T, e *todoEnv) {
 		s := e.s
 		ctx := t.Context()
-		setSettings(t, s, func(v *Settings) { v.Main = "main"; v.Leaders = []string{"lead1", "lead2"} })
+		setSettings(t, s, func(v *Settings) { v.Main = "main" })
 		editDirections(t, s, func(m map[string]*directionowner.Direction) {
 			m["lead1"] = &directionowner.Direction{By: directionowner.ByAssistant}
 			m["lead2"] = &directionowner.Direction{Project: "社群运营", By: directionowner.ByUser}
@@ -441,20 +441,22 @@ func TestWorkspaceDirectionProjectProposal(t *testing.T) {
 	e := projectEnv(t, nil)
 	s := e.s
 	ctx := t.Context()
-	setSettings(t, s, func(v *Settings) { v.Main = "main"; v.Leaders = []string{"lead1"} })
+	setSettings(t, s, func(v *Settings) { v.Main = "main" })
 	editDirections(t, s, func(m map[string]*directionowner.Direction) {
 		m["lead1"] = &directionowner.Direction{Project: "社群运营", By: directionowner.ByUser}
 	})
 	e.f.setSessions("server", proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 
-	port := workspaceConfigPort{s: s}
-	type result struct{ text string; err error }
-	done := make(chan result, 1)
+	port, ok := (briefTodoPort{s: s}).WorkspaceConfig().(modapi.WorkspaceDirectionProjectProposer)
+	if !ok {
+		t.Fatal("workspace config does not expose direction project proposals")
+	}
+	done := make(chan error, 1)
 	go func() {
-		text, err := port.ProposeDirectionProject(ctx, modapi.ToolCall{
+		_, err := port.ProposeDirectionProject(ctx, modapi.ToolCall{
 			Machine: wireids.MachineID("server"), Session: wireids.SessionID("main"),
 		}, "workspace_directions", "lead1", "诊断能力")
-		done <- result{text, err}
+		done <- err
 	}()
 	card, ok := awaitCard(s)
 	if !ok || card.ToolName != "workspace_directions" {
@@ -466,9 +468,9 @@ func TestWorkspaceDirectionProjectProposal(t *testing.T) {
 	allow := true
 	answerCard(t, s, card.ID, proto.Resolution{Allow: &allow})
 	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatalf("approved proposal: %v", got.err)
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("approved proposal: %v", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("proposal did not finish after approval")

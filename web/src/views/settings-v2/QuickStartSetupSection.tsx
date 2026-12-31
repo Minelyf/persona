@@ -93,6 +93,7 @@ const PRESET_TEXT_VALUES: Record<string, string> = {
 };
 const NON_BLOCKING_PROBLEM_CODES = new Set([
   "rate_limited",
+  "account_restricted",
   "model_fallback_unavailable",
   "tool_search_unsupported",
   "images_too_large",

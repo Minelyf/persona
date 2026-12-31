@@ -8,7 +8,7 @@ before.
 Who it serves: everyday owners who already pay for, or want, a Chinese-first speech service. The form shows one key, a voice and two
 switches; models, voice ids and the old console's App ID are under **Advanced**.
 
-Code: `server/extensions/volc` owns the manifest, translations, program and `volctest` stand-in. The host binds the
+Code: `extensions/volc` owns the standalone manifest, translations, program and `volctest` stand-in (the bundled copy was retired in #51770). The host binds the
 standard speech declaration to the assistant's `meeting_transcription_choice.go`. The default-on `volc` module switch
 controls availability, not the owner's decision to enable the extension. A build with `persona_without_volc` or
 `persona_core_only` has no built-in program. It can still run a separately installed package.
@@ -32,10 +32,10 @@ A fresh host registers the built-in extension switched off. An existing package 
 ID `volc` keeps its place. Hosts with the built-in provider can preview a signed same-ID successor in
 the official marketplace and roll back to the built-in after the first upgrade. See
 `docs/extensions/extensions.md`, “Moving a built-in provider to the official marketplace”.
-The built-in program is `personad volc` (and `persona-manager volc`), speaking the extension protocol (RPC on stdin / stdout, the
-Go SDK's `ext.Main`) and serving HTTP on its socket. The standalone program (`server/cmd/volc`) uses the same
-manifest and version. From `server`, build it with `GOWORK=off GOPROXY=off go build -o <package>/volc ./cmd/volc`,
-run `<package>/volc manifest > <package>/persona-extension.json`, and copy `extensions/volc/locales/*.json` into `<package>/l10n/`.
+The standalone program in `extensions/volc` speaks the extension protocol (RPC on stdin / stdout, the
+Go SDK's `ext.Main`) and serves HTTP on its socket. From `extensions/volc`, build it with
+`GOWORK=off GOPROXY=off go build -o <package>/volc .`,
+run `<package>/volc manifest > <package>/persona-extension.json`, and copy `extensions/volc/l10n/*.json` into `<package>/l10n/`.
 
 An older installation keeps its settings and sealed key. Its network permission does not grant `speech.provide`:
 the owner must approve the new scope before the sandboxed program can receive the credential. The official handoff
@@ -243,7 +243,7 @@ off or on, or setting an App ID restarts the voice extension with what it now ha
 
 ## Tests
 
-- `server/extensions/volc`: the client against `volctest`, a stand-in written from the service's documentation independently of the
+- `extensions/volc`: the client against `volctest`, a stand-in written from the service's documentation independently of the
   client (its own framing): live jobs (captions, sentences and their recording times, flush, end, usage, the request and its hotwords),
   a dropped session replaced without a sentence said twice or out of order, a hole, a pause, refusals (`upstream_forbidden`,
   `no_upstream`), replay windows (kept ones; a failing window as a gap in an extension's job, a service that goes down, a final pass

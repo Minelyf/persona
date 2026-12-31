@@ -78,6 +78,11 @@ def _append_chunk(text, start, end, words, lines, cur_line):
     if start >= end:
         return cur_line
     chunk = text[start:end]
+    if lines is None:
+        toks = TOKEN.findall(chunk)
+        if toks:
+            words.extend(toks)
+        return cur_line
     if '\n' not in chunk:
         toks = TOKEN.findall(chunk)
         if toks:
@@ -94,10 +99,10 @@ def _append_chunk(text, start, end, words, lines, cur_line):
     return cur_line + len(parts) - 1
 
 
-def _scan_tokens(text, language, offset=0, *, interpolated=False, line=1):
-    """Split code between literals, tracking 1-based line numbers for every emitted token."""
+def _scan_tokens(text, language, offset=0, *, interpolated=False, line=1, track_lines=True):
+    """Split code between literals, tracking 1-based line numbers for Kotlin tokens."""
     words = []
-    lines = []
+    lines = [] if track_lines else None
     cur_line = line
     pattern = span_pattern(language, interpolated)
     nesting = 1
@@ -106,15 +111,17 @@ def _scan_tokens(text, language, offset=0, *, interpolated=False, line=1):
         token_start = match.start()
         token_line = cur_line
         offset = match.end()
-        if match[0].startswith('//'):
+        m0 = match[0]
+        if m0.startswith('//'):
             continue
-        if match[0] == '/*':
+        if m0 == '/*':
             if language in JS_LANGUAGES:
                 end = text.find('*/', offset)
                 if end < 0:
                     raise ValueError('unterminated comment')
                 offset = end + 2
-                cur_line += text.count('\n', token_start, offset)
+                if track_lines:
+                    cur_line += text.count('\n', token_start, offset)
                 continue
             depth = 1
             while depth:
@@ -123,49 +130,67 @@ def _scan_tokens(text, language, offset=0, *, interpolated=False, line=1):
                     raise ValueError('unterminated comment')
                 depth += 1 if marker[0] == '/*' else -1
                 offset = marker.end()
-            cur_line += text.count('\n', token_start, offset)
+            if track_lines:
+                cur_line += text.count('\n', token_start, offset)
             continue
         if match['quote']:
             offset = literal_end(text, match, language)
-        elif match[0] == '/':
+        elif m0 == '/':
             # A slash after a value is division, even if another slash follows on this line.
             prefixes = JS_REGEX_PREFIX if language in JS_LANGUAGES else REGEX_PREFIX
             regex_pattern = JS_REGEX if language in JS_LANGUAGES else BARE_REGEX
             if (not words or words[-1] in prefixes) and (regex := regex_pattern.match(text, offset)):
                 offset = regex.end()
         elif match.lastgroup == 'regex':
-            delimiter = '/' + match[0][:-1]
+            delimiter = '/' + m0[:-1]
             end = text.find(delimiter, offset)
             if end < 0:
                 raise ValueError('unterminated regex literal')
             offset = end + len(delimiter)
-        elif match[0] in ('(', '{'):
+        elif m0 in ('(', '{'):
             nesting += 1
-        elif match[0] in (')', '}'):
+        elif m0 in (')', '}'):
             nesting -= 1
             if not nesting:
-                cur_line += text.count('\n', token_start, offset)
+                if track_lines:
+                    cur_line += text.count('\n', token_start, offset)
                 return words, lines, offset, cur_line
-        cur_line += text.count('\n', token_start, offset)
+        if track_lines:
+            cur_line += text.count('\n', token_start, offset)
+            lines.append(token_line)
         words.append(text[token_start:offset])
-        lines.append(token_line)
     cur_line = _append_chunk(text, offset, len(text), words, lines, cur_line)
     return words, lines, len(text), cur_line
 
 
 def scan(text, language, offset=0, *, interpolated=False):
     """Split code between literals, stopping at the matching delimiter inside an interpolation."""
-    words, _, end, _ = _scan_tokens(text, language, offset, interpolated=interpolated)
+    words, _, end, _ = _scan_tokens(text, language, offset, interpolated=interpolated, track_lines=False)
     return words, end
+
+
+def _closing_tokens_strict(words):
+    stack, ends = [], {}
+    pairs = {'(': ')', '[': ']', '{': '}'}
+    closers = frozenset({')', ']', '}'})
+    for i, word in enumerate(words):
+        if word in pairs:
+            stack.append(i)
+        elif word in closers:
+            if not stack or word != pairs[words[stack[-1]]]:
+                raise ValueError('unbalanced delimiters')
+            ends[stack.pop()] = i
+    if stack:
+        raise ValueError('unbalanced delimiters')
+    return ends
 
 
 class Source:
     def __init__(self, text, language):
         self.language = language
-        self.words, self.lines, _, _ = _scan_tokens(text, language)
-        self.ends = closing_tokens(self.words)
-        if 2 * len(self.ends) != sum(map(self.words.count, '()[]{}')):
-            raise ValueError('unbalanced delimiters')
+        # Only Kotlin branch-splitting inspects Source.lines.
+        self.words, self.lines, _, _ = _scan_tokens(text, language, track_lines=(language == 'kt'))
+        self.ends = _closing_tokens_strict(self.words)
 
     def direct(self, start):
         index = start + 1
@@ -302,11 +327,24 @@ def regions(path, source, builders):
             yield start + 1, source.ends[start], word + '.actions'
 
 
+_IDENT_RE = re.compile(r'[\w$]+')
+_IDENTITY_PART_RE = re.compile(r'[\w$]+|\.|::')
+_ORDERED_PRIOR_RE = re.compile(r'(?:nativeActionOrder|ordered|arranged|sorted\w*|pinnedDeviceEntries|order)')
+_DISPLAY_ASSIGN_RE = re.compile(r'(?:actions|menuItems|filters|options|tabs|shortcuts|tools)$', re.I)
+_DIRECT_PASS_COND_RE = re.compile(r'id===ID(?:\|\|id===ID)*')
+_LAYOUT_OR_PLACEMENT_RE = re.compile(r'Layout|Placement|^layout|^placement')
+_PLACEMENT_OR_LAYOUT_CI_RE = re.compile(r'placement|layout', re.I)
+_PREDICATE_VISIBILITY_RE = re.compile(r'placement|visibility|pinned|hidden|messageMore|visible', re.I)
+_EXTRA_CONTROL_RE = re.compile(
+    r'[A-Z]\w*(?:Button|Toggle|Shortcut|MenuItem|Badge|Widget|LiveActivity|Control|Complication)'
+)
+
+
 def identity(value):
     """A stable ID or named target, never a label, icon or callback implementation."""
     if len(value) > 2 and value[1] == '+' and literal(value[:1]):
         return literal(value[:1]) + '*'
-    return literal(value) or (''.join(value) if all(re.fullmatch(r'[\w$]+|\.|::', part) for part in value) else '')
+    return literal(value) or (''.join(value) if all(_IDENTITY_PART_RE.fullmatch(part) for part in value) else '')
 
 
 def jaction(source, start):
@@ -341,7 +379,7 @@ def _is_coordinate_tap(words, fields, target):
             param = body[cut - 2]
         else:
             param = body[cut - 1] if cut else ''
-        if param == '_' or not re.fullmatch(r'[\w$]+', param):
+        if param == '_' or not _IDENT_RE.fullmatch(param):
             return False
         tokens = body[cut + 1:]
         return any(tokens[k] == param and tokens[k + 1:k + 2] == ['.']
@@ -616,10 +654,10 @@ def _is_pure_atomic_branch(source, kind, start, end, atomic):
     if inner >= inner_end:
         return False
     pos = inner
-    if not re.fullmatch(r'[\w$]+', words[pos]):
+    if not _IDENT_RE.fullmatch(words[pos]):
         return False
     pos += 1
-    while pos + 1 < inner_end and words[pos] == '.' and re.fullmatch(r'[\w$]+', words[pos + 1]):
+    while pos + 1 < inner_end and words[pos] == '.' and _IDENT_RE.fullmatch(words[pos + 1]):
         pos += 2
     if pos >= inner_end or words[pos] != '(' or source.ends.get(pos) != inner_end - 1:
         return False
@@ -947,7 +985,7 @@ def operation(words, *, multiple=False):
     if 'selector' in words and '#' in words:
         return ''.join(words)
     calls = [words[i - 1] for i, token in enumerate(words) if i and token == '(' and
-             re.fullmatch(r'[\w$]+', words[i - 1]) and words[i - 1] not in ('log', 'if')]
+             _IDENT_RE.fullmatch(words[i - 1]) and words[i - 1] not in ('log', 'if')]
     return '+'.join(calls) if multiple or len(calls) == 1 else ''
 
 
@@ -997,21 +1035,23 @@ DISPLAY_COLLECTION_RE = re.compile(
 def display_edges(source):
     """Inputs to visibility, ordering and direct-pass branches, including helpers outside the named slots."""
     w = source.words
-    starts = {end: start for start, end in source.ends.items()}
+    ends = source.ends
+    starts = None
     ordered = {}
+    special_words = frozenset({'+', 'concat', 'append', 'push', 'plus', 'addAll', 'to'})
     for i, word in enumerate(w[:-1]):
         following = w[i + 1]
-        if following not in ('(', '=') and word not in {'+', 'concat', 'append', 'push', 'plus', 'addAll', 'to'}:
+        if following != '(' and following != '=' and word not in special_words:
             continue
         if word == 'selector' and following == '(' and i and w[i - 1] == '#':
-            yield 'selector', ''.join(w[i + 2:source.ends[i + 1]])
+            yield 'selector', ''.join(w[i + 2:ends[i + 1]])
         if word == 'target' and following == '=' and w[i - 1] == '.':
             yield 'target', ''.join(w[i - 2:i + 3])
-        if word == 'to' and following == 'JAction' and w[i + 2:i + 3] == ['(']:
+        if word == 'to' and following == 'JAction' and i + 2 < len(w) and w[i + 2] == '(':
             yield w[i - 1] + ' to JAction', jaction(source, i + 2)
-        if (source.language == 'kt' and word in ('menu', 'order') and following == '(' and
+        if (source.language == 'kt' and (word == 'menu' or word == 'order') and following == '(' and
                 i >= 5 and w[i - 1] == '.' and w[i - 3] == '=' and w[i - 5] in ('val', 'var')):
-            ordered[w[i - 4]] = min((b for a, b in source.ends.items() if a < i < b and w[a] == '{'), default=len(w))
+            ordered[w[i - 4]] = min((b for a, b in ends.items() if a < i < b and w[a] == '{'), default=len(w))
         if word in ('push', 'append', 'add') and following == '(' and i >= 2 and w[i - 1] == '.':
             owner = w[i - 2]
             if DISPLAY_COLLECTION_RE.search(owner):
@@ -1024,14 +1064,17 @@ def display_edges(source):
                         name = identity(w[first:end])
                     if name and not discovery.atomic(name):
                         yield owner, name
-        if word == 'if' and following == '(' and ('id' in w[i + 2:source.ends[i + 1]] or
-                                                  'identity' in w[i + 2:source.ends[i + 1]]):
-            end = source.ends[i + 1]
-            if w[end + 1:end + 3] == ['return', 'true'] or w[end + 1:end + 4] == ['{', 'return', 'true']:
-                for token in w[i + 2:end]:
-                    if literal([token]):
-                        yield 'direct pass', token
+        if word == 'if' and following == '(':
+            end = ends[i + 1]
+            cond = w[i + 2:end]
+            if 'id' in cond or 'identity' in cond:
+                if w[end + 1:end + 3] == ['return', 'true'] or w[end + 1:end + 4] == ['{', 'return', 'true']:
+                    for token in cond:
+                        if literal([token]):
+                            yield 'direct pass', token
         if word in ('+', 'concat', 'append', 'push', 'plus', 'addAll') and i:
+            if starts is None:
+                starts = {end: start for start, end in ends.items()}
             prior = i - 2 if w[i - 1] == '.' else i - 1
             while prior in starts:
                 prior = starts[prior] - 1
@@ -1039,13 +1082,13 @@ def display_edges(source):
                     prior -= 2
             if (i < ordered.get(w[prior], 0) or
                     source.language == 'kt' and w[prior:prior + 2] == ['menu', '('] or
-                    re.fullmatch(r'(?:nativeActionOrder|ordered|arranged|sorted\w*|pinnedDeviceEntries|order)', w[prior])):
+                    _ORDERED_PRIOR_RE.fullmatch(w[prior])):
                 yield 'after ordering', ''.join(w[i:i + 3])
-        if following == '=' and re.search(r'(?:actions|menuItems|filters|options|tabs|shortcuts|tools)$', word, re.I):
+        if following == '=' and _DISPLAY_ASSIGN_RE.search(word):
             start = i + 2
-            if w[start:start + 1] in (['listOf'], ['arrayOf']):
+            if start < len(w) and w[start] in ('listOf', 'arrayOf'):
                 start += 1
-            if w[start:start + 1] in (['['], ['(']):
+            if start < len(w) and w[start] in ('[', '('):
                 for first, end in source.arguments(start):
                     if name := identity(w[first:end]):
                         yield word, name
@@ -1059,7 +1102,7 @@ def message_filter(source, start):
         if w[index:index + 2] == ['if', '(']:
             body = source.ends[index + 1] + 1
             condition = ''.join('ID' if literal([t]) else t for t in w[index + 2:body - 1])
-            if re.fullmatch(r'id===ID(?:\|\|id===ID)*', condition):
+            if _DIRECT_PASS_COND_RE.fullmatch(condition):
                 end = source.after(body, '{')
                 branch = w[body + 1:end - 1] if end != body else w[body:body + 2]
                 if branch in (['return', 'true'], ['return', 'true', ';']):
@@ -1180,7 +1223,7 @@ def _choice_lookup(w, index, end, starts):
             receiver = starts[receiver] - 1
         if receiver >= 3 and w[receiver] == '>' and w[receiver - 2] == '<':
             receiver -= 3
-        if receiver >= 0 and re.search('Layout|Placement|^layout|^placement', w[receiver]):
+        if receiver >= 0 and _LAYOUT_OR_PLACEMENT_RE.search(w[receiver]):
             return True
     if w[index + 1:index + 2] != ['(']:
         return False
@@ -1276,14 +1319,14 @@ def projections(path, source, *, row_host=False):
                     'shows', 'headerVisibility', 'deviceVisibility', 'messageMore', 'nativeActionOrder',
                     'pinnedDeviceEntries', 'placedChatMenuActions', 'guardConversationLayoutActions') or (
                 word in ('order', 'menu', 'visibility', 'pinned', 'more') and i >= 2 and
-                w[i - 1] in ('.', '::') and re.search('placement|layout', w[i - 2], re.I)):
+                w[i - 1] in ('.', '::') and _PLACEMENT_OR_LAYOUT_CI_RE.search(w[i - 2])):
             value = w[i + 2:source.ends[i + 1]] if w[i + 1] == '(' else []
             yield word, identity(value)
         if word in ('filter', 'filterNot', 'takeIf', 'sortedBy', 'sorted') and w[i + 1] in ('(', '{'):
             predicate = w[i + 2:source.ends[i + 1]]
             if path == CONVERSATION and 'messageMore' in predicate:
                 predicate = list(message_filter(source, i + 1))
-            if (any(re.search(r'placement|visibility|pinned|hidden|messageMore|visible', t, re.I)
+            if (any(_PREDICATE_VISIBILITY_RE.search(t)
                     for t in predicate + w[max(0, i - 2):i]) or
                     any(pos in choices for pos in range(i + 2, source.ends[i + 1]))):
                 yield word, ''.join(predicate)
@@ -1296,8 +1339,7 @@ EXTRA_CONTROLS = {'Link', 'Toggle', 'Switch', 'Badge', 'Picker', 'SegmentedButto
 
 @lru_cache(maxsize=4096)
 def extra_control(word):
-    return word in EXTRA_CONTROLS or re.fullmatch(
-        r'[A-Z]\w*(?:Button|Toggle|Shortcut|MenuItem|Badge|Widget|LiveActivity|Control|Complication)', word)
+    return word in EXTRA_CONTROLS or _EXTRA_CONTROL_RE.fullmatch(word)
 
 
 _TYPE_DECL_PREV = frozenset({'interface', 'type'})
@@ -1613,24 +1655,25 @@ def _page_action_entries(source, covered, strict=False):
     if source.language != 'ets':
         guards = []
         for i, word in enumerate(w[:-1]):
-            if word != 'if' and w[i + 1] not in ('(', '{'):
+            nxt = w[i + 1]
+            if word != 'if' and nxt != '(' and nxt != '{':
                 continue
             while guards and guards[-1][0] <= i:
                 guards.pop()
             if word == 'if':
                 body = source.after(i + 1, '(')
-                if body == i + 1 and w[body:body + 2] and w[body + 1:body + 2] == ['{']:
+                if body == i + 1 and body + 1 < len(w) and w[body + 1] == '{':
                     body += 1
-                if w[body:body + 1] == ['{']:
+                if body < len(w) and w[body] == '{':
                     guards.append((source.ends[body], ('if', tuple(w[i + 1:body]))))
-            if w[i + 1] not in ('(', '{') or w[i - 1] in ('fun', 'func', 'class', 'struct'):
-                continue
-            if source.language in JS_LANGUAGES and in_type_position(w, i):
+            if (nxt != '(' and nxt != '{') or w[i - 1] in ('fun', 'func', 'class', 'struct'):
                 continue
             if word in CONTROLS:
                 if i in covered:
                     continue
             elif not extra_control(word):
+                continue
+            if source.language in JS_LANGUAGES and in_type_position(w, i):
                 continue
             _, name = control(source, i, strict)
             if name is not None:
@@ -1643,26 +1686,30 @@ def _page_action_entries(source, covered, strict=False):
     branch_braces = set()
     else_chains = {}
     barrier_keywords = frozenset({'for', 'while', 'do', 'switch', 'try', 'catch', 'finally'})
+    ets_trigger_words = frozenset({'if', 'else', '{', '(', '[', 'function'}) | barrier_keywords | _ETS_LOOP_OR_CALLBACK_CALLS
+    ends = source.ends
+    member_depth = 0
     for i, word in enumerate(w[:-1]):
-        if (word not in ('if', 'else', '{', '(', '[', 'function') and word not in barrier_keywords
-                and word not in _ETS_LOOP_OR_CALLBACK_CALLS and w[i + 1] not in ('(', '{')):
+        nxt = w[i + 1]
+        if word not in ets_trigger_words and nxt != '(' and nxt != '{':
             continue
         while guards and guards[-1][0] <= i:
             guards.pop()
         while scopes and scopes[-1][0] <= i:
-            scopes.pop()
+            if scopes.pop()[1] == 'member':
+                member_depth -= 1
         while scope_blocks and scope_blocks[-1][0] <= i:
             scope_blocks.pop()
-        if word in ('(', '[') and i in source.ends:
-            if any(skind == 'member' for _, skind, _, _, _ in scopes):
-                end = source.ends[i]
+        if (word == '(' or word == '[') and i in ends:
+            if member_depth:
+                end = ends[i]
                 guards.append((end, ('scope', ()), -1))
                 scope_blocks.append((end, i))
             continue
         if word == '{':
-            if i in source.ends:
+            if i in ends:
                 if i > 0 and w[i - 1] in ('=>', '(', ',', '=', ':'):
-                    end = source.ends[i]
+                    end = ends[i]
                     guards.append((end, ('scope', ()), -1))
                     scope_blocks.append((end, i))
                     branch_braces.add(i)
@@ -1670,15 +1717,16 @@ def _page_action_entries(source, covered, strict=False):
                 if i not in branch_braces:
                     type_info = _ets_type_body_info(source, i)
                     if type_info is not None:
-                        if any(skind == 'member' for _, skind, _, _, _ in scopes):
-                            end = source.ends[i]
+                        if member_depth:
+                            end = ends[i]
                             guards.append((end, ('scope', ()), -1))
                             scope_blocks.append((end, i))
-                        scopes.append((source.ends[i], 'type', i, type_info[1], type_info[2]))
+                        scopes.append((ends[i], 'type', i, type_info[1], type_info[2]))
                     elif not scopes or scopes[-1][1] == 'type':
-                        scopes.append((source.ends[i], 'member', i, _ets_member_name(source, i), False))
+                        scopes.append((ends[i], 'member', i, _ets_member_name(source, i), False))
+                        member_depth += 1
                     elif _preceded_by_conditional_op(source, i, walk_call_head=True):
-                        end = source.ends[i]
+                        end = ends[i]
                         guards.append((end, ('scope', ()), -1))
                         scope_blocks.append((end, i))
                         branch_braces.add(i)
@@ -1687,13 +1735,13 @@ def _page_action_entries(source, covered, strict=False):
             pos = i + 1
             if pos < len(w) and _GUARD_IDENT.fullmatch(w[pos]):
                 pos += 1
-            if pos < len(w) and w[pos] == '(' and pos in source.ends:
-                pos = source.ends[pos] + 1
+            if pos < len(w) and w[pos] == '(' and pos in ends:
+                pos = ends[pos] + 1
                 while pos < len(w) and w[pos] not in ('{', ';', '}'):
-                    pos = source.ends.get(pos, pos) + 1
-                if pos < len(w) and w[pos] == '{' and pos in source.ends:
-                    if any(skind == 'member' for _, skind, _, _, _ in scopes):
-                        end = source.ends[pos]
+                    pos = ends.get(pos, pos) + 1
+                if pos < len(w) and w[pos] == '{' and pos in ends:
+                    if member_depth:
+                        end = ends[pos]
                         guards.append((end, ('scope', ()), -1))
                         scope_blocks.append((end, pos))
                         branch_braces.add(pos)
@@ -1767,14 +1815,14 @@ def _page_action_entries(source, covered, strict=False):
                 branch_braces.add(after)
                 guards.append((end, ('scope', ()), -1))
                 scope_blocks.append((end, after))
-        if w[i + 1] not in ('(', '{') or w[i - 1] in ('function', 'class', 'struct'):
-            continue
-        if in_type_position(w, i):
+        if (nxt != '(' and nxt != '{') or w[i - 1] in ('function', 'class', 'struct'):
             continue
         if word in CONTROLS:
             if i in covered:
                 continue
         elif not extra_control(word):
+            continue
+        if in_type_position(w, i):
             continue
         _, name = control(source, i, strict)
         if name is not None:

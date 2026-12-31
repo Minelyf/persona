@@ -67,8 +67,18 @@ func loadBuiltins(t *testing.T, store *db.DB, ids ...string) *extension.Registry
 	return reg
 }
 
+func requireAliasBuiltinsCompiled(t *testing.T, ids []string) {
+	t.Helper()
+	for _, id := range ids {
+		if _, ok := builtinext.LookupProgram(id); !ok {
+			t.Skipf("%s built-in is retired in this build", id)
+		}
+	}
+}
+
 func TestWeeklyBuiltinPermutations(t *testing.T) {
 	ids := settings.BuiltinModuleAliases()
+	requireAliasBuiltinsCompiled(t, ids)
 	count := 0
 	var permute func(int)
 	permute = func(i int) {
@@ -112,6 +122,7 @@ func TestWeeklyBuiltinPermutations(t *testing.T) {
 
 func TestWeeklyBuiltinRestart(t *testing.T) {
 	ids := settings.BuiltinModuleAliases()
+	requireAliasBuiltinsCompiled(t, ids)
 	slices.Sort(ids)
 	const custom = `{"weekly_review":{"enabled":true,"weekday":2,"time":"14:30","call":"notify"}}`
 	for _, tc := range []struct {
@@ -171,6 +182,7 @@ func TestWeeklyBuiltinRestart(t *testing.T) {
 }
 
 func TestWeeklyBuiltinRetry(t *testing.T) {
+	requireAliasBuiltinsCompiled(t, settings.BuiltinModuleAliases())
 	for _, tc := range []struct {
 		name     string
 		oldBuild bool

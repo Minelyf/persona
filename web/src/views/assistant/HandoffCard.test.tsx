@@ -32,6 +32,7 @@ vi.mock("../../lib/inbox-more", async (load) => ({
 }));
 
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
+import { clearStaleTargetReviewed, markStaleTargetReviewed } from "../../lib/inbox-more";
 
 import { HandoffCard, WrapUpRows } from "./HandoffCard";
 import { conversationWrapUps } from "../../lib/handoff-card";
@@ -63,6 +64,7 @@ beforeEach(() => {
   box.acted = [];
   box.handed = [];
   box.uncertain = {};
+  clearStaleTargetReviewed();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -181,6 +183,40 @@ describe("the hand-off card", () => {
     expect(host.querySelector('[data-testid="wrap-up-wait"]')).toBeNull();
     expect(host.querySelector('[data-testid="handoff-card-review"]')).not.toBeNull();
     expect(box.acted).toHaveLength(0);
+  });
+
+  it("unlocks editing and target-bound Send anyway on a stale card after review, and relocks when a newer token arrives", async () => {
+    const item = open();
+    const stale = (token: string) => ({ ...item, suggestion: { ...item.suggestion, target_stale: true, target_token: token } });
+    box.items = [stale("tok-1")];
+    draw(<HandoffCard item={feed} />);
+    expect(host.querySelector("textarea")!.readOnly).toBe(true);
+    expect(host.querySelector('[data-testid="handoff-card-confirm"]')).toBeNull();
+
+    // After the owner reviewed tok-1 in Inbox, the card unlocks editing and Send anyway for tok-1.
+    act(() => markStaleTargetReviewed(item, "tok-1"));
+    expect(host.querySelector("textarea")!.readOnly).toBe(false);
+    expect(host.querySelector('[data-testid="handoff-card-confirm"]')?.textContent).toBe("仍要发送");
+
+    // Another new message advances target_token to tok-2: the card automatically relocks.
+    box.items = [stale("tok-2")];
+    draw(<HandoffCard item={{ ...feed }} />);
+    expect(host.querySelector("textarea")!.readOnly).toBe(true);
+    expect(host.querySelector('[data-testid="handoff-card-confirm"]')).toBeNull();
+
+    // Reviewing tok-2 unlocks again and sends with acknowledge_target = tok-2.
+    act(() => markStaleTargetReviewed(item, "tok-2"));
+    const editor = host.querySelector("textarea")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      set.call(editor, "核对过新消息，周五上午发你报价");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="handoff-card-confirm"]')!.click());
+    expect(box.acted).toHaveLength(1);
+    expect(box.acted[0][1]).toBe("confirm");
+    expect(box.acted[0][2]).toBe("核对过新消息，周五上午发你报价");
+    expect(box.acted[0][8]).toBe("tok-2");
   });
 
   it("offers nothing to send once a newer suggestion replaced it", () => {

@@ -229,6 +229,14 @@ func SettleSubmit[T any](
 	return ops.FinishObserved(ctx, r, resolved)
 }
 
+// FirstText returns the first string in parts, or "" when parts is empty.
+func FirstText(parts ...string) string {
+	if len(parts) > 0 {
+		return parts[0]
+	}
+	return ""
+}
+
 // ReplayDecision validates a replay against an already-recorded receipt and
 // reconciles any unsettled or blocked round under sends.
 func ReplayDecision[T any](

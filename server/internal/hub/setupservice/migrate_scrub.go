@@ -274,6 +274,76 @@ func rewriteDependencyLines(text string, rewrite func(string) string) string {
 	return strings.Join(lines, "\n")
 }
 
+// isAliasSymlink reports whether path is a symbolic link resolving to the exact same file as target.
+func isAliasSymlink(path, target string) bool {
+	linfo, err := os.Lstat(path)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	tinfo, err := os.Stat(target)
+	if err != nil {
+		return false
+	}
+	pinfo, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(pinfo, tinfo)
+}
+
+// healCanonicalSystemdHub cleans up residual legacy alias symlinks left behind by earlier migrations
+// (only symlinks pointing to the canonical unit/socket, never independent files), updates sibling *.service
+// dependency lines when any alias symlink was removed, and scrubs legacy env/binary references inside existing
+// canonical custom drop-ins. Returns true when any file or symlink changed on disk.
+func healCanonicalSystemdHub(dir, servicePath, socketPath string) bool {
+	changed := false
+	oldServicePath := filepath.Join(dir, compat.HubService+".service")
+	oldSocketPath := filepath.Join(dir, compat.HubSocket)
+	removedAlias := false
+	if isAliasSymlink(oldServicePath, servicePath) {
+		if os.Remove(oldServicePath) == nil {
+			removedAlias = true
+			changed = true
+		}
+	}
+	if isAliasSymlink(oldSocketPath, socketPath) {
+		if os.Remove(oldSocketPath) == nil {
+			removedAlias = true
+			changed = true
+		}
+	}
+	rewrite := func(text string) string {
+		text = replaceUnitToken(text, compat.HubSocket, "personad.socket")
+		return replaceUnitToken(text, compat.HubService+".service", "personad.service")
+	}
+	if removedAlias {
+		rewriteSiblingUnits(dir, []string{compat.HubService + ".service", "personad.service"}, rewrite)
+	}
+	if entries, err := os.ReadDir(servicePath + ".d"); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") || entry.Name() == CompatDropin {
+				continue
+			}
+			p := filepath.Join(servicePath+".d", entry.Name())
+			linfo, err := os.Lstat(p)
+			if err != nil || linfo.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			scrubbed := scrubLegacySystemdText(string(data), compat.HubService, compat.HubSocket)
+			if scrubbed != string(data) {
+				if os.WriteFile(p, []byte(scrubbed), linfo.Mode().Perm()) == nil {
+					changed = true
+				}
+			}
+		}
+	}
+	return changed
+}
+
 // rewriteLegacyHubPlist updates the launchd Label and normalizes known legacy service environment keys
 // in a migrated hub plist, deduplicating any legacy key whose canonical key already exists while keeping
 // the program path intact for macOS TCC permissions.

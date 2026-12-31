@@ -989,7 +989,7 @@ class GuardTests(unittest.TestCase):
                 self.assertIn(f"overview_card/cache-monitor/{expected}", out)
 
     def test_legacy_cache_monitor_copy_is_accepted_while_present_and_removable(self):
-        self.write(LEGACY_CACHE_MONITOR, (ROOT / LEGACY_CACHE_MONITOR).read_text(encoding="utf-8"))
+        self.write(LEGACY_CACHE_MONITOR, (ROOT / CACHE_MONITOR).read_text(encoding="utf-8"))
         self.git("init", "-qb", "main")
         base = self.commit("Keep both canonical and legacy cache-monitor manifests")
         code, out = self.run_guard()

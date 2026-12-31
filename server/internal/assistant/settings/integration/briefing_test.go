@@ -14,12 +14,16 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestBriefingLegacySwitchThroughAssistant(test *testing.T) {
 	const id = "briefing"
+	if _, ok := builtinext.LookupProgram(id); !ok {
+		test.Skip("briefing built-in is retired in this build")
+	}
 	ctx := test.Context()
 	service, hub, store, _ := startBuiltinSettings(test, db.ModuleSwitch{Disabled: []string{id}}, settings.BuiltinModuleAliases())
 	check := func(method, body string, enabled bool) {

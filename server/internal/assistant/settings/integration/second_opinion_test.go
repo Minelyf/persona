@@ -10,11 +10,15 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 func TestSecondOpinionLegacySettings(test *testing.T) {
 	const id = "second-opinion"
+	if _, ok := builtinext.LookupProgram(id); !ok {
+		test.Skip("second-opinion built-in is retired in this build")
+	}
 	const policy = assistantwire.SecondOpinionPath + "/policy"
 	ctx := test.Context()
 	service, _, store, _ := startBuiltinSettings(test, db.ModuleSwitch{Disabled: []string{id}}, []string{id})

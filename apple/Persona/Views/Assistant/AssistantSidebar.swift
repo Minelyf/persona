@@ -611,15 +611,19 @@ extension AssistantSidebar {
         let title = isMain ? String(localized: "Main Chat") : named ?? (s.title.isEmpty || s.title == "Claude Code" ? String(localized: "New Chat [Quick Actions ea4b29]") : s.title)
         let preview = s.lastText.map { Fmt.plain($0).replacingOccurrences(of: "\n", with: " ") } ?? ""
         let isDirection = model.assistantLeaderIDs.contains(s.sessionID)
-        let direction = isDirection ? model.directionTree?.leader(s.sessionID) : nil
+        let direction = isDirection ? model.directionTree?.leader(s.sessionID)
+            : (isMain ? (model.directionTree?.secretary(s.sessionID) ?? model.directionTree?.secretary())
+                : model.directionTree?.conversation(s.sessionID))
         let regularDirectionCounts = (isDuoRegularSidebar && isDirection && !isMain)
             ? direction.flatMap { DirectionTreeRegularPresentation.countsSummary($0.counts) }
             : nil
         let counts = regularDirectionCounts ?? direction?.counts.labelWithDeferred
-        // One activity mark for the whole row (#6230): it spins whether this conversation runs its own turn or anything
-        // under it runs (the tree's `running`, an Agent at work, #6626); the row's own needs-you / unread dot still takes
+        // One activity mark for the whole row (#6230, #51731): foreground replies spin amber while background-only work
+        // (finished turn with background tasks/workflows, or subordinate Agents under an idle row) shows a neutral
+        // pulsing waveform and pure background waiting shows the waiting clock; needs-you / unread dots still take
         // precedence. It is the only way the row says so: no "N working" beside it.
         let leadWorking = direction?.running ?? false
+        let rowMarkKind = RowStateMark.resolve(s, working: leadWorking)
         // What opened it when Persona did (#5195): the rule All Chats' filters use, so its mark and its filter agree. One
         // an extension opened is marked with that extension's own icon when it can be (#10358).
         let source = isMain ? nil : AutoConversations.source(of: s, tasks: taskChats.known(on: model.api))
@@ -636,7 +640,7 @@ extension AssistantSidebar {
                         .scaledFrame(width: isShell ? Theme.Sidebar.glyphColumn : Theme.Sidebar.mark)
                 } else if isDuoRegularSidebar && isDirection {
                     Circle()
-                        .fill(leadWorking ? StatusPalette.working.dot : (s.state == .needsYou ? StatusPalette.needsYou.dot : Color.secondary.opacity(0.65)))
+                        .fill(Self.duoDirectionDotColor(for: rowMarkKind))
                         .frame(width: Theme.Size.dot, height: Theme.Size.dot)
                 } else if isShell {
                     EmptyView()
@@ -656,6 +660,8 @@ extension AssistantSidebar {
                 Spacer(minLength: Theme.Space.xs)
                 // What waits on you under a direction ("N need you", #4331); what runs is the mark after it (#6626).
                 directionStatus(counts, state: s.state, running: leadWorking,
+                                backgroundWorking: s.isBackgroundWorking,
+                                backgroundWaiting: s.waitsInBackground,
                                 deferredTitles: direction?.deferredTasks.map(\.title) ?? [])
                 if isDuoRegularSidebar && isDirection && !isMain {
                     ThemedIcon(Theme.Icon.more)
@@ -765,15 +771,28 @@ extension AssistantSidebar {
         }))
     }
 
+    /// Leading dot color for a regular Duo direction row, matching `RowStateMark.Kind` priority (#51731).
+    nonisolated static func duoDirectionDotColor(for kind: RowStateMark.Kind) -> Color {
+        switch kind {
+        case .needsYou: StatusPalette.needsYou.dot
+        case .unread: StatusPalette.unread.dot
+        case .foregroundWorking: StatusPalette.working.dot
+        case .backgroundWaiting: StatusPalette.backgroundWaiting.dot
+        case .backgroundWorking, .none: Color.secondary.opacity(0.65)
+        }
+    }
+
     /// The direction status shared by conversation-backed and outside rows. `state` is the row's own conversation state;
     /// an outside row passes idle so its bound Agent's state never replaces the tree's running value (#8236).
     @ViewBuilder func directionStatus(_ counts: String?, state: AgentState, running: Bool,
+                                      backgroundWorking: Bool = false, backgroundWaiting: Bool = false,
                                       deferredTitles: [String] = []) -> some View {
         Group {
             if let counts {
                 Text(counts).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
             }
-            RowStateMark(state: state, working: running)
+            RowStateMark(state: state, working: running,
+                         backgroundWorking: backgroundWorking, backgroundWaiting: backgroundWaiting)
         }
         .help(deferredTitles.filter { !$0.isEmpty }.joined(separator: ", "))
     }

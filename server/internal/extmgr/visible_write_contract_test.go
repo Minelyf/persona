@@ -104,12 +104,17 @@ func TestCodeExecVisibleWritePolicyIsInternal(t *testing.T) {
 // declaration carries an explicit closed audience, never marks a write tool read_only, and declares
 // valid visible_text_fields backed by input_schema.properties whenever audience is human_external.
 func TestVisibleWriteContractBuiltinExtensionManifests(t *testing.T) {
-	matches, err := filepath.Glob(filepath.Join("..", "..", "extensions", "*", "manifest.json"))
+	bundled, err := filepath.Glob(filepath.Join("..", "..", "extensions", "*", "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	retired, err := filepath.Glob(filepath.Join("..", "modules", "all", "retired_manifests", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := append(bundled, retired...)
 	if len(matches) == 0 {
-		t.Fatal("no built-in extension manifests found under server/extensions/*/manifest.json")
+		t.Fatal("no built-in or retired extension manifests found")
 	}
 
 	totalTools := 0

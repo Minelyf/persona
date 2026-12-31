@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	secondopinion "github.com/nwverse/persona/server/extensions/second-opinion"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
@@ -32,12 +31,6 @@ import (
 const reviewID = secondopinionadapt.ID
 
 func TestMain(main *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == reviewID {
-		if err := secondopinion.Run(context.Background(), "dev"); err != nil {
-			panic(err)
-		}
-		return
-	}
 	extension.Official = extension.OfficialMarket{}
 	os.Exit(dbtest.Main(main))
 }

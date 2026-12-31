@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -324,12 +325,22 @@ func (c *Component) failTaskRun(ctx context.Context, t Task, run ScheduleRun, er
 			c.SettleFailureNoticeFailure(ctx, t, run, run.Error, streak)
 		}
 		c.oneOffNotStarted(ctx, t, run, err)
-		canFallBack := !models.LocalNodeRefused(err) && !errors.Is(err, models.ErrScheduledLauncherUnsupported)
+		canFallBack := !models.LocalNodeRefused(err) &&
+			!errors.Is(err, models.ErrScheduledLauncherUnsupported) &&
+			!isAccountRestrictedPreDispatchError(err, run.Error)
 		if reran, escalated := c.fallBackOrEscalate(ctx, t, run, run.MachineID, run.Error, canFallBack); !reran && !escalated {
 			c.relayConclusion(ctx, t, run, run.MachineID, proto.Session{}, run.Error)
 		}
 	}
 	return proto.Session{}, err
+}
+
+func isAccountRestrictedPreDispatchError(err error, text string) bool {
+	if modelretry.AccountRestricted(text) {
+		return true
+	}
+	var re *rpc.Error
+	return errors.As(err, &re) && (re.Code == proto.TurnErrorAccountRestricted || modelretry.AccountRestricted(re.Message))
 }
 
 // Only structured parameter refusals stop the automatic retry. Provider configuration can change between

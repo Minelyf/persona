@@ -6,9 +6,11 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// workspaceConfig is an unexported alias so the embedded interface promotes every frozen
-// WorkspaceConfigPort method without adding an exported field record to this frozen package.
-type workspaceConfig = modapi.WorkspaceConfigPort
+// workspaceConfig preserves the manager's project proposals when adding lead verification.
+type workspaceConfig interface {
+	modapi.WorkspaceConfigPort
+	modapi.WorkspaceDirectionProjectProposer
+}
 
 // leadAuthority adds live direction-lead seat verification to the workspace config port a module receives.
 type leadAuthority struct {
@@ -17,7 +19,7 @@ type leadAuthority struct {
 }
 
 // NewWorkspaceLeadAuthority wraps config with modapi.WorkspaceLeadAuthority while keeping its full port method set.
-func NewWorkspaceLeadAuthority(config modapi.WorkspaceConfigPort, sameMachine func(a, b string) bool) modapi.WorkspaceConfigPort {
+func NewWorkspaceLeadAuthority(config workspaceConfig, sameMachine func(a, b string) bool) modapi.WorkspaceConfigPort {
 	return &leadAuthority{workspaceConfig: config, sameMachine: sameMachine}
 }
 

@@ -25,7 +25,7 @@ class CoreOnlySmokeDiscoveryTests(unittest.TestCase):
         extensions = smoke.module_extensions()
         self.assertEqual(extensions.get("imessage"), ["imessage"])
         self.assertEqual(extensions.get("mail"), ["mail"])
-        self.assertEqual(extensions.get("volc"), ["volc"])
+        self.assertNotIn("volc", extensions)
 
     def test_module_connectors_finds_standard_github_and_mail(self):
         self.assertEqual(smoke.module_connectors(), {"github": ["github"], "mail": ["mail"]})

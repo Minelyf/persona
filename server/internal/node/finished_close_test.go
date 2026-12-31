@@ -232,120 +232,45 @@ func TestFinishedHerdrTerminalRunningDuringReclaimQueryKeepsPane(t *testing.T) {
 }
 
 func TestFinishedHerdrTerminalSavesTailBeforeClose(t *testing.T) {
-	n, f, _ := keptAgent(t)
-	n.dir = t.TempDir()
-	f.setScreen("w1:p1", "terminal tail")
-	t0 := time.Now()
-	rounds(t, n, t0, 0, testGrace)
-	calls := f.trace("pane.read", "tab.close", "pane.close")
-	if len(calls) < 2 || !strings.Contains(calls[len(calls)-1], ".close") ||
-		!slices.ContainsFunc(calls[:len(calls)-1], func(call string) bool {
-			return strings.Contains(call, `"source":"recent"`)
-		}) {
-		t.Fatalf("expected recent tail read before close: %v", calls)
-	}
-	files, err := filepath.Glob(filepath.Join(n.dir, "finished-terminal-tails", "*.txt"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("expected one tail file: %v, %v", files, err)
-	}
-	got, err := os.ReadFile(files[0])
-	if err != nil || !strings.Contains(string(got), "terminal tail") {
-		t.Fatalf("unexpected tail %q: %v", got, err)
-	}
-}
-
-// What a finished terminal still shows is lost with its pane: while the tail cannot be saved, the pane stays.
-func TestFinishedHerdrTerminalKeepsPaneWhenTailSaveFails(t *testing.T) {
-	n, f, _ := keptAgent(t)
-	n.dir = t.TempDir()
-	f.setScreen("w1:p1", "terminal tail")
-	inTheWay := filepath.Join(n.dir, "finished-terminal-tails")
-	writeFile(t, inTheWay, "")
-	t0 := time.Now()
-	staysOpen(t, n, f, t0, 0, testGrace)
-	if !slices.ContainsFunc(f.trace("pane.read"), func(call string) bool { return strings.Contains(call, `"source":"recent"`) }) {
-		t.Fatal("the round never came to saving the tail")
-	}
-	if err := os.Remove(inTheWay); err != nil {
-		t.Fatal(err)
-	}
-	if got := rounds(t, n, t0, 2*testGrace); len(got[0]) != 1 {
-		t.Fatalf("with the tail saved the round closed %q", got)
-	}
-}
-
-// The visible screen stays readable even when the separate scrollback read fails.
-type tailReadHost struct {
-	bareHost
-	host.Organizer
-	pane    host.Agent
-	reads   []host.ReadOpts
-	closed  []string
-	onClose func()
-}
-
-func (h *tailReadHost) Snapshot(context.Context) (*host.Layout, error) {
-	return &host.Layout{Panes: []host.Agent{h.pane}}, nil
-}
-
-func (h *tailReadHost) PaneShellAtRest(context.Context, host.PaneRef) (bool, error) {
-	return true, nil
-}
-
-func (h *tailReadHost) Read(_ context.Context, p host.PaneRef, opts host.ReadOpts) (string, error) {
-	if p.String() != h.pane.PaneID {
-		return "", errors.New("unexpected pane")
-	}
-	if opts.Source == "visible" {
-		return "% ", nil
-	}
-	h.reads = append(h.reads, opts)
-	if len(h.reads) == 1 {
-		return "partial output", errors.New("scrollback unavailable")
-	}
-	return "saved on retry\n% ", nil
-}
-
-func (h *tailReadHost) Close(_ context.Context, p host.PaneRef, _, _ string) error {
-	h.closed = append(h.closed, p.String())
-	h.onClose()
-	return nil
-}
-
-func TestFinishedHerdrTerminalRetriesFailedTailRead(t *testing.T) {
-	n, _ := testNode(t)
-	n.dir = t.TempDir()
-	dir := filepath.Join(n.dir, "finished-terminal-tails")
-	h := &tailReadHost{
-		bareHost: bareHost{kind: host.Herdr},
-		pane:     host.Agent{PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", Tokens: map[string]string{personaTabToken: sidA}},
-		onClose: func() {
-			files, err := os.ReadDir(dir)
-			if err != nil || len(files) != 1 {
-				t.Fatalf("expected one saved tail at close, got %v, %v", files, err)
+	for failure, attempts := range map[string]int{"none": 1, "read": 2, "write": 2} {
+		t.Run(failure, func(t *testing.T) {
+			n, f, _ := keptAgent(t)
+			dir, t0 := filepath.Join(n.dir, "finished-terminal-tails"), time.Now()
+			f.setScreen("w1:p1", "terminal tail")
+			f.after(func(c herdrCall) {
+				if c.Method == "tab.close" || c.Method == "pane.close" {
+					files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+					if err != nil || len(files) != 1 || readFile(t, files[0]) != "terminal tail" {
+						t.Errorf("expected one saved tail at close: %v, %v", files, err)
+					}
+				}
+			})
+			staysOpen(t, n, f, t0, 0)
+			switch failure {
+			case "read":
+				f.handle("pane.read", func(p map[string]any) any {
+					if p["source"] == "recent" {
+						return herdrFail{Code: "internal", Message: "scrollback unavailable"}
+					}
+					return map[string]any{"read": map[string]any{"text": "terminal tail"}}
+				})
+				staysOpen(t, n, f, t0, testGrace)
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("unexpected storage after failed read: %v", err)
+				}
+				f.handle("pane.read", nil)
+			case "write":
+				writeFile(t, dir, "")
+				staysOpen(t, n, f, t0, testGrace)
+				mustNoErr(t, os.Remove(dir))
 			}
-			got, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
-			if err != nil || string(got) != "saved on retry\n% " {
-				t.Fatalf("tail at close = %q, %v", got, err)
+			got := rounds(t, n, t0, time.Duration(attempts)*testGrace)
+			calls := f.trace("pane.read", "tab.close", "pane.close")
+			if !slices.Equal(got[0], []string{"w1:p1"}) || len(f.trace("tab.close", "pane.close")) != 1 ||
+				!strings.Contains(calls[len(calls)-1], ".close") || strings.Count(strings.Join(calls, "\n"), `"source":"recent"`) != attempts {
+				t.Fatalf("expected recent tail read before close: %v, %v", got, calls)
 			}
-		},
-	}
-	n.hosts = host.NewRegistry(h)
-	t0 := time.Now()
-	want := host.ReadOpts{Source: "recent", Lines: 24}
-	if got := n.closeFinishedRound(t.Context(), testGrace, t0); len(got) != 0 || len(h.reads) != 0 || len(h.closed) != 0 {
-		t.Fatalf("before grace: requests %v, reported %v, closed %v", h.reads, got, h.closed)
-	}
-	got := n.closeFinishedRound(t.Context(), testGrace, t0.Add(testGrace))
-	if len(got) != 0 || len(h.closed) != 0 || !slices.Equal(h.reads, []host.ReadOpts{want}) {
-		t.Fatalf("failed read: requests %v, reported %v, closed %v", h.reads, got, h.closed)
-	}
-	if files, err := os.ReadDir(dir); (err != nil && !errors.Is(err, os.ErrNotExist)) || len(files) != 0 {
-		t.Fatalf("expected no saved tail after read error, got %v, %v", files, err)
-	}
-	got = n.closeFinishedRound(t.Context(), testGrace, t0.Add(2*testGrace))
-	if !slices.Equal(h.reads, []host.ReadOpts{want, want}) || !slices.Equal(h.closed, []string{h.pane.PaneID}) || !slices.Equal(got, h.closed) {
-		t.Fatalf("retry: requests %v, reported %v, closed %v", h.reads, got, h.closed)
+		})
 	}
 }
 

@@ -65,11 +65,14 @@ def _reset(scenario="ok", speed=2.0):
 _reset()
 
 
-def install(machines):
+def install(machines, kind="link"):
+    """`kind`: how Persona reaches the computer, by its own Persona Link or at an address (ssh)."""
     m = next(m for m in machines if m["id"] == MID)
-    m.update(name="Cloud Studio", kind="link", online=False, error_code="link_offline",
+    m.update(name="Cloud Studio", kind=kind, online=False, error_code="link_offline",
              error="waiting for this computer's Persona Link to connect")
     m.pop("ssh_host", None)
+    if kind == "ssh":
+        m.update(ssh_host=MID, error_code="timeout", error="ssh: connect to host nas port 22: Operation timed out")
 
 
 def _hub(lang, key):
@@ -178,6 +181,7 @@ def route(h, method, machines, push):
                     h.send_json({"error": "unknown scenario"}, 400)
                     return True
                 _reset(q["scenario"][0], float(q.get("speed", ["2"])[0]))
+                install(machines, q.get("kind", ["link"])[0])
                 _set_online(machines, push, False)
             h.send_json({"scenario": _state["scenario"], "requests": _state["requests"], "reconnects": _state["reconnects"]})
             return True

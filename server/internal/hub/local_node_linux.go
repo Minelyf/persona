@@ -31,7 +31,7 @@ func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder,
 	if want.Version == "" || want.Number <= 0 {
 		return residentHandover{}, nil
 	}
-	binDir := resolvedPath(filepath.Join(root, "bin"))
+	binDir, seenPIDs := resolvedPath(filepath.Join(root, "bin")), map[int]bool{}
 	var got residentHandover
 	var first error
 	for _, scope := range services.Scopes() {
@@ -50,9 +50,10 @@ func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder,
 				continue
 			}
 			pid := activeMainPID(ctx, scope.User(), name)
-			if pid <= 1 {
+			if pid <= 1 || seenPIDs[pid] {
 				continue
 			}
+			seenPIDs[pid] = true
 			proc, err := os.FindProcess(pid)
 			if err != nil {
 				continue
@@ -79,8 +80,7 @@ func activeMainPID(ctx context.Context, user bool, name string) int {
 	if err != nil {
 		return 0
 	}
-	pid := 0
-	active := false
+	pid, active := 0, false
 	for _, line := range strings.Split(string(out), "\n") {
 		key, value, _ := strings.Cut(line, "=")
 		switch key {

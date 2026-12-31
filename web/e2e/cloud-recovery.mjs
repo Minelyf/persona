@@ -1,7 +1,7 @@
 // Bringing an offline cloud computer back from the browser (docs/design/machine-cloud-ops.md "The web"), at a desktop
 // width (1280) and a phone's (390), light and dark: the one button walks start, wait and reconnect to online; a refused
 // start says why and is tried again; two windows, a lost answer, a slow start and one that fails after it was accepted
-// never show a failure beside a button that waits; a deleted server offers a new Agent, not a hand-off that cannot work; a server that runs without connecting is retried by its connection only; an
+// never show a failure beside a button that waits; Reconnect pressed before the bindings are read waits for them, and leads to the panel once; a deleted server offers a new Agent, not a hand-off that cannot work; a server that runs without connecting is retried by its connection only; an
 // unknown state is written as unknown; the work is reassigned to another computer. Saves a screenshot of each state.
 //
 //   MOCK_MACHINE_ALERTS=1 MOCK_MACHINE_CLOUD=1 MOCK_MANAGERS=1 PORT=<port> python3 scripts/mock/mock_hub.py &
@@ -196,6 +196,63 @@ try {
           await show(page, "12-gone");
           await context.close();
         }
+      }
+      {
+        // Reconnect pressed while the bindings are still being read, on the card, in the sheet and on the computer's page
+        for (const place of ["card", "sheet", "page"]) {
+          await mock("?scenario=ok&speed=5");
+          const { context, page } = await open(theme, width, "/settings");
+          let release = () => {};
+          const held = new Promise((r) => { release = r; });
+          await page.route("**/extensions/-/cloud/bindings*", async (r) => { await held; await r.continue(); });
+          await page.addInitScript(() => {
+            window.__shown = 0;
+            const real = Element.prototype.scrollIntoView;
+            Element.prototype.scrollIntoView = function (...a) { if (this.dataset?.testid === "cloud-section") window.__shown++; return real.apply(this, a); };
+          });
+          await page.goto(`${base}/machines${place === "page" ? "/nas" : ""}`);
+          const card = page.locator("[data-machine-card]").filter({ has: page.locator("h2", { hasText: "Cloud Studio" }) });
+          if (place === "card") await card.locator("button", { hasText: RECONNECT }).click({ timeout: 20_000 });
+          else if (place === "page") await page.locator("button", { hasText: RECONNECT }).first().click({ timeout: 20_000 });
+          else {
+            await card.locator("[data-alert=offline]").first().click({ timeout: 20_000 });
+            await page.locator("[data-testid=reconnect]").click();
+          }
+          await page.waitForTimeout(500); // long enough for a request that must not be made
+          check((await mock()).reconnects === 0, `${tag}: ${place}: nothing is asked before the bindings are read`);
+          if (place !== "sheet") await shot(page, `13-held-${place}`);
+          release();
+          check(await page.waitForSelector("[data-testid=cloud-recover]", { timeout: 20_000 }).then(() => true, () => false), `${tag}: ${place}: then the cloud panel opens`);
+          check((await mock()).reconnects === 0, `${tag}: ${place}: and the plain reconnect was never asked`);
+          if (place === "page") {
+            // the dev server draws in StrictMode, where one mount may scroll twice: only the difference counts
+            const shown = () => page.evaluate(() => window.__shown);
+            await page.waitForFunction(() => window.__shown > 0, null, { timeout: 5_000 }).catch(() => {});
+            const once = await shown();
+            await page.goBack();
+            await page.waitForSelector("[data-testid=cloud-section]", { state: "detached" });
+            await page.goForward();
+            await page.waitForSelector("[data-testid=cloud-recover]");
+            await page.waitForTimeout(500); // long enough for a scroll that must not come
+            check(once > 0 && await shown() === once, `${tag}: back in Management without a press, the page does not scroll again`, `${once} then ${await shown()}`);
+            await page.locator("button", { hasText: RECONNECT }).first().click();
+            check(await page.waitForFunction((n) => window.__shown > n, once, { timeout: 5_000 }).then(() => true, () => false), `${tag}: a new press does`);
+          }
+          await context.close();
+        }
+      }
+      for (const kind of ["link", "ssh"]) {
+        // what to look at depends on how Persona reaches the computer
+        await mock(`?scenario=never_connects&speed=1&kind=${kind}`);
+        const { context, page } = await open(theme, width, "/machines/nas/management");
+        await page.locator("[data-testid=cloud-recover]").click({ timeout: 20_000 });
+        check(await reach(page, "done done failed"), `${tag}: ${kind}: the connection fails`, await steps(page));
+        const line = await text(page, "cloud-next-line");
+        check(line.includes("Persona Link") === (kind === "link"), `${tag}: ${kind}: the next step names Persona Link only where there is one`, line);
+        await page.locator("[data-testid=cloud-section]").scrollIntoViewIfNeeded();
+        check(await overflow(page) === 0, `${tag}: ${kind}: nothing overflows`);
+        await shot(page, `14-failed-${kind}`);
+        await context.close();
       }
       {
         // it runs but never connects: only the connection is retried

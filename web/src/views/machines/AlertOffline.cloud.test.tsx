@@ -25,7 +25,7 @@ const { RECOVERY_POLL_MS } = await import("./CloudOffline");
 
 type Call = { method: string; path: string; body?: unknown };
 let calls: Call[] = [];
-let routes: Record<string, (body: unknown) => Response> = {};
+let routes: Record<string, (body: unknown) => Response | Promise<Response>> = {};
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 function fetcher(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input), "http://x");
@@ -90,6 +90,25 @@ describe("the offline sheet with a cloud host", () => {
     expect(doButtons()).toEqual(["reconnect"]);
     expect($("[data-testid=reconnect]")?.className).toContain("bg-ink");
     expect(calls.some((c) => c.path === "/api/v1/machines/spot/cloud")).toBe(false);
+  });
+
+  it("waits for the first read of the bindings before Reconnect chooses its way", async () => {
+    for (const bindings of [[binding], []]) {
+      resetCloudStore();
+      let answer = (_: Response) => {};
+      routes["GET /api/v1/extensions/-/cloud"] = () => json({ providers: [] });
+      routes["GET /api/v1/extensions/-/cloud/bindings"] = () => new Promise<Response>((r) => { answer = r; });
+      act(() => root.render(null));
+      const onReconnect = render();
+      await tick(50);
+      await act(async () => { $("[data-testid=reconnect]")!.click(); });
+      await tick(50);
+      expect(onReconnect, "nobody knows yet whether it is rented").not.toHaveBeenCalled();
+      await act(async () => answer(json({ bindings })));
+      if (bindings.length) await until(() => !!$("[data-testid=cloud-offline]"));
+      await tick(50);
+      expect(onReconnect).toHaveBeenCalledTimes(bindings.length ? 0 : 1);
+    }
   });
 
   it("stays as it was on an older hub", async () => {
@@ -310,7 +329,12 @@ describe("the offline sheet with a cloud host", () => {
     await until(() => !!button());
     expect(steps()).toEqual(["done", "done", "failed"]);
     expect($("[data-testid=cloud-why]")?.textContent).toBe("It did not come back online.");
+    // reached at an address (ssh), it has no Persona Link to look at; one that connects by itself has
+    expect($("[data-testid=cloud-next-line]")?.textContent).toContain(t("machines-cloud.next_connect", { machine: spot.name }));
+    expect($("[data-testid=cloud-next-line]")?.textContent).not.toContain("Persona Link");
+    render(undefined, { ...spot, kind: "link" });
     expect($("[data-testid=cloud-next-line]")?.textContent).toContain(t("machines-cloud.next_link", { machine: spot.name }));
+    render();
     await press();
     expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(["/api/v1/machines/spot/reconnect"]);
     expect(steps()).toEqual(["done", "done", "current"]);

@@ -134,15 +134,16 @@ export function recoveryProgress(cm: CloudMachine | null | undefined, online: bo
 }
 
 /** The key of the sentence that says what to do next (machines-cloud.next_*). */
-export type NextKey = "online" | "start" | "reconnect" | "link" | "wait" | "slow" | "overdue" | "stopping" | "check" | "problem" | "missing" | "gone";
+export type NextKey = "online" | "start" | "reconnect" | "link" | "connect" | "wait" | "slow" | "overdue" | "stopping" | "check" | "problem" | "missing" | "gone";
 
-export function nextKey(cm: CloudMachine | null | undefined, online: boolean, attempt?: Attempt | null, watched: Watched = {}): NextKey {
+/** `kind`: how Persona reaches the computer (`Machine.kind`). Only a "link" one connects by its own Persona Link. */
+export function nextKey(cm: CloudMachine | null | undefined, online: boolean, attempt?: Attempt | null, watched: Watched = {}, kind?: string): NextKey {
   if (online) return "online";
   const next = nextAction(cm, online, attempt, watched);
   if (next === "wait") return powerOf(cm) === "stopping" ? "stopping" : cm?.recovery?.phase === "failed" && isStarting(powerOf(cm)) ? "slow" : "wait";
   if (next === "none") return "gone";
   if (next === "check") return watched.missing ? "missing" : cm?.problem ? "problem" : watched.overdue ? "overdue" : "check";
   // it runs and a try to connect already failed: pressing again alone may not help, so say what to look at
-  if (next === "reconnect" && recoveryProgress(cm, online, attempt, watched).outcome === "failed") return "link";
+  if (next === "reconnect" && recoveryProgress(cm, online, attempt, watched).outcome === "failed") return kind === "link" ? "link" : "connect";
   return next;
 }

@@ -44,7 +44,7 @@ install_language() {
 
 # install_text <key>: print the text for key in INSTALL_LANG. Keys and all three translations live in this block.
 # Catalog entries are printed as data: install_format, not this lookup, substitutes their placeholders.
-INSTALL_TEXT_KEYS="admin_help admin_choose admin_invalid_choice admin_cidrs admin_any_confirm admin_any_fallback admin_reminder admin_reminder_if_hub lang_invalid unknown_option option_value_required pair_hub_conflict pair_listen_conflict role_invalid admin_access_invalid state_conflict python_required state_symlink_unavailable legacy_command_directory artifact_missing unsupported_os unsupported_arch harmony_sign harmony_herdr gzip_required fetch_required checksum_tool_required download_failed checksum_missing checksum_mismatch unpack_failed empty_binary create_dest_failed write_failed install_failed release_program_required release_program_kept node_link_required unknown_version program_installed not_on_path herdr_already herdr_installing herdr_installed herdr_failed claude_already claude_installing claude_installed claude_failed codex_already codex_installing codex_installed codex_skipped_no_npm codex_failed node_connect_help node_connect_choose node_pair_prompt mac_connector node_switch_warning node_stays_warning hub_found hub_one_only install_node_confirm run_hub_confirm connect_node_confirm hub_setup_next hub_setup_incomplete hub_upgraded hub_run_next messaging_connectors other_computers edition_kept edition_unknown"
+INSTALL_TEXT_KEYS="admin_help admin_choose admin_invalid_choice admin_cidrs admin_any_confirm admin_any_fallback admin_reminder admin_reminder_if_hub lang_invalid unknown_option option_value_required pair_hub_conflict pair_listen_conflict role_invalid admin_access_invalid state_conflict python_required state_symlink_unavailable legacy_command_directory artifact_missing unsupported_os unsupported_arch harmony_sign harmony_herdr gzip_required fetch_required checksum_tool_required download_failed checksum_missing checksum_mismatch unpack_failed empty_binary create_dest_failed write_failed install_failed release_program_required release_program_kept node_link_required unknown_version program_installed not_on_path herdr_already herdr_installing herdr_installed herdr_failed claude_already claude_installing claude_installed claude_failed codex_already codex_installing codex_installed codex_skipped_no_npm codex_failed node_connect_help node_connect_choose node_pair_prompt mac_connector node_switch_warning node_stays_warning hub_found hub_one_only install_node_confirm run_hub_confirm connect_node_confirm hub_setup_next hub_setup_incomplete hub_upgraded hub_upgraded_legacy hub_run_next messaging_connectors other_computers edition_kept edition_unknown"
 # shellcheck disable=SC2183 # Catalog entries are format strings; install_format supplies their arguments.
 install_text() {
 	case "$INSTALL_LANG:$1" in
@@ -282,6 +282,9 @@ TEXT
 	en:hub_upgraded) printf '%s' 'This computer is already the hub. personad was upgraded; restart the hub to use the new version (Linux: systemctl --user restart personad). To check the setup, run: %s hub setup' ;;
 	zh-Hans:hub_upgraded) printf '%s' '这台已经是 hub，personad 升级好了；重启 hub 后用上新版本（Linux：systemctl --user restart personad）。要检查一遍：%s hub setup' ;;
 	ja:hub_upgraded) printf '%s' 'このコンピュータはすでに hub です。personad を更新しました。新しい版を使うには hub を再起動してください（Linux：systemctl --user restart personad）。設定確認：%s hub setup' ;;
+	en:hub_upgraded_legacy) printf '%s' 'This computer is already the hub (still using the legacy service name). personad was upgraded; run %s hub setup to migrate the service to the canonical persona name and restart it.' ;;
+	zh-Hans:hub_upgraded_legacy) printf '%s' '这台已经是 hub（仍在使用旧服务名），personad 升级好了；请运行 %s hub setup 自动将服务迁移为规范的 persona 名称并重启。' ;;
+	ja:hub_upgraded_legacy) printf '%s' 'このコンピュータはすでに hub です（旧サービス名のままです）。personad を更新しました。%s hub setup を実行して正規の persona サービス名へ移行し再起動してください。' ;;
 	en:hub_run_next) printf '%s' 'To run the hub on this computer, run %s hub setup --lang %s (or repeat the install command with --hub). A home needs only one hub.' ;;
 	zh-Hans:hub_run_next) printf '%s' '要让这台电脑跑 hub：运行 %s hub setup --lang %s（或重跑安装命令并加 --hub）。全家只要一台 hub。' ;;
 	ja:hub_run_next) printf '%s' 'このコンピュータで hub を動かすには、%s hub setup --lang %s を実行してください（または --hub を付けてインストールを再実行）。家庭には hub が 1 台あれば十分です。' ;;
@@ -1065,7 +1068,19 @@ if [ "$ROLE" = hub ]; then
 fi
 # A hub that has run has a token in hub.json; set_admin_access above may have written one with admin.access only.
 if [ -f "$STATE/hub.json" ] && grep -Eq '"token"[[:space:]]*:[[:space:]]*"[^"]' "$STATE/hub.json"; then
-	say hub_upgraded "$DEST/personad"
+	legacy_hub_service=0
+	_xdg_cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+	_legacy_brand="${LEGACY_ROOT##*/.}"
+	if [ "$os" = linux ] && [ ! -e "$_xdg_cfg/systemd/user/personad.service" ] && [ -e "$_xdg_cfg/systemd/user/${_legacy_brand}d.service" ]; then
+		legacy_hub_service=1
+	elif [ "$os" = darwin ] && [ ! -e "$HOME/Library/LaunchAgents/com.persona.hub.plist" ] && [ -e "$HOME/Library/LaunchAgents/com.${_legacy_brand}.hub.plist" ]; then
+		legacy_hub_service=1
+	fi
+	if [ "$legacy_hub_service" = 1 ]; then
+		say hub_upgraded_legacy "$DEST/personad"
+	else
+		say hub_upgraded "$DEST/personad"
+	fi
 	exit 0
 fi
 say hub_run_next "$DEST/personad" "$INSTALL_LANG"

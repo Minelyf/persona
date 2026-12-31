@@ -49,6 +49,10 @@ const (
 	startWatch = 6 * time.Second
 	startLook  = time.Second
 
+	// creditsGrace is how much longer than the Studio itself its credits and storage may take before it is answered
+	// without them.
+	creditsGrace = time.Second
+
 	// refreshMargin is how long before its end an access token is replaced (the SDK's own margin).
 	refreshMargin = 300 * time.Second
 	// keptTokens is how many of an account's last access tokens are still removed from answers.
@@ -408,7 +412,8 @@ func vendorError(resp *core.Response) *core.Error {
 	return core.StatusError(vendor, resp.Status, detail)
 }
 
-// byWords is the failure Lightning's own words name, nil when they name none this knows.
+// byWords is the failure Lightning's own words name, nil when they name none this knows. Money that ran out is a refusal,
+// whatever it is called ("credit quota"); any other quota is a lack of capacity (the contract's CloudErrorCode).
 func byWords(msg string) *core.Error {
 	lower := strings.ToLower(msg)
 	has := func(words ...string) bool {
@@ -417,7 +422,11 @@ func byWords(msg string) *core.Error {
 	switch {
 	case has("capacity", "no machines", "out of stock"):
 		return core.Capacity("%s", msg)
-	case has("insufficient", "out of funds", "credits", "balance", "quota"):
+	case has("credit", "balance", "funds"):
+		return core.Refused("%s", msg)
+	case has("quota"):
+		return core.Capacity("%s", msg)
+	case has("insufficient"):
 		return core.Refused("%s", msg)
 	}
 	return nil
@@ -867,8 +876,8 @@ func (a *adapter) studio(ctx context.Context, acct *account, project, id string)
 	return s, nil
 }
 
-// Instance reads one Studio now. The credits and storage come from a second request: without them the Studio is still
-// answered.
+// Instance reads one Studio now. The credits and storage come from a second request, made at the same time: when it
+// fails, or has no answer creditsGrace after the Studio's, the Studio is answered without them.
 func (a *adapter) Instance(ctx context.Context, ref wire.CloudInstanceRef) (wire.CloudInstance, error) {
 	ctx, cancel := context.WithTimeout(ctx, readBudget)
 	defer cancel()
@@ -877,21 +886,24 @@ func (a *adapter) Instance(ctx context.Context, ref wire.CloudInstanceRef) (wire
 	if err != nil {
 		return wire.CloudInstance{}, err
 	}
-	var teamspace *membership
-	var wg sync.WaitGroup
-	wg.Go(func() {
+	credits := make(chan *membership, 1) // the answer nobody waits for any more stays here
+	go func() {
 		list, err := a.memberships(ctx, acct)
 		if i := slices.IndexFunc(list, func(m membership) bool { return m.ProjectID == project }); err == nil && i >= 0 {
-			teamspace = &list[i]
+			credits <- &list[i]
+			return
 		}
-	})
+		credits <- nil
+	}()
 	s, err := a.studio(ctx, acct, project, id)
 	if err != nil {
-		cancel()
-		wg.Wait()
 		return wire.CloudInstance{}, err
 	}
-	wg.Wait()
+	var teamspace *membership
+	select {
+	case teamspace = <-credits:
+	case <-time.After(creditsGrace):
+	}
 	return a.toInstance(loc, acct.name, project, s, teamspace), nil
 }
 

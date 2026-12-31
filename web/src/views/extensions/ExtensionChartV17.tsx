@@ -15,19 +15,12 @@ import { ChartFrame, ChartSeriesTable, LABEL_H, plotHeight } from "./ChartFrame"
 import { useTween } from "../../ui/motion";
 import { useWidth } from "../../lib/use-width";
 import { dragAxis } from "../../lib/drawer";
+import { useTextScale } from "../../ui/text-scale-factor";
 
 /** A size in the page's text size (--text-scale); a runtime style the build's rewrite never sees (src/lib/text-scale.ts). */
 const scaledPx = (px: number) => `calc(${px}px * var(--text-scale, 1))`;
-/** The page's text size (--text-scale) as a number, for text measured in script; 1 at "Standard". */
-function textScaleNow(): number {
-  if (typeof window === "undefined") return 1;
-  const n = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--text-scale"));
-  return Number.isFinite(n) && n > 0 ? n : 1;
-}
 
 const FONT = 10.5;
-/** FONT as drawn in the page's text size (scaledPx), for measuring labels to fit. */
-const measuredFont = () => FONT * textScaleNow();
 const TOP = 6;
 /** The annotations spoken with the chart and carried by its screen-reader table. */
 function referenceSummary(item: UIItem): string {
@@ -64,6 +57,8 @@ function summaryOf(item: UIItem, n: number): string {
 }
 
 export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: boolean }) {
+  // FONT as drawn at the page's text size (useTextScale), for measuring labels to fit: axis room, thinning, notes.
+  const font = FONT * useTextScale();
   const series = useMemo(() => item.series ?? [], [item.series]);
   const kind = item.kind === "line" || item.kind === "area" ? item.kind : "bar";
   const stacked = !!item.stacked && series.length > 1;
@@ -88,7 +83,7 @@ export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: b
   const rightAxis = useMemo(() => axisModel(item, "right", compact ? 2 : 4), [item, compact]);
   const full = plotHeight(compact);
   const H = full;
-  const axisWidth = (ticks: number[]) => compact ? 0 : Math.max(28, ...ticks.map((v) => labelWidth(compactNumber(v), measuredFont()) + 8));
+  const axisWidth = (ticks: number[]) => compact ? 0 : Math.max(28, ...ticks.map((v) => labelWidth(compactNumber(v), font) + 8));
   const leftW = right && leftContent ? axisWidth(leftAxis.ticks) : 0;
   const rightW = axisWidth((right ? rightAxis : leftAxis).ticks);
   const plotX = leftW;
@@ -108,7 +103,7 @@ export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: b
   const band = n ? plotW / n : 0;
   const pad = compact ? 4 : 6;
   const xs = useMemo(() => labels.map((_, i) => plotX + (banded ? band * (i + 0.5) : n === 1 ? plotW / 2 : pad + (i * (plotW - 2 * pad)) / (n - 1))), [labels, plotX, banded, band, n, plotW, pad]);
-  const shown = useMemo(() => plotW > 0 ? (compact ? edgeLabels(labels, plotW, measuredFont()) : thinLabels(labels, xs.map((x) => x - plotX), plotW, measuredFont())) : [], [compact, labels, xs, plotX, plotW]);
+  const shown = useMemo(() => plotW > 0 ? (compact ? edgeLabels(labels, plotW, font) : thinLabels(labels, xs.map((x) => x - plotX), plotW, font)) : [], [compact, labels, xs, plotX, plotW, font]);
   const bars = useMemo(() => layoutBars(item, marks), [item, marks]);
   const m = bars.length;
   const barW = m ? Math.max(1, Math.min(compact ? 16 : 24, (band * (compact ? 0.66 : 0.62) - 2 * (m - 1)) / m)) : 0;
@@ -198,14 +193,14 @@ export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: b
       if (!band.label) return [];
       const side = band.axis ?? "left";
       const y = scaleFor(side);
-      const text = annotationText(band.label, labelRoom, measuredFont());
+      const text = annotationText(band.label, labelRoom, font);
       return text ? [{ id: `band-${i}`, kind: "band" as const, axis: side, y: Math.min(y(band.from), y(band.to)) + 12, text, title: band.label }] : [];
     }),
     ...referenceLines.flatMap((line, i) => {
       if (!line.label) return [];
       const side = line.axis ?? "left";
       const yy = scaleFor(side)(line.value);
-      const text = annotationText(line.label, labelRoom, measuredFont());
+      const text = annotationText(line.label, labelRoom, font);
       return text ? [{ id: `line-${i}`, kind: "line" as const, axis: side, y: yy < TOP + 14 ? yy + 12 : yy - 5, text, title: line.label }] : [];
     }),
   ];
@@ -329,8 +324,8 @@ export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: b
             </g>}
 
             {shown.map((i) => {
-              const text = annotationText(labels[i], plotW - 12, measuredFont());
-              const w = labelWidth(text, measuredFont());
+              const text = annotationText(labels[i], plotW - 12, font);
+              const w = labelWidth(text, font);
               const local = xs[i] - plotX;
               const anchor = local - w / 2 < 0 ? "start" : local + w / 2 > plotW ? "end" : "middle";
               const tx = anchor === "start" ? plotX : anchor === "end" ? plotRight : xs[i];

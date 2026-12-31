@@ -5,6 +5,7 @@ import postcss, { parse, type ChildNode, type Container, type Rule } from "postc
 import { describe, expect, it } from "vitest";
 import { textScale } from "../lib/text-scale";
 import { FONT_FALLBACKS, SERIF_LATIN_RANGE, SERIF_PROSE_CSS } from "./font-preference";
+import { TEXT_SCALES } from "./text-scale-factor";
 
 const initial = readFileSync("src/styles.css", "utf8");
 const deferred = readFileSync("src/ui/font-assets/faces.css", "utf8");
@@ -485,4 +486,14 @@ describe("text scale and CJK fallbacks (#51348)", () => {
     expect(read("src/views/extensions/CodeViews.tsx")).toContain("fontSize: scaledPx(");
     expect(read("src/views/machines/UsageSection.tsx")).not.toMatch(/text-\[(?:[0-9]|10)(?:\.\d+)?px\]/);
   });
+});
+
+it("gives script the same text-size factors styles.css gives --text-scale", () => {
+  // Script reads TEXT_SCALES (ui/look.ts): a computed --text-scale is the calc() string, which parseFloat reads as NaN.
+  for (const size of ["small", "large"] as const) {
+    const value = properties(`:root[data-text-size="${size}"]`)["--text-scale"];
+    const [, num, den] = value!.match(/^calc\((\d+) \/ (\d+)\)$/)!;
+    expect(TEXT_SCALES[size]).toBe(Number(num) / Number(den));
+  }
+  expect(TEXT_SCALES.standard).toBe(1);
 });

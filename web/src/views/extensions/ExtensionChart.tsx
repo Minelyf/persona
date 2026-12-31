@@ -24,15 +24,10 @@ import { useWidth } from "../../lib/use-width";
 import { dragAxis } from "../../lib/drawer";
 import { annotationText, isV17Chart } from "../../lib/extension-chart-v17";
 import { lazyPage } from "../../lib/lazy-page";
+import { useTextScale } from "../../ui/text-scale-factor";
 
 /** A size in the page's text size (--text-scale); a runtime style the build's rewrite never sees (src/lib/text-scale.ts). */
 const scaledPx = (px: number) => `calc(${px}px * var(--text-scale, 1))`;
-/** The page's text size (--text-scale) as a number, for text measured in script; 1 at "Standard". */
-function textScaleNow(): number {
-  if (typeof window === "undefined") return 1;
-  const n = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--text-scale"));
-  return Number.isFinite(n) && n > 0 ? n : 1;
-}
 
 // UI v17's engine (reference bands and lines, mixed kinds, a right axis, gaps) draws only the charts that use one of
 // those fields, which few do: a chunk of its own, fetched when the first such chart draws, so the idle tier
@@ -40,8 +35,6 @@ function textScaleNow(): number {
 const ExtensionChartV17 = lazyPage(() => import("./ExtensionChartV17").then((m) => m.ExtensionChartV17));
 
 const FONT = 10.5; // axis text, px
-/** FONT as drawn in the page's text size (scaledPx), for measuring labels to fit. */
-const measuredFont = () => FONT * textScaleNow();
 const TOP = 6;
 const VOL_GAP = 6; // between a candlestick's prices and its volume
 
@@ -118,6 +111,8 @@ function ShareChart({ item, compact, shares }: { item: UIItem; compact?: boolean
 }
 
 function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
+  // FONT as drawn at the page's text size (useTextScale), for measuring labels to fit: axis room, thinning, notes.
+  const font = FONT * useTextScale();
   const all = item.series ?? [];
   const kind: XYKind = item.kind === "line" || item.kind === "area" || item.kind === "candlestick" ? item.kind : "bar";
   // a candlestick has one series (the hub checks it); a point that is not a whole candle is drawn as its close
@@ -156,7 +151,7 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
   const axis = kind === "candlestick" ? niceTicks(mn, mx, compact ? 2 : 4, false) : valueAxis(mn, mx, kind, compact ? 2 : 4);
   // the numbers on the right take what the widest needs
   const maxVol = volume ? Math.max(1, ...(series[0]?.points ?? []).map((p) => p.volume ?? 0)) : 1;
-  const axisW = compact ? 0 : Math.max(28, ...[...axis.ticks, ...(volume ? [maxVol] : [])].map((v) => labelWidth(compactNumber(v), measuredFont()) + 8));
+  const axisW = compact ? 0 : Math.max(28, ...[...axis.ticks, ...(volume ? [maxVol] : [])].map((v) => labelWidth(compactNumber(v), font) + 8));
   const plotW = Math.max(0, width - axisW);
   const y = useMemo(() => linear(axis.lo, axis.hi, H, TOP), [axis.lo, axis.hi, H]);
   const zero = y(Math.max(axis.lo, Math.min(axis.hi, 0)));
@@ -174,8 +169,8 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
   );
   const shown = useMemo(() => {
     if (plotW <= 0) return [];
-    return compact && !compactWeek ? edgeLabels(labels, plotW, measuredFont()) : thinLabels(labels, xs, plotW, measuredFont());
-  }, [compact, compactWeek, labels, xs, plotW]);
+    return compact && !compactWeek ? edgeLabels(labels, plotW, font) : thinLabels(labels, xs, plotW, font);
+  }, [compact, compactWeek, labels, xs, plotW, font]);
 
   // bars: a group's width, each bar at most 24px (compact 16px), 2px apart; a candle at most 12px
   const m = stacked ? 1 : series.length;
@@ -434,8 +429,8 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
 
             {/* labels under the plot: thinned so none overlap; the first and last flush with the edges */}
             {shown.map((i) => {
-              const text = annotationText(labels[i], plotW - 12, measuredFont());
-              const w = labelWidth(text, measuredFont());
+              const text = annotationText(labels[i], plotW - 12, font);
+              const w = labelWidth(text, font);
               const anchor = xs[i] - w / 2 < 0 ? "start" : xs[i] + w / 2 > plotW ? "end" : "middle";
               const tx = anchor === "start" ? 0 : anchor === "end" ? plotW : xs[i];
               const dim = hover !== null && hover !== i;

@@ -274,6 +274,81 @@ func TestFinishedHerdrTerminalKeepsPaneWhenTailSaveFails(t *testing.T) {
 	}
 }
 
+// The visible screen stays readable even when the separate scrollback read fails.
+type tailReadHost struct {
+	bareHost
+	host.Organizer
+	pane    host.Agent
+	reads   []host.ReadOpts
+	closed  []string
+	onClose func()
+}
+
+func (h *tailReadHost) Snapshot(context.Context) (*host.Layout, error) {
+	return &host.Layout{Panes: []host.Agent{h.pane}}, nil
+}
+
+func (h *tailReadHost) PaneShellAtRest(context.Context, host.PaneRef) (bool, error) {
+	return true, nil
+}
+
+func (h *tailReadHost) Read(_ context.Context, p host.PaneRef, opts host.ReadOpts) (string, error) {
+	if p.String() != h.pane.PaneID {
+		return "", errors.New("unexpected pane")
+	}
+	if opts.Source == "visible" {
+		return "% ", nil
+	}
+	h.reads = append(h.reads, opts)
+	if len(h.reads) == 1 {
+		return "partial output", errors.New("scrollback unavailable")
+	}
+	return "saved on retry\n% ", nil
+}
+
+func (h *tailReadHost) Close(_ context.Context, p host.PaneRef, _, _ string) error {
+	h.closed = append(h.closed, p.String())
+	h.onClose()
+	return nil
+}
+
+func TestFinishedHerdrTerminalRetriesFailedTailRead(t *testing.T) {
+	n, _ := testNode(t)
+	n.dir = t.TempDir()
+	dir := filepath.Join(n.dir, "finished-terminal-tails")
+	h := &tailReadHost{
+		bareHost: bareHost{kind: host.Herdr},
+		pane:     host.Agent{PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", Tokens: map[string]string{personaTabToken: sidA}},
+		onClose: func() {
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 1 {
+				t.Fatalf("expected one saved tail at close, got %v, %v", files, err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+			if err != nil || string(got) != "saved on retry\n% " {
+				t.Fatalf("tail at close = %q, %v", got, err)
+			}
+		},
+	}
+	n.hosts = host.NewRegistry(h)
+	t0 := time.Now()
+	want := host.ReadOpts{Source: "recent", Lines: 24}
+	if got := n.closeFinishedRound(t.Context(), testGrace, t0); len(got) != 0 || len(h.reads) != 0 || len(h.closed) != 0 {
+		t.Fatalf("before grace: requests %v, reported %v, closed %v", h.reads, got, h.closed)
+	}
+	got := n.closeFinishedRound(t.Context(), testGrace, t0.Add(testGrace))
+	if len(got) != 0 || len(h.closed) != 0 || !slices.Equal(h.reads, []host.ReadOpts{want}) {
+		t.Fatalf("failed read: requests %v, reported %v, closed %v", h.reads, got, h.closed)
+	}
+	if files, err := os.ReadDir(dir); (err != nil && !errors.Is(err, os.ErrNotExist)) || len(files) != 0 {
+		t.Fatalf("expected no saved tail after read error, got %v, %v", files, err)
+	}
+	got = n.closeFinishedRound(t.Context(), testGrace, t0.Add(2*testGrace))
+	if !slices.Equal(h.reads, []host.ReadOpts{want, want}) || !slices.Equal(h.closed, []string{h.pane.PaneID}) || !slices.Equal(got, h.closed) {
+		t.Fatalf("retry: requests %v, reported %v, closed %v", h.reads, got, h.closed)
+	}
+}
+
 // zshInFront answers pane.process_info with a login zsh alone in front.
 func zshInFront(f *fakeHerdr) {
 	f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"foreground_processes": []any{

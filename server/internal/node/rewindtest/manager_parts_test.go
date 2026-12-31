@@ -281,7 +281,7 @@ func (*branchesHost) UnwrittenSegmentReadable(context.Context, *db.LogicalConver
 func (h *branchesHost) rewindKept(params string) (br *db.ConversationBranch, ids []string) {
 	t := h.c.t
 	t.Helper()
-	out, err := logicalhistory.New(h, nil).Rewind(t.Context(), machine, devicewire.NodeCall{MachineID: machine, Method: assistantwire.DeviceSessionRewind,
+	out, err := logicalhistory.New(h).Rewind(t.Context(), machine, devicewire.NodeCall{MachineID: machine, Method: assistantwire.DeviceSessionRewind,
 		Params: json.RawMessage(`{"session_id":"` + conversation + `","restore":"conversation","reason":"rewind",` + params + `}`)})
 	if err != nil {
 		t.Fatal(err)

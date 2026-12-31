@@ -411,11 +411,12 @@ export function currentModelRow(models: AgentModel[], model: string | undefined)
 const namesRowEffort = (row: Pick<AgentModel, "effort_models" | "effort_options">, model: string | undefined): boolean =>
   [...(row.effort_options ?? []).map((o) => o.model), ...Object.values(row.effort_models ?? {})].some((id) => sameLauncherModel(model, id));
 
-/** Equivalent IDs on the requested row, not its label or any effort variants folded into the picker. */
+/** The IDs of the row the catalog lists for the request, not its label or any effort variants folded into the picker:
+ *  the row's own ID alone when it declares no other. None for an ID the catalog does not list (typed or unknown). */
 export function replyAliases(models: AgentModel[] | undefined, asked: string | undefined): string[] | undefined {
   if (!asked || !models) return undefined;
   const row = currentModelRow(models, asked);
-  if (!row || row.default || row.custom || namesRowEffort(row, asked) || (!row.resolved && !row.aliases?.length)) return undefined;
+  if (!row || row.default || row.custom || namesRowEffort(row, asked)) return undefined;
   return rowModelIds(row).filter((id): id is string => Boolean(id) && !namesRowEffort(row, id));
 }
 

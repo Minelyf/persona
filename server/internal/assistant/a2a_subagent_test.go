@@ -671,10 +671,8 @@ func TestSubagentCheckedRetainsArchivedAcrossPublishAndRefresh(t *testing.T) {
 		t.Fatalf("archived partition = %d rows / %d keys, want 3 / 3", len(archived.Rows), len(archived.Keys))
 	}
 	// Archived cross-machine row must NOT enter foldMeta or crossParents during decoratedApart.
-	s.fleet.foldMu.Lock()
-	hasCrossParent := len(s.fleet.crossParents["mac"]) > 0
-	_, hasFoldMeta := s.fleet.foldMeta["mac"]
-	s.fleet.foldMu.Unlock()
+	hasCrossParent := len(s.fleet.foldBook.CrossParents("mac")) > 0
+	hasFoldMeta := s.fleet.foldBook.MetaPresent("mac")
 	if hasCrossParent || hasFoldMeta {
 		t.Fatalf("decoratedApart polluted visible fold metadata with archived rows: crossParents=%v foldMeta=%v", hasCrossParent, hasFoldMeta)
 	}

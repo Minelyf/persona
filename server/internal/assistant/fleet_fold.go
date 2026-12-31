@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -13,10 +12,7 @@ import (
 )
 
 func (s *Service) foldPlacement(machine, sid string) (underMachine, under, as, side string, via []string) {
-	s.fleet.foldMu.Lock()
-	defer s.fleet.foldMu.Unlock()
-	underMachine, under, as, side = s.fleet.folds[machine].Placement(sid)
-	return underMachine, under, as, side, s.fleet.folds[machine].Via(sid)
+	return s.fleet.foldBook.Placement(machine, sid)
 }
 
 func (s *Service) reviewerHiddenFor(machine string) map[string]bool {
@@ -47,109 +43,73 @@ func (s *Service) foldSeedMachine(machine string, opts ...inventoryOption) []fle
 	return fleetinventory.Entries(rows, s.reviewerHiddenFor(machine))
 }
 
-// dropRemovedFoldMachinesLocked removes machines confirmed absent from foldMeta/folds and returns
-// the remaining machines whose cross-machine parent or child edge was broken by the removal.
-// Caller holds s.fleet.foldMu.
-func (s *Service) dropRemovedFoldMachinesLocked() []string {
-	if s.devs == nil || len(s.fleet.foldMeta) == 0 {
+// foldPresenceKeep is the fleet-membership predicate the fold book uses to prune removed machines. It composes the
+// logical-device index read lazily (the book calls it under the fold lock, as before) without running that read here.
+func (s *Service) foldPresenceKeep() func(machine string) bool {
+	if s.devs == nil {
 		return nil
 	}
-	keep := s.devs.Has
 	if d, ok := s.devs.(*logicalhistory.LogicalDevices); ok {
-		keep = fleetinventory.FoldMachinePresence(d.Devices.Has, func() ([]db.LogicalConversation, error) {
+		return fleetinventory.FoldMachinePresence(d.Devices.Has, func() ([]db.LogicalConversation, error) {
 			rows, _, err := s.logicalHistory().ReadLogicalIndex(true)
 			return rows, err
 		})
 	}
-	f := &s.fleet
-	return fleetinventory.DropRemovedFoldMachines(keep, f.foldMeta, f.folds, f.crossParents, f.crossChildren)
+	return s.devs.Has
 }
 
-// pruneRemovedFoldMachines drops any removed machine's cached cross-machine fold entries and republishes any
-// remaining machine whose parent rollup or child fold changed as a result.
-func (s *Service) pruneRemovedFoldMachines() {
-	if !s.fleetOn() {
-		return
+// foldEffects is the root effect adapter the fold book triggers after releasing its lock.
+type foldEffects struct{ s *Service }
+
+func (e foldEffects) Publish(machine string) {
+	if e.s.fleetOn() {
+		go e.s.publishSessions(machine)
 	}
-	s.fleet.foldMu.Lock()
-	if len(s.fleet.foldMeta) == 0 {
-		s.fleet.foldMu.Unlock()
-		return
+}
+
+func (e foldEffects) RefreshCards() {
+	if e.s.fleetOn() {
+		go e.s.refreshPendingCards()
 	}
-	affected := s.dropRemovedFoldMachinesLocked()
-	if len(affected) == 0 {
-		s.fleet.foldMu.Unlock()
-		return
+}
+
+func (e foldEffects) HasPendingCardOn(machines map[string]bool) bool {
+	if !e.s.fleetOn() {
+		return false
 	}
-	comp := fleetinventory.CrossComponent(s.fleet.crossParents, s.fleet.crossChildren, affected...)
-	sub := make(map[string][]fleetinventory.Entry, len(comp))
-	for m := range comp {
-		if rows, ok := s.fleet.foldMeta[m]; ok {
-			sub[m] = rows
-		}
-	}
-	recomputed := fleetinventory.FoldFleetEntries(sub)
-	var changedOthers []string
-	var cardChanged map[string]bool
-	for m, next := range recomputed {
-		prev := s.fleet.folds[m]
-		s.fleet.folds[m] = next
-		if !fleetinventory.SameRows(prev, next) {
-			changedOthers = append(changedOthers, m)
-		}
-		if !fleetinventory.SamePlacement(prev, next) {
-			if cardChanged == nil {
-				cardChanged = map[string]bool{}
-			}
-			cardChanged[m] = true
-		}
-		if len(s.fleet.crossParents[m]) == 0 && len(s.fleet.crossChildren[m]) == 0 {
-			delete(s.fleet.foldMeta, m)
-		}
-	}
-	if len(s.fleet.foldMeta) == 0 {
-		s.fleet.foldMeta = nil
-	}
-	s.fleet.foldMu.Unlock()
-	s.notifyFoldDependents(changedOthers, cardChanged)
+	return e.s.hasPendingCardOn(machines)
 }
 
 func (s *Service) hasPendingCardOn(machines map[string]bool) bool {
 	if len(machines) == 0 {
 		return false
 	}
-	return slices.ContainsFunc(s.fleet.cards.Views(), func(v fleetstate.ActiveCardView) bool {
-		return !v.Claimed() && machines[v.MachineID()]
-	})
+	return hasPendingCardOn(s.fleet.cards.Views(), machines)
 }
 
-func (s *Service) notifyFoldDependents(republish []string, cardMachines map[string]bool) {
-	if !s.fleetOn() {
-		return
+// hasPendingCardOn reports whether an unclaimed active card exists for one of the machines.
+func hasPendingCardOn(views []fleetstate.ActiveCardView, machines map[string]bool) bool {
+	for _, v := range views {
+		if !v.Claimed() && machines[v.MachineID()] {
+			return true
+		}
 	}
-	for _, other := range republish {
-		go s.publishSessions(other)
-	}
-	if s.hasPendingCardOn(cardMachines) {
-		go s.refreshPendingCards()
-	}
+	return false
 }
 
 // foldInventory folds machine's complete list: unrelated machines (neither hosting nor referenced by a cross-machine
-// subagent) take the single-machine fleetinventory.FoldSessions fast path with zero cross-machine allocations. Participating
-// machines fold only their connected cross-machine component, skip recomputation when fold-relevant fields are
-// unchanged, prune removed machines, republish affected parent/child machines asynchronously, and refresh pending
-// interaction cards whose folded target changed.
+// subagent) take the single-machine fast path inside fleetinventory.
 func (s *Service) foldInventory(machine string, list []proto.Session, opts ...inventoryOption) {
 	s.foldInventoryWithRetained(machine, list, archiveread.Part{}, opts...)
 }
 
-// foldInventoryWithRetained folds list (which may exclude archived sessions under Hello.ArchivedApart) while
-// keeping archived sessions in the per-machine subagent negative-cache retention set so alternating publish
-// and live-refresh rounds do not evict archived entries.
+// foldInventoryWithRetained folds list (which may exclude archived sessions under Hello.ArchivedApart) while keeping
+// archived sessions in the per-machine subagent negative-cache retention set so alternating publish and live-refresh
+// rounds do not evict archived entries. The root prepares and decorates the list; the FoldBook owns the index, lock
+// and cross-machine recomputation.
 func (s *Service) foldInventoryWithRetained(machine string, list []proto.Session, archived archiveread.Part, opts ...inventoryOption) {
-	// Include remembered archive rows added after live inventory decoration, then prune negative
-	// lookup cache entries against the machine's full visible + archived retention set.
+	// Include remembered archive rows added after live inventory decoration, then prune negative lookup cache entries
+	// against the machine's full visible + archived retention set.
 	s.decorateSubagents(context.Background(), machine, list)
 	s.pruneSubagentChecked(machine, list, archived)
 	for i := range list {
@@ -157,131 +117,33 @@ func (s *Service) foldInventoryWithRetained(machine string, list []proto.Session
 	}
 	s.agentPrefs().ApplyHiddenSessions(machine, list)
 	hidden := s.reviewerHiddenFor(machine)
-	crossRefs := fleetinventory.CrossParentMachines(machine, list)
 	todoOrigins := s.todos.sessionIndex().Origins()
 
-	s.fleet.foldMu.Lock()
-	participates := len(crossRefs) > 0 || len(s.fleet.crossParents[machine]) > 0 || len(s.fleet.crossChildren[machine]) > 0
-	if !participates {
-		s.fleet.foldMu.Unlock()
-		f := fleetinventory.FoldSessionsWithTodos(list, hidden, todoOrigins)
-		s.fleet.foldMu.Lock()
-		// Recheck cross-machine membership under foldMu before storing the local fold so we never
-		// overwrite a cross-machine child rollup attached concurrently while fleetinventory.FoldSessions ran.
-		if len(s.fleet.crossParents[machine]) == 0 && len(s.fleet.crossChildren[machine]) == 0 {
-			if s.fleet.folds == nil {
-				s.fleet.folds = map[string]fleetinventory.Fold{}
-			}
-			prev := s.fleet.folds[machine]
-			s.fleet.folds[machine] = f
-			s.fleet.foldMu.Unlock()
-			f.Apply(list)
-			if !fleetinventory.SamePlacement(prev, f) && s.fleetOn() && s.hasPendingCardOn(map[string]bool{machine: true}) {
-				go s.refreshPendingCards()
-			}
-			return
-		}
-		// Membership changed concurrently: stay on foldMu and continue into the cross-machine path.
-	}
-	var missing []string
-	for pm := range crossRefs {
-		if pm != machine && s.fleet.foldMeta[pm] == nil {
-			missing = append(missing, pm)
-		}
-	}
-	s.fleet.foldMu.Unlock()
-
-	var seeded map[string][]fleetinventory.Entry
-	if len(missing) > 0 {
-		seeded = make(map[string][]fleetinventory.Entry, len(missing))
-		for _, pm := range missing {
-			if rows := s.foldSeedMachine(pm, opts...); rows != nil {
-				seeded[pm] = rows
-			}
-		}
-	}
-
-	entries := fleetinventory.EntriesWithTodos(list, hidden, todoOrigins)
-	s.fleet.foldMu.Lock()
-	removedAffected := s.dropRemovedFoldMachinesLocked()
-	if s.fleet.foldMeta == nil {
-		s.fleet.foldMeta = map[string][]fleetinventory.Entry{}
-	}
-	seededAny := false
-	for pm, rows := range seeded {
-		if s.fleet.foldMeta[pm] == nil {
-			s.fleet.foldMeta[pm] = rows
-			seededAny = true
-		}
-	}
-	prevEntries, hadEntries := s.fleet.foldMeta[machine]
-	addedParents, detachedParents := fleetinventory.UpdateCrossEdges(&s.fleet.crossParents, &s.fleet.crossChildren, machine, crossRefs)
-	s.fleet.foldMeta[machine] = entries
-
-	// Short-circuit only when fold inputs, graph edges (added or detached), and fleet membership are unchanged.
-	if hadEntries && !seededAny && len(removedAffected) == 0 && len(addedParents) == 0 && len(detachedParents) == 0 && slices.Equal(prevEntries, entries) {
-		cur := s.fleet.folds[machine]
-		s.fleet.foldMu.Unlock()
-		cur.Apply(list)
-		return
-	}
-
-	seeds := make([]string, 0, 1+len(detachedParents)+len(removedAffected))
-	seeds = append(seeds, machine)
-	seeds = append(seeds, detachedParents...)
-	seeds = append(seeds, removedAffected...)
-	comp := fleetinventory.CrossComponent(s.fleet.crossParents, s.fleet.crossChildren, seeds...)
-
-	sub := make(map[string][]fleetinventory.Entry, len(comp))
-	for m := range comp {
-		if rows, ok := s.fleet.foldMeta[m]; ok {
-			sub[m] = rows
-		}
-	}
-	recomputed := fleetinventory.FoldFleetEntries(sub)
-	if s.fleet.folds == nil {
-		s.fleet.folds = map[string]fleetinventory.Fold{}
-	}
-	var changedOthers []string
-	var cardChanged map[string]bool
-	for m, next := range recomputed {
-		prev := s.fleet.folds[m]
-		s.fleet.folds[m] = next
-		if m != machine && !fleetinventory.SameRows(prev, next) {
-			changedOthers = append(changedOthers, m)
-		}
-		if !fleetinventory.SamePlacement(prev, next) {
-			if cardChanged == nil {
-				cardChanged = map[string]bool{}
-			}
-			cardChanged[m] = true
-		}
-		if len(s.fleet.crossParents[m]) == 0 && len(s.fleet.crossChildren[m]) == 0 {
-			delete(s.fleet.foldMeta, m)
-		}
-	}
-	if len(s.fleet.foldMeta) == 0 {
-		s.fleet.foldMeta = nil
-	}
-	cur := recomputed[machine]
-	s.fleet.foldMu.Unlock()
-	cur.Apply(list)
-	s.notifyFoldDependents(changedOthers, cardChanged)
+	s.fleet.foldBook.FoldWithRetained(
+		machine, list, hidden, todoOrigins,
+		func(parent string) []fleetinventory.Entry { return s.foldSeedMachine(parent, opts...) },
+		s.foldPresenceKeep(),
+		foldEffects{s},
+	)
 }
 
 // foldSubset puts on rows decorated without the rest of their machine's list what its last complete list folded them
 // as: a single row pushed on its own keeps its folded_under, folded_under_machine_id, folded_as, folded_side and children.
 func (s *Service) foldSubset(machine string, list []proto.Session) {
-	s.fleet.foldMu.Lock()
-	f := s.fleet.folds[machine]
-	s.fleet.foldMu.Unlock()
-	f.Apply(list)
+	s.fleet.foldBook.ApplySubset(machine, list)
 }
 
-// foldedUnderWithMachine is the session machine's session sid folded under in its last complete list, with that one's machine ("" when same machine or
-// none), why when it is no child (proto.FoldedAsWorker, proto.FoldedAsSide) and the side session it belongs to when it folds through one; "" for none.
+// foldedUnderWithMachine is the session machine's session sid folded under in its last complete list, with that one's
+// machine ("" when same machine or none), why when it is no child and the side session it belongs to when through one.
 func (s *Service) foldedUnderWithMachine(machine, sid string) (underMachine, under, as, side string) {
-	s.fleet.foldMu.Lock()
-	defer s.fleet.foldMu.Unlock()
-	return s.fleet.folds[machine].Placement(sid)
+	return s.fleet.foldBook.FoldedUnder(machine, sid)
+}
+
+// pruneRemovedFoldMachines drops any removed machine's cached cross-machine fold entries and republishes affected
+// remaining machines through the book.
+func (s *Service) pruneRemovedFoldMachines() {
+	if !s.fleetOn() {
+		return
+	}
+	s.fleet.foldBook.PruneRemoved(s.foldPresenceKeep(), foldEffects{s})
 }

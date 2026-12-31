@@ -61,7 +61,8 @@ function rules(state: State, action: Action): State {
   // a card without a bot is of a chat, and that one is shut
   for (const mid of MIDS) if (next[mid].older && next[mid].words && next[mid].chats.side.shut) next[mid] = { ...next[mid], words: false, guess: true };
   // what was taken away without the hub's word on the question is read once nothing says any more that it is blocked
-  let read = false;
+  // and so it is when something else than the card took it away: that can be a late word, and the hub's cards say which
+  let read = !["card", "reload"].includes(action.does) && MIDS.some((mid) => state[mid].words && !next[mid].words && !next[mid].older);
   for (const mid of MIDS) {
     const told = next[mid];
     if (!told.guess || (!told.words && ((told.blocked && !told.older) || told.chats.side.shut))) continue;

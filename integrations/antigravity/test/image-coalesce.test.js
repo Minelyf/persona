@@ -378,3 +378,134 @@ test('indexMediaSteps and indexMediaStepsAsync match stepsToItemsAsync across ed
   ac.abort(new Error('stop'))
   await assert.rejects(() => indexMediaStepsAsync(steps, { signal: ac.signal }), /cancelled|aborted|stop/i)
 })
+
+test('transient full-transcript read failure falling back to compact never poisons imageMediaCache', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-img-compact-fallback-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const agyDir = join(root, '.gemini', 'antigravity-cli')
+  const rawId = '22222222-3333-4444-8555-666666666666'
+  const brain = join(agyDir, 'brain', rawId)
+  const logs = join(brain, '.system_generated', 'logs')
+  mkdirSync(logs, { recursive: true })
+
+  const oldImgPath = join(brain, 'old.png')
+  const recentImgPath = join(brain, 'recent.png')
+  writeFileSync(oldImgPath, PNGS[0])
+  writeFileSync(recentImgPath, PNGS[1])
+
+  const oldStep = {
+    step_index: 0,
+    type: 'USER_INPUT',
+    source: 'USER_EXPLICIT',
+    status: 'DONE',
+    created_at: '2026-12-31T00:00:00.000Z',
+    content: '<USER_REQUEST>\nold image\n</USER_REQUEST>',
+    media: [{ uri: `file://${oldImgPath}`, mime_type: 'image/png' }],
+  }
+  const midStep = {
+    step_index: 1,
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-12-31T00:00:01.000Z',
+    content: 'acknowledged',
+  }
+  const recentStep = {
+    step_index: 2,
+    type: 'GENERIC',
+    status: 'DONE',
+    created_at: '2026-12-31T00:00:02.000Z',
+    content: 'recent image output',
+    media: [{ uri: `file://${recentImgPath}`, mime_type: 'image/png' }],
+  }
+
+  const fullFile = join(logs, 'transcript_full.jsonl')
+  const compactFile = join(logs, 'transcript.jsonl')
+  writeFileSync(fullFile, [oldStep, midStep, recentStep].map(line).join(''))
+  // Compact transcript retains only the recent step and omits the older image.
+  writeFileSync(compactFile, line(recentStep))
+
+  const [oldItemId] = [...indexMediaSteps([oldStep]).keys()]
+  const [recentItemId] = [...indexMediaSteps([recentStep], { stepOffset: 2 }).keys()]
+  assert.ok(oldItemId && recentItemId)
+
+  const node = await startFakeNode(t)
+  const runtime = createAgyRuntime({
+    agyBin: join(root, 'missing-agy'),
+    socketPath: node.path,
+    home: root,
+    agyDir,
+    watchPollMs: 60_000,
+    log: () => {},
+  })
+  t.after(async () => {
+    await runtime.stop()
+  })
+  runtime.start()
+  await node.ready
+
+  let failFull = true
+  const origOpenAsync = fsPromises.open
+  const origReadFileAsync = fsPromises.readFile
+  const origOpenSync = fs.openSync
+  const origReadFileSync = fs.readFileSync
+  const transientErr = () => Object.assign(new Error('transient full transcript read error'), { code: 'EIO' })
+
+  fsPromises.open = async function (path, ...rest) {
+    if (failFull && path === fullFile) throw transientErr()
+    return origOpenAsync.call(this, path, ...rest)
+  }
+  fsPromises.readFile = async function (path, ...rest) {
+    if (failFull && path === fullFile) throw transientErr()
+    return origReadFileAsync.call(this, path, ...rest)
+  }
+  fs.openSync = function (path, ...rest) {
+    if (failFull && path === fullFile) throw transientErr()
+    return origOpenSync.call(this, path, ...rest)
+  }
+  fs.readFileSync = function (path, ...rest) {
+    if (failFull && path === fullFile) throw transientErr()
+    return origReadFileSync.call(this, path, ...rest)
+  }
+  syncBuiltinESMExports()
+  t.after(() => {
+    fsPromises.open = origOpenAsync
+    fsPromises.readFile = origReadFileAsync
+    fs.openSync = origOpenSync
+    fs.readFileSync = origReadFileSync
+    syncBuiltinESMExports()
+  })
+
+  // 1. While full transcript fails transiently, requesting the recent image succeeds via compact fallback,
+  //    but must NOT cache the incomplete compact index under transcript_full.jsonl's version key.
+  const recentRes = await node.peer.call('session.image', {
+    session_id: `agy-${rawId}`,
+    item_id: recentItemId,
+  })
+  assert.equal(recentRes.mime, 'image/png')
+  assert.equal(recentRes.data, PNGS[1].toString('base64'))
+
+  // 2. While full transcript is still failing, requesting the older image returns not_found without caching.
+  await assert.rejects(
+    () => node.peer.call('session.image', { session_id: `agy-${rawId}`, item_id: oldItemId }),
+    /not found/i,
+  )
+
+  // 3. Once the transient read failure clears, the next request must re-read transcript_full.jsonl
+  //    and return the older image instead of hitting a poisoned compact cache entry.
+  failFull = false
+  const recovered = await node.peer.call('session.image', {
+    session_id: `agy-${rawId}`,
+    item_id: oldItemId,
+  })
+  assert.equal(recovered.mime, 'image/png')
+  assert.equal(recovered.data, PNGS[0].toString('base64'))
+
+  // 4. Now that the full transcript succeeded, subsequent reads hit the full media index cache with zero full reads.
+  const meter = installReadMeter(t, fullFile)
+  const cachedHit = await node.peer.call('session.image', {
+    session_id: `agy-${rawId}`,
+    item_id: oldItemId,
+  })
+  assert.equal(cachedHit.data, PNGS[0].toString('base64'))
+  assert.equal(meter.opens, 0, `expected 0 transcript opens on cached full media hit, got ${meter.opens}`)
+})

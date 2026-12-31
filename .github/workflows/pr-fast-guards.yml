@@ -410,7 +410,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ github.sha }}
           restore-keys: |
             server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
             server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-core-other-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-

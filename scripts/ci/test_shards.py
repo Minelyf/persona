@@ -932,6 +932,12 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(restored(guards, "server-go-build-v2-")[:2], restored(tests, "server-go-build-v2-")[:2])
         self.assertNotIn("server-go-build-v1-", workflow)
         self.assertNotIn("server-go-build-v1-", guards)
+        # Never hash thousands of *.go files across every concurrent shard (10-54s per job under 41-way concurrency);
+        # key by github.sha and let PRs hit the latest main cache via restore-keys.
+        self.assertNotIn("hashFiles('server/**/*.go'", workflow)
+        self.assertNotIn("hashFiles('server/**/*.go'", guards)
+        self.assertNotIn("hashFiles('server/**/*.go'", (ROOT / ".github/workflows/android-test.yml").read_text())
+        self.assertTrue(restored(checks, "server-go-build-v2-")[0].endswith("-${{ github.sha }}"))
 
     def test_the_growing_server_go_cache_is_trimmed_before_it_is_saved(self):
         # Restored, added to and saved whole, the build job's cache snowballed whenever main pushes landed inside the

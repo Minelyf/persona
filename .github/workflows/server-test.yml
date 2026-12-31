@@ -69,7 +69,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          # Key by github.sha instead of hashing thousands of *.go files across every concurrent shard (10-54s wasted
+          # per job under 41-way concurrency); PRs restore the latest main build cache via restore-keys.
+          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ github.sha }}
           restore-keys: |
             server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
             server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-
@@ -157,7 +159,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          # Key by github.sha instead of hashing thousands of *.go files so 41 concurrent build shards
+          # skip 10-54s of full-repo .go hashing; main saves per-commit entries and PRs restore the latest via prefix.
+          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ github.sha }}
           restore-keys: |
             server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
             server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-

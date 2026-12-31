@@ -234,6 +234,10 @@ def build_packages(work, env, update_url):
     full.mkdir(parents=True)
     full_env = dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH)
     core_env = dict(env, LDFLAGS=ldflags)
+    # Give concurrent full + core Go builds generous GC headroom so compiler/linker workers spend less time in GC
+    # without touching output bytes, unless the caller pinned GOGC explicitly.
+    full_env.setdefault("GOGC", "400")
+    core_env.setdefault("GOGC", "400")
 
     # Warm only the shared non-module Go packages when GOCACHE is cold (e.g. a brand-new runner with no restored
     # `core-other` cache) so concurrent full + core builds do not compile ~2,000 shared packages twice. When the
@@ -657,11 +661,12 @@ def main():
                 check(sha256(got) == core_hub_hashes[program], f"the installed {program} is not the core edition's build")
                 check(has_core_tag(got, env), f"the installed {program} lacks {CORE_TAG}")
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(HUB_PROGRAMS)) as vpool:
-                list(vpool.map(_verify_core_program, HUB_PROGRAMS))
-            version = core.must("~/.persona/bin/personad version -v", "personad version")
-            check(version.splitlines()[0] == release["version"] and f"channel release, build {release['build']}" in version,
-                  f"personad version -v: {version!r}")
+            def _verify_core_binaries_and_version():
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(HUB_PROGRAMS)) as vpool:
+                    list(vpool.map(_verify_core_program, HUB_PROGRAMS))
+                version = core.must("~/.persona/bin/personad version -v", "personad version")
+                check(version.splitlines()[0] == release["version"] and f"channel release, build {release['build']}" in version,
+                      f"personad version -v: {version!r}")
 
             def wait_hello_features(machine, seconds=30):
                 def probe():
@@ -676,27 +681,41 @@ def main():
                     return feats if "modules" in feats else None
                 return wait_for("the hello modules marker", seconds, probe)
 
-            health = json.loads(r.stdout.splitlines()[0])
-            features = set(health.get("features") or [])
-            if "modules" not in features:
-                # The manager prints `modules: loaded none` slightly before its bus hello reaches the hub's /api/v1/health
-                # feature set; wait briefly for that handshake instead of flaking on a tight poll window.
-                features = wait_hello_features(core, 30)
-            check("modules" in features, "the hello lacks the modules marker")
-            built_in = {p.parent.name for p in (SERVER / "internal/modules").glob("*/module.json")}
-            module_flags = sorted(f for f in features if f.startswith("module.") and f.removeprefix("module.") in built_in)
-            check(not module_flags, f"the core-only hello announces built-in module flags: {module_flags}")
-            client_flags = sorted(f for f in features if f.startswith("module.") and f.removeprefix("module.") not in built_in)
-            logs.append(f"hello: modules marker present, no built-in module.<id> flag (client-only: {', '.join(client_flags) or 'none'})")
-            logs.append(browser_sign_in(core))
-            mark = site.mark()
-            node = pair_node(core, head, node_blocks, release, work, env)
-            asked = site.since(mark, client_ip=core.ip)
-            check(not full_names(asked), f"the core node install asked for a full edition file: {full_names(asked)}")
-            check(f"/dl/core-persona-node-{PLAT}.gz" in asked and f"/dl/core-persona-link-{PLAT}.gz" in asked
-                  and f"/dl/{release['version']}/core-manifest.json" in asked,
-                  f"the core node install asked for {asked}")
-            logs.append(f"node: {node['id']} paired and online over Persona Link; core persona-node and persona-link")
+            def _verify_hello():
+                health = json.loads(r.stdout.splitlines()[0])
+                features = set(health.get("features") or [])
+                if "modules" not in features:
+                    # The manager prints `modules: loaded none` slightly before its bus hello reaches the hub's /api/v1/health
+                    # feature set; wait briefly for that handshake instead of flaking on a tight poll window.
+                    features = wait_hello_features(core, 30)
+                check("modules" in features, "the hello lacks the modules marker")
+                built_in = {p.parent.name for p in (SERVER / "internal/modules").glob("*/module.json")}
+                module_flags = sorted(f for f in features if f.startswith("module.") and f.removeprefix("module.") in built_in)
+                check(not module_flags, f"the core-only hello announces built-in module flags: {module_flags}")
+                client_flags = sorted(f for f in features if f.startswith("module.") and f.removeprefix("module.") not in built_in)
+                return f"hello: modules marker present, no built-in module.<id> flag (client-only: {', '.join(client_flags) or 'none'})"
+
+            def _pair_core_node():
+                node_mark = site.mark()
+                node = pair_node(core, head, node_blocks, release, work, env)
+                node_asked = site.since(node_mark, client_ip=core.ip)
+                check(not full_names(node_asked), f"the core node install asked for a full edition file: {full_names(node_asked)}")
+                check(f"/dl/core-persona-node-{PLAT}.gz" in node_asked and f"/dl/core-persona-link-{PLAT}.gz" in node_asked
+                      and f"/dl/{release['version']}/core-manifest.json" in node_asked,
+                      f"the core node install asked for {node_asked}")
+                return f"node: {node['id']} paired and online over Persona Link; core persona-node and persona-link"
+
+            # Binary verification, hello feature check, browser sign-in, and node pairing are independent once the
+            # core hub passes its documented checks; only _pair_core_node hits the local package site.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as cpool:
+                bin_f = cpool.submit(_verify_core_binaries_and_version)
+                hello_f = cpool.submit(_verify_hello)
+                signin_f = cpool.submit(browser_sign_in, core)
+                node_f = cpool.submit(_pair_core_node)
+                bin_f.result()
+                logs.append(hello_f.result())
+                logs.append(signin_f.result())
+                logs.append(node_f.result())
             logs.append("core edition: installed by the document, hub and manager run, modules: loaded none")
             return head, logs
 

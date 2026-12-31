@@ -42,13 +42,13 @@ jobs:
       # instead of defaulting each worker to the 12g daemon heap), and Terminal VT native build jobs above the 16 GB local defaults.
       # Keep test forks at 8 (matching reserved CPU capacity without starving Robolectric main-looper timings in
       # Compose/hub tests) and recycle Robolectric workers every 80 classes under a 2 GiB heap.
-      # Use 16 Gradle workers and a 3g lint worker heap so multi-module lint lanes (:app:lint, core-alone-lint)
-      # saturate all concurrent lintAnalyzeDebug tasks without running out of memory on :feature:chat/:feature:settings.
+      # Use 16 Gradle workers and a 4g lint worker heap so per-component lintAnalyzeDebug / lintAnalyzeDebugUnitTest
+      # tasks run in parallel across modules without GC stalls on heavy modules (:feature:chat, :feature:settings).
       ANDROID_CI_MAX_WORKERS: '16'
       ANDROID_CI_TEST_FORKS: '8'
       ANDROID_CI_TEST_FORK_EVERY: '80'
       ANDROID_CI_TEST_MAX_HEAP: '2048m'
-      ANDROID_CI_LINT_HEAP_SIZE: '3g'
+      ANDROID_CI_LINT_HEAP_SIZE: '4g'
       ANDROID_CI_GRADLE_JVMARGS: '-Xmx12g -Xss2m -Dfile.encoding=UTF-8'
       ANDROID_CI_KOTLIN_JVMARGS: '-Xmx10g -Xss2m'
       PERSONA_TERMINAL_VT_JOBS: '12'
@@ -270,7 +270,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          key: android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ github.sha }}
           restore-keys: |
             android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
             android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-

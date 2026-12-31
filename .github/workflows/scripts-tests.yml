@@ -74,23 +74,24 @@ jobs:
             python3 -m pip install -r scripts/ci/requirements.txt
           fi
       # The scripts lane contract runs every Python script test, including the TS-gated UI governance suites.
-      # Supply the lockfile-pinned compiler so they execute instead of skipping or failing closed; the dedicated
-      # ui-governance-ts job additionally asserts the named suites finish with zero skips.
-      - name: Restore Web node_modules cache
+      # Supply the lockfile-pinned compiler (only web/node_modules/typescript is needed, ~2 MB vs ~141 MB full
+      # web/node_modules) so they execute instead of skipping or failing closed; the dedicated ui-governance-ts job
+      # additionally asserts the named suites finish with zero skips.
+      - name: Restore Web TypeScript cache
         id: web-node-modules
         uses: actions/cache/restore@v4
         with:
-          path: web/node_modules
-          key: web-node-modules-ts-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
+          path: web/node_modules/typescript
+          key: web-typescript-only-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
       - name: Install pinned Web TypeScript
         if: steps.web-node-modules.outputs.cache-hit != 'true'
         working-directory: web
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Save Web node_modules cache
+      - name: Save Web TypeScript cache
         if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && matrix.shard == 0 && steps.web-node-modules.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: web/node_modules
+          path: web/node_modules/typescript
           key: ${{ steps.web-node-modules.outputs.cache-primary-key }}
       - name: Expose the Swift toolchain's plist converter when installed
         shell: bash
@@ -140,7 +141,7 @@ jobs:
   # can never quietly turn the 65 gated tests into skipped passes again.
   ui-governance-ts:
     name: UI governance TypeScript tests
-    runs-on: persona-linux-fast
+    runs-on: persona-linux-heavy
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -149,8 +150,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: web/.nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -178,12 +177,12 @@ jobs:
           then
             python3 -m pip install -r scripts/ci/requirements.txt
           fi
-      - name: Restore Web node_modules cache
+      - name: Restore Web TypeScript cache
         id: web-node-modules
         uses: actions/cache/restore@v4
         with:
-          path: web/node_modules
-          key: web-node-modules-ts-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
+          path: web/node_modules/typescript
+          key: web-typescript-only-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
       - name: Install pinned Web TypeScript
         if: steps.web-node-modules.outputs.cache-hit != 'true'
         working-directory: web
@@ -191,36 +190,107 @@ jobs:
       - name: Run TS-gated UI governance suites with zero skips
         shell: bash
         run: |
-          set -u
+          set -euo pipefail
           test -f web/node_modules/typescript/lib/typescript.js
           ts_version="$(node -p "require('./web/node_modules/typescript/package.json').version")"
           lock_version="$(node -p "require('./web/package-lock.json').packages['node_modules/typescript'].version")"
           test "$ts_version" = "$lock_version"
           echo "Pinned TypeScript $ts_version matches web/package-lock.json"
-          failed=0
-          run_suite() {
-            local dir="$1" suite="$2" log rc ran
-            log="$(mktemp)"
-            echo "::group::$dir/$suite"
-            # GitHub runs bash with -e; keep the failure code instead of aborting so the log is printed
-            # and the remaining suites still run for full failure aggregation.
-            rc=0
-            (cd "$dir" && python3 -B -m unittest -v "$suite" >"$log" 2>&1) || rc=$?
-            cat "$log"
-            echo "::endgroup::"
-            if [ "$rc" -ne 0 ] || grep -Eq 'FAILED|ERROR|skipped=[1-9]' "$log" || ! grep -Eq '^OK$' "$log"; then
-              echo "::error::$dir/$suite did not pass with every TS-gated test active (exit $rc)" >&2
-              failed=1
-            else
-              ran="$(sed -n 's/^Ran \([0-9][0-9]*\) test.*/\1/p' "$log" | tail -1)"
-              echo "$dir/$suite: ${ran:-?} tests ran, 0 skipped"
-            fi
-            rm -f "$log"
-          }
-          run_suite scripts/ci test_web_host_guard
-          run_suite scripts/ci test_ui_placement_ratchet
-          run_suite scripts/test test_ui_page_exemptions
-          if [ "$failed" -ne 0 ]; then
-            echo "::error::One or more TS-gated UI governance suites failed or skipped tests" >&2
-            exit 1
-          fi
+          python3 -B - <<'PY'
+          import concurrent.futures
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import unittest
+
+          ROOT = Path.cwd()
+          SHARDS = 4  # Split heavy test_web_host_guard (197 tests) across 4 workers beside the other 2 suites.
+
+          def collect_test_ids(suite_dir: str, module_name: str) -> list[str]:
+              cmd = [
+                  sys.executable, "-B", "-c",
+                  "import sys, unittest\n"
+                  "suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[1])\n"
+                  "def walk(s):\n"
+                  "  for t in s:\n"
+                  "    if isinstance(t, unittest.TestSuite): walk(t)\n"
+                  "    else: print(t.id())\n"
+                  "walk(suite)\n",
+                  module_name,
+              ]
+              out = subprocess.check_output(cmd, cwd=ROOT / suite_dir, text=True)
+              ids = [line.strip() for line in out.splitlines() if line.strip()]
+              if not ids:
+                  raise RuntimeError(f"{suite_dir}/{module_name}: discovered 0 tests")
+              return ids
+
+          def run_worker(label: str, suite_dir: str, targets: list[str], expected_count: int) -> tuple[str, int, str, int]:
+              env = dict(os.environ)
+              env.pop("GIT_TEMPLATE_DIR", None)
+              proc = subprocess.run(
+                  [sys.executable, "-B", "-m", "unittest", "-v", *targets],
+                  cwd=ROOT / suite_dir,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+              )
+              log = proc.stdout + proc.stderr
+              ran_matches = re.findall(r"^Ran (\d+) test", log, re.M)
+              ran = int(ran_matches[-1]) if ran_matches else 0
+              ok = (
+                  proc.returncode == 0
+                  and not re.search(r"FAILED|ERROR|skipped=[1-9]", log)
+                  and bool(re.search(r"^OK$", log, re.M))
+                  and ran == expected_count
+              )
+              return label, 0 if ok else (proc.returncode or 1), log, ran
+
+          web_host_ids = collect_test_ids("scripts/ci", "test_web_host_guard")
+          ratchet_ids = collect_test_ids("scripts/ci", "test_ui_placement_ratchet")
+          exemptions_ids = collect_test_ids("scripts/test", "test_ui_page_exemptions")
+
+          jobs: list[tuple[str, str, list[str], int]] = []
+          for idx in range(SHARDS):
+              chunk = web_host_ids[idx::SHARDS]
+              if chunk:
+                  jobs.append((f"scripts/ci/test_web_host_guard (shard {idx + 1}/{SHARDS})", "scripts/ci", chunk, len(chunk)))
+          jobs.append(("scripts/ci/test_ui_placement_ratchet", "scripts/ci", ["test_ui_placement_ratchet"], len(ratchet_ids)))
+          jobs.append(("scripts/test/test_ui_page_exemptions", "scripts/test", ["test_ui_page_exemptions"], len(exemptions_ids)))
+
+          failed = False
+          results: list[tuple[str, int, str, int]] = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+              futures = [pool.submit(run_worker, *job) for job in jobs]
+              for future in futures:
+                  results.append(future.result())
+
+          totals = {"test_web_host_guard": 0, "test_ui_placement_ratchet": 0, "test_ui_page_exemptions": 0}
+          for label, rc, log, ran in results:
+              print(f"::group::{label}", flush=True)
+              print(log, end="" if log.endswith("\n") else "\n", flush=True)
+              print("::endgroup::", flush=True)
+              if rc != 0:
+                  print(f"::error::{label} did not pass with every TS-gated test active (exit {rc})", file=sys.stderr, flush=True)
+                  failed = True
+              else:
+                  for key in totals:
+                      if key in label:
+                          totals[key] += ran
+                  print(f"{label}: {ran} tests ran, 0 skipped", flush=True)
+
+          if not failed:
+              assert totals["test_web_host_guard"] == len(web_host_ids), (totals, len(web_host_ids))
+              assert totals["test_ui_placement_ratchet"] == len(ratchet_ids), (totals, len(ratchet_ids))
+              assert totals["test_ui_page_exemptions"] == len(exemptions_ids), (totals, len(exemptions_ids))
+              print(
+                  f"scripts/ci/test_web_host_guard: {totals['test_web_host_guard']} tests ran, 0 skipped\n"
+                  f"scripts/ci/test_ui_placement_ratchet: {totals['test_ui_placement_ratchet']} tests ran, 0 skipped\n"
+                  f"scripts/test/test_ui_page_exemptions: {totals['test_ui_page_exemptions']} tests ran, 0 skipped",
+                  flush=True,
+              )
+          else:
+              print("::error::One or more TS-gated UI governance suites failed or skipped tests", file=sys.stderr, flush=True)
+              sys.exit(1)
+          PY

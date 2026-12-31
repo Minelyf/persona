@@ -633,6 +633,38 @@ class ServerBuildSubLanesTests(unittest.TestCase):
         self.assertIn("run_full_install_and_checks", text)
         self.assertIn("client_ip=core.ip", text)
         self.assertIn("client_ip=full.ip", text)
+        self.assertIn("_verify_core_binaries_and_version", text)
+        self.assertIn("_pair_core_node", text)
+
+    def test_ui_governance_ts_job_parallelizes_suites_and_caches_typescript_only(self):
+        import yaml
+        wf = yaml.safe_load((ROOT / ".github/workflows/scripts-tests.yml").read_text(encoding="utf-8"))
+        for job_name in ("scripts", "ui-governance-ts"):
+            steps = wf["jobs"][job_name]["steps"]
+            restore = next(s for s in steps if s.get("id") == "web-node-modules")
+            self.assertEqual(restore["with"]["path"], "web/node_modules/typescript")
+            self.assertIn("web-typescript-only-v1-", restore["with"]["key"])
+        ui_job = wf["jobs"]["ui-governance-ts"]
+        self.assertEqual(ui_job["runs-on"], "persona-linux-heavy")
+        run_step = next(s for s in ui_job["steps"] if s.get("name") == "Run TS-gated UI governance suites with zero skips")
+        script = run_step["run"]
+        self.assertIn("concurrent.futures.ThreadPoolExecutor", script)
+        for suite in ("test_web_host_guard", "test_ui_placement_ratchet", "test_ui_page_exemptions"):
+            self.assertIn(suite, script)
+        self.assertIn("skipped=[1-9]", script)
+        self.assertIn("ran == expected_count", script)
+
+    def test_android_lint_keeps_per_component_analysis_and_decouples_upstream_partial_results(self):
+        props = (ROOT / "android/gradle.properties").read_text(encoding="utf-8")
+        self.assertNotIn("android.experimental.lint.analysisPerComponent=false", props)
+        lint_partial = (
+            ROOT / "android/build-logic/convention/src/main/kotlin/persona/buildlogic/LintPartialResults.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("UpstreamLintPartialResultsDecoupler.decouple(this)", lint_partial)
+        self.assertIn("runtimeLintPartialResultsFileCollection", lint_partial)
+        self.assertIn("compileLintPartialResultsFileCollection", lint_partial)
+        wf = (ROOT / ".github/workflows/android-test.yml").read_text(encoding="utf-8")
+        self.assertIn("ANDROID_CI_LINT_HEAP_SIZE: '4g'", wf)
 
     def test_core_install_stored_gzip_writes_valid_rfc1952_stream(self):
         import gzip

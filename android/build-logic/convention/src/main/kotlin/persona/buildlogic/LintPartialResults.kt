@@ -1,6 +1,7 @@
 package persona.buildlogic
 
 import com.android.build.gradle.internal.lint.AndroidLintAnalysisTask
+import com.android.build.gradle.internal.lint.ArtifactInput
 import java.io.File
 import java.lang.reflect.Array as ReflectArray
 import java.lang.reflect.Field
@@ -15,31 +16,118 @@ import java.util.concurrent.ConcurrentHashMap
 import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileCollection
 import org.gradle.api.logging.Logging
+import org.gradle.api.provider.Property
 
 /**
- * Stabilizes Android Lint's `ThreadConstraint` partial-result binary files so `lintAnalyzeDebug` is byte-for-byte
- * deterministic across JVMs and hits the remote Gradle Build Cache reliably (#50900).
+ * Configures Android Lint partial-result determinism and parallel module analysis (#50900, #51856):
  *
- * In AGP 9.5 / Lint 32.5, `InferredThreadDetector` (`JoinEffectDetector`, issue `ThreadConstraint`) serializes
- * `PersistentSet` and `PersistentMap` values via `Encoder.Companion.set` / `map` without sorting. Several keys wrap
- * Java enums whose `Enum.hashCode()` is identity-based and varies per JVM, producing different
- * `ThreadConstraint/<module>/data*` bytes on every run. Because AGP passes main-component `LINT_PARTIAL_RESULTS` as
- * `@InputFiles` to every downstream module's `lintAnalyzeDebug`, concurrent main builds overwrite upstream entries with
- * different bytes and trigger a cache-miss cascade across `:feature:*`, `:platform:*`, and `:app`.
+ * 1. **Per-component parallel analysis without the 5-hop serial chain**: AGP 9.5's default
+ *    `android.experimental.lint.analysisPerComponent=true` runs `main`, `unitTest`, and `androidTest` lint analysis
+ *    in parallel with separate cache keys (unlike deprecated `analysisPerComponent=false`, which fuses them serially
+ *    into one worker JVM and regressed `:feature:settings:lintAnalyzeDebug` from ~2m28s to ~4m20s). However,
+ *    `ArtifactInput.initializeProjectDependencyLintArtifacts` also wires upstream `LINT_PARTIAL_RESULTS` as
+ *    `@InputFiles` of downstream main `AndroidLintAnalysisTask`s, creating a 5-hop serial chain
+ *    (`:core:designsystem -> :feature:inbox -> :feature:chat -> :feature:assistant -> :app`) and cascading cache misses.
+ *    Clearing those analysis-time partial-result inputs on `AndroidLintAnalysisTask` matches AGP's own
+ *    `analysisPerComponent=false` analysis-phase semantics while keeping `lintReportDebug` (`AndroidLintTask`,
+ *    `LintMode.REPORTING`) untouched so every module's `main`, `unitTest`, and `androidTest` partial results are still
+ *    merged with zero coverage loss.
  *
- * Running this canonicalizer in `AndroidLintAnalysisTask.doLast` (before Gradle snapshots and stores task outputs in the
- * build cache) decodes each `ThreadConstraint/<module>` directory using Lint's own `InferredThreadDetector` encoders,
- * sorts class lists and set/map entries by a cycle-safe structural key, and re-encodes them atomically without changing
- * any lint check or dropping any partial-result data.
+ * 2. **Deterministic `ThreadConstraint` partial-result bytes**: `InferredThreadDetector` (`JoinEffectDetector`)
+ *    serializes unsorted enum-keyed sets/maps whose `Enum.hashCode()` varies per JVM. Canonicalizing those files in
+ *    `AndroidLintAnalysisTask.doLast` keeps partial-result outputs byte-deterministic across runners.
  */
 fun Project.configureDeterministicLintPartialResults() {
     tasks.withType(AndroidLintAnalysisTask::class.java).configureEach {
         val partialDir: DirectoryProperty = partialResultsDirectory
         val lintClasspath: FileCollection = lintTool.classpath
         doLast(CanonicalizeThreadConstraintAction(partialDir, lintClasspath))
+    }
+    // AGP registers AndroidLintAnalysisTask in its own afterEvaluate via TaskFactoryUtils.registerTask, whose
+    // PerComponentCreationAction runs AFTER any configureEach registered earlier at plugin-apply time. Registering
+    // the decoupler in afterEvaluate ensures our configureEach executes AFTER AGP's PerComponentCreationAction has
+    // populated variantInputs.mainArtifact and before Gradle resolves the task dependency graph (#51856).
+    afterEvaluate {
+        tasks.withType(AndroidLintAnalysisTask::class.java).configureEach {
+            UpstreamLintPartialResultsDecoupler.decouple(this)
+        }
+    }
+}
+
+internal object UpstreamLintPartialResultsDecoupler {
+    private val logger = Logging.getLogger(UpstreamLintPartialResultsDecoupler::class.java)
+    private const val DISALLOW_CHANGES_BIT = 0x04
+
+    fun decouple(task: AndroidLintAnalysisTask) {
+        val variantInputs = task.variantInputs
+        listOfNotNull<ArtifactInput>(
+            variantInputs.mainArtifact.orNull,
+            variantInputs.testArtifact.orNull,
+            variantInputs.androidTestArtifact.orNull,
+            variantInputs.testFixturesArtifact.orNull,
+        ).forEach(::decoupleArtifactInput)
+    }
+
+    internal fun decoupleArtifactInput(artifact: ArtifactInput) {
+        clearLockedProperty(artifact.runtimeLintPartialResults)
+        clearLockedProperty(artifact.compileLintPartialResults)
+        clearLockedFileCollection(artifact.runtimeLintPartialResultsFileCollection)
+        clearLockedFileCollection(artifact.compileLintPartialResultsFileCollection)
+    }
+
+    internal fun clearLockedProperty(property: Property<*>) {
+        withChangesTemporarilyAllowed(property, "state") {
+            property.unset()
+        }
+    }
+
+    internal fun clearLockedFileCollection(collection: ConfigurableFileCollection) {
+        withChangesTemporarilyAllowed(collection, "valueState") {
+            collection.setFrom(emptyList<Any>())
+        }
+    }
+
+    private fun withChangesTemporarilyAllowed(target: Any, stateFieldName: String, mutate: () -> Unit) {
+        try {
+            val stateField = findField(target.javaClass, stateFieldName) ?: return
+            stateField.isAccessible = true
+            val state = stateField.get(target) ?: return
+            val flagsField = findField(state.javaClass, "flags") ?: return
+            flagsField.isAccessible = true
+            val originalFlags = flagsField.getByte(state).toInt()
+            val wasDisallowed = (originalFlags and DISALLOW_CHANGES_BIT) != 0
+            if (wasDisallowed) {
+                flagsField.setByte(state, (originalFlags and DISALLOW_CHANGES_BIT.inv()).toByte())
+            }
+            try {
+                mutate()
+            } finally {
+                if (wasDisallowed) {
+                    val updatedFlags = flagsField.getByte(state).toInt()
+                    flagsField.setByte(state, (updatedFlags or DISALLOW_CHANGES_BIT).toByte())
+                }
+            }
+        } catch (error: ReflectiveOperationException) {
+            logger.info("Skipping analysis-time lint partial-result decoupling for unsupported Gradle internals: {}", error.message)
+        } catch (error: RuntimeException) {
+            logger.info("Skipping analysis-time lint partial-result decoupling: {}", error.message)
+        }
+    }
+
+    private fun findField(type: Class<*>, name: String): Field? {
+        var current: Class<*>? = type
+        while (current != null && current != Any::class.java) {
+            try {
+                return current.getDeclaredField(name)
+            } catch (_: NoSuchFieldException) {
+                current = current.superclass
+            }
+        }
+        return null
     }
 }
 

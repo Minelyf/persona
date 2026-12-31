@@ -1,19 +1,37 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 )
+
+// The feed also reads pending plans from the continuation store.
+type preAdmissionStore struct{ *autonomousContStore }
+
+func (s *preAdmissionStore) OpenTaskPlans(ctx context.Context) ([]db.TaskPlanRow, error) {
+	plans, err := s.TaskPlansMadeSince(ctx, time.Time{})
+	return slices.DeleteFunc(plans, func(p db.TaskPlanRow) bool { return p.State != "open" }), err
+}
 
 // TestAutomaticAdmissionReadonlyOverlapPreAdmission verifies that a fresh automatic task_plan blocked by the
 // strict read-only scope gate (even with distinct_from) is refused before any plan, card, to-do or agent start is
 // created (#40773).
 func TestAutomaticAdmissionReadonlyOverlapPreAdmission(t *testing.T) {
-	s, h := newReadonlyFollowupService(t)
+	// A continuation needs a store for the handoff from the first Agent.
+	store := &preAdmissionStore{&autonomousContStore{dispositionTestStore: newDispositionTestStore()}}
+	s, h := newReadonlyFollowupServiceStore(t, store)
+	t.Cleanup(s.Close)
 	const title = "Audit login crash"
-	auditID, _ := startReadonlyAudit(t, s, h, title, false)
+	auditID, firstSession := startReadonlyAudit(t, s, h, title, false)
 
 	_, body := resumeHTTPJSON(t, s, http.MethodGet, "/api/v1/task-plans?conversation=conv1", nil)
 	var before struct {
@@ -22,20 +40,33 @@ func TestAutomaticAdmissionReadonlyOverlapPreAdmission(t *testing.T) {
 	if err := json.Unmarshal(body, &before); err != nil {
 		t.Fatal(err)
 	}
-	_, feedBody := resumeHTTPJSON(t, s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", nil)
-	var feedBefore struct {
-		Items []struct {
-			Kind string `json:"kind"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(feedBody, &feedBefore); err != nil {
-		t.Fatal(err)
-	}
-	planCardsBefore := 0
-	for _, item := range feedBefore.Items {
-		if item.Kind == "plan" {
-			planCardsBefore++
+	planCards := func() []string {
+		t.Helper()
+		var feed struct {
+			Items []assistantwire.FeedItem
+			Plans map[string]assistant.TaskPlan
 		}
+		raw := requireCleanupHTTP(t, s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", nil)
+		if err := json.Unmarshal(raw, &feed); err != nil {
+			t.Fatal(err)
+		}
+		var refs []string
+		for _, item := range feed.Items {
+			if item.Kind != "plan" {
+				continue
+			}
+			plan := feed.Plans[item.Ref]
+			if plan.State != "started" || len(plan.Tasks) != 1 ||
+				plan.Tasks[0].Error != "" || plan.Tasks[0].Skipped || !plan.Tasks[0].Readonly {
+				t.Fatalf("unexpected handoff for %s: %+v", item.Ref, plan)
+			}
+			refs = append(refs, item.Ref)
+		}
+		return refs
+	}
+	beforeCards := planCards()
+	if len(beforeCards) != 1 {
+		t.Fatalf("want one audit card, got %v", beforeCards)
 	}
 	startsBefore := h.cleanupStarts()
 
@@ -99,22 +130,40 @@ func TestAutomaticAdmissionReadonlyOverlapPreAdmission(t *testing.T) {
 		t.Fatalf("refusal persisted a plan: %d before, %d after", len(before.Plans), len(after.Plans))
 	}
 
-	_, feedBody = resumeHTTPJSON(t, s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", nil)
-	var feedAfter struct {
-		Items []struct {
-			Kind string `json:"kind"`
-		} `json:"items"`
+	if got := planCards(); !slices.Equal(got, beforeCards) {
+		t.Fatalf("refusal changed plan cards: %v -> %v", beforeCards, got)
 	}
-	if err := json.Unmarshal(feedBody, &feedAfter); err != nil {
-		t.Fatal(err)
+
+	// Correct the request in the same turn by staying within the audit's read-only scope (#21809).
+	out, err := runToolJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+		"title": title, "role": "worker", "readonly": true,
+		"machine": "box", "cwd": "/code/app", "workspace": "none", "why": "box has the repository",
+		"goal":      "Identify the cause of the login crash",
+		"prompt":    "Trace the login crash and report the cause without editing files.",
+		"done_when": []string{"Cause reported"},
+		"continues": auditID, "continues_why": "The audit still needs the crash cause",
+	}}})
+	planID := cleanupPlanID.FindString(out)
+	if err != nil || planID == "" || planID == beforeCards[0] {
+		t.Fatalf("expected a new read-only continuation: %v (%s)", err, out)
 	}
-	planCardsAfter := 0
-	for _, item := range feedAfter.Items {
-		if item.Kind == "plan" {
-			planCardsAfter++
+	plan := staleContinuationPlan(t, s, planID)
+	if len(plan.Tasks) != 1 || plan.Tasks[0].TodoID != auditID || plan.Tasks[0].Error != "" {
+		t.Fatalf("expected the correction on %s, got %s", auditID, out)
+	}
+	waitWorkspaceCond(t, "the corrected plan to link a new Agent", func() bool {
+		id, startErr, _, agents, _ := findTodoByTitle(t, s, title)
+		if startErr != "" {
+			t.Fatalf("audit failed to start: %s", startErr)
 		}
+		return id == auditID && slices.ContainsFunc(agents, func(sid string) bool {
+			return sid != "" && sid != firstSession
+		})
+	})
+	if got := h.cleanupStarts(); got != startsBefore+1 {
+		t.Fatalf("correction launched %d Agents, want one", got-startsBefore)
 	}
-	if planCardsAfter != planCardsBefore {
-		t.Fatalf("refusal posted a plan card: %d before, %d after", planCardsBefore, planCardsAfter)
+	if got := planCards(); len(got) != 2 || !slices.Contains(got, beforeCards[0]) || !slices.Contains(got, planID) {
+		t.Fatalf("want the audit and only its correction %s, got %v", planID, got)
 	}
 }

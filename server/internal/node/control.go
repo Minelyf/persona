@@ -652,7 +652,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	visitor = visitor || (hasPrev && prev.Visitor())
 	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly())
 	skipLive := secgate.SkipLiveRepliesForStart(execution.SkipLiveReplies, resume != "", hasPrev && prev.SkipLiveReplies())
-	spec.Display, spec.SkipLiveReplies = secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, hooks, n.live.off.Load(), skipLive, os.Stat), skipLive
+	spec.Display, spec.SkipLiveReplies = secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, hooks, n.liveBook.Off(), skipLive, os.Stat), skipLive
 	// Capture the pick before the tab opens: a new pick queued while the tab opens must not be failed by this resume.
 	var resumePick *record.ResumePick
 	if resume != "" {

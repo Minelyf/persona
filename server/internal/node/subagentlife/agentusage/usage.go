@@ -1,4 +1,7 @@
-package node
+// Package agentusage computes finished subagent and workflow run token usage from their transcripts.
+//
+//persona:layer application
+package agentusage
 
 import (
 	"bytes"
@@ -11,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 	"github.com/nwverse/persona/server/internal/tokenuse/usageparse"
@@ -30,35 +34,36 @@ import (
 // keep growing a past turn's number while it runs).
 
 // agentUsage puts each finished subagent's or workflow run's usage on the items of f's batch that report it.
-func agentUsage(f *transcript.File, items []proto.Item) {
+// AgentUsage fills each finished agent or workflow run's usage on the reporting items.
+func AgentUsage(f *transcript.File, items []proto.Item) {
 	dir := ""
 	for i := range items {
 		t := items[i].Task
-		if t == nil || t.Kind != "agent" && t.Kind != "workflow" || !transcript.AgentTerminal(t.Status) || !agentFileID(t.TaskID) {
+		if t == nil || t.Kind != "agent" && t.Kind != "workflow" || !transcript.AgentTerminal(t.Status) || !AgentFileID(t.TaskID) {
 			continue
 		}
 		if dir == "" {
 			if f == nil {
 				return
 			}
-			if dir = subagentsDirOf(f.Where()); dir == "" {
+			if dir = SubagentsDirOf(f.Where()); dir == "" {
 				return
 			}
 		}
 		if t.Kind == "workflow" {
 			items[i].Usage = workflowUsage(dir, t.TaskID)
 		} else {
-			items[i].Usage = subagentUsage(dir, t.TaskID)
+			items[i].Usage = SubagentUsage(dir, t.TaskID)
 		}
 	}
 }
 
 // agentFileID says whether id can name a subagent's file (agent-<id>.jsonl) in its directory.
-func agentFileID(id string) bool { return id != "" && !strings.ContainsAny(id, "/.\\") }
+func AgentFileID(id string) bool { return id != "" && !strings.ContainsAny(id, "/.\\") }
 
 // subagentsDirOf is the directory of the subagents of the Claude Code transcript at path: <session>/subagents for a
 // session's, the one it is in for a subagent's own (its nested ones are beside it). "" for a Codex rollout.
-func subagentsDirOf(path string) string {
+func SubagentsDirOf(path string) string {
 	if !strings.HasSuffix(path, ".jsonl") || strings.HasPrefix(filepath.Base(path), "rollout-") {
 		return ""
 	}
@@ -70,8 +75,8 @@ func subagentsDirOf(path string) string {
 
 // subagentUsage is what subagent id of dir and each of its nested subagents used, each under its own id and counted
 // once (a cycle in the metas stops there); nil when their transcripts say nothing, or it is a teammate.
-func subagentUsage(dir, id string) []proto.TokenUsage {
-	if teammate(dir, id) {
+func SubagentUsage(dir, id string) []proto.TokenUsage {
+	if Teammate(dir, id) {
 		return nil
 	}
 	kids := agentChildren(dir)
@@ -79,14 +84,14 @@ func subagentUsage(dir, id string) []proto.TokenUsage {
 	var seen map[string]bool
 	var walk func(string)
 	walk = func(a string) {
-		out = appendAgentUsage(out, a, agentFileUsage(filepath.Join(dir, "agent-"+a+".jsonl")))
+		out = appendAgentUsage(out, a, AgentFileUsage(filepath.Join(dir, "agent-"+a+".jsonl")))
 		for _, k := range kids[a] {
 			if seen == nil {
 				seen = map[string]bool{id: true}
 			}
 			if !seen[k] {
 				seen[k] = true
-				if !teammate(dir, k) {
+				if !Teammate(dir, k) {
 					walk(k)
 				}
 			}
@@ -118,7 +123,7 @@ func workflowUsage(subagents, taskID string) []proto.TokenUsage {
 	var out []proto.TokenUsage
 	for _, p := range paths {
 		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
-		out = appendAgentUsage(out, id, agentFileUsage(p))
+		out = appendAgentUsage(out, id, AgentFileUsage(p))
 	}
 	return out
 }
@@ -167,7 +172,7 @@ func workflowRunOf(session, taskID string) string {
 		}
 		e, ok := r.files[p]
 		if !ok || e.size != fst.Size() || !e.mtime.Equal(fst.ModTime()) {
-			e = wfRunFile{size: fst.Size(), mtime: fst.ModTime(), task: workflowStateTask(p)}
+			e = wfRunFile{size: fst.Size(), mtime: fst.ModTime(), task: WorkflowStateTask(p)}
 		}
 		next.files[p] = e
 		if e.task == "" {
@@ -184,7 +189,8 @@ func workflowRunOf(session, taskID string) string {
 
 // workflowStateTask is the task a run's state file names (taskId), read only as far as that key: the file goes on with
 // the run's whole script and result.
-func workflowStateTask(path string) string {
+// WorkflowStateTask reads the taskId a run state file names.
+func WorkflowStateTask(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -216,9 +222,9 @@ func workflowStateTask(path string) string {
 
 // teammate says whether subagent id of dir is a team's in-process teammate, by its meta (cached, subagents.go); one
 // without a meta is not.
-func teammate(dir, id string) bool {
-	m, ok := subagentMetaCached(filepath.Join(dir, "agent-"+id+".meta.json"))
-	return ok && m.TaskKind == "in_process_teammate"
+func Teammate(dir, id string) bool {
+	m, ok := subagentlife.ReadMeta(filepath.Join(dir, "agent-"+id+".meta.json"))
+	return ok && m.TaskKind() == "in_process_teammate"
 }
 
 // agentTreeCache remembers each subagents directory's launches (agentChildren) by the directory's mtime: a new
@@ -255,19 +261,19 @@ func agentChildren(dir string) map[string][]string {
 	t = agentTree{mtime: st.ModTime(), readAt: time.Now(), complete: true}
 	metas, _ := filepath.Glob(filepath.Join(dir, "agent-*.meta.json"))
 	for _, mp := range metas {
-		m, ok := subagentMetaCached(mp)
+		m, ok := subagentlife.ReadMeta(mp)
 		if !ok {
 			t.complete = false // one being written: asked again next time
 			continue
 		}
-		if m.ParentID == "" {
+		if m.ParentID() == "" {
 			continue
 		}
 		if t.kids == nil {
 			t.kids = map[string][]string{}
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(mp), "agent-"), ".meta.json")
-		t.kids[m.ParentID] = append(t.kids[m.ParentID], id)
+		t.kids[m.ParentID()] = append(t.kids[m.ParentID()], id)
 	}
 	agentTreeCache.Lock()
 	agentTreeCache.m.put(dir, t)
@@ -280,7 +286,7 @@ func agentChildren(dir string) map[string][]string {
 var agentUsageCache = struct {
 	sync.Mutex
 	m *lru[string, *agentUsageEntry]
-}{m: newLRU[string, *agentUsageEntry](metaCacheMax)}
+}{m: newLRU[string, *agentUsageEntry](usageCacheMax)}
 
 // agentUsageEntry is one file's; its lock keeps two batches from reading it at once.
 type agentUsageEntry struct {
@@ -298,7 +304,7 @@ type agentUsageEntry struct {
 }
 
 // agentFileUsage is what the subagent transcript at path used, per model and speed (a copy: callers may keep it).
-func agentFileUsage(path string) []proto.TokenUsage {
+func AgentFileUsage(path string) []proto.TokenUsage {
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil
@@ -337,7 +343,7 @@ func agentFileUsage(path string) []proto.TokenUsage {
 
 // line counts one transcript line: each request once, at the most its lines say (usageparse.ClaudeParser, the meter's rules).
 func (e *agentUsageEntry) line(line []byte) {
-	switch lineKind(line) {
+	switch subagentlife.LineKind(line) {
 	case 'u':
 		e.started = true
 	case 'a':
@@ -349,3 +355,6 @@ func (e *agentUsageEntry) line(line []byte) {
 		}
 	}
 }
+
+// usageCacheMax bounds each usage cache.
+const usageCacheMax = 4096

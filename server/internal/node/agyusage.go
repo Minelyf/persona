@@ -94,7 +94,7 @@ func lookupAgyModelWindow(model string) int {
 }
 
 func lookupAgyWindowMap(windows map[string]int, model string) int {
-	return transcriptindex.LookupAgyWindowMap(windows, model, isBracketedModel)
+	return transcriptindex.LookupAgyWindowMap(windows, model, transcriptindex.IsBracketedModel)
 }
 
 func agyModelCandidates(models ...string) []string {
@@ -102,7 +102,7 @@ func agyModelCandidates(models ...string) []string {
 }
 
 func agyContextWindow(l *proto.ManagedLauncher, model string, recorded, used int, catalogLookup func(string) int, fallbackModels ...string) int {
-	return transcriptindex.AgyContextWindow(l, model, recorded, used, launcherContextWindow, catalogLookup, contextWindowOf, fallbackModels...)
+	return transcriptindex.AgyContextWindow(l, model, recorded, used, transcriptindex.LauncherContextWindow, catalogLookup, transcriptindex.ContextWindowOf, fallbackModels...)
 }
 
 // usageMetaDeps binds the list pass, Node state and transcript-index rules
@@ -390,7 +390,7 @@ func (n *Node) mergeAgyTranscriptIn(s *proto.Session, conversation string, pass 
 	}
 	if u, ok := n.agyTranscriptMetaForList(conversation, pass); ok {
 		u.background.Apply(s)
-		agytranscript.ApplyActivity(s, u.Turn(), n.live.agyOff.Load()) // the newest landed step, as a transcript row's activity (#26900)
+		agytranscript.ApplyActivity(s, u.Turn(), n.liveBook.AgyOff()) // the newest landed step, as a transcript row's activity (#26900)
 		if s.Model == "" && u.Model() != "" {
 			s.Model = u.Model()
 		}

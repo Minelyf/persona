@@ -558,7 +558,7 @@ func (n *Node) backgroundAgents(id string, m quickMeta, background bool) (workfl
 	s := proto.Session{SessionID: id}
 	n.setBackground(&s, m)
 	workflow = slices.ContainsFunc(s.Workflows, func(w proto.Workflow) bool { return w.Running })
-	return workflow, slices.ContainsFunc(n.subagents(id), func(a proto.Subagent) bool { return a.Running && (a.Background || !background) })
+	return workflow, slices.ContainsFunc(n.subagentsInPass(id, nil), func(a proto.Subagent) bool { return a.Running && (a.Background || !background) })
 }
 
 // turnOver: session id's Claude Code in a pane is at rest as far as the node knows (its turn ended: not working, not

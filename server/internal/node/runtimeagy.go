@@ -252,7 +252,7 @@ func (agyRuntime) refusedAuto(err error) bool { return runtimeextras.IsAgyAutoMo
 
 // keepsText: the machine's switch for the engine is off, or nobody has the session open (#26900).
 func (agyRuntime) keepsText(n *Node, h *runtimeConn, session string) bool {
-	return n.live.agyOff.Load() || !n.hubWatches().On(h.serial, session)
+	return n.liveBook.AgyOff() || !n.hubWatches().On(h.serial, session)
 }
 
 func (agyRuntime) callError(err error, launcher string) error {

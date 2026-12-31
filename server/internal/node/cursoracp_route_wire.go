@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
+	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -263,7 +264,7 @@ func (h nodeCursorBridgeHost) AssistantRootStore() *cursor.AssistantRootStore {
 	return &h.n.cursor.roots
 }
 func (h nodeCursorBridgeHost) ContextWindowLookup(model string, recorded, used int) int {
-	return contextWindowOf(model, recorded, used)
+	return transcriptindex.ContextWindowOf(model, recorded, used)
 }
 func (h nodeCursorBridgeHost) IsSessionDispatchReadonly(sessionID string) bool {
 	if h.n.state == nil || sessionID == "" {

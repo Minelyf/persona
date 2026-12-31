@@ -566,7 +566,7 @@ func (r *listedPane) readTranscript() {
 	}
 	// Background shells keep running after the turn ends; background subagents are listed as subagents.
 	n.setBackground(s, m)
-	n.setBackgroundWait(s) // bgwait.go (#6045, #13744)
+	n.backgroundWatch.Settle(s, n.backgroundClaudes) // background waiting and stall (#6045, #13744)
 	s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
 	s.Subagents = n.subagentsInPass(id, r.pass.files())
 	if m.agentIntroduced {

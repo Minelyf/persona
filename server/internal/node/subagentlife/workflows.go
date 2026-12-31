@@ -1,4 +1,4 @@
-package node
+package subagentlife
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -32,7 +33,8 @@ import (
 const workflowStall = 30 * time.Minute
 
 // workflowKeep: ended runs are listed for this long after they ended.
-const workflowKeep = 24 * time.Hour
+// WorkflowKeep is how long ended runs stay listed.
+const WorkflowKeep = 24 * time.Hour
 
 // Leave one session-list polling interval for publishing a journal update within three seconds.
 const workflowReadInterval = 1500 * time.Millisecond
@@ -67,18 +69,33 @@ type wfEntry struct {
 	w         proto.Workflow
 }
 
-// setBackground fills s's background work from m: the background tasks (background subagents are listed as
-// subagents) and the workflow runs. A workflow's task stays in Background only while its run is running, so a
-// client that only knows Background still sees it, and one that has ended (or stalled) is not counted.
-func (n *Node) setBackground(s *proto.Session, m quickMeta) {
-	s.Workflows = n.workflows(s.SessionID, m.wf, m.wfScript)
+// Workflows lists the session's workflow runs of the last day, newest first, with their progress read from disk in
+// the session's subagents directory.
+func Workflows(dir, parent string, runs []proto.Workflow, scripts map[string]string) []proto.Workflow {
+	if len(runs) == 0 || dir == "" {
+		return nil
+	}
+	var out []proto.Workflow
+	for i := len(runs) - 1; i >= 0; i-- {
+		w := readWorkflow(dir, parent, runs[i], scripts[string(runs[i].RunID)])
+		if !w.Running && time.Since(cmpTime(w.EndedAt, w.UpdatedAt, w.StartedAt)) > WorkflowKeep {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// ApplyBackground rebuilds a session's running and ended background tasks from the meta's tasks; a workflow task stays
+// running only while its workflow run is. The session's Workflows must already be listed.
+func ApplyBackground(s *proto.Session, bg, ended []proto.BackgroundTask) {
 	running := map[proto.BackgroundTaskID]bool{}
 	for _, w := range s.Workflows {
 		running[w.TaskID] = w.Running
 	}
 	s.Background = nil
-	s.SetBackgroundEnded(m.bgEnded)
-	for _, t := range m.bg {
+	s.SetBackgroundEnded(ended)
+	for _, t := range bg {
 		switch {
 		case t.Kind == proto.BackgroundTaskKindAgent:
 		case t.Kind == proto.BackgroundTaskKindWorkflow && !running[t.ID]:
@@ -86,26 +103,6 @@ func (n *Node) setBackground(s *proto.Session, m quickMeta) {
 			s.Background = append(s.Background, t)
 		}
 	}
-}
-
-// workflows is the session's workflow runs of the last day, newest first, with their progress read from disk.
-func (n *Node) workflows(parent string, runs []proto.Workflow, scripts map[string]string) []proto.Workflow {
-	if len(runs) == 0 {
-		return nil
-	}
-	dir := n.subagentDir(parent)
-	if dir == "" {
-		return nil
-	}
-	var out []proto.Workflow
-	for i := len(runs) - 1; i >= 0; i-- {
-		w := readWorkflow(dir, parent, runs[i], scripts[string(runs[i].RunID)])
-		if !w.Running && time.Since(cmpTime(w.EndedAt, w.UpdatedAt, w.StartedAt)) > workflowKeep {
-			continue
-		}
-		out = append(out, w)
-	}
-	return out
 }
 
 func cmpTime(ts ...time.Time) time.Time {
@@ -317,8 +314,8 @@ func workflowProgress(j *wfJournal, runDir, stateFile, parent string, run proto.
 		}, outcome: ja.outcome, replaced: ja.replaced}
 		agents = append(agents, a)
 		if a.Label == "" || a.Phase == "" {
-			if m, ok := subagentMetaCached(filepath.Join(runDir, "agent-"+a.ID.String()+".meta.json")); ok {
-				a.Label, a.Phase = cmpStr(a.Label, m.Description), cmpPhase(a.Phase, proto.WorkflowPhase(m.Phase))
+			if m, ok := ReadMeta(filepath.Join(runDir, "agent-"+a.ID.String()+".meta.json")); ok {
+				a.Label, a.Phase = cmpStr(a.Label, m.raw.Description), cmpPhase(a.Phase, proto.WorkflowPhase(m.raw.Phase))
 			}
 		}
 		jp := filepath.Join(runDir, "agent-"+a.ID.String()+".jsonl")
@@ -355,7 +352,7 @@ func workflowProgress(j *wfJournal, runDir, stateFile, parent string, run proto.
 		w.EndedAt = cmpTime(updated, run.StartedAt)
 	}
 	if state != nil && w.Status != proto.WorkflowCompleted && state.Error != "" {
-		w.Error = snippet(strings.SplitN(strings.TrimSpace(state.Error), "\n", 2)[0])
+		w.Error = hooks.Snippet(strings.SplitN(strings.TrimSpace(state.Error), "\n", 2)[0], 200)
 	}
 
 	var latest, latestRunning proto.WorkflowPhase
@@ -475,7 +472,8 @@ func cmpPhase(a, b proto.WorkflowPhase) proto.WorkflowPhase {
 
 // workflowAgentFile finds agent's transcript among the session's workflow runs (subagents/workflows/<run>/), "" when
 // it is not one of theirs.
-func workflowAgentFile(subagents, agent string) string {
+// WorkflowAgentFile finds agent's transcript among the session's workflow runs.
+func WorkflowAgentFile(subagents, agent string) string {
 	if strings.ContainsAny(agent, "*?[]") {
 		return ""
 	}
@@ -485,3 +483,48 @@ func workflowAgentFile(subagents, agent string) string {
 	}
 	return matches[0]
 }
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// WFJournal is one run's journal read state, exposed for tests that drive WorkflowProgress directly.
+type WFJournal = wfJournal
+
+// WorkflowProgress reads one run's progress with the given journal state.
+func WorkflowProgress(j *WFJournal, runDir, stateFile, parent string, run proto.Workflow, script string) (proto.Workflow, bool) {
+	return workflowProgress(j, runDir, stateFile, parent, run, script)
+}
+
+// ReadWorkflow reads one workflow run with its on-disk progress.
+func ReadWorkflow(subagents, parent string, run proto.Workflow, script string) proto.Workflow {
+	return readWorkflow(subagents, parent, run, script)
+}
+
+// ExpireWorkflowForTest forces the next ReadWorkflow to re-read the run in dir.
+func ExpireWorkflowForTest(dir string) {
+	wfCache.Lock()
+	e, _ := wfCache.m.peek(dir)
+	wfCache.Unlock()
+	if e != nil {
+		e.mu.Lock()
+		e.readAt = time.Time{}
+		e.mu.Unlock()
+	}
+}
+
+// CmpStr returns a when non-empty, otherwise b.
+func CmpStr(a, b string) string { return cmpStr(a, b) }
+
+// AgentStateLines lists journal agents as "id=outcome" in start order, defaulting a missing outcome to running.
+func (j *WFJournal) AgentStateLines() []string {
+	out := make([]string, 0, len(j.agents))
+	for _, a := range j.agents {
+		out = append(out, a.id+"="+CmpStr(string(a.outcome), "running"))
+	}
+	return out
+}
+
+// Update reads new journal lines from path.
+func (j *WFJournal) Update(path string) { j.update(path) }

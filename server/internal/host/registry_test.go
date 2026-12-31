@@ -189,4 +189,7 @@ func TestSameInventory(t *testing.T) {
 			t.Errorf("hosts %v sequences %v", tc.hosts, tc.seq)
 		}
 	}
+	if !r.SameHostSet([]Host{a, b}) || !r.SameHostSet([]Host{b, a}) || r.SameHostSet([]Host{a}) || r.SameHostSet([]Host{a, a}) || r.SameHostSet([]Host{a, &stub{Orca}}) {
+		t.Fatal("SameHostSet disagreed with registered host identity set")
+	}
 }

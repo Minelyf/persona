@@ -1797,4 +1797,16 @@ describe("SessionList revision deduplication and hidden-tab throttling", () => {
       vi.useRealTimers();
     }
   });
+
+  it("preserves path-provided include_hidden=1 when filters do not override it", async () => {
+    const list = new SessionList<Row>("/sessions?include_hidden=1", (r) => r.id, (a, b) => b.rank - a.rank || a.id.localeCompare(b.id), undefined, undefined, { counts: false });
+    pages.mockResolvedValueOnce(page([row("h1")], { revision: "r-hidden", total: 1 }));
+    await list.load();
+    expect(requestParams().at(-1)?.include_hidden).toBe("1");
+
+    pages.mockResolvedValueOnce(page([row("h1")], { revision: "r-hidden-2", total: 1 }));
+    await list.setFilters({ q: "scratch" });
+    expect(requestParams().at(-1)?.include_hidden).toBe("1");
+    expect(requestParams().at(-1)?.q).toBe("scratch");
+  });
 });

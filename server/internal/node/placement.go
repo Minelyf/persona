@@ -95,6 +95,12 @@ func (n *Node) drivenAgentsWhileDown(kind string) []host.Agent {
 }
 
 func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool, failed map[string]bool, proof *func() bool, only ...host.Host) error {
+	return n.panes.RefreshGate().RunRefresh(ctx, strict, proof != nil, func() error {
+		return n.refreshHostInventoryOnce(ctx, strict, failed, proof, only...)
+	})
+}
+
+func (n *Node) refreshHostInventoryOnce(ctx context.Context, strict bool, failed map[string]bool, proof *func() bool, only ...host.Host) error {
 	if n.sessionScope != nil {
 		if strict {
 			return errors.New("scoped node cannot attest complete host inventory")
@@ -108,14 +114,14 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 	targets := only
 	if len(targets) == 0 {
 		targets = all
+	} else if strict && !n.hosts.SameHostSet(targets) {
+		return panes.ErrHostSetChanged
 	}
-	// Capture engine epoch and per-host snapshot sequence numbers before querying hosts
-	// so a delayed older snapshot cannot overwrite a newer live snapshot (#2133).
 	kinds := make([]string, len(targets))
 	for i, h := range targets {
 		kinds[i] = h.Kind()
 	}
-	epoch, seqs := n.panes.BeginRefresh(kinds...) // a refresh that outlives an engine switch must not bring the old engine's agents back
+	epoch, seqs := n.panes.BeginRefresh(kinds...) // fence against engine switch and older snapshots (#2133)
 	type outcome struct {
 		host   host.Host
 		kind   string
@@ -139,8 +145,6 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		}(i, h, seqs[i])
 	}
 	wg.Wait()
-	// A display refresh keeps a claude row whose process still names the pane. A strict inventory (update evidence)
-	// does not: it must not attest a pane it could not read.
 	keptDown := map[string][]host.Agent{}
 	if !strict {
 		for _, o := range outs {
@@ -161,21 +165,21 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			}
 		}
 	}
-	errSuperseded := errors.New("incomplete or superseded host inventory")
 	v := n.panes.View()
-	if strict && !n.hosts.SameInventory(targets, seqs, v.SnapSeq) {
-		return errSuperseded
-	}
-	if v.Epoch() != epoch {
+	if strict {
+		if err := panes.CheckStrictInventory(v, epoch, n.hosts.SameHostSet(targets), n.hosts.SameInventory(targets, seqs, v.SnapSeq)); err != nil {
+			return err
+		}
+	} else if v.Epoch() != epoch {
 		return panes.ErrEngineChanged
 	}
 	var answers []panes.HostAnswer
 	answered, snapped, firstErr := false, false, error(nil)
-	heard := map[string]bool{} // the hosts that answered: the merge asks only their panes what they run (setAgentsAt)
+	heard := map[string]bool{}
 	for _, o := range outs {
 		if errors.Is(o.err, errHostGone) || !n.hostCurrent(o.host) {
 			if strict {
-				return errors.New("host inventory target set differs from configured hosts")
+				return panes.ErrHostSetChanged
 			}
 			continue // the host left the registry meanwhile: its answer is not written back (#20028)
 		}
@@ -184,11 +188,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			continue // the check only looks: the rows, and what they say of a session cut off, stay as they are
 		}
 		if o.err != nil && errors.Is(o.err, host.ErrNotRunning) {
-			if kept := keptDown[o.kind]; len(kept) > 0 {
-				o.err, o.agents = nil, kept // the process is still in the pane; the socket is not
-			} else {
-				o.err, o.agents = nil, nil // an answer: nothing runs there
-			}
+			o.err, o.agents = nil, keptDown[o.kind]
 		}
 		if o.err != nil {
 			if firstErr == nil {
@@ -200,42 +200,36 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			continue
 		}
 		answered, snapped = true, snapped || o.full
-		heard[o.kind] = true // its entry is this snapshot now, or a newer one
+		heard[o.kind] = true
 		answers = append(answers, panes.NewHostAnswer(o.kind, o.seq, o.agents, panebind.PaneRows(o.agents), o.agyRaw))
 	}
 	if !answered {
 		return firstErr
 	}
-	// Merged even when every snapshot here was superseded: the refresh that superseded it may not have written agents
-	// yet, and this one's caller reads them next (sessions.list, the list engine.use sends). Before, it returned and its
-	// caller got the agents from before both, which right after an engine switch is none (#17826). The merge is of
-	// hosts' rows as they are now, so of the newer snapshots, never of this refresh's older ones.
+	// Merge even when superseded so callers see newer snapshots (#17826).
 	gen, union, err := n.panes.AcceptAnswers(epoch, answers, strict)
 	if errors.Is(err, panes.ErrSuperseded) {
-		return errSuperseded
+		return panes.ErrInventorySuperseded
 	} else if err != nil {
 		return err
 	}
-
 	committed, epochChanged := n.setAgentsAtGen(union, epoch, gen, heard)
 	if epochChanged {
 		return panes.ErrEngineChanged
 	}
 	if !committed {
 		if strict {
-			return errors.New("host inventory merge superseded")
+			return panes.ErrMergeSuperseded
 		}
 		return nil
 	}
 	if proof != nil {
-		// Capture this merge. Sampling after refresh could pick up a newer,
-		// display-only fallback while the native checks are still in flight.
 		*proof = func() bool {
 			v := n.panes.View()
 			return v.Epoch() == epoch && v.MergeGen() == gen && v.CommittedGen() == gen && n.hosts.SameInventory(targets, seqs, v.SnapSeq)
 		}
 	}
-	n.backfillResume(union) // herdrresume.go
+	n.backfillResume(union)
 	if snapped {
 		n.panesChanged()
 	}

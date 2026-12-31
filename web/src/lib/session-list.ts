@@ -477,7 +477,9 @@ export class SessionList<T> {
   private query(extra: Record<string, string>): string {
     const [path, existing = ""] = this.path.split("?");
     const params = new URLSearchParams(existing);
+    const pathIncludeHidden = params.get("include_hidden");
     for (const key of [...FILTER_KEYS, ...PAIR_KEYS, "summary", "limit", "counts", "with_counts", "cursor", "since", "roots", "cross_machine_hierarchy"]) params.delete(key);
+    if (pathIncludeHidden && !this.filters.include_hidden) params.set("include_hidden", pathIncludeHidden);
     for (const key of FILTER_KEYS) if (this.filters[key]) params.set(key, this.filters[key]!);
     for (const key of PAIR_KEYS) for (const pair of this.filters[key] ?? []) params.append(key, pair);
     if (this.roots) params.set("roots", "1");

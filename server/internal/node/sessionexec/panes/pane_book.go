@@ -61,9 +61,13 @@ const attachedFor = time.Hour
 // PaneBook is which session runs in which terminal pane, and the only writer of it. An operation that ends a binding
 // takes the grants and ends those of the pane before anybody can see the new binding. The zero value is empty.
 type PaneBook struct {
-	mu  sync.Mutex
-	now *state // replaced by every operation that changes something; nil: empty
+	mu      sync.Mutex
+	now     *state      // replaced by every operation that changes something; nil: empty
+	refresh RefreshGate // coordinates strict host-inventory refreshes against concurrent display refreshes
 }
+
+// RefreshGate returns the book's host-inventory refresh coordinator.
+func (b *PaneBook) RefreshGate() *RefreshGate { return &b.refresh }
 
 // Start is one Codex start's hold on the pane it opens. Two starts can be in one pane, and each ends only its own.
 type Start struct{ pane string }

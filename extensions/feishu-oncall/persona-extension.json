@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "feishu-oncall",
   "name": "Feishu On-Call",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "接收飞书群里的告警和 @ 求助，按问题跟进排障进度。排查完成后，可将结论和关键证据以卡片形式发回原群。",
   "permissions": {
     "hub": [
@@ -1018,6 +1018,7 @@
       },
       "diagnostic_machines": {
         "type": "array",
+        "maxItems": 1,
         "default": [],
         "section": "advanced",
         "items": {

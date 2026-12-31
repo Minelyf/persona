@@ -126,16 +126,13 @@ func (n *Node) checkCodexGoalWakeInput(ctx context.Context, id string) error {
 	} else if !errors.Is(err, errCodexNoOwner) && !errors.Is(err, errCodexMultipleOwners) {
 		return err
 	}
-	pane := n.paneOf(id)
-	if pane == "" {
-		return nil // engine/screenless sessions use their own send path
-	}
-	unlock, ok := n.execution().Writes().TryTake(id)
-	if !ok {
-		return errors.New("another message is being typed; wake delivery was not confirmed")
-	}
-	defer unlock()
-	return n.checkPaneFor(ctx, pane, "codex", sendOpts{})
+	return codexhome.CheckTerminalWakeInput(ctx, id, codexhome.NewWakeInputPorts(
+		n.paneOf,
+		n.execution().Writes().Enter,
+		func(ctx context.Context, pane string) error {
+			return n.checkPaneFor(ctx, pane, "codex", sendOpts{})
+		},
+	))
 }
 
 // codexGoalErrorCode classifies a goal-sync failure into a stable wire code. The

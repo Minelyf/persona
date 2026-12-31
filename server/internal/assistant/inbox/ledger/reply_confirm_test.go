@@ -97,3 +97,88 @@ func TestReservedReplyIsCheckedOnceMore(t *testing.T) {
 		})
 	}
 }
+
+// Explicit target acknowledgment allows a full device to confirm a stale non-mail reply against the exact newer state
+// the owner reviewed, while still failing closed on missing/older tokens, answer-only devices, mail targets, later
+// messages before send, and non-target prior attempt failures.
+func TestStaleReplyTargetAcknowledgement(t *testing.T) {
+	setupStale := func(t *testing.T) (*Book, *item, string) {
+		t.Helper()
+		it := chatWithReply()
+		it.Suggestion.SourceOf = record.SuggestionReplyTarget(it)
+		b, _, _ := loaded(t, it)
+		b.change(func() { it.Last = "2" })
+		listed, ok := b.SnapshotItemListed(it.ID)
+		if !ok || listed.Suggestion == nil || !listed.Suggestion.TargetStale || listed.Suggestion.TargetToken == "" {
+			t.Fatalf("stale listed projection missing token: %+v", listed.Suggestion)
+		}
+		return b, it, listed.Suggestion.TargetToken
+	}
+
+	t.Run("rejects missing, outdated, and answer-only acknowledgements fail-closed", func(t *testing.T) {
+		b, it, token := setupStale(t)
+		if _, _, err := b.ConfirmReply(t.Context(), it.ID, NewResponse(1, nil, ReplyRules{}), NewReplyRequest("c1", nil, "", "")); !errors.Is(err, record.ErrReplyTargetChanged) {
+			t.Fatalf("unacknowledged stale confirm: got %v, want ErrReplyTargetChanged", err)
+		}
+		if _, _, err := b.ConfirmReply(t.Context(), it.ID, NewResponse(1, nil, ReplyRules{}).AcknowledgeTarget("wrong-token"), NewReplyRequest("c2", nil, "", "")); !errors.Is(err, record.ErrReplyTargetChanged) {
+			t.Fatalf("wrong token confirm: got %v, want ErrReplyTargetChanged", err)
+		}
+		if _, _, err := b.ConfirmReply(t.Context(), it.ID, NewResponse(1, nil, ReplyRules{}).AnswerOnly(true, nil).AcknowledgeTarget(token), NewReplyRequest("c3", nil, "", "")); !errors.Is(err, record.ErrReplyTargetChanged) {
+			t.Fatalf("answer-only device with token: got %v, want ErrReplyTargetChanged", err)
+		}
+		// Another message arrives after the owner saw token: the previously listed token must fail closed.
+		b.change(func() { it.Last = "3" })
+		if _, _, err := b.ConfirmReply(t.Context(), it.ID, NewResponse(1, nil, ReplyRules{}).AcknowledgeTarget(token), NewReplyRequest("c4", nil, "", "")); !errors.Is(err, record.ErrReplyTargetChanged) {
+			t.Fatalf("outdated token after newer message: got %v, want ErrReplyTargetChanged", err)
+		}
+	})
+
+	t.Run("confirms with exact token, allows edits after target-change refusal, and still blocks later drift", func(t *testing.T) {
+		b, it, token := setupStale(t)
+		// Simulate an earlier confirm that failed mid-flight with reply_target_changed (delivered: none).
+		b.change(func() {
+			a := it.NewReplyAttempt(it.Suggestion, "Old draft", "prior-client")
+			a.Status, a.Retryable, a.Code, a.Target = record.SuggestionFailed, false, "reply_target_changed", it.Suggestion.SourceOf
+		})
+		edited := "Reviewed the new message, still good to go."
+		c, _, err := b.ConfirmReply(t.Context(), it.ID, NewResponse(1, &edited, ReplyRules{}).AcknowledgeTarget(token), NewReplyRequest("ack-client", nil, "", ""))
+		if err != nil {
+			t.Fatalf("acknowledged stale confirm failed: %v", err)
+		}
+		if got := c.Attempt(); got == nil || got.Text != edited || got.ClientID != "ack-client" || !got.Sending() {
+			t.Fatalf("unexpected reserved attempt after ack: %+v", got)
+		}
+		// Nothing else changed: StillAllowed passes.
+		if err := c.StillAllowed(ReplyRules{}); err != nil {
+			t.Fatalf("StillAllowed before drift: %v", err)
+		}
+		// Another message arrives before dispatch: StillAllowed still fails closed.
+		b.change(func() { it.Last = "3" })
+		if err := c.StillAllowed(ReplyRules{}); !errors.Is(err, record.ErrReplyTargetChanged) {
+			t.Fatalf("StillAllowed after post-ack drift: got %v, want ErrReplyTargetChanged", err)
+		}
+	})
+
+	t.Run("never bypasses mail fixed targets or non-target attempt failures", func(t *testing.T) {
+		it := chatWithReply()
+		it.Source, it.Kind, it.Connector = "mail", record.KindMail, nil
+		it.Mail = &record.InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{89}}
+		it.Suggestion.MailTarget = record.MailTargetOf(it.Mail)
+		it.Suggestion.SourceOf = record.SuggestionReplyTarget(it)
+		b, _, _ := loaded(t, it)
+		b.change(func() { it.Mail.UIDs = []uint32{88}; it.Last = "88" })
+		token := record.ReplyTargetToken(it)
+		if _, _, err := b.ConfirmReply(t.Context(), it.ID, NewResponse(1, nil, ReplyRules{}).AcknowledgeTarget(token), NewReplyRequest("mail-ack", nil, "", "")); !errors.Is(err, record.ErrMailReplyTargetChanged) {
+			t.Fatalf("mail target with ack token: got %v, want ErrMailReplyTargetChanged", err)
+		}
+
+		b2, it2, token2 := setupStale(t)
+		b2.change(func() {
+			a := it2.NewReplyAttempt(it2.Suggestion, "Blocked", "blocked-client")
+			a.Status, a.Retryable, a.Code, a.Target = record.SuggestionFailed, false, assistantwire.CodeInboxReplyPolicyBlocked, it2.Suggestion.SourceOf
+		})
+		if _, _, err := b2.ConfirmReply(t.Context(), it2.ID, NewResponse(1, nil, ReplyRules{}).AcknowledgeTarget(token2), NewReplyRequest("retry-blocked", nil, "", "")); err == nil {
+			t.Fatal("policy-blocked attempt must not be bypassed by target acknowledgement")
+		}
+	})
+}

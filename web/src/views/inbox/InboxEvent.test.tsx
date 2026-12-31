@@ -390,6 +390,50 @@ describe("a reply suggestion whose conversation received new messages", () => {
     expect(calls.list.filter((c) => c.path.endsWith("/suggestion")).at(-1)?.json).toMatchObject({ version: item.suggestion.version, action: "reject" });
     expect(host.querySelector("[data-suggestion]")).toBeNull();
   });
+
+  it("unlocks editing and Send anyway after reviewing new messages, and relocks if a newer message conflicts", async () => {
+    const stale1 = { ...updated, suggestion: { ...updated.suggestion, target_stale: true, target_token: "tok-a", actions: ["reject" as const] } };
+    const stale2 = { ...updated, suggestion: { ...updated.suggestion, target_stale: true, target_token: "tok-b", actions: ["reject" as const] } };
+    const sendAnyway = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "仍要发送");
+    await act(async () => replaceItem(stale1));
+    expect(sendAnyway()).toBeUndefined();
+
+    // Reviewing new messages records tok-a and unlocks Edit + Send anyway.
+    await press("查看新消息");
+    expect(onSource).toHaveBeenCalledWith({ position: "104" });
+    expect(sendAnyway()).toBeDefined();
+    await press("修改");
+    const area = host.querySelector<HTMLTextAreaElement>("[data-suggestion-editor]")!;
+    expect(area.readOnly).toBe(false);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setValue.call(area, "Reviewed new messages, estimate arrives Friday.");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Another message arrives before send: 409 carries tok-b and must relock the editor.
+    calls.suggestion = async () => {
+      throw new ApiError(409, warning, { code: "reply_target_changed", delivered: "none", retryable: false, item: stale2 });
+    };
+    await press("仍要发送");
+    expect(calls.list.filter((c) => c.path.endsWith("/suggestion")).at(-1)?.json).toMatchObject({
+      version: item.suggestion.version,
+      action: "confirm",
+      text: "Reviewed new messages, estimate arrives Friday.",
+      acknowledge_target: "tok-a",
+    });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-suggestion-editor]")?.readOnly).toBe(true);
+    expect(sendAnyway()).toBeUndefined();
+
+    // Reviewing the newer messages unlocks tok-b and sends successfully.
+    await press("查看新消息");
+    calls.suggestion = async () => ({ ...stale2, suggestion: undefined });
+    await press("仍要发送");
+    expect(calls.list.filter((c) => c.path.endsWith("/suggestion")).at(-1)?.json).toMatchObject({
+      version: item.suggestion.version,
+      action: "confirm",
+      acknowledge_target: "tok-b",
+    });
+  });
 });
 
 describe("opening an Inbox handling conversation", () => {

@@ -25,6 +25,7 @@ func admissionConfig(t *testing.T, provider string, concurrent, rpm int) Config 
 
 func TestModelAdmissionParallel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		clock := fakeClock(t)
 		cfg := admissionConfig(t, "launcher.one", 2, 3)
 		blocked, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -69,15 +70,15 @@ func TestModelAdmissionParallel(t *testing.T) {
 		if _, err := client.Chat(blocked, Request{}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("already canceled: %v", err)
 		}
-		time.Sleep(10 * time.Second)
+		clock.add(10 * time.Second)
 		if _, err := client.Chat(t.Context(), Request{}); err != nil {
 			t.Fatalf("third start after cancellation: %v", err)
 		}
 		var pause *PausedError
-		if _, err := client.Chat(t.Context(), Request{}); !errors.As(err, &pause) || time.Until(pause.Until) != 50*time.Second {
+		if _, err := client.Chat(t.Context(), Request{}); !errors.As(err, &pause) || pause.Until.Sub(now()) != 50*time.Second {
 			t.Fatalf("fourth start = %v, want 50s remaining", err)
 		}
-		time.Sleep(50 * time.Second)
+		clock.add(50 * time.Second)
 		for i := range 3 {
 			_, err := client.Chat(t.Context(), Request{})
 			if i < 2 && err != nil || i == 2 && !IsPaused(err) {

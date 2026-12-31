@@ -1,4 +1,4 @@
-package node
+package subagentlife
 
 import (
 	"os"
@@ -13,16 +13,16 @@ import (
 // A synthetic process table: the claude (pid 100), its background commands' shells, what runs under them.
 const taskShellArgs = "/bin/zsh -c source /home/me/.claude/shell-snapshots/snapshot-zsh-1-abc.sh 2>/dev/null || true && eval 'x'"
 
-func table(rows ...psRow) map[int]psRow {
-	m := map[int]psRow{100: {ppid: 1, age: time.Hour, args: "/usr/local/bin/claude --resume"}}
+func table(rows ...ProcessRow) map[int]ProcessRow {
+	m := map[int]ProcessRow{100: {ppid: 1, age: time.Hour, args: "/usr/local/bin/claude --resume"}}
 	for i, r := range rows {
 		m[200+i] = r
 	}
 	return m
 }
 
-func row(ppid int, age, cpu time.Duration, args string) psRow {
-	return psRow{ppid: ppid, age: age, cpu: cpu, args: args}
+func row(ppid int, age, cpu time.Duration, args string) ProcessRow {
+	return ProcessRow{ppid: ppid, age: age, cpu: cpu, args: args}
 }
 
 // What the background commands under a claude do (#6045): only waiting, or working.
@@ -31,28 +31,28 @@ func TestJudgeBackground(t *testing.T) {
 	shell := row(100, time.Hour, 0, taskShellArgs) // pid 200
 	for _, tc := range []struct {
 		name  string
-		rows  []psRow
+		rows  []ProcessRow
 		cpu   map[int]time.Duration // CPU each pid used since the last look
 		quiet bool                  // no output for a while
 		want  bgVerdict
 	}{
-		{"a sleep loop", []psRow{shell, row(200, time.Hour, 0, "bash -c until test -f done; do sleep 30; done"), row(201, 12*time.Second, 0, "sleep 30")}, nil, true, bgWaiting},
-		{"gh watching checks, printing as it goes", []psRow{shell, row(200, time.Hour, 0, "gh pr checks 12 --watch")}, nil, false, bgWaiting},
-		{"gh run watch", []psRow{shell, row(200, time.Hour, 0, "gh run watch 99")}, nil, false, bgWaiting},
-		{"tail -f into grep", []psRow{shell, row(200, time.Hour, 0, "tail -F /var/log/app.log"), row(200, time.Hour, 0, "grep --line-buffered ERROR")}, nil, false, bgWaiting},
-		{"a loop's probe right now", []psRow{shell, row(200, time.Hour, 0, "bash -c while true; do curl -s example.com; sleep 20; done"), row(201, 3*time.Second, 0, "curl -s example.com")}, nil, true, bgWaiting},
-		{"a build", []psRow{shell, row(200, time.Minute, 0, "make -j8"), row(201, 30*time.Second, 0, "cc -c x.c")}, nil, true, bgWorking},
-		{"a download", []psRow{shell, row(200, time.Minute, 0, "curl -O https://example.com/big.tar")}, nil, true, bgWorking},
-		{"tests running", []psRow{shell, row(200, time.Minute, 0, "go test ./...")}, nil, true, bgWorking},
-		{"a script busy on the CPU", []psRow{shell, row(200, time.Hour, 0, "python3 crunch.py")}, map[int]time.Duration{201: 5 * time.Second}, true, bgWorking},
-		{"a script asleep, output quiet", []psRow{shell, row(200, time.Hour, 0, "python3 poll.py")}, nil, true, bgWaiting},
-		{"a script asleep, output still growing", []psRow{shell, row(200, time.Hour, 0, "python3 poll.py")}, nil, false, bgWorking},
-		{"a loop that burns CPU", []psRow{shell, row(200, time.Hour, 0, "bash -c while :; do :; done")}, map[int]time.Duration{201: 15 * time.Second}, true, bgWorking},
-		{"no background command: an MCP server alone", []psRow{row(100, time.Hour, 0, "node mcp-server.js")}, nil, true, bgUnknown},
+		{"a sleep loop", []ProcessRow{shell, row(200, time.Hour, 0, "bash -c until test -f done; do sleep 30; done"), row(201, 12*time.Second, 0, "sleep 30")}, nil, true, bgWaiting},
+		{"gh watching checks, printing as it goes", []ProcessRow{shell, row(200, time.Hour, 0, "gh pr checks 12 --watch")}, nil, false, bgWaiting},
+		{"gh run watch", []ProcessRow{shell, row(200, time.Hour, 0, "gh run watch 99")}, nil, false, bgWaiting},
+		{"tail -f into grep", []ProcessRow{shell, row(200, time.Hour, 0, "tail -F /var/log/app.log"), row(200, time.Hour, 0, "grep --line-buffered ERROR")}, nil, false, bgWaiting},
+		{"a loop's probe right now", []ProcessRow{shell, row(200, time.Hour, 0, "bash -c while true; do curl -s example.com; sleep 20; done"), row(201, 3*time.Second, 0, "curl -s example.com")}, nil, true, bgWaiting},
+		{"a build", []ProcessRow{shell, row(200, time.Minute, 0, "make -j8"), row(201, 30*time.Second, 0, "cc -c x.c")}, nil, true, bgWorking},
+		{"a download", []ProcessRow{shell, row(200, time.Minute, 0, "curl -O https://example.com/big.tar")}, nil, true, bgWorking},
+		{"tests running", []ProcessRow{shell, row(200, time.Minute, 0, "go test ./...")}, nil, true, bgWorking},
+		{"a script busy on the CPU", []ProcessRow{shell, row(200, time.Hour, 0, "python3 crunch.py")}, map[int]time.Duration{201: 5 * time.Second}, true, bgWorking},
+		{"a script asleep, output quiet", []ProcessRow{shell, row(200, time.Hour, 0, "python3 poll.py")}, nil, true, bgWaiting},
+		{"a script asleep, output still growing", []ProcessRow{shell, row(200, time.Hour, 0, "python3 poll.py")}, nil, false, bgWorking},
+		{"a loop that burns CPU", []ProcessRow{shell, row(200, time.Hour, 0, "bash -c while :; do :; done")}, map[int]time.Duration{201: 15 * time.Second}, true, bgWorking},
+		{"no background command: an MCP server alone", []ProcessRow{row(100, time.Hour, 0, "node mcp-server.js")}, nil, true, bgUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := table(tc.rows...)
-			prev := map[int]psRow{}
+			prev := map[int]ProcessRow{}
 			for pid, r := range now {
 				r.age -= window
 				r.cpu -= tc.cpu[pid]
@@ -104,21 +104,21 @@ func TestBackgroundWaitsOnTheSession(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(out, old, old)
 	looks := 0
-	n := &Node{}
-	n.bgWait.ps = func() map[int]psRow {
+	w := &Watch{}
+	w.ps = func() map[int]ProcessRow {
 		looks++
 		return table(row(100, time.Hour, 0, taskShellArgs), row(200, time.Hour, 0, "bash -c sleep 600"), row(201, time.Hour, 0, "sleep 600"))
 	}
-	claudes := func() []claudeProc { return []claudeProc{{pid: 100, SessionID: "s1"}} }
+	claudes := func() []Claude { return []Claude{{pid: 100, sessionID: "s1"}} }
 	s := proto.Session{SessionID: "s1", Status: proto.StatusIdle, Background: []proto.BackgroundTask{{ID: "b1", Kind: "shell", OutputFile: out}}}
 	wait := func() bool {
-		now, prev, window, pid := n.bgWait.look(s.SessionID, claudes)
+		now, prev, window, pid := w.look(s.SessionID, claudes)
 		return pid != 0 && prev != nil && judgeBackground(pid, now, prev, window, outputQuiet(s.Background, time.Now())) == bgWaiting
 	}
 	if wait() {
 		t.Fatal("first look: nothing to compare with yet")
 	}
-	n.bgWait.at = n.bgWait.at.Add(-bgWaitEvery) // the next look is due
+	w.at = w.at.Add(-bgWaitEvery) // the next look is due
 	if !wait() || looks != 2 {
 		t.Fatalf("second look: waiting %v after %d looks", wait(), looks)
 	}
@@ -130,7 +130,7 @@ func TestBackgroundWaitsOnTheSession(t *testing.T) {
 		{SessionID: "s1", Status: proto.StatusIdle, Background: []proto.BackgroundTask{{Kind: "agent"}}}, // a subagent is work
 		{SessionID: "s1", Status: proto.StatusIdle},
 	} {
-		if n.setBackgroundWait(&other); other.BackgroundWaiting {
+		if w.Settle(&other, claudes); other.BackgroundWaiting {
 			t.Errorf("%+v waits", other)
 		}
 	}
@@ -150,27 +150,27 @@ func TestBackgroundStalledWorkerIsReported(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(out, old, old)
 	cpu := time.Duration(0)
-	n := &Node{}
-	n.bgWait.ps = func() map[int]psRow {
+	w := &Watch{}
+	w.ps = func() map[int]ProcessRow {
 		return table(row(100, time.Hour, 0, taskShellArgs), row(200, time.Hour, 2*time.Second, "node --test tests/x.test.mjs"),
 			row(201, time.Hour, cpu, "/w/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.28.2 --ping"))
 	}
-	live := []claudeProc{{pid: 100, SessionID: "s1"}}
+	live := []Claude{{pid: 100, sessionID: "s1"}}
 	tasks := []proto.BackgroundTask{{ID: "b1", Kind: "shell", OutputFile: out}}
 	look := func() (bool, time.Time) {
-		n.bgWait.at = n.bgWait.at.Add(-bgWaitEvery) // the next look is due
-		return n.bgWait.judge("s1", tasks, func() []claudeProc { return live })
+		w.at = w.at.Add(-bgWaitEvery) // the next look is due
+		return w.judge("s1", tasks, func() []Claude { return live })
 	}
 	look() // the first look has nothing to compare with
 	if waits, since := look(); waits || !since.IsZero() {
 		t.Fatalf("a worker just seen idle is plain Working: %v %v", waits, since)
 	}
-	n.bgWait.busyAt["s1"] = n.bgWait.at.Add(-bgStallAfter - time.Minute) // no CPU at any look since then
+	w.busyAt["s1"] = w.at.Add(-bgStallAfter - time.Minute) // no CPU at any look since then
 	waits, since := look()
 	if waits {
 		t.Fatal("a stalled worker is still Working, not waiting")
 	}
-	if since.IsZero() || n.bgWait.at.Sub(since) < bgStallAfter {
+	if since.IsZero() || w.at.Sub(since) < bgStallAfter {
 		t.Fatalf("stalled since %v", since)
 	}
 	cpu = 3 * time.Second // it moves again
@@ -178,23 +178,23 @@ func TestBackgroundStalledWorkerIsReported(t *testing.T) {
 		t.Fatal("a worker that uses CPU again is not stalled")
 	}
 	cpu = 3 * time.Second
-	n.bgWait.busyAt["s1"] = n.bgWait.at.Add(-bgStallAfter - time.Minute)
+	w.busyAt["s1"] = w.at.Add(-bgStallAfter - time.Minute)
 	_ = os.Chtimes(out, time.Now(), time.Now()) // output again
 	if _, since := look(); !since.IsZero() {
 		t.Fatal("a worker writing output is not stalled")
 	}
 	live = nil
 	look()
-	if _, ok := n.bgWait.busyAt["s1"]; ok {
+	if _, ok := w.busyAt["s1"]; ok {
 		t.Fatal("a claude that is gone keeps no history")
 	}
 }
 
 // setBackgroundWait puts the stall on the session and takes it off again when the turn is working.
 func TestSetBackgroundWaitStalledField(t *testing.T) {
-	n := &Node{}
+	w := &Watch{}
 	s := proto.Session{SessionID: "s1", Status: proto.StatusWorking, BackgroundStalledSince: 5, BackgroundWaiting: true}
-	n.setBackgroundWait(&s)
+	w.Settle(&s, func() []Claude { return nil })
 	if s.BackgroundStalledSince != 0 || s.BackgroundWaiting {
 		t.Fatal("a turn that goes on has no background verdict")
 	}
@@ -213,13 +213,13 @@ func quietOutput(t *testing.T) string {
 }
 
 // stallWatch is a node whose process table is rows under the claude of session s1, and a look at it that is due.
-func stallWatch(rows func() []psRow) (*Node, func(tasks []proto.BackgroundTask) (bool, time.Time)) {
-	n := &Node{}
-	n.bgWait.ps = func() map[int]psRow { return table(rows()...) }
-	live := func() []claudeProc { return []claudeProc{{pid: 100, SessionID: "s1"}} }
-	return n, func(tasks []proto.BackgroundTask) (bool, time.Time) {
-		n.bgWait.at = n.bgWait.at.Add(-bgWaitEvery) // the next look is due
-		return n.bgWait.judge("s1", tasks, live)
+func stallWatch(rows func() []ProcessRow) (*Watch, func(tasks []proto.BackgroundTask) (bool, time.Time)) {
+	w := &Watch{}
+	w.ps = func() map[int]ProcessRow { return table(rows()...) }
+	live := func() []Claude { return []Claude{{pid: 100, sessionID: "s1"}} }
+	return w, func(tasks []proto.BackgroundTask) (bool, time.Time) {
+		w.at = w.at.Add(-bgWaitEvery) // the next look is due
+		return w.judge("s1", tasks, live)
 	}
 }
 
@@ -232,29 +232,29 @@ func TestBackgroundZombieShellIsStalled(t *testing.T) {
 	shell := row(100, time.Hour, 0, taskShellArgs) // pid 200
 	for _, tc := range []struct {
 		name    string
-		rows    []psRow
+		rows    []ProcessRow
 		moved   bool
 		idle    time.Duration // no CPU at any look for this long
 		waits   bool
 		stalled bool
 	}{
-		{"cmp on stdin, just quiet", []psRow{shell, row(200, time.Hour, 0, "cmp only.json"), row(200, time.Hour, 0, "head -2")}, true, 2 * time.Minute, true, false},
-		{"cmp on stdin, quiet past the grace", []psRow{shell, row(200, time.Hour, 0, "cmp only.json"), row(200, time.Hour, 0, "head -2")}, true, bgZombieStallAfter + time.Minute, false, true},
-		{"an unknown script started in the background", []psRow{shell, row(200, time.Hour, 0, "python3 poll.py")}, false, bgZombieStallAfter + time.Minute, false, true},
-		{"a moved cat on stdin: filters only", []psRow{shell, row(200, time.Hour, 0, "cat")}, true, bgZombieStallAfter + time.Minute, false, true},
-		{"a moved sleep still waits", []psRow{shell, row(200, time.Hour, 0, "sleep 900")}, true, time.Hour, true, false},
-		{"a sleep loop started in the background", []psRow{shell, row(200, time.Hour, 0, "bash -c until test -f done; do sleep 30; done"), row(201, time.Hour, 0, "sleep 30")}, false, time.Hour, true, false},
-		{"tail -f", []psRow{shell, row(200, time.Hour, 0, "tail -F /var/log/app.log")}, false, time.Hour, true, false},
-		{"gh watching checks", []psRow{shell, row(200, time.Hour, 0, "gh pr checks 12 --watch")}, false, time.Hour, true, false},
-		{"a quiet build before bgStallAfter", []psRow{shell, row(200, time.Hour, 0, "go test ./...")}, true, bgZombieStallAfter + time.Minute, false, false},
-		{"a quiet build past bgStallAfter", []psRow{shell, row(200, time.Hour, 0, "go test ./...")}, false, bgStallAfter + time.Minute, false, true},
+		{"cmp on stdin, just quiet", []ProcessRow{shell, row(200, time.Hour, 0, "cmp only.json"), row(200, time.Hour, 0, "head -2")}, true, 2 * time.Minute, true, false},
+		{"cmp on stdin, quiet past the grace", []ProcessRow{shell, row(200, time.Hour, 0, "cmp only.json"), row(200, time.Hour, 0, "head -2")}, true, bgZombieStallAfter + time.Minute, false, true},
+		{"an unknown script started in the background", []ProcessRow{shell, row(200, time.Hour, 0, "python3 poll.py")}, false, bgZombieStallAfter + time.Minute, false, true},
+		{"a moved cat on stdin: filters only", []ProcessRow{shell, row(200, time.Hour, 0, "cat")}, true, bgZombieStallAfter + time.Minute, false, true},
+		{"a moved sleep still waits", []ProcessRow{shell, row(200, time.Hour, 0, "sleep 900")}, true, time.Hour, true, false},
+		{"a sleep loop started in the background", []ProcessRow{shell, row(200, time.Hour, 0, "bash -c until test -f done; do sleep 30; done"), row(201, time.Hour, 0, "sleep 30")}, false, time.Hour, true, false},
+		{"tail -f", []ProcessRow{shell, row(200, time.Hour, 0, "tail -F /var/log/app.log")}, false, time.Hour, true, false},
+		{"gh watching checks", []ProcessRow{shell, row(200, time.Hour, 0, "gh pr checks 12 --watch")}, false, time.Hour, true, false},
+		{"a quiet build before bgStallAfter", []ProcessRow{shell, row(200, time.Hour, 0, "go test ./...")}, true, bgZombieStallAfter + time.Minute, false, false},
+		{"a quiet build past bgStallAfter", []ProcessRow{shell, row(200, time.Hour, 0, "go test ./...")}, false, bgStallAfter + time.Minute, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			n, look := stallWatch(func() []psRow { return tc.rows })
+			w, look := stallWatch(func() []ProcessRow { return tc.rows })
 			tasks := []proto.BackgroundTask{{ID: "b1", Kind: "shell", OutputFile: out, MovedFromForeground: tc.moved}}
 			look(tasks) // the first look has nothing to compare with
 			look(tasks)
-			n.bgWait.busyAt["s1"] = n.bgWait.at.Add(-tc.idle)
+			w.busyAt["s1"] = w.at.Add(-tc.idle)
 			waits, since := look(tasks)
 			if waits != tc.waits || since.IsZero() == tc.stalled {
 				t.Fatalf("waiting %v stalled since %v, want waiting %v stalled %v", waits, since, tc.waits, tc.stalled)

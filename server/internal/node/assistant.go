@@ -2551,7 +2551,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 		if len(liveTasks) > 0 {
 			nodeassistant.MergeLiveBackgroundTasks(&s, liveTasks)
 		}
-		n.setBackgroundWait(&s) // bgwait.go: a background wait keeps a finished turn "waiting" in the lists (#29846)
+		n.backgroundWatch.Settle(&s, n.backgroundClaudes) // the watch keeps a finished turn waiting in the lists (#29846)
 		// Publish persisted/acknowledged modes even before the first turn writes a transcript file
 		// (for example, an empty conversation start awaiting its first message).
 		s.PermissionMode, s.Effort = n.currentModes(p.ID(), m)

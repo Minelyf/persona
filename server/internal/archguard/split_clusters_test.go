@@ -226,6 +226,9 @@ var movedClusters = []struct {
 	{"node", "node/steerrest", nil, nil},
 	// Subagent lifecycle (#32111) extracted from the retained subagents.go and assistant_*.go shell.
 	{"node", "node/subagentlife", nil, nil},
+	// Finished subagent/workflow run token usage (#33387) is an application owner under subagentlife; the root
+	// agent_usage.go moved whole, while its Node push integration tests stay in root.
+	{"node", "node/subagentlife/agentusage", []string{"agent_usage.go"}, nil},
 	// The security-gate coarse domain (W8-1d #33387) absorbs the former node/readonlyguard micro-package whole (the
 	// pre-execution read-only command classifier, plan-then mode validation and the per-command Check* family), the
 	// former node/vizguard micro-package (fail-closed visualization fragment path/symlink/extension/size checks), and
@@ -280,6 +283,9 @@ var movedClusters = []struct {
 	{"node", "node/workspace", nil, nil},
 	// Transcript index store (#33309) and tail reader (#8026) extracted while the root transcript files remain callers.
 	{"node", "node/transcriptindex", nil, nil},
+	// Live reply batches and their machine switches (#33387) own their state and rules in the application
+	// livereply package; the root keeps livereply_wire.go with the Node hook/push wiring only.
+	{"node", "node/transcriptindex/livereply", []string{"livereply.go"}, nil},
 	// W8-2c (#33387) folded the flat node/transcripttail reader into sessionexec/transcripttail; W10-2g moved it to
 	// node/sessionexec/transcripttail.
 	{"node", "node/sessionexec/transcripttail", nil, nil},

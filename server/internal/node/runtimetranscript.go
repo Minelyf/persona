@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -67,8 +68,8 @@ func cleanBackgroundHeld(ids []string) []string { return runtimeextras.CleanBack
 // endUnheldBackground ends the background commands and Monitors of s, a runtime session whose turn is over, that the
 // runtime no longer holds (#31310).
 func endUnheldBackground(s *proto.Session, held []string, at time.Time) {
-	if gone := runtimeextras.UnheldBackgroundEndTimes(s, held, at, lastOutput); len(gone) > 0 {
-		endGone(s, gone)
+	if gone := runtimeextras.UnheldBackgroundEndTimes(s, held, at, subagentlife.LastOutput); len(gone) > 0 {
+		subagentlife.EndGone(s, gone)
 	}
 }
 
@@ -355,6 +356,6 @@ func (n *Node) mergeRuntimeTranscript(s *proto.Session) string {
 	// details (including its local output file), and add only work it does not already describe.
 	s.Background = runtimeextras.MergeUniqueBackground(s.Background, own)
 	s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
-	s.Subagents = n.subagents(s.SessionID)
+	s.Subagents = n.subagentsInPass(s.SessionID, nil)
 	return t
 }

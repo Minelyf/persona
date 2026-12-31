@@ -95,8 +95,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
+	"github.com/nwverse/persona/server/internal/node/subagentlife"
+	"github.com/nwverse/persona/server/internal/node/subagentlife/agentusage"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
+	"github.com/nwverse/persona/server/internal/node/transcriptindex/livereply"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -359,9 +362,9 @@ type Node struct {
 	// foldGrants is the node-local "session × original tool name" grant table
 	// for folded meta-tool cards (#23568); persisted to fold-grants.json when dir is set.
 	foldGrants       nodekit.FoldGrantTable
-	hooks            *hooks.Turns // per-session turn counters from Persona's hooks (hookturn.go)
-	live             liveReplies  // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
-	bgWait           bgWatch      // whether background commands only wait (bgwait.go)
+	hooks            *hooks.Turns       // per-session turn counters from Persona's hooks (hookturn.go)
+	liveBook         livereply.Book     // the replies Claude is showing, from its MessageDisplay hook (transcriptindex/livereply)
+	backgroundWatch  subagentlife.Watch // background command waiting and gone-shell judgement (subagentlife)
 	codices          *codexRegistry
 	cdxOnce          sync.Once
 	cdx              *codexdesktop.Driver      // made on first use: cdxDriver (codex_desktop.go)
@@ -2850,7 +2853,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if !p.LazyImages {
 				items = f.WithImages(items)
 			}
-			agentUsage(f, items)
+			agentusage.AgentUsage(f, items)
 			f.MarkBeforeCompact(items)
 			return nodekit.NonNilItems(n.echoed(p.SessionID, f, items))
 		}

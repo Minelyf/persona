@@ -1,4 +1,4 @@
-package node
+package subagentlife
 
 // Which background command each of Claude Code's task shells runs (#24262). The shell's command line does not name the
 // task, but Claude Code hands it the task's own output file as stdout and stderr: fd 1 of the shell is

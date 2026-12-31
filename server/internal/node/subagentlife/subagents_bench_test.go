@@ -1,9 +1,10 @@
-package node
+package subagentlife
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -119,8 +120,8 @@ func BenchmarkSubagentEdgesCold(b *testing.B) {
 
 // referenceEdges is what a workflow agent's metadata is over data's complete lines, found the slow way: every line
 // parsed, the way the subagent page reads it (transcript.ParseLine).
-func referenceEdges(data []byte) subagentEdge {
-	var e subagentEdge
+func referenceEdges(data []byte) Edge {
+	var e Edge
 	end := bytes.LastIndexByte(data, '\n')
 	if end < 0 {
 		return e
@@ -161,7 +162,7 @@ func referenceEdges(data []byte) subagentEdge {
 			}
 		}
 		if meta.LastText != "" {
-			e.last = snippet(meta.LastText)
+			e.last = hooks.Snippet(meta.LastText, 200)
 		}
 		if t, ok := row.tokens(); ok {
 			e.tokens = t
@@ -174,7 +175,7 @@ func referenceEdges(data []byte) subagentEdge {
 }
 
 // edgesDiff says how got differs from want ("" when it does not).
-func edgesDiff(got, want subagentEdge) string {
+func edgesDiff(got, want Edge) string {
 	var diff []string
 	field := func(name string, g, w any) {
 		if fmt.Sprint(g) != fmt.Sprint(w) {
@@ -318,4 +319,13 @@ func TestSubagentEdgesColdRealDir(t *testing.T) {
 		t.Logf("%d agent transcripts, %.1f MB, as a workflow agent's %v: cold read %v (best of %d)", len(paths),
 			float64(bytes)/(1<<20), full, best, rounds)
 	}
+}
+
+func apiErrorReply(id, at, text string) string {
+	return `{"parentUuid":"p-` + id + `","isSidechain":true,"agentId":"a-example","type":"assistant","uuid":"` + id + `","timestamp":"` + at +
+		`","message":{"id":"m-` + id + `","container":null,"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence",` +
+		`"stop_sequence":"","type":"message","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,` +
+		`"cache_read_input_tokens":0,"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":null,` +
+		`"cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0}},"content":[{"type":"text","text":"` + text +
+		`"}],"context_management":null},"requestId":"r-` + id + `","error":"unknown","isApiErrorMessage":true,"apiErrorStatus":500}` + "\n"
 }

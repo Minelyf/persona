@@ -224,7 +224,7 @@ func TestNodeServiceLinux(t *testing.T) {
 		strings.Contains(unit, "network-online") {
 		t.Fatalf("unit:\n%s", unit)
 	}
-	if strings.Join(f.calls, "\n") != "systemctl --user show-environment\nsystemctl --user daemon-reload\nsystemctl --user enable --now personad-node.service" {
+	if strings.Join(f.calls, "\n") != "systemctl --user show-environment\nsystemctl --user daemon-reload\nsystemctl --user enable --now persona-node.service" {
 		t.Fatalf("calls %q", f.calls)
 	}
 	// There already (installed by hand, by scripts/deploy/node-launchd.sh): left as it is.
@@ -256,12 +256,12 @@ func TestInstallSetsUpTheNodeToo(t *testing.T) {
 		t.Fatalf("%v\n%s", err, f.out)
 	}
 	calls := strings.Join(f.calls, "\n")
-	if !strings.Contains(calls, "enable --now personad-node.service") || !strings.Contains(calls, "restart persona-link.service") ||
+	if !strings.Contains(calls, "enable --now persona-node.service") || !strings.Contains(calls, "restart persona-link.service") ||
 		!strings.Contains(f.out.String(), "装好了 Persona 后台服务") || !strings.Contains(f.out.String(), "这台电脑上的 Persona 在线") {
 		t.Fatalf("calls %q\n%s", f.calls, f.out)
 	}
 	f.calls = nil
-	if err := install(f.env, []string{"--no-node"}); err != nil || strings.Contains(strings.Join(f.calls, "\n"), "personad-node") {
+	if err := install(f.env, []string{"--no-node"}); err != nil || strings.Contains(strings.Join(f.calls, "\n"), "persona-node") {
 		t.Fatalf("--no-node: %v %q", err, f.calls)
 	}
 }

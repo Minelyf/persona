@@ -219,12 +219,16 @@ func installTask(e *env, withNode, withTray bool, from string, invite *link.Pair
 	if !withNode {
 		args += " --no-node"
 	}
-	if err := guiCopy(bin, e.serviceExePath()); err != nil {
-		return link.NewTextError("link-cli.binary_install_failed", err, i18n.Args{"path": e.serviceExePath()})
+	oldServiceExe := e.serviceExePath()
+	targetServiceExe := e.canonicalServiceExePath()
+	if err := guiCopy(bin, targetServiceExe); err != nil {
+		return link.NewTextError("link-cli.binary_install_failed", err, i18n.Args{"path": targetServiceExe})
 	}
-	file := e.taskFile()
+	oldTaskFile := e.taskFile()
+	file := e.canonicalTaskFile()
+	migratingTask := oldTaskFile != file && fileExists(oldTaskFile)
 	prev, prevErr := os.ReadFile(file)
-	if err := writeUTF16(file, taskXML(e.user, e.serviceExePath(), args, e.now())); err != nil {
+	if err := writeUTF16(file, taskXML(e.user, targetServiceExe, args, e.now())); err != nil {
 		return err
 	}
 	if out, err := e.schtasks("/Create", "/TN", taskName, "/XML", file, "/F"); err != nil {
@@ -240,12 +244,24 @@ func installTask(e *env, withNode, withTray bool, from string, invite *link.Pair
 		if errors.Is(prevErr, os.ErrNotExist) {
 			_, _ = e.schtasks("/Delete", "/TN", taskName, "/F")
 			_ = os.Remove(file)
+			if migratingTask {
+				_, _ = e.schtasks("/Create", "/TN", taskName, "/XML", oldTaskFile, "/F")
+			}
 		} else if prevErr == nil {
 			if os.WriteFile(file, prev, 0o600) == nil {
 				_, _ = e.schtasks("/Create", "/TN", taskName, "/XML", file, "/F")
 			}
 		}
 		return link.NewTextError("link-cli.schtasks_run_failed", nil, i18n.Args{"error": orErr(out, err)})
+	}
+	if migratingTask {
+		_ = os.Remove(oldTaskFile)
+	}
+	if oldServiceExe != targetServiceExe && fileExists(oldServiceExe) {
+		_ = os.Remove(oldServiceExe)
+	}
+	if migratingTask || (oldServiceExe != targetServiceExe) {
+		fmt.Fprintf(e.stdout, "Migrated Windows task artifacts -> %s.\n", filepath.Base(file))
 	}
 	what := "persona-link"
 	if withNode {

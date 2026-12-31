@@ -69,6 +69,117 @@ export type Request =
   | { readonly kind: "fetch_older"; readonly before_seq: number; readonly fold_work: boolean }
   | { readonly kind: "fetch_range"; readonly fold_id: string | null; readonly from_seq: number; readonly through_seq: number };
 
+export type SyncCommand =
+  | { readonly kind: "start"; readonly features: string }
+  | { readonly kind: "step"; readonly now: number; readonly input: SyncInput; readonly inspect: boolean };
+
+export interface SyncConfig {
+  readonly hub: number;
+  readonly credential: number;
+}
+
+export interface SyncCursor {
+  readonly stream: string;
+  readonly seq: number;
+}
+
+export interface SyncDrop {
+  readonly origin: number;
+  readonly since: number;
+  readonly restart: boolean;
+  readonly fast_tries: number;
+  readonly tries: number;
+  readonly grace_over: boolean;
+}
+
+export type SyncEffect =
+  | { readonly kind: "open_socket"; readonly generation: number; readonly config: SyncConfig; readonly query: string[][] }
+  | { readonly kind: "close_socket"; readonly generation: number; readonly code: number }
+  | { readonly kind: "send_ws"; readonly generation: number; readonly message: SyncMessage }
+  | { readonly kind: "did_connect"; readonly generation: number; readonly refetch: boolean }
+  | { readonly kind: "ping"; readonly generation: number }
+  | { readonly kind: "schedule"; readonly timer: SyncTimer }
+  | { readonly kind: "cancel_timer"; readonly timer: SyncTimer }
+  | { readonly kind: "show_phase"; readonly phase: SyncPhase };
+
+export type SyncFrameKind =
+  | { readonly kind: "hello" }
+  | { readonly kind: "broadcast" }
+  | { readonly kind: "restarting" }
+  | { readonly kind: "private_extension" };
+
+export interface SyncFrameMeta {
+  readonly kind: SyncFrameKind;
+  readonly stream: string | null;
+  readonly seq: number | null;
+  readonly resumed: boolean;
+}
+
+export type SyncInput =
+  | { readonly kind: "connect"; readonly config: SyncConfig }
+  | { readonly kind: "renew_credential"; readonly old: number; readonly new: number }
+  | { readonly kind: "foreground" }
+  | { readonly kind: "background" }
+  | { readonly kind: "wake_push" }
+  | { readonly kind: "ensure_connected" }
+  | { readonly kind: "reconnect_now" }
+  | { readonly kind: "network_path"; readonly up: boolean }
+  | { readonly kind: "frame"; readonly generation: number; readonly meta: SyncFrameMeta }
+  | { readonly kind: "socket_health"; readonly generation: number; readonly stalled: boolean }
+  | { readonly kind: "socket_failed"; readonly generation: number; readonly close_code: number | null; readonly http_status: number | null; readonly closed_quiet: boolean; readonly jitter: number }
+  | { readonly kind: "tick"; readonly timer: SyncTimer };
+
+export type SyncMessage =
+  | { readonly kind: "client_hello" };
+
+export type SyncPhase =
+  | { readonly kind: "online" }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "connecting" }
+  | { readonly kind: "rejected" };
+
+export interface SyncReply {
+  readonly state: SyncState | null;
+  readonly actions: SyncEffect[];
+}
+
+export type SyncSocket =
+  | { readonly kind: "idle" }
+  | { readonly kind: "connecting" }
+  | { readonly kind: "connected" }
+  | { readonly kind: "failed" };
+
+export interface SyncState {
+  readonly config: SyncConfig | null;
+  readonly socket: SyncSocket;
+  readonly generation: number;
+  readonly cursor: SyncCursor | null;
+  readonly resumed: boolean;
+  readonly stalled: boolean;
+  readonly rejected: boolean;
+  readonly restart_notice: boolean;
+  readonly backoff_ms: number;
+  readonly drop: SyncDrop | null;
+  readonly background: boolean;
+  readonly suspended: boolean;
+  readonly network_up: boolean;
+  readonly shown: SyncPhase;
+  readonly timer_serial: number;
+  readonly timers: SyncTimer[];
+}
+
+export interface SyncTimer {
+  readonly kind: SyncTimerKind;
+  readonly id: number;
+  readonly at: number;
+}
+
+export type SyncTimerKind =
+  | { readonly kind: "reconnect" }
+  | { readonly kind: "grace" }
+  | { readonly kind: "phase" }
+  | { readonly kind: "suspend" };
+
 export interface WireBatch {
   readonly items_json: string;
   readonly history: string | null;

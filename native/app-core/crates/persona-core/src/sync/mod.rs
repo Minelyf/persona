@@ -4,7 +4,7 @@
 mod reconnect;
 mod types;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use reconnect::LinkDrop;
 use reconnect::{FIRST_BACKOFF, MAX_BACKOFF, REJECTED_RETRY};
@@ -14,7 +14,8 @@ const GOING_AWAY: u16 = 1001;
 const PHASE_DELAY: u64 = 1500;
 const WAKE_WINDOW: u64 = 25_000;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "SyncState")]
 pub struct State {
     pub config: Option<Config>,
     pub socket: Socket,

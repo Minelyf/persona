@@ -20,7 +20,7 @@ func (s *Service) logicalConversationKey(machine, session string) string {
 		return ""
 	}
 	if _, index, err := s.logicalHistory().LogicalIndex(); err == nil && index != nil {
-		if c, lErr := s.physicalLogicalIndex(index, machine, session); lErr == nil && c != nil {
+		if c, lErr := s.logicalHistory().PhysicalLogicalIndex(index, machine, session); lErr == nil && c != nil {
 			return c.MachineID + "/" + c.SessionID
 		}
 	}

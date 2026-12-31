@@ -66,6 +66,10 @@ pub fn dispatch(handle: i64, action: &[u8]) -> Result<bool> {
     with_core(handle, |runtime| runtime.dispatch(action))
 }
 
+pub fn sync(handle: i64, command: &[u8]) -> Result<Vec<u8>> {
+    with_core(handle, |runtime| runtime.sync(command.to_vec()))?.ok_or_else(|| error("sync command rejected"))
+}
+
 pub fn drain(handle: i64, chat: &str) -> Result<Vec<u8>> {
     with_core(handle, |runtime| runtime.drain(chat))
 }

@@ -6,8 +6,8 @@
 # cases with the checked-in current-iOS overlay applied by the client), task_index (5 complete expected objects plus
 # the background receipt), viewed_images
 # (ordinary post-overlay and source-derived folded complete objects, #9017), and all 21 recents fixture objects (#9654).
-# Malformed inputs
-# must return empty buffers and a deliberately wrong expectation must be detected, per domain.
+# It also creates one runtime per sync-driver case and independently encodes commands and expected replies in C11.
+# Malformed inputs must return empty buffers and a deliberately wrong expectation must be detected, per domain.
 # This is Linux host ABI evidence only, not Swift importer, Apple ABI, NAPI, device or performance evidence.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -21,6 +21,7 @@ command -v "$NM_BIN" >/dev/null 2>&1 || { printf 'test-c-abi: FAIL nm not found:
 [ -f "$RELEASE" ] || { printf 'test-c-abi: FAIL build the exact release library first: %s\n' "$RELEASE" >&2; exit 2; }
 [ -f "$WORK/tests/c_abi_smoke.c" ] || { printf 'test-c-abi: FAIL missing C client source\n' >&2; exit 2; }
 [ -d "$ROOT/spec/fixtures/lines/ios" ] || { printf 'test-c-abi: FAIL missing fixture corpus: %s\n' "$ROOT/spec/fixtures" >&2; exit 2; }
+[ -d "$ROOT/spec/fixtures/sync-driver" ] || { printf 'test-c-abi: FAIL missing sync-driver corpus\n' >&2; exit 2; }
 mkdir -p "$OUT"
 "$CC_BIN" -std=c11 -Wall -Wextra -Werror -pedantic \
   -I"$WORK/crates/persona-core-ffi/include" "$WORK/tests/c_abi_smoke.c" \

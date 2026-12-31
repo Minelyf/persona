@@ -48,6 +48,11 @@ bool persona_core_set_changed_chat(PersonaCore *core, PersonaCoreChatCallback ca
 bool persona_core_dispatch(PersonaCore *core, const uint8_t *action, size_t length);
 // The chat's encoded ChatPatch since the last drain. `chat` is UTF-8.
 PersonaCoreBytes persona_core_drain(PersonaCore *core, const uint8_t *chat, size_t length);
+// One hub group per live core. On a serial background executor (never a callback or UI thread),
+// submit a bincode SyncCommand and wait for its SyncReply. Start once, then Step with nondecreasing host
+// milliseconds. Only Start and inspected steps include state. No callbacks, timers or IO. Free the returned
+// buffer even on failure (empty for invalid input, lifecycle, or a closed core). Freeing the core ends the driver.
+PersonaCoreBytes persona_core_sync(PersonaCore *core, const uint8_t *command, size_t length);
 void persona_core_bytes_free(PersonaCoreBytes bytes);
 // Waits until queued actions are applied. For tests; never on a main thread. Zero checks once without waiting.
 bool persona_core_flush(PersonaCore *core, uint32_t timeout_ms);

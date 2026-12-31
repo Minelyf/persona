@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { Command, Record, ReplayedChat, at, frame, handleField, helperPath, hex, requestObject, startCore, wire, wireSource } from './host.mjs';
+import { Command, Record, ReplayedChat, WireType, at, frame, handleField, helperPath, hex, requestObject, startCore, wire, wireSource } from './host.mjs';
 
 // The same values as `samples()` in the helper, written by hand here and built in Rust there. Neither side is
 // generated from the other, and neither comes from the codec under test.
@@ -25,7 +25,37 @@ const sampleBareBatch = {items_json: '[]', history: null, from_seq: null, to_seq
 const sampleInsert = {kind: 'insert', index: 258, id: '7#1', json: '{"id":"7#1","kind":"text"}'};
 const sampleUpdate = {kind: 'update', index: 65537, id: '7#2', json: '{"id":"7#2","text":"new"}'};
 const sampleRange = {kind: 'fetch_range', fold_id: 'fold:3#0', from_seq: 2, through_seq: 8589934600};
+const config = {hub: 4294967301, credential: 3};
+const cursor = {stream: 'b', seq: 4294967307};
+const drop = {origin: 2, since: 31, restart: true, fast_tries: 3, tries: 4, grace_over: false};
+const meta = {kind: {kind: 'hello'}, stream: 'a🌍', seq: -7, resumed: true};
+const timer = {kind: {kind: 'suspend'}, id: 21, at: 8589934597};
+const state = {config, socket: {kind: 'failed'}, generation: 6, cursor, resumed: false, stalled: true, rejected: false,
+  restart_notice: true, backoff_ms: 7654, drop, background: true, suspended: false, network_up: true,
+  shown: {kind: 'waiting'}, timer_serial: 32, timers: [timer]};
+const failure = {kind: 'socket_failed', generation: 5, close_code: 1001, http_status: 401, closed_quiet: true, jitter: 0.999};
+const open = {kind: 'open_socket', generation: 9, config, query: [['one', 'two']]};
 const expectedSamples = {
+  'SyncCommand.start': {kind: 'start', features: 'α,β'},
+  'SyncCommand.step': {kind: 'step', now: 42, input: failure, inspect: false},
+  'SyncConfig.full': config, 'SyncCursor.full': cursor, 'SyncDrop.full': drop,
+  'SyncFrameMeta.full': meta, 'SyncState.full': state, 'SyncTimer.full': timer,
+  'SyncReply.full': {state, actions: [open]},
+  'SyncInput.connect': {kind: 'connect', config},
+  'SyncInput.renew_credential': {kind: 'renew_credential', old: 3, new: 4},
+  'SyncInput.network_path': {kind: 'network_path', up: true},
+  'SyncInput.frame': {kind: 'frame', generation: 7, meta},
+  'SyncInput.socket_health': {kind: 'socket_health', generation: 8, stalled: true},
+  'SyncInput.socket_failed': failure,
+  'SyncInput.tick': {kind: 'tick', timer},
+  'SyncEffect.open_socket': open,
+  'SyncEffect.close_socket': {kind: 'close_socket', generation: 3, code: 1001},
+  'SyncEffect.send_ws': {kind: 'send_ws', generation: 4, message: {kind: 'client_hello'}},
+  'SyncEffect.did_connect': {kind: 'did_connect', generation: 5, refetch: true},
+  'SyncEffect.ping': {kind: 'ping', generation: 6},
+  'SyncEffect.schedule': {kind: 'schedule', timer},
+  'SyncEffect.cancel_timer': {kind: 'cancel_timer', timer},
+  'SyncEffect.show_phase': {kind: 'show_phase', phase: {kind: 'rejected'}},
   'Action.open_chat': {kind: 'open_chat', chat: 'chat/open', snapshot: sampleSnapshot},
   'Action.close_chat': {kind: 'close_chat', chat: 'chat/close'},
   'Action.chat': {kind: 'chat', chat: 'chat/event', event: {kind: 'open_fold', fold_id: 'fold:3#0'}},
@@ -73,7 +103,16 @@ const expectedSamples = {
   'WireBatch.bare': sampleBareBatch,
 };
 
-const WireType = {Action: 1, ChatEvent: 2, ChatPatch: 3, ChatSnapshot: 4, Config: 5, Effect: 6, ListOp: 7, Request: 8, WireBatch: 9, Payload: 10};
+for (const [type, kinds] of Object.entries({
+  SyncFrameKind: ['hello', 'broadcast', 'restarting', 'private_extension'],
+  SyncMessage: ['client_hello'],
+  SyncPhase: ['online', 'waiting', 'connecting', 'rejected'],
+  SyncSocket: ['idle', 'connecting', 'connected', 'failed'],
+  SyncTimerKind: ['reconnect', 'grace', 'phase', 'suspend'],
+  SyncInput: ['foreground', 'background', 'wake_push', 'ensure_connected', 'reconnect_now'],
+})) {
+  for (const kind of kinds) expectedSamples[type + '.' + kind] = {kind};
+}
 
 // Every type the generated codec declares, with the variants of each union: what the samples have to cover.
 function declaredShapes() {

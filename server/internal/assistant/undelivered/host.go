@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -74,6 +75,13 @@ type Host interface {
 	// WithOwnerRelayLater is Service.withOwnerRelayLater (relay_later.go): the relays waiting for the owner's next
 	// message go in front of p's text, and the returned func settles them once the send's outcome is known.
 	WithOwnerRelayLater(ctx context.Context, machine string, sid string, clientMsgID string, p map[string]any, allowNewCarry bool) (func(bool), error)
+}
+
+// logicalInputConversationHost resolves a kept record's physical segment (or a public logical root) to the logical
+// conversation that owns it. It is optional so component tests and stores without logical conversations keep their
+// single-session behavior.
+type logicalInputConversationHost interface {
+	LogicalInputConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error)
 }
 
 // Component is the kept owner messages: the book a Service gets at their first use through the root's

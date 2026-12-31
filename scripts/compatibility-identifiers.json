@@ -529,6 +529,7 @@
         "jarvis_wake",
         "jarvisd",
         "jarvisd-",
+        "jarvisd-node",
         "jarvisd-wechat",
         "jarvisd-wechat-",
         "mcp__jarvis__",
@@ -548,7 +549,8 @@
         "jarvis-pgdata",
         "jarvis-postgres",
         "jarvis_test",
-        "jarvisd"
+        "jarvisd",
+        "jarvisd-node.service"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1169,6 +1171,7 @@
       "tokens": [
         "--jarvisd",
         "_jarvis-hub._tcp",
+        "com.jarvis.link",
         "com.jarvis.node",
         "jarvis-link",
         "jarvis-link-service.exe",

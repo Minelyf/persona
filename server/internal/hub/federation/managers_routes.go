@@ -1041,7 +1041,7 @@ find_link() {
 	command -v persona-link 2>/dev/null && return 0
 	return 1
 }
-for unit in "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/personad-node.service" "$HOME/Library/LaunchAgents/com.persona.node.plist"; do
+for unit in "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/persona-node.service" "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/personad-node.service" "$HOME/Library/LaunchAgents/com.persona.node.plist"; do
 	[ -f "$unit" ] && grep -q '/persona-node[" <]' "$unit" || continue
 	link="$(find_link || true)"
 	if [ -n "$link" ]; then

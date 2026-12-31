@@ -26,7 +26,8 @@ LEGACY_CONSTANTS = {
     "web/src/lib/personal-todos-address.ts": "PERSONAL_TODOS_PAGE",
 }
 EXTENSIONS = "server/extensions"
-CACHE_MONITOR = f"{EXTENSIONS}/cache-monitor/manifest.json"
+CACHE_MONITOR = "extensions/cache-monitor/persona-extension.json"
+LEGACY_CACHE_MONITOR = f"{EXTENSIONS}/cache-monitor/manifest.json"
 GO_ROOT = "server/internal"
 MANIFEST_ROOT = "integrations"
 MANIFEST_NAMES = {"persona-extension.json", "persona-plugin.json"}
@@ -64,7 +65,7 @@ def legacy_list(source, path, name, shape):
 
 
 def legacy_source(path):
-    if path in LEGACY_LISTS or path in LEGACY_CONSTANTS or path == SIDEBAR_CATALOG:
+    if path in LEGACY_LISTS or path in LEGACY_CONSTANTS or path in (SIDEBAR_CATALOG, CACHE_MONITOR):
         return True
     file = Path(path)
     if {"testdata", "vendor", "node_modules"}.intersection(file.parts):
@@ -119,8 +120,9 @@ def legacy_defaults(path, text):
             # A legacy sidebar promotes grouped extension pages. Ungrouped pages stay under More.
             if placement == "overview_card" or (placement == "nav_page" and entry.get("group")):
                 findings[f"{placement}/{manifest['id']}/{entry['id']}"].append(1)
-        if path == CACHE_MONITOR:
+        if path in (CACHE_MONITOR, LEGACY_CACHE_MONITOR):
             # The migrated card (#31072) must keep its identity. Any other default still counts.
+            # Keep accepting the legacy bundled copy until #51770 removes server/extensions/cache-monitor/.
             card = "overview_card/cache-monitor/summary"
             if len(findings.pop(card, [])) != 1:
                 raise PlacementError(f"{path}: expected exactly one {card}")

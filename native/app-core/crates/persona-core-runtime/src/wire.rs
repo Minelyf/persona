@@ -5,6 +5,23 @@ use serde::{Deserialize, Serialize};
 
 pub use persona_core::Item;
 pub use persona_core::continuity::Request;
+pub use persona_core::sync::{self, State as SyncState, SyncEffect, SyncInput};
+
+/// One hub group per runtime. Start once; close the runtime to discard it. `now` is a
+/// nondecreasing millisecond offset supplied by the host. Inspection is opt-in, not a per-frame cost.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum SyncCommand {
+    Start { features: String },
+    Step { now: u64, input: SyncInput, inspect: bool },
+}
+
+/// Start returns the fresh state and no actions. A step always returns its ordered actions, even
+/// when empty; only an inspected step includes the full post-step state (including pending tickets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncReply<S = SyncState> {
+    pub state: Option<S>,
+    pub actions: Vec<SyncEffect>,
+}
 
 /// How the core is set up. The continuity slice has no timers; reserved for later independently justified domains.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

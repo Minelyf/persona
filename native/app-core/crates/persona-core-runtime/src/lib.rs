@@ -5,6 +5,7 @@
 //! - `changed` wakes the client once per batch of changes; the client then pulls the patch with `drain` on its next
 //!   frame, so a burst of pushes reaches the screen as one patch.
 
+mod sync;
 pub mod wire;
 
 #[cfg(test)]
@@ -45,6 +46,8 @@ pub trait Host: Send + Sync + 'static {
 
 enum Message {
     Action(Vec<u8>),
+    // Don't widen every queued chat action to hold the sync reply channel.
+    Sync(Box<sync::Call>),
     Stop,
 }
 
@@ -414,9 +417,11 @@ impl Worker {
         self.shared
             .worker_thread
             .store(diagnostics::thread_id(), Ordering::Relaxed);
+        let mut group = None;
         loop {
             match receiver.recv() {
                 Ok(Message::Stop) | Err(_) => return,
+                Ok(Message::Sync(call)) => call.run(&mut group),
                 Ok(Message::Action(bytes)) => {
                     self.guarded(|worker| worker.action(&bytes));
                     let previous = self.shared.pending.fetch_sub(1, Ordering::AcqRel);

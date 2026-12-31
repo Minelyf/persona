@@ -189,7 +189,7 @@ func (e *env) installBinary() (path string, copied bool, err error) {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	dst := e.binPath()
+	dst := e.canonicalBinPath()
 	if a, err := os.Stat(self); err == nil {
 		if b, err := os.Stat(dst); err == nil && os.SameFile(a, b) {
 			return dst, false, nil

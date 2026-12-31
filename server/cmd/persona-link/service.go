@@ -276,24 +276,40 @@ func install(e *env, args []string) error {
 	if st, err := link.ReadStatus(e.configPath()); err == nil && link.Running(e.configPath()) {
 		oldPID = st.PID
 	}
-	unit := e.unitPath()
+	existingUnit := e.unitPath()
+	unit := e.canonicalUnitPath()
+	migrating := existingUnit != unit && fileExists(existingUnit)
 	prev, prevErr := os.ReadFile(unit)
 	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
 		return err
 	}
+	if migrating {
+		if err := migrateSystemdDropins(existingUnit, unit, filepath.Base(existingUnit), unitName); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(unit, []byte(unitFile(bin, e.logPath())), 0o644); err != nil {
 		return err
 	}
+	if migrating {
+		_, _ = e.systemctl("disable", "--now", filepath.Base(existingUnit))
+	}
 	started := e.now()
 	enabled := false
-	for _, step := range [][]string{{"daemon-reload"}, {"enable", e.linkUnitName()}, {"restart", e.linkUnitName()}} {
+	for _, step := range [][]string{{"daemon-reload"}, {"enable", unitName}, {"restart", unitName}} {
 		if out, err := e.systemctl(step...); err != nil {
 			if errors.Is(prevErr, os.ErrNotExist) {
 				if enabled {
-					_, _ = e.systemctl("disable", e.linkUnitName())
+					_, _ = e.systemctl("disable", unitName)
 				}
 				_ = os.Remove(unit)
+				if migrating {
+					_ = os.RemoveAll(unit + ".d")
+				}
 				_, _ = e.systemctl("daemon-reload")
+				if migrating {
+					_, _ = e.systemctl("enable", "--now", filepath.Base(existingUnit))
+				}
 			} else if prevErr == nil {
 				_ = os.WriteFile(unit, prev, 0o644)
 				_, _ = e.systemctl("daemon-reload")
@@ -304,7 +320,15 @@ func install(e *env, args []string) error {
 			enabled = true
 		}
 	}
-	fmt.Fprintln(e.stdout, terminalText("link-cli.systemd_installed", i18n.Args{"unit": e.linkUnitName(), "path": unit}))
+	if migrating {
+		oldName := filepath.Base(existingUnit)
+		_ = os.Remove(existingUnit)
+		_ = os.RemoveAll(existingUnit + ".d")
+		_ = os.Symlink(unitName, existingUnit)
+		_, _ = e.systemctl("daemon-reload")
+		fmt.Fprintf(e.stdout, "Migrated link service %s -> %s.\n", oldName, unitName)
+	}
+	fmt.Fprintln(e.stdout, terminalText("link-cli.systemd_installed", i18n.Args{"unit": unitName, "path": unit}))
 	if e.uid == 0 {
 		fmt.Fprintln(e.stdout, terminalText("link-cli.root_install_warning"))
 	}
@@ -463,18 +487,20 @@ func uninstall(e *env, args []string) error {
 		}
 	case e.goos != "linux":
 	case fileExists(unit):
+		unitBase := e.linkUnitName()
 		if why := e.systemdMissing(); why == "" {
-			if out, err := e.systemctl("disable", "--now", e.linkUnitName()); err != nil {
+			if out, err := e.systemctl("disable", "--now", unitBase); err != nil {
 				fmt.Fprintln(e.stdout, terminalText("link-cli.uninstall_stop_error", i18n.Args{"error": orErr(out, err)}))
 			}
 		} else {
 			fmt.Fprintln(e.stdout, terminalText("link-cli.uninstall_stop_unavailable", i18n.Args{"error": systemdReason(why).Text(i18n.Terminal())}))
 		}
+		removeAliasSymlinks(filepath.Dir(unit), unit)
 		if err := os.Remove(unit); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		_, _ = e.systemctl("daemon-reload")
-		fmt.Fprintln(e.stdout, terminalText("link-cli.uninstall_systemd_removed", i18n.Args{"unit": e.linkUnitName()}))
+		fmt.Fprintln(e.stdout, terminalText("link-cli.uninstall_systemd_removed", i18n.Args{"unit": unitBase}))
 	default:
 		fmt.Fprintln(e.stdout, terminalText("link-cli.uninstall_systemd_missing", i18n.Args{"path": unit}))
 	}

@@ -42,6 +42,12 @@ mod binding {
         registry::dispatch(handle, action.as_ref())
     }
 
+    // Synchronous request/reply: call from a serial background executor, not the UI thread.
+    #[napi(catch_unwind)]
+    pub fn core_sync(handle: i64, command: Uint8ArraySlice<'_>) -> Result<Uint8Array> {
+        registry::sync(handle, command.as_ref()).map(Into::into)
+    }
+
     #[napi(catch_unwind)]
     pub fn core_drain(handle: i64, chat: String) -> Result<Uint8Array> {
         registry::drain(handle, &chat).map(Into::into)

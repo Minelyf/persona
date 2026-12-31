@@ -132,7 +132,7 @@ func TestNodeInstallRetriesBootstrapAndRollsBackOnFailure(t *testing.T) {
 		unitPresentAtDisable := false
 		f.onCommand = func(call string) (string, error) {
 			if strings.Contains(call, "enable --now") {
-				return "Job for personad-node.service failed.", errors.New("exit 1")
+				return "Job for persona-node.service failed.", errors.New("exit 1")
 			}
 			if call == "systemctl --user disable --now "+nodeUnitName {
 				disableCalled = true

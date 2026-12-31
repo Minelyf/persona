@@ -258,8 +258,25 @@ pub unsafe extern "C" fn persona_core_drain(
         .map_or_else(|_| PersonaCoreBytes::empty(), PersonaCoreBytes::from_vec)
 }
 
+/// Send one SyncCommand to the worker and wait for the matching SyncReply. See `persona_core.h`.
 /// # Safety
-/// `bytes` came from `persona_core_drain` and is freed once.
+/// `core` is an opaque runtime ID or null. `command` is valid for `length` bytes during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn persona_core_sync(
+    core: *mut PersonaCore,
+    command: *const u8,
+    length: usize,
+) -> PersonaCoreBytes {
+    catch_unwind(AssertUnwindSafe(|| {
+        runtime(core)?.sync(unsafe { slice(command, length) }.to_vec())
+    }))
+    .ok()
+    .flatten()
+    .map_or_else(PersonaCoreBytes::empty, PersonaCoreBytes::from_vec)
+}
+
+/// # Safety
+/// `bytes` came from a PersonaCoreBytes-returning entry point and is freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn persona_core_bytes_free(bytes: PersonaCoreBytes) {
     if !bytes.data.is_null() {

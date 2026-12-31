@@ -456,7 +456,25 @@ Phase 2 lands in several PRs.
     prefetch, the catch-up barrier and foreground/background), defines the `spec/fixtures/sync-driver` fixture
     inventory with explicit clock/network injection, and carves out the first pure `SyncDriver` state-machine slice
     (lifecycle/network results in → request/reconnect/backoff/catch-up effects out, no real socket or persistence).
-  - Nothing is implemented; no production network, client or core behavior changed, and no device claim is made.
+  - That survey did not change production behavior. The first implemented subset follows.
+
+- **Single-group sync decisions across native bindings (#9783, #40949, #51758).**
+  The original iOS cases plus the empty-stream hello regression cover reconnect backoff, event cursors and lifecycle.
+  Each runtime can start one `SyncDriver` and step it on its existing worker, independently of chat dispatch and
+  patch coalescing. One bincode command returns one ordered action batch. Full state is available at start and on
+  inspected steps, not copied on every frame. Callers provide monotonic milliseconds, jitter and decoded metadata;
+  the driver's socket and timer decisions are data, not IO. See [the boundary contract](../../native/app-core/README.md#single-group-sync-driver).
+
+  | Boundary | Evidence for the unchanged 11 cases / 124 steps |
+  | --- | --- |
+  | Rust | Pure driver, runtime and C entry point compare the complete initial state, then every state and action list. |
+  | Linux C11 | Independent client encodes commands and expected replies and compares every byte against the release library. |
+  | Kotlin / JNI | Generated codecs and the real JVM host library replay every step. |
+  | ArkTS host | Generated codecs and the OHOS registry replay every step; independent byte samples cover every variant. |
+  | Other targets | Swift binding generated and wrapped; no Swift replay claimed. NAPI declarations and target checked, no module load, HAP or device run. |
+
+  This does not route frames, send requests, run timers, persist state or replace native transport. Production adoption,
+  shadow comparisons and device budgets remain open under #6793.
 
 - **Production iOS continuity adapter and DEBUG shadow (#8970).**
   - The iOS app's `ChatStore` stays authoritative behind `ChatContinuityAdapting`; DEBUG mirrors the same inputs into

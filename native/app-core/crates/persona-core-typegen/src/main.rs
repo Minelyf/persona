@@ -11,7 +11,8 @@ mod arkts;
 use std::path::{Path, PathBuf};
 
 use persona_core_runtime::wire::{
-    Action, ChatEvent, ChatPatch, ChatSnapshot, Config, Effect, ListOp, Payload, Request, WireBatch,
+    Action, ChatEvent, ChatPatch, ChatSnapshot, Config, Effect, ListOp, Payload, Request, SyncCommand, SyncEffect,
+    SyncInput, SyncReply, WireBatch, sync,
 };
 use serde_generate::{CodeGeneratorConfig, Encoding, SourceInstaller, kotlin, swift};
 use serde_reflection::{Registry, Tracer, TracerConfig};
@@ -30,7 +31,36 @@ fn registry() -> Registry {
     tracer.trace_simple_type::<Payload>().expect("Payload");
     tracer.trace_simple_type::<Effect>().expect("Effect");
     tracer.trace_simple_type::<ChatPatch>().expect("ChatPatch");
-    tracer.registry().expect("every wire type is traced")
+    tracer.trace_simple_type::<sync::FrameKind>().expect("SyncFrameKind");
+    tracer.trace_simple_type::<sync::TimerKind>().expect("SyncTimerKind");
+    tracer.trace_simple_type::<sync::Message>().expect("SyncMessage");
+    tracer.trace_simple_type::<sync::Phase>().expect("SyncPhase");
+    tracer.trace_simple_type::<sync::Socket>().expect("SyncSocket");
+    tracer.trace_simple_type::<SyncInput>().expect("SyncInput");
+    tracer.trace_simple_type::<SyncEffect>().expect("SyncEffect");
+    tracer.trace_simple_type::<SyncCommand>().expect("SyncCommand");
+    tracer.trace_simple_type::<SyncReply>().expect("SyncReply");
+    let mut registry = tracer.registry().expect("every wire type is traced");
+    // The sync unit enums use snake_case strings in the JSON fixtures. Restore client type
+    // spelling (including Kotlin's Suspend) without changing their bincode indices.
+    for (name, container) in &mut registry {
+        if name.starts_with("Sync")
+            && let serde_reflection::ContainerFormat::Enum(variants) = container
+        {
+            for variant in variants.values_mut() {
+                variant.name = variant
+                    .name
+                    .split('_')
+                    .map(|word| {
+                        let mut letters = word.chars();
+                        let first = letters.next().expect("nonempty variant word");
+                        format!("{}{}", first.to_ascii_uppercase(), letters.as_str())
+                    })
+                    .collect();
+            }
+        }
+    }
+    registry
 }
 
 fn kotlin_string_golden() -> String {
@@ -69,6 +99,15 @@ fn write_kotlin(root: &Path, registry: &Registry) {
     let config = CodeGeneratorConfig::new(KOTLIN_PACKAGE.to_owned()).with_encodings([Encoding::Bincode]);
     let installer = kotlin::Installer::new(root.to_path_buf());
     installer.install_module(&config, registry).expect("Kotlin codecs");
+    // serde-generate leaves a blank line after enums. Normalize the new files without churning
+    // the pre-existing chat codecs.
+    for name in registry.keys().filter(|name| name.starts_with("Sync")) {
+        let path = root.join("persona/core/rustcore/wire").join(format!("{name}.kt"));
+        let source = std::fs::read_to_string(&path).expect("generated Kotlin sync codec");
+        if let Some(trimmed) = source.strip_suffix("\n\n") {
+            std::fs::write(path, format!("{trimmed}\n")).expect("normalize generated Kotlin codec");
+        }
+    }
     installer.install_serde_runtime().expect("Kotlin serde runtime");
     installer.install_bincode_runtime().expect("Kotlin bincode runtime");
     let path = root.join("com/novi/serde/BinaryDeserializer.kt");
@@ -116,6 +155,17 @@ fn write_swift(root: &Path, registry: &Registry) {
             &format!("enum {name}: Hashable, Sendable {{"),
         );
     }
+    // The Swift backend maps fixed-size arrays to [T] but does not check the count on write.
+    // A malformed query pair would shift every later effect in the reply.
+    let pair = "func serialize_array2_str_array<S: Serializer>(value: [String], serializer: S) throws {";
+    assert_eq!(
+        source.matches(pair).count(),
+        1,
+        "check the generated Swift query pair codec"
+    );
+    source = source.replace(pair, &format!(
+        "{pair}\n    guard value.count == 2 else {{ throw SerializationError.invalidValue(issue: \"Expected a string pair\") }}"
+    ));
     while source.ends_with("\n\n") {
         source.pop();
     }

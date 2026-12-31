@@ -160,6 +160,22 @@ pub extern "system" fn Java_persona_core_rustcore_NativeBridge_dispatch(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_persona_core_rustcore_NativeBridge_sync(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    command: JByteArray,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let reply = core(handle)?.sync(env.convert_byte_array(&command).ok()?)?;
+        env.byte_array_from_slice(&reply).ok().map(JByteArray::into_raw)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_persona_core_rustcore_NativeBridge_drain(
     mut env: JNIEnv,
     _class: JClass,

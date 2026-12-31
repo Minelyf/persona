@@ -99,6 +99,8 @@ type options struct {
 	SessionRoutes func(context.Context, i18n.Lang) (Check, bool)
 	// MemoryProtection reports Linux systemd cgroup/OOM memory protection status (read-only); nil omits it.
 	MemoryProtection func(context.Context, i18n.Lang) (Check, bool)
+	// LegacyServiceNames reports unmigrated legacy systemd/launchd service names (read-only); nil omits it.
+	LegacyServiceNames func(context.Context, i18n.Lang) (Check, bool)
 	// CodexHooks checks async observation hooks in discovered homes and connected app-servers; nil omits it.
 	CodexHooks func(context.Context, i18n.Lang) (Check, bool)
 	// CodexHooksFix repairs Persona's async-only observation hooks in discovered Codex homes; nil skips fixing.
@@ -266,6 +268,11 @@ func doctorChecks(ctx context.Context, opts Options) Report {
 	}
 	if opts.MemoryProtection != nil {
 		if c, ok := opts.MemoryProtection(ctx, opts.Lang); ok {
+			add(c)
+		}
+	}
+	if opts.LegacyServiceNames != nil {
+		if c, ok := opts.LegacyServiceNames(ctx, opts.Lang); ok {
 			add(c)
 		}
 	}

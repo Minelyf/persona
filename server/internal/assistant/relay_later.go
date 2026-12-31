@@ -519,6 +519,7 @@ func (s *Service) keptMessages() *undelivered.Component {
 		LogicalOwnerAction: func(w http.ResponseWriter, r *http.Request, sid, mid string, retry bool) bool {
 			return s.logicalHistory().LogicalOwnerAction(w, r, sid, mid, retry)
 		},
+		LogicalInputConversation: s.logicalHistory().LogicalInputConversation,
 		LogicalSwitchUnderWay:    s.logicalSwitchUnderWay,
 		MarkSupervisorSettleKept: s.markSupervisorSettleKept,
 		MessageParams:            s.messageParams,

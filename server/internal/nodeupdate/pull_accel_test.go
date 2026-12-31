@@ -87,8 +87,8 @@ func TestExpandPullCandidatesAndRoutes(t *testing.T) {
 			"https://mirror1.example.org/",
 			"https://mirror2.example.org",
 			"https://mirror3.example.org/fetch?u={url}",
-			"http://insecure.example.org/",     // rejected
-			"https://127.0.0.1/ssrf/",          // rejected
+			"http://insecure.example.org/",      // rejected
+			"https://127.0.0.1/ssrf/",           // rejected
 			"https://user:pass@bad.example.org", // rejected
 		},
 		proxyMode: pullRouteAuto,
@@ -145,6 +145,7 @@ func TestPullConcurrentRangeDownloadAndCommit(t *testing.T) {
 	m, raw, restarts := testManager(t)
 	gz, gzSHA, rawSHA := pullGzipFixture(t, raw)
 	segSize := max(len(gz)/4, 1)
+	secondWorker := make(chan struct{})
 
 	var (
 		rangeHits atomic.Int32
@@ -160,10 +161,22 @@ func TestPullConcurrentRangeDownloadAndCommit(t *testing.T) {
 			}
 		}
 		defer active.Add(-1)
-		time.Sleep(15 * time.Millisecond)
 
 		if start, end, ok := parseRangeHeader(r.Header.Get("Range"), len(gz)); ok {
-			rangeHits.Add(1)
+			// The first request probes range support. Hold the first worker until a second one arrives.
+			switch rangeHits.Add(1) {
+			case 2:
+				select {
+				case <-secondWorker:
+				case <-r.Context().Done():
+					return
+				case <-time.After(5 * time.Second):
+					t.Error("timed out waiting for a concurrent range request")
+					return
+				}
+			case 3:
+				close(secondWorker)
+			}
 			w.Header().Set("Accept-Ranges", "bytes")
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(gz)))
 			w.WriteHeader(http.StatusPartialContent)
@@ -433,12 +446,16 @@ func TestPullLowSpeedBreakerSwitchesAndFailsFast(t *testing.T) {
 			slowHits.Add(1)
 			w.WriteHeader(http.StatusOK)
 			fl, _ := w.(http.Flusher)
-			// Drip 1 byte every 25ms (~40 B/s) until client cancels.
-			for i := 0; i < len(gz); i++ {
-				select {
-				case <-r.Context().Done():
-					return
-				default:
+			// Send the first byte immediately, then pace the stream at about 40 B/s.
+			drip := time.NewTicker(25 * time.Millisecond)
+			defer drip.Stop()
+			for i := range gz {
+				if i > 0 {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-drip.C:
+					}
 				}
 				_, err := w.Write(gz[i : i+1])
 				if err != nil {
@@ -447,7 +464,6 @@ func TestPullLowSpeedBreakerSwitchesAndFailsFast(t *testing.T) {
 				if fl != nil {
 					fl.Flush()
 				}
-				time.Sleep(25 * time.Millisecond)
 			}
 		case "/fast.gz":
 			fastHits.Add(1)

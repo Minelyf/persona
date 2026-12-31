@@ -11,15 +11,17 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/lark/inboxread"
+	"github.com/nwverse/persona/server/extensions/lark/syncstore"
 )
 
-// Collection is what the manifest's storage permission names. It has the host's config, and each account's things and
+// Collection is what the manifest's storage permission names. It has the host's config, the last account, and each account's things and
 // progress as JSON cut into parts: "things/<account>/<part>". An account that comes back goes on where it was.
 const Collection = "inbox"
 
 const (
-	configKey = "config"
-	partBytes = 70 << 10 // as syncstore's: two fit one of the SDK's frames
+	configKey  = "config"
+	accountKey = "account"
+	partBytes  = 70 << 10 // as syncstore's: two fit one of the SDK's frames
 )
 
 var names = map[string]string{inboxread.ThingsKey: "things", inboxread.ProgressKey: "progress"}
@@ -53,13 +55,9 @@ func (r *records) Setting(ctx context.Context, key string, value any) (bool, err
 	if r.account == "" {
 		return false, errAccount
 	}
-	parts, err := r.parts(ctx, r.name(key))
-	if err != nil || len(parts) == 0 {
+	doc, _, err := read(ctx, r.host, r.name(key))
+	if err != nil || doc == nil {
 		return false, err
-	}
-	var doc []byte
-	for _, p := range parts {
-		doc = append(doc, p.data...)
 	}
 	return true, json.Unmarshal(doc, value)
 }
@@ -73,15 +71,23 @@ func (r *records) PutSetting(ctx context.Context, key string, value any) error {
 	if err != nil {
 		return err
 	}
-	have, err := r.parts(ctx, r.name(key))
+	have, err := parts(ctx, r.host, r.name(key))
 	if err != nil {
 		return err
 	}
-	ops := []wire.RecordOperation{ext.RecordCheck(Collection, configKey, r.config)}
+	ops, err := replace(r.name(key), have, doc)
+	if err != nil {
+		return err
+	}
+	return commit(ctx, r.host, append(ops, ext.RecordCheck(Collection, configKey, r.config)))
+}
+
+// replace makes doc the value that has the parts have.
+func replace(name string, have []part, doc []byte) (ops []wire.RecordOperation, err error) {
 	for i := 0; len(doc) > 0; i++ {
 		data := doc[:min(len(doc), partBytes)]
 		doc = doc[len(data):]
-		p := part{key: fmt.Sprintf("%s/%04d", r.name(key), i)}
+		p := part{key: fmt.Sprintf("%s/%04d", name, i)}
 		if len(have) > 0 {
 			p, have = have[0], have[1:]
 		}
@@ -90,25 +96,41 @@ func (r *records) PutSetting(ctx context.Context, key string, value any) error {
 		}
 		op, err := ext.RecordPut(Collection, p.key, p.revision, []byte(p.key), data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ops = append(ops, op)
 	}
 	for _, p := range have {
 		ops = append(ops, ext.RecordRemove(Collection, p.key, p.revision))
 	}
-	request, err := r.host.StorageRequest(ctx)
+	return ops, nil
+}
+
+func commit(ctx context.Context, host syncstore.Records, ops []wire.RecordOperation) error {
+	if len(ops) == 0 {
+		return nil
+	}
+	request, err := host.StorageRequest(ctx)
 	if err == nil {
-		_, err = r.host.RecordsCommit(ctx, ext.RecordBatch{RequestID: request.RequestID, Ops: ops})
+		_, err = host.RecordsCommit(ctx, ext.RecordBatch{RequestID: request.RequestID, Ops: ops})
 	}
 	return err
 }
 
+// read is a whole value, nil for one never written, with its parts.
+func read(ctx context.Context, host syncstore.Records, name string) (doc []byte, have []part, err error) {
+	have, err = parts(ctx, host, name)
+	for _, p := range have {
+		doc = append(doc, p.data...)
+	}
+	return doc, have, err
+}
+
 // parts are a value's parts in order.
-func (r *records) parts(ctx context.Context, name string) ([]part, error) {
+func parts(ctx context.Context, host syncstore.Records, name string) ([]part, error) {
 	var out []part
 	for lower, more := name+"/", true; more; {
-		page, err := r.host.RecordsScan(ctx, wire.RecordsScanParams{Collection: Collection, Order: "sort_asc", Limit: ext.RecordScanLimit,
+		page, err := host.RecordsScan(ctx, wire.RecordsScanParams{Collection: Collection, Order: "sort_asc", Limit: ext.RecordScanLimit,
 			LowerB64: base64.StdEncoding.EncodeToString([]byte(lower)), UpperB64: base64.StdEncoding.EncodeToString([]byte(name + "0"))}) // '0' follows '/'
 		if err != nil {
 			return nil, err

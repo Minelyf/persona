@@ -43,6 +43,11 @@ evaluator in `server/internal/permissionmodel`, built for GitHub RFC
   TLA decision formulas (without calling Go `Evaluate` for expected values) across the bounded
   policy/action/trigger/inherited matrix and asserts exact equality of outcome, trigger ceiling,
   and effective ceiling for every state plus two inherited-delegation hops.
+- `StepUpRequired` is an orthogonal per-result flag outside the TLA outcome lattice. When
+  evaluated track or sub-domain verdicts tie on outcome rank, any verdict demanding a step-up
+  (`confirm_scope_exceeded` or `confirm_vault_not_allowlisted`) is preserved; a strictly stricter
+  trigger or inherited ceiling still clears it. The TLA model abstracts scope and vault checks
+  (`scopeOK`, `targetOK`) into outcome ranks only.
 - Personal scope field ownership is explicit: money spending uses amount caps, Merchant, and
   Recipient; health privacy and speaking as owner use Channel and Recipient. `scopeOK` and
   `targetOK` in the TLA policies index 3 map to `Merchant: "shop.example"` (with unrelated fields

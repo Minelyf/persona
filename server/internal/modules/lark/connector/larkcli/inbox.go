@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/lark/formats"
 	"github.com/nwverse/persona/server/extensions/lark/inboxread"
-	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
@@ -85,27 +84,9 @@ func (c *Connector) ReplyRef(ctx context.Context, r connectorwire.InboxReply) (s
 	return ref, nil
 }
 
-// SetStateStore attaches the manager's settings store, where what the collector has read is kept.
-func (c *Connector) SetStateStore(store cliwire.StateStore) { c.Collector.SetStateStore(store) }
-
-// Watch owns the background poll and emits the protocol's inbox change event
-// only when either poller produced a new or updated item.
-func (c *Connector) Watch(ctx context.Context, changed func(connectorwire.Scope)) error {
-	return c.Collector.Watch(ctx, func() {
-		if changed != nil {
-			changed(connectorwire.ScopeInbox)
-		}
-	})
-}
-
-// Collect is memory-only: Watch polls and saves.
-func (c *Connector) Collect(ctx context.Context) ([]connectorwire.InboxThing, error) {
-	return hubThings(c.Collector.Collect(ctx))
-}
-
 // ReplayMessages reads only the given source messages again (inboxread.Collector.ReplayMessages).
 func (c *Connector) ReplayMessages(ctx context.Context, chatID, start, end string, ids []string) ([]connectorwire.InboxThing, error) {
-	return hubThings(c.Collector.ReplayMessages(ctx, chatID, start, end, ids))
+	return handOn(hubThings(c.Collector.ReplayMessages(ctx, chatID, start, end, ids)))
 }
 
 // hubThings are the shared collector's items as the hub has them. Both are the connector protocol's InboxThing, so they

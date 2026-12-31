@@ -412,6 +412,72 @@ turn helper evidence does not replace #8808's real Linux NAPI addon loader. The 
 consumer is a separate merged adapter (#9066), exercised on the host by `agent-sort-adapter.test.mjs`; the other
 projections have no production consumer.
 
+## Release hot paths on a Linux host
+
+From the repository root, run `native/app-core/scripts/bench-hotpaths.sh`. It runs two ignored tests serially with
+`cargo test --locked --offline --release`. Populate the pinned toolchain and Cargo cache first (on a fresh connected
+host, run `cargo fetch --locked` in `native/app-core`). No new crate, runtime instrumentation or CI time limit is
+required. Set `PERSONA_BENCH_RAW=1` for the per-iteration nanoseconds as well as the summary. Compare builds on the
+same machine with the same CPU affinity and without other builds running. Run the Android checks **separately**:
+Gradle's `buildHostCore` also writes to Cargo's debug target directory and can replace libraries during doctests.
+
+Each row has 100 warm-ups, 1,000 timed iterations (5,152 for each stream) and a separate allocation pass over the
+same inputs. The test binaries wrap `System`; the counter is off while timing. Calls count allocations, zeroed
+allocations and reallocations **on the measured thread**; bytes count requested sizes, including the full new size
+on realloc, not live heap, RSS or bytes copied. Input preparation, checks and the final returned value's destruction
+are outside the clock. Corpus rows time the entire loop, including dropping each projection. No pass/fail timing gate.
+
+- `sort.corpus67` runs every `agents_list` case (67 at measurement, including the original 60); complete expected
+  objects are checked first. `sort.search400` projects 400 sessions with a project qualifier, two words, a Working
+  filter and space grouping (213 matches). `ffi.sort400` includes JSON decode and encode through the C entry point.
+- `turns.full800`, `task_index` and `viewed_images` use the same 160 exchanges with tool calls and results.
+  `turns.append` reprojects each growing prefix from 701 to 800 items. This is not a new incremental API.
+- Stream rows visit **every Unicode scalar prefix** of prose, math, code fences and tables. They time splitting,
+  repairing the entire prefix, and splitting then repairing just the tail, respectively. `answer.corpus15` projects
+  all question operations. `transport` decodes a 384-item WebSocket frame, not a pre-parsed JSON value.
+- A 512-item chat receives successive full replacements of the last item, growing by 48 bytes per push in 100-push
+  cycles. `continuity.apply` starts with parsed items. `patch.publish` times the real worker's diff, patch construction
+  and no-op host wake synchronously. `runtime.dispatch` queues pre-encoded bytes on a real worker; `runtime.drain`
+  pulls its nonempty update. `flush` is a barrier **outside** both spans. `drain512` pulls a fresh 512-insert page;
+  `encode512` measures only bincode on that patch. These spans are not additive.
+
+### Before and after (#51759)
+
+Linux x86_64, Xeon Platinum 8260, Rust 1.98.0, release (fat LTO, one codegen unit). A is benchmark-only
+`31780a2d9` on `9906a3c4d`; B uses the optimized sources in `13bc3421d`. After the initial baseline, the same
+release test executables for each revision ran on two pinned logical CPUs in order A/B, B/A, A/B. The table pools
+all three runs per revision (3,000 or 15,456 samples, nearest-rank percentiles). Each cell is **before → after** per
+iteration. Positive reductions mean lower latency. This was a shared host: control rows are unchanged code, not
+speedup claims. **No emulator, device, UI render or end-to-end network timing is implied.**
+
+| Case | Mean (µs) | p50 (µs) | p99 (µs) | Alloc calls | Requested bytes | p50 reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sort.corpus67` | 461.819 → 419.394 | 398.573 → 420.411 | 710.394 → 603.691 | 4,687 → 3,900 | 417,346 → 405,017 | -5.5% |
+| `sort.search400` | 1,239.080 → 868.940 | 1,199.548 → 884.400 | 1,785.372 → 1,200.254 | 13,742 → 7,742 | 817,744 → 663,174 | +26.3% |
+| `ffi.sort400` | 2,172.754 → 1,630.517 | 1,994.437 → 1,466.160 | 3,063.779 → 2,374.649 | 18,569 → 12,569 | 2,479,470 → 2,324,900 | +26.5% |
+| `turns.full800` | 1,981.556 → 1,091.197 | 1,801.985 → 968.525 | 2,830.905 → 1,619.113 | 22,178 → 13,304 | 1,888,006 → 1,139,218 | +46.3% |
+| `turns.append` | 1,931.463 → 1,056.907 | 1,775.791 → 970.538 | 2,898.914 → 1,665.617 | 20,826.60 → 12,503.50 | 1,791,708.60 → 1,090,348.30 | +45.3% |
+| `task_index` | 103.905 → 98.327 | 94.582 → 87.893 | 156.652 → 155.113 | 1,081 → 1,081 | 59,314 → 59,314 | control |
+| `viewed_images` | 3,310.185 → 1,038.686 | 3,058.199 → 954.498 | 4,872.350 → 1,486.764 | 31,145 → 14,428 | 2,914,619 → 1,474,314 | +68.8% |
+| `stream.split` | 11.660 → 10.626 | 10.576 → 10.721 | 30.864 → 28.896 | 76.61 → 76.61 | 16,532.64 → 16,532.64 | control |
+| `stream.repair` | 22.969 → 10.968 | 19.664 → 9.205 | 63.737 → 35.102 | 23.20 → 13.37 | 35,790.14 → 24,955.30 | +53.2% |
+| `stream.split+tail` | 15.280 → 11.476 | 13.993 → 10.675 | 40.400 → 30.821 | 87.86 → 83.85 | 17,781.04 → 16,909.49 | +23.7% |
+| `answer.corpus15` | 7.714 → 6.820 | 6.222 → 6.092 | 16.183 → 13.719 | 196 → 196 | 23,218 → 23,218 | control |
+| `transport.123524B` | 512.072 → 450.477 | 463.000 → 408.559 | 821.552 → 818.950 | 1,556 → 1,556 | 466,229 → 466,229 | control |
+| `continuity.apply` | 59.789 → 57.360 | 50.030 → 49.238 | 94.920 → 89.018 | 8 → 8 | 17,886 → 17,886 | control |
+| `patch.encode512` | 7.899 → 7.168 | 6.684 → 6.623 | 17.329 → 12.597 | 1 → 1 | 54,489 → 54,489 | control |
+| `patch.publish` | 43.392 → 1.139 | 37.888 → 1.032 | 68.826 → 2.202 | 17 → 7 | 26,114 → 3,478 | +97.3% |
+| `runtime.dispatch` | 4.509 → 3.331 | 3.205 → 3.142 | 14.951 → 10.587 | 1.03 → 1.03 | 2,583 → 2,583 | control |
+| `runtime.drain` | 2.498 → 1.393 | 2.245 → 1.222 | 7.810 → 5.486 | 5 → 1 | 5,118 → 2,553 | +45.6% |
+| `runtime.drain512` | 132.874 → 62.308 | 127.381 → 59.643 | 242.760 → 106.321 | 1,027 → 1 | 125,342 → 54,489 | +53.2% |
+
+Search skips unused qualifiers and lowercases each visited field once. The 400-session path saved 6,000 requests;
+the small fixture batch had a **5.5% higher p50**, despite 16.8% fewer requests and a 15.0% lower p99. Its run
+medians overlapped (347–555 vs 304–482 µs). Turn grouping borrows ordered items and indexes the last tool result
+in the visible prefix. Viewed images also skip a JSON round trip. Repair and end classification share one scan of
+the original prefix. Publication keeps the shared item prefix; drain borrows pending operations until encoding
+succeeds. Bincode already allocated once, so no speculative sizing or codec change was needed.
+
 ## Host-only boundary diagnostics
 
 On an x86_64 Linux host, `cd android && ./gradlew :core:rustcore:boundaryCostTest` builds a separate optimized
@@ -425,8 +491,16 @@ Each run uses 100 warm-ups and 1,000 retained samples per segment, with the same
 nonempty patch per frame. The frame is exactly JNI drain + Kotlin decode + list apply on the same patch bytes;
 OpenChat and flush are excluded. `PERSONA_MEASUREMENT_DIAGNOSTICS=0` disables runtime diagnostics entirely; do not
 interpret the absent native counters in that mode as zero cost. With diagnostics enabled, the `/proc` reads and lock
-observation can dominate the measured spans. The registry lease, queue send, patch clone/encode and Kotlin decode
-are reported separately and overlap rather than forming an additive wall-clock decomposition.
+observation can dominate the measured spans. The registry lease, queue send, patch preparation/encode and Kotlin
+decode are reported separately and overlap. The existing `nativePatchClone` slot measures patch selection; the
+lookup no longer clones the operations.
+
+For #51759, one Linux/JDK 21 host run per build with `PERSONA_MEASUREMENT_DIAGNOSTICS=0` used identical input
+hashes and a nonempty 146-byte patch (release `test-support`, 100 warm-ups / 1,000 samples). JNI dispatch p50/p99
+was 4.502/15.947 → 4.194/12.846 µs. JNI drain was 5.345/13.036 → 4.569/13.044 µs, Kotlin decode was
+2.437/12.674 → 2.281/10.817 µs and the full drain + decode + apply frame was 9.232/33.070 → 8.103/30.005 µs.
+The 4,096-row repeated-tail merge was 856.739/1,451.339 → 565.963/867.467 µs. Kotlin and dispatch were not changed;
+these observations include scheduler and JVM variance. The test does not count JVM allocation bytes.
 
 The codec comparison is an allocation microbenchmark with strict UTF-8 and matching validation on its fixed input,
 not a general codec-equivalence or frame-performance proof. Host and emulator values are diagnostic references only:

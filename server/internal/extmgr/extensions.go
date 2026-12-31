@@ -732,7 +732,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	// id/shape alone is not proof of admission, so a dev directory, browser upload, remote plugin or private-market
 	// package with the same shape keeps the gate.
 	reg.TriageRulesExempt = func(m *extension.Manifest, source extension.Source, official bool) bool {
-		return imessageTriageRulesExempt(m, source, official) || (source.Kind == extension.SourceBuiltin || source.Kind == "market" && official) && githubHandoff(m)
+		return imessageTriageRulesExempt(m, source, official) || h.successorRule().FeedsInbox(m, source, official) || (source.Kind == extension.SourceBuiltin || source.Kind == "market" && official) && githubHandoff(m)
 	}
 	var own []string
 	for _, c := range h.connectors.All() {
@@ -740,7 +740,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 			own = append(own, c.ID())
 		}
 	}
-	reg.Reserve("connectors", own...)
+	reg.Reserve("connectors", append(own, h.successorRule().IDs("connectors")...)...)
 	reg.Reserve("channel", channel.Reserved...)
 	// Current and retired app-drawn IDs stay reserved; the hub separately gives its own packs precedence.
 	reg.Reserve("looks", extension.BuiltinLooks...)
@@ -2325,6 +2325,10 @@ func (h *Manager) addExtensionConnector(ctx context.Context, extID string, c *pr
 	var reg *extension.Registry
 	if h.extensions != nil {
 		reg = h.extensions.reg
+	}
+	if h.successorRule().MayFeed(c.ID(), extID, reg) {
+		h.feeds.Set(c.ID(), c)
+		return nil
 	}
 	// An owner that cannot be read is not the extension: the hub's own connector stays.
 	if owns, err := syncsucc.Owns(ctx, h.store, h.successorRule(), "connectors", c.ID(), extID, reg); err != nil || !owns {

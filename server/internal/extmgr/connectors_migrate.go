@@ -64,6 +64,10 @@ func (h *Manager) removeExtensionConnector(id string) {
 	ch := h.connectorChange(id)
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	if _, feeds := h.successorRule().Feeds(id); feeds {
+		h.feeds.Set(id, nil)
+		return
+	}
 	if h.successorRule().KeepHubConnector("connectors", id, h.connectors.Get(id)) {
 		return
 	}

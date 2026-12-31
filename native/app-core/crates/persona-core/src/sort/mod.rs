@@ -3,6 +3,7 @@
 //! This is a projection of values supplied by a client: it does not read preferences, a clock or a machine registry.
 //! The rules follow `AgentListOrder`, `AgentListProjection`, `SpaceGroup` and `ChatsView` on iOS.
 
+use std::cell::LazyCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap as StdHashMap, HashSet};
 
@@ -838,30 +839,33 @@ impl Query {
         if session.nested_match || self.is_empty() {
             return true;
         }
-        let machine_name = input
-            .machines
-            .iter()
-            .find(|m| {
-                m.id == session.machine_id
-                    && m.group.as_deref().unwrap_or("") == session.app_hub_group.as_deref().unwrap_or("")
-                    && m.manager.as_deref() == session.manager.as_deref()
-            })
-            .map_or("", |m| m.name.as_str())
-            .to_lowercase();
-        let machine_path = cached_mp.unwrap_or_else(|| {
-            machine_path(
-                session.app_hub_group.as_deref(),
-                session.manager.as_deref(),
-                &session.machine_id,
-            )
-        });
-        let machine_path = machine_path.to_lowercase();
-        if !self
-            .machines
-            .iter()
-            .all(|word| machine_path.contains(word) || machine_name.contains(word))
-        {
-            return false;
+        if !self.machines.is_empty() {
+            let machine_name = input
+                .machines
+                .iter()
+                .find(|m| {
+                    m.id == session.machine_id
+                        && m.group.as_deref().unwrap_or("") == session.app_hub_group.as_deref().unwrap_or("")
+                        && m.manager.as_deref() == session.manager.as_deref()
+                })
+                .map_or("", |m| m.name.as_str())
+                .to_lowercase();
+            let path = cached_mp
+                .unwrap_or_else(|| {
+                    machine_path(
+                        session.app_hub_group.as_deref(),
+                        session.manager.as_deref(),
+                        &session.machine_id,
+                    )
+                })
+                .to_lowercase();
+            if !self
+                .machines
+                .iter()
+                .all(|word| path.contains(word) || machine_name.contains(word))
+            {
+                return false;
+            }
         }
         if self.pinned_only && !input.pinned(session) {
             return false;
@@ -869,43 +873,51 @@ impl Query {
         if self.errors_only && !has_error(session) {
             return false;
         }
-        let project = session
-            .repo_root
-            .as_deref()
-            .filter(|root| !root.is_empty())
-            .map(folder_name)
-            .or_else(|| session.space_name.clone().filter(|name| !name.trim().is_empty()))
-            .unwrap_or_else(|| folder_name(&session.cwd))
+        if !self.projects.is_empty() {
+            let project = session
+                .repo_root
+                .as_deref()
+                .filter(|root| !root.is_empty())
+                .map(folder_name_str)
+                .or_else(|| session.space_name.as_deref().filter(|name| !name.trim().is_empty()))
+                .unwrap_or_else(|| folder_name_str(&session.cwd))
+                .to_lowercase();
+            let cwd = session.cwd.to_lowercase();
+            if !self
+                .projects
+                .iter()
+                .all(|word| project.contains(word) || cwd.contains(word))
+            {
+                return false;
+            }
+        }
+        if !self.harnesses.is_empty() {
+            let harness = session.harness_id().to_lowercase();
+            let agent_label = session.agent_label().to_lowercase();
+            if !self
+                .harnesses
+                .iter()
+                .all(|word| harness.contains(word) || agent_label.contains(word))
+            {
+                return false;
+            }
+        }
+        if !self.models.is_empty() {
+            let model = format!(
+                "{} {}",
+                session.model.as_deref().unwrap_or(""),
+                session.launcher.as_deref().unwrap_or("")
+            )
             .to_lowercase();
-        let cwd = session.cwd.to_lowercase();
-        if !self
-            .projects
-            .iter()
-            .all(|word| project.contains(word) || cwd.contains(word))
-        {
-            return false;
+            if !self.models.iter().all(|word| model.contains(word)) {
+                return false;
+            }
         }
-        let harness = session.harness_id().to_lowercase();
-        let agent_label = session.agent_label().to_lowercase();
-        if !self
-            .harnesses
-            .iter()
-            .all(|word| harness.contains(word) || agent_label.contains(word))
-        {
-            return false;
-        }
-        let model = format!(
-            "{} {}",
-            session.model.as_deref().unwrap_or(""),
-            session.launcher.as_deref().unwrap_or("")
-        )
-        .to_lowercase();
-        if !self.models.iter().all(|word| model.contains(word)) {
-            return false;
-        }
-        let state = AgentState::from_client(session.state.as_deref(), session.status.as_deref());
-        if !self.states.is_empty() && !self.states.contains(&state.as_str().to_owned()) {
-            return false;
+        if !self.states.is_empty() {
+            let state = AgentState::from_client(session.state.as_deref(), session.status.as_deref());
+            if !self.states.iter().any(|word| word == state.as_str()) {
+                return false;
+            }
         }
         if let Some(hours) = self.since_hours {
             // iOS: `guard let updated = session.updatedAt, Date.now.timeIntervalSince(updated) <= hrs * 3600 else { return false }`.
@@ -924,21 +936,23 @@ impl Query {
         if self.words.is_empty() {
             return true;
         }
-        let agent_label = session.agent_label();
-        let prose = session
-            .last_text
-            .as_deref()
-            .unwrap_or("")
-            .lines()
-            .filter(|line| {
-                let trimmed = line.trim();
-                !trimmed.starts_with("$ ")
-                    && !trimmed.starts_with("Running ")
-                    && !trimmed.starts_with("Tool:")
-                    && !trimmed.starts_with("tool_use")
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
+        let agent_label = LazyCell::new(|| session.agent_label());
+        let prose = LazyCell::new(|| {
+            session
+                .last_text
+                .as_deref()
+                .unwrap_or("")
+                .lines()
+                .filter(|line| {
+                    let trimmed = line.trim();
+                    !trimmed.starts_with("$ ")
+                        && !trimmed.starts_with("Running ")
+                        && !trimmed.starts_with("Tool:")
+                        && !trimmed.starts_with("tool_use")
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
         let work_line = session
             .work
             .as_ref()
@@ -946,8 +960,10 @@ impl Query {
             .unwrap_or("");
         let goal = session.goal.as_ref().map_or("", |goal| goal.objective.as_str());
         let todo = session.todo.as_ref().map_or("", |todo| todo.title.as_str());
-        let fields: Vec<&str> = match input.settings.search_scope {
-            SearchScope::All => vec![
+        // Cache only fields reached by the search. Keep Unicode lowercasing and field boundaries: a word must
+        // match within one field, but different words may match different fields.
+        match input.settings.search_scope {
+            SearchScope::All => self.matches_words([
                 session.title.as_str(),
                 session.cwd.as_str(),
                 session.repo_root.as_deref().unwrap_or(""),
@@ -961,38 +977,42 @@ impl Query {
                 session.launcher.as_deref().unwrap_or(""),
                 session.start_error.as_deref().unwrap_or(""),
                 session.turn_error.as_deref().unwrap_or(""),
-            ],
-            SearchScope::Title => vec![
+            ]),
+            SearchScope::Title => self.matches_words([
                 session.title.as_str(),
                 session.space_name.as_deref().unwrap_or(""),
                 session.slot_name.as_deref().unwrap_or(""),
-            ],
-            SearchScope::Conversation => vec![
+            ]),
+            SearchScope::Conversation => self.matches_words([
                 session.title.as_str(),
                 session.asks.as_deref().unwrap_or(""),
                 goal,
                 prose.as_str(),
                 work_line,
-            ],
-            SearchScope::User => vec![
+            ]),
+            SearchScope::User => self.matches_words([
                 session.asks.as_deref().unwrap_or(""),
                 goal,
                 todo,
                 session.title.as_str(),
-            ],
-            SearchScope::Assistant => vec![prose.as_str(), work_line],
-            SearchScope::Errors => vec![
+            ]),
+            SearchScope::Assistant => self.matches_words([prose.as_str(), work_line]),
+            SearchScope::Errors => self.matches_words([
                 session.start_error.as_deref().unwrap_or(""),
                 session.turn_error.as_deref().unwrap_or(""),
                 session.failure_reason.as_deref().unwrap_or(""),
                 session.attention_reason.as_deref().unwrap_or(""),
                 work_line,
                 session.title.as_str(),
-            ],
-        };
+            ]),
+        }
+    }
+
+    fn matches_words<const N: usize>(&self, fields: [&str; N]) -> bool {
+        let folded = fields.map(|field| LazyCell::new(move || field.to_lowercase()));
         self.words
             .iter()
-            .all(|word| fields.iter().any(|field| field.to_lowercase().contains(word)))
+            .all(|word| folded.iter().any(|field| field.contains(word)))
     }
 }
 

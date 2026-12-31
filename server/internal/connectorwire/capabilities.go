@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 )
 
 // The connector's optional capabilities beyond those of connector.go, each declared in its Manifest
@@ -97,6 +98,13 @@ var ErrCannotReply = errors.New("this item cannot be replied to through its conn
 // over, why. Nothing is deleted: the hub files them as done (read).
 type InboxSettler interface {
 	Settle(ctx context.Context, threads []string) map[string]string
+}
+
+// InboxSuccessor is the host's side of the extension that may collect a built-in connector's Inbox in its place.
+type InboxSuccessor interface {
+	capabilitywire.Successor
+	// Source is the running program's Inbox, nil while there is none, and a channel that closes when it is another one.
+	Source() (source Connector, replaced <-chan struct{})
 }
 
 // TrustedInboxSource is an in-process marker by a built-in connector that its verified cards and hand-offs may carry

@@ -173,6 +173,25 @@ func (c *Collector) SignedOut() {
 	c.inboxLogin++
 }
 
+// Forget drops what was read and how far, and keeps the settings: the store has it, or another side of a handover goes on
+// from it. The next poll begins with what the store has then.
+func (c *Collector) Forget() {
+	c.SignedOut()
+	c.inboxMu.Lock()
+	c.inboxThings, c.inboxVisibleThings, c.inboxSeen, c.inboxSeenOrder, c.inboxTopics = nil, nil, nil, nil, nil
+	c.inboxState, c.inboxStateLoaded, c.inboxPendingMove, c.inboxDirectOffset = persistedInboxState{}, false, false, 0
+	c.inboxMu.Unlock()
+	c.ensureDocuments()
+	c.docs.forget()
+}
+
+// Excluded says whether the visibility controls leave out a thing's chat, for things another collector read.
+func (c *Collector) Excluded(thing wire.ConnectorInboxThing) bool {
+	c.inboxMu.Lock()
+	defer c.inboxMu.Unlock()
+	return c.replyThingExcludedLocked(thing)
+}
+
 // Known are the running collection's chat threads. There are none while another source has the Inbox or nobody is signed
 // in: what is left then is of the past, and proves nothing about a message.
 func (c *Collector) Known() map[string]larkwire.KnownThing {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/syncsucc"
@@ -17,9 +18,7 @@ import (
 func TestReservedChannelClaimGoesThroughRegistry(t *testing.T) {
 	store := openStore(t)
 	reg := extension.NewRegistry(t.TempDir(), store, plain{}, 202612280000)
-	rule := syncsucc.NewRule("lark",
-		map[string]string{"channel": channel.Feishu},
-		map[string]string{"channel": "lark.bot"})
+	rule := syncsucc.NewRule(capabilitywire.SuccessorDecl{Capability: "lark.bot", Point: "channel", ExtensionID: "lark", ContributionID: channel.Feishu})
 	reg.Reserve("channel", channel.Reserved...)
 	reg.HostClaim = rule.HostClaim(nil)
 

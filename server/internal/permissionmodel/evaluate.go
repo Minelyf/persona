@@ -106,11 +106,25 @@ func evaluateTracks(desc ActionDescriptor, policy Policy, target TargetInfo, pol
 	bestTrack := CapabilityTrack("")
 	has := false
 	consider := func(track CapabilityTrack, v verdict, preferTie bool) {
-		if !has || outcomeRank(v.outcome) > outcomeRank(best.outcome) ||
-			(preferTie && outcomeRank(v.outcome) == outcomeRank(best.outcome)) {
+		if !has || outcomeRank(v.outcome) > outcomeRank(best.outcome) {
 			best = v
 			bestTrack = track
 			has = true
+			return
+		}
+		if outcomeRank(v.outcome) == outcomeRank(best.outcome) {
+			// StepUpRequired is a per-result flag, so a tie on outcome rank keeps any
+			// step-up demanded by either verdict instead of letting the first one win.
+			combinedStepUp := best.stepUp || v.stepUp
+			switch {
+			case preferTie:
+				best = v
+				bestTrack = track
+			case v.stepUp && !best.stepUp:
+				best = v
+				bestTrack = track
+			}
+			best.stepUp = combinedStepUp
 		}
 	}
 	if tracks[TrackWorkspaceDevice] {

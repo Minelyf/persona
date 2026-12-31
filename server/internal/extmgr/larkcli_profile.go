@@ -315,6 +315,7 @@ func (h *Manager) newLarkCLIConnector(profile string) cliport.Connector {
 		}
 	}
 	lc.SetStateStore(h.store)
+	lc.SetInboxSuccessor(h.successorRule().InboxSuccessor(cliwire.ConnectorID, h.successorRuntime(), &h.feeds))
 	lc.SetInboxSource(h.cfg.Lark.Prefer, func(ctx context.Context) bool {
 		gateway := h.connectors.Get(connector.Lark)
 		if gateway == nil {

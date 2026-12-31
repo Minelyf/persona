@@ -19,9 +19,7 @@ import (
 func TestMayRegisterRequiresSavedPluginAndLocalInstall(t *testing.T) {
 	store := openStore(t)
 	reg := extension.NewRegistry(t.TempDir(), store, plain{}, 202612280000)
-	rule := syncsucc.NewRule("lark",
-		map[string]string{"channel": channel.Feishu},
-		map[string]string{"channel": "lark.bot"})
+	rule := syncsucc.NewRule(capabilitywire.SuccessorDecl{Capability: "lark.bot", Point: "channel", ExtensionID: "lark", ContributionID: channel.Feishu})
 
 	manifest := `{"manifest_version":1,"id":"lark","name":"Lark","version":"0.1.0",
 "engines":{"extension_protocol":1},

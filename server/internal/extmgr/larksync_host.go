@@ -8,6 +8,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
+	"github.com/nwverse/persona/server/internal/cliport"
+	"github.com/nwverse/persona/server/internal/cliwire"
+	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -186,12 +190,12 @@ func (a larkSyncHost) SyncSuccessor(context.Context) (larksyncwire.SyncSuccessor
 	if !ok || !botport.Available(a.h.modules()) || a.h.extensions == nil {
 		return nil, larksyncwire.ErrNoSuccessor
 	}
-	return syncsucc.NewWire(&syncRuntime{h: a.h}, string(decl.ExtensionID), larksyncwire.ErrNoSuccessor), nil
+	return syncsucc.NewWire(a.h.successorRuntime(), string(decl.ExtensionID), larksyncwire.ErrNoSuccessor), nil
 }
 
 // successorRule is the rule for what the module declares; without a declaration it matches nothing.
 func (h *Manager) successorRule() syncsucc.Rule {
-	return syncsucc.NewRuleFromDeclarations(botport.SuccessorDeclarations())
+	return syncsucc.NewRule(botport.SuccessorDeclarations()...)
 }
 
 // SwitchLock keeps packages as they are while a capability changes hands.
@@ -203,51 +207,32 @@ func (a larkSyncHost) SwitchLock() func() {
 	return a.h.extensions.packageMu.Unlock
 }
 
-// syncRuntime adapts the Manager to the successor runtime port.
-type syncRuntime struct{ h *Manager }
-
-func (r *syncRuntime) Record(_ context.Context, id string) (extension.Record, bool) {
-	if r.h.extensions == nil || r.h.extensions.reg == nil {
-		return extension.Record{}, false
+// SwitchInbox makes to the collector of the lark-cli Inbox. Like SwitchBot, nothing calls it before the extension is
+// registered.
+func (h *Manager) SwitchInbox(ctx context.Context, to capabilitywire.Owner) error {
+	if h.extensions == nil || h.isMember() {
+		return capabilitywire.ErrNoSuccessor
 	}
-	p := r.h.extensions.reg.SnapshotExact(id)
-	if p == nil {
-		return extension.Record{}, false
+	defer larkSyncHost{h}.SwitchLock()()
+	c, ok := h.connectors.Get(cliwire.ConnectorID).(cliport.Connector)
+	if !ok {
+		return capabilitywire.ErrNoSuccessor
 	}
-	return p.Record, true
+	return c.SwitchInbox(ctx, to)
 }
 
-func (r *syncRuntime) Proc(id string) *host.Proc {
-	hp := r.h.extensions.get(id)
-	if hp == nil {
-		return nil
-	}
-	return hp.proc
-}
-
-func (r *syncRuntime) Apply(ctx context.Context, id string) error {
-	r.h.extensions.apply(ctx, id)
-	return nil
-}
-
-// StopRuntime removes the extension's connectors through the gated removal and stops its process, matching applyRuntime's
-// teardown. The connector gate leaves the hub's own connector in place before handover.
-func (r *syncRuntime) StopRuntime(_ context.Context, id string) error {
-	if hp := r.h.extensions.runtimeAt(id); hp != nil {
-		for _, c := range hp.conns {
-			r.h.removeExtensionConnector(c.ID())
-		}
-		hp.stop()
-	}
-	return nil
-}
-
-func (r *syncRuntime) Backend() syncsucc.Backend {
-	b, _ := r.h.opts.Store.(syncsucc.Backend)
-	return b
-}
-
-func (r *syncRuntime) VerifyToken(ctx context.Context) error {
-	_, err := r.h.testBotTokenSource(ctx)
-	return err
+// successorRuntime is the manager's normal way to run and stop an extension, as a handover uses it.
+func (h *Manager) successorRuntime() syncsucc.Runtime {
+	return syncsucc.NewPrograms(h.opts.Store,
+		func() *extension.Registry { return h.extensions.reg },
+		func(id string) (*host.Proc, []*proc.Conn, func()) {
+			hp := h.extensions.get(id)
+			if hp == nil {
+				return nil, nil, nil
+			}
+			return hp.proc, hp.conns, hp.stop
+		},
+		func(ctx context.Context, id string) { h.extensions.apply(ctx, id) },
+		h.removeExtensionConnector, // its gate leaves the hub's own connector in place before the handover
+		func(ctx context.Context) error { _, err := h.testBotTokenSource(ctx); return err })
 }

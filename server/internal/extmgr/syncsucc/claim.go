@@ -13,62 +13,98 @@ import (
 )
 
 // Rule is the generic declaration and owner rule for the one verified extension that may take
-// over a capability and the reserved hub contributions that come with it. The composition root
+// over capabilities and the reserved hub contributions that come with them. The composition root
 // supplies the extension id and the reserved contribution ids; this package never names a
-// platform id. The same rule serves the user sync connector and the bot channel.
+// platform id. The same rule serves the connectors and the bot channel.
 type Rule struct {
-	extID string
-	// contribution maps an extension point ("connectors", "channel") to the reserved hub id.
-	contribution map[string]string
-	// capability maps an extension point to the capability whose saved owner governs it.
-	capability map[string]string
+	decls []capabilitywire.SuccessorDecl
 }
 
-// NewRule builds the rule for extID and the reserved ids its capabilities may claim.
-func NewRule(extID string, contributions map[string]string, capabilities map[string]string) Rule {
-	ids := make(map[string]string, len(contributions))
-	for point, id := range contributions {
-		ids[point] = id
-	}
-	caps := make(map[string]string, len(capabilities))
-	for point, capability := range capabilities {
-		caps[point] = capability
-	}
-	return Rule{extID: extID, contribution: ids, capability: caps}
-}
+// NewRule builds the rule from the composition root's declarations. It reads no platform ids itself.
+func NewRule(decls ...capabilitywire.SuccessorDecl) Rule { return Rule{decls: decls} }
 
-// NewRuleFromDeclarations builds the rule from the composition root's declarations. It reads no
-// platform ids itself.
-func NewRuleFromDeclarations(decls []capabilitywire.SuccessorDecl) Rule {
-	ids := make(map[string]string, len(decls))
-	caps := make(map[string]string, len(decls))
-	extID := ""
-	for _, decl := range decls {
-		if extID == "" {
-			extID = string(decl.ExtensionID)
+func (r Rule) declared(point, id string) (capabilitywire.SuccessorDecl, bool) {
+	for _, d := range r.decls {
+		if d.Point == point && string(d.ContributionID) == id && id != "" {
+			return d, true
 		}
-		ids[decl.Point] = string(decl.ContributionID)
-		caps[decl.Point] = decl.Capability
 	}
-	return NewRule(extID, ids, caps)
+	return capabilitywire.SuccessorDecl{}, false
 }
 
-// CapabilityFor reports the capability whose owner governs a reserved contribution at point.
+// only is the one declaration at a point that has a single reserved contribution, as the channel's.
+func (r Rule) only(point string) (out capabilitywire.SuccessorDecl, ok bool) {
+	for _, d := range r.decls {
+		if d.Point == point && d.ContributionID != "" {
+			if ok {
+				return capabilitywire.SuccessorDecl{}, false
+			}
+			out, ok = d, true
+		}
+	}
+	return out, ok
+}
+
+// CapabilityFor reports the capability whose owner governs the one reserved contribution at point.
 func (r Rule) CapabilityFor(point string) (string, bool) {
-	c, ok := r.capability[point]
-	return c, ok && c != ""
+	d, ok := r.only(point)
+	return d.Capability, ok && d.Capability != ""
 }
 
-// IDFor reports the reserved contribution id the rule owns at point, if any.
+// IDFor reports the one reserved contribution id at point, if any.
 func (r Rule) IDFor(point string) (string, bool) {
-	id, ok := r.contribution[point]
-	return id, ok && id != ""
+	d, ok := r.only(point)
+	return string(d.ContributionID), ok
 }
 
-// Matches reports whether id is the reserved contribution of point.
+// IDs are the reserved contribution ids at point.
+func (r Rule) IDs(point string) (out []string) {
+	for _, d := range r.decls {
+		if d.Point == point && d.ContributionID != "" {
+			out = append(out, string(d.ContributionID))
+		}
+	}
+	return out
+}
+
+// Matches reports whether id is a reserved contribution of point.
 func (r Rule) Matches(point, id string) bool {
-	reserved, ok := r.IDFor(point)
-	return ok && id == reserved
+	_, ok := r.declared(point, id)
+	return ok
+}
+
+// Feeds reports the hub connector that hands on what the reserved connector id gives it.
+func (r Rule) Feeds(id string) (string, bool) {
+	d, ok := r.declared("connectors", id)
+	return string(d.Feeds), ok && d.Feeds != ""
+}
+
+// FeedsInbox reports whether every Inbox connector of package m only feeds a hub connector, and m is the declared
+// successor from a verified source. The hub connector then brings the sorting rules and the sorting that an Inbox
+// extension has to come with (docs/extensions/lark-migration.md "The Inbox in the extension").
+func (r Rule) FeedsInbox(m *extension.Manifest, source extension.Source, official bool) bool {
+	inbox, _ := extension.InboxConnectors(m)
+	for _, id := range inbox {
+		if _, feeds := r.Feeds(id); !feeds || !r.Claim("connectors", id, m, source, official) {
+			return false
+		}
+	}
+	return len(inbox) > 0
+}
+
+// InstalledFeedsInbox is FeedsInbox for an installed package, from the source its record has.
+func (r Rule) InstalledFeedsInbox(rec extension.Record, m *extension.Manifest) bool {
+	source, official := provenanceHere(rec)
+	return r.FeedsInbox(m, source, official)
+}
+
+// provenanceHere is the provenance of the program that actually runs on this host. An attached program is not the signed
+// local package even though its market origin and signature are still on the record.
+func provenanceHere(rec extension.Record) (extension.Source, bool) {
+	if rec.Remote != nil {
+		return extension.Source{}, false
+	}
+	return extension.ProvenanceOf(&extension.Extension{Record: rec})
 }
 
 // Claim reports whether package m, from source with the market's verifiedOfficial signature, may
@@ -77,10 +113,8 @@ func (r Rule) Matches(point, id string) bool {
 // same-id package from a local directory, upload, remote socket, HTTPS download or a private
 // market stays refused.
 func (r Rule) Claim(point, id string, m *extension.Manifest, source extension.Source, official bool) bool {
-	if !r.Matches(point, id) || m == nil || !VerifiedSource(source, official) {
-		return false
-	}
-	return m.ID == r.extID
+	d, ok := r.declared(point, id)
+	return ok && m != nil && VerifiedSource(source, official) && m.ID == string(d.ExtensionID)
 }
 
 // VerifiedSource is the provenance rule for a successor package. The manifest id and the
@@ -130,25 +164,26 @@ func (r Rule) Switch(ctx context.Context, store any, point string, held capabili
 	st, ok := store.(interface {
 		ChangeCapabilityOwner(context.Context, string, capabilitywire.Tenure, capabilitywire.Owner, capabilitywire.SuccessorID, func(pgx.Tx) error) (capabilitywire.Tenure, error)
 	})
-	capability, declared := r.CapabilityFor(point)
+	decl, declared := r.only(point)
 	if !ok || !declared {
 		return held, capabilitywire.ErrNotOwner
 	}
 	var extension capabilitywire.SuccessorID
 	if to == capabilitywire.OwnerExtension {
-		extension = capabilitywire.SuccessorID(r.extID)
+		extension = decl.ExtensionID
 	}
-	return st.ChangeCapabilityOwner(ctx, capability, held, to, extension, func(pgx.Tx) error { return nil })
+	return st.ChangeCapabilityOwner(ctx, decl.Capability, held, to, extension, func(pgx.Tx) error { return nil })
 }
 
 // Owns reports whether extID may currently serve the reserved contribution id at point under the
 // saved owner and the verified registry package. Ordinary (non-reserved) ids always pass. An owner
 // that cannot be read is an error, not a no: the caller decides whether to ask again or do without.
 func Owns(ctx context.Context, store any, rule Rule, point, id, extID string, reg *extension.Registry) (bool, error) {
-	if !rule.Matches(point, id) {
+	decl, reserved := rule.declared(point, id)
+	if !reserved {
 		return true, nil
 	}
-	tenure, err := rule.Holder(ctx, store, point)
+	tenure, err := SavedOwner(ctx, store, decl.Capability)
 	if err != nil {
 		return false, err
 	}
@@ -157,22 +192,38 @@ func Owns(ctx context.Context, store any, rule Rule, point, id, extID string, re
 
 // MayRegister decides whether the contribution may be added right now: ordinary ids follow the
 // ordinary rules; the reserved successor contribution is added only when the saved tenure names
-// this exact extension as its owner and its local, verified package is installed. A record that
-// only attaches an external program (Record.Remote set) is never the host-managed successor.
+// this exact extension as its owner and its local, verified package is installed, and never when
+// it feeds a hub connector that stays. A record that only attaches an external program
+// (Record.Remote set) is never the host-managed successor.
 func (r Rule) MayRegister(point, id, extID string, held capabilitywire.Tenure, reg *extension.Registry) bool {
-	if !r.Matches(point, id) {
+	decl, reserved := r.declared(point, id)
+	if !reserved {
 		return true
 	}
-	if extID != r.extID || held.Owner != capabilitywire.OwnerExtension ||
-		held.Extension != capabilitywire.SuccessorID(extID) || reg == nil {
+	if decl.Feeds != "" || held.Extension != capabilitywire.SuccessorID(extID) {
+		return false
+	}
+	return ExtensionProvides(string(held.Owner), extID == string(decl.ExtensionID), installedHere(extID, reg))
+}
+
+// MayFeed says whether extID's own connector id is the declared one that feeds a hub connector, from the local, verified
+// package. Who has the capability is the hub connector's question: it asks at every read.
+func (r Rule) MayFeed(id, extID string, reg *extension.Registry) bool {
+	decl, ok := r.declared("connectors", id)
+	return ok && decl.Feeds != "" && extID == string(decl.ExtensionID) && installedHere(extID, reg)
+}
+
+// installedHere says whether extID's installed package is verified and runs under this host.
+func installedHere(extID string, reg *extension.Registry) bool {
+	if reg == nil {
 		return false
 	}
 	p := reg.SnapshotExact(extID)
-	if p == nil || p.Record.Remote != nil {
+	if p == nil {
 		return false
 	}
-	source, official := extension.ProvenanceOf(p)
-	return ExtensionProvides(string(held.Owner), true, VerifiedSource(source, official))
+	source, official := provenanceHere(p.Record)
+	return VerifiedSource(source, official)
 }
 
 // ExtensionProvides is the one owner rule for a successor contribution: the extension side

@@ -601,3 +601,99 @@ func TestRapidAssertAllRegistered(t *testing.T) {
 		}
 	})
 }
+
+func stepUpAtomicDescriptors(desc permissionmodel.ActionDescriptor) []permissionmodel.ActionDescriptor {
+	tracks := map[permissionmodel.CapabilityTrack]bool{}
+	for _, track := range desc.Tracks {
+		tracks[track] = true
+	}
+	var atomic []permissionmodel.ActionDescriptor
+	if tracks[permissionmodel.TrackOutwardPersonal] {
+		var subs []permissionmodel.SubDomain
+		for _, sub := range desc.SubDomains {
+			if sub == permissionmodel.SubMoneySpending || sub == permissionmodel.SubHealthPrivacy || sub == permissionmodel.SubSpeakingAsOwner {
+				subs = append(subs, sub)
+			}
+		}
+		if len(subs) == 0 {
+			subs = []permissionmodel.SubDomain{
+				permissionmodel.SubMoneySpending, permissionmodel.SubHealthPrivacy, permissionmodel.SubSpeakingAsOwner,
+			}
+		}
+		for _, sub := range subs {
+			atomic = append(atomic, permissionmodel.ActionDescriptor{
+				Name:            desc.Name + "_atomic_outward_" + string(sub),
+				Tracks:          []permissionmodel.CapabilityTrack{permissionmodel.TrackOutwardPersonal},
+				SubDomains:      []permissionmodel.SubDomain{sub},
+				SideEffect:      permissionmodel.SideEffectRead,
+				TargetKind:      permissionmodel.TargetKindGeneric,
+				TargetExtractor: desc.TargetExtractor,
+			})
+		}
+	}
+	// Without a declared credentials track a policy mutation evaluates only
+	// policy_settings_mutation, which never demands a step-up.
+	if tracks[permissionmodel.TrackCredentialsSovereignty] {
+		var subs []permissionmodel.SubDomain
+		for _, sub := range desc.SubDomains {
+			if sub == permissionmodel.SubPasswordsLogin || sub == permissionmodel.SubSecondFactor ||
+				sub == permissionmodel.SubDevicePhysicalLock || sub == permissionmodel.SubPolicySettingsMutation {
+				subs = append(subs, sub)
+			}
+		}
+		if len(subs) == 0 {
+			subs = []permissionmodel.SubDomain{
+				permissionmodel.SubPasswordsLogin, permissionmodel.SubSecondFactor,
+				permissionmodel.SubDevicePhysicalLock, permissionmodel.SubPolicySettingsMutation,
+			}
+		}
+		for _, sub := range subs {
+			if sub == permissionmodel.SubPolicySettingsMutation {
+				continue
+			}
+			atomic = append(atomic, permissionmodel.ActionDescriptor{
+				Name:            desc.Name + "_atomic_credential_" + string(sub),
+				Tracks:          []permissionmodel.CapabilityTrack{permissionmodel.TrackCredentialsSovereignty},
+				SubDomains:      []permissionmodel.SubDomain{sub},
+				SideEffect:      permissionmodel.SideEffectRead,
+				TargetKind:      permissionmodel.TargetKindCredential,
+				TargetExtractor: desc.TargetExtractor,
+			})
+		}
+	}
+	return atomic
+}
+
+func TestRapidTieStepUpPreservedAtWinningRank(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		policy := genPolicy(t)
+		desc := genDescriptor(t)
+		atomics := stepUpAtomicDescriptors(desc)
+		descriptors := append([]permissionmodel.ActionDescriptor{desc}, atomics...)
+		registry := mustRegistry(t, descriptors...)
+		req := genRequest(t, desc.Name)
+		ownerReq := req
+		ownerReq.Trigger = permissionmodel.TriggerContext{Source: permissionmodel.TriggerOwnerDirect}
+		ownerReq.InheritedCeiling = ""
+		ownerRes := permissionmodel.Evaluate(ownerReq, policy, registry)
+		winningRank := testRank(ownerRes.Outcome)
+		stepUpAtWinningRank := false
+		for _, atomic := range atomics {
+			atomicReq := ownerReq
+			atomicReq.Action = atomic.Name
+			atomicRes := permissionmodel.Evaluate(atomicReq, policy, registry)
+			if atomicRes.StepUpRequired && testRank(atomicRes.Outcome) == winningRank {
+				stepUpAtWinningRank = true
+			}
+		}
+		res := permissionmodel.Evaluate(req, policy, registry)
+		expectedStepUp := stepUpAtWinningRank && testRank(res.Outcome) == winningRank
+		if res.StepUpRequired != expectedStepUp {
+			t.Fatalf("StepUpRequired = %v, want %v (winningRank=%d outcome=%q stepUpAtWinningRank=%v desc=%+v req=%+v ownerRes=%+v)",
+				res.StepUpRequired, expectedStepUp, winningRank, res.Outcome, stepUpAtWinningRank, desc, req, ownerRes)
+		}
+		if stepUpAtWinningRank && testRank(res.Outcome) == winningRank && !res.StepUpRequired {
+			t.Fatalf("compound tie dropped step-up at winning rank %d: desc=%+v req=%+v res=%+v", winningRank, desc, req, res)
+		}
+	})
+}

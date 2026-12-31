@@ -48,6 +48,17 @@ func (s *Successor) VerifyToken(ctx context.Context) (string, error) {
 	return rec.ID, s.rt.VerifyToken(ctx)
 }
 
+// Ready answers the public id of the verified extension once its program is up, for a capability that needs no token.
+func (s *Successor) Ready(ctx context.Context) (string, error) {
+	rec, ok := s.rt.Record(ctx, s.extID)
+	if !ok || !s.verified(rec) {
+		return "", s.missing
+	}
+	release, err := s.up(ctx)
+	release()
+	return rec.ID, err
+}
+
 // Stop ends the extension process and gives its connector back through the manager's teardown. The storage handle
 // is then bound to a host run so the hub can copy into the extension's records.
 func (s *Successor) Stop(ctx context.Context) (*Handle, error) {
@@ -68,17 +79,24 @@ func (s *Successor) Start(ctx context.Context) (*Handle, error) {
 	if err := s.rt.Apply(ctx, s.extID); err != nil {
 		return nil, err
 	}
-	proc := s.rt.Proc(s.extID)
-	if proc == nil {
-		return nil, s.missing
-	}
-	defer proc.Hold()()
-	wait, cancel := context.WithTimeout(ctx, host.ReadyWithin)
-	defer cancel()
-	if err := proc.Wait(wait); err != nil {
+	release, err := s.up(ctx)
+	defer release() // not before the run is read: a program that nothing holds may end at once
+	if err != nil {
 		return nil, err
 	}
 	return s.Records(ctx)
+}
+
+// up waits until the program is ready, and starts it when nothing else does. It runs at least until release.
+func (s *Successor) up(ctx context.Context) (release func(), err error) {
+	proc := s.rt.Proc(s.extID)
+	if proc == nil {
+		return func() {}, s.missing
+	}
+	release = proc.Hold()
+	wait, cancel := context.WithTimeout(ctx, host.ReadyWithin)
+	defer cancel()
+	return release, proc.Wait(wait)
 }
 
 // Records is the storage beside the running process.
@@ -104,6 +122,6 @@ func (s *Successor) verified(rec extension.Record) bool {
 	if rec.ID != s.extID {
 		return false
 	}
-	source, official := extension.ProvenanceOf(&extension.Extension{Record: rec})
+	source, official := provenanceHere(rec)
 	return VerifiedSource(source, official)
 }

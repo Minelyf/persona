@@ -4,6 +4,8 @@
 //! user-picture placement and the turn boundaries: ordinary and queued messages, and the wake of an idle agent, which
 //! starts a turn of its own (#9140). Times are caller-supplied item timestamps; no clock or IO is read.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -61,25 +63,14 @@ fn compaction_notice(item: &Item, text: &str) -> bool {
     item.kind == "notice" && item.task.is_none() && item.wake != Some(true) && item.text.as_deref() == Some(text)
 }
 
-/// Fold the boundary, its summary and any immediately following idle note before constructing rows. These are one
-/// inspectable compaction step on Apple, not separate notices in the exchange's work.
-fn compactions(items: &[Item]) -> Vec<Item> {
-    let mut out: Vec<Item> = Vec::with_capacity(items.len());
-    let mut open: Option<usize> = None;
-    for item in items {
+/// Only the boundary row participates in turn grouping. Apple also collects the folded notes for display, but
+/// neither their text nor the synthesized trigger is read by this projection. Keep the original items borrowed.
+fn compactions(items: &mut Vec<&Item>) {
+    let mut open = false;
+    items.retain(|item| {
         if item.compact.is_some() || compaction_notice(item, COMPACTED_TEXT) {
-            let mut boundary = item.clone();
-            let compact = boundary.compact.get_or_insert(Compaction {
-                trigger: None,
-                notes: None,
-            });
-            compact
-                .notes
-                .get_or_insert_with(Vec::new)
-                .push(item.text.clone().unwrap_or_else(|| COMPACTED_TEXT.to_owned()));
-            out.push(boundary);
-            open = Some(out.len() - 1);
-            continue;
+            open = true;
+            return true;
         }
         let continued = compaction_notice(item, CONTINUED_TEXT);
         let idle = item.kind == "notice"
@@ -87,33 +78,13 @@ fn compactions(items: &[Item]) -> Vec<Item> {
                 .text
                 .as_deref()
                 .is_some_and(|text| text.starts_with("Compacted while idle"));
-        if continued || idle {
-            if let Some(index) = open {
-                let compact = out[index].compact.as_mut().expect("open compaction");
-                compact
-                    .notes
-                    .get_or_insert_with(Vec::new)
-                    .push(item.text.clone().unwrap_or_default());
-                if idle {
-                    compact.trigger = Some("idle".to_owned());
-                }
-                continue;
-            }
-            if continued {
-                let mut boundary = item.clone();
-                boundary.compact = Some(Compaction {
-                    trigger: None,
-                    notes: Some(vec![item.text.clone().unwrap_or_else(|| CONTINUED_TEXT.to_owned())]),
-                });
-                out.push(boundary);
-                open = Some(out.len() - 1);
-                continue;
-            }
+        if open && (continued || idle) {
+            return false;
         }
-        open = None;
-        out.push(item.clone());
-    }
-    out
+        // A standalone continuation opens a boundary too, but an idle note by itself does not.
+        open = continued;
+        true
+    });
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -347,7 +318,6 @@ impl Row {
 }
 
 fn row(item: &Item) -> Option<Row> {
-    let timestamp = || item.ts.as_deref().and_then(utc_timestamp);
     let kind = match item.kind.as_str() {
         "text" if item.role == "user" => Kind::User,
         "text" => Kind::Assistant,
@@ -357,6 +327,7 @@ fn row(item: &Item) -> Option<Row> {
         "recap" => Kind::Recap,
         _ => return None,
     };
+    let timestamp = item.ts.as_deref().and_then(utc_timestamp);
     Some(Row {
         id: item.id.clone(),
         kind,
@@ -367,8 +338,8 @@ fn row(item: &Item) -> Option<Row> {
         wake: item.wake == Some(true),
         refusal: item.model_refusal.is_some(),
         interrupt: item.task.is_none() && item.text.as_deref().is_some_and(|text| text.contains("中断")), // i18n-ignore: hub notice
-        start: timestamp(),
-        end: timestamp(),
+        start: timestamp,
+        end: timestamp,
         tools: 0,
         thoughts: 0,
     })
@@ -376,30 +347,36 @@ fn row(item: &Item) -> Option<Row> {
 
 fn rows(items: &[Item]) -> Vec<Row> {
     let mut ordered = Vec::with_capacity(items.len());
-    let mut pictures = Vec::new();
+    let mut pictures: Vec<&Item> = Vec::new();
     for item in items {
         let picture = item.kind == "image" && item.role == "user" && item.tool_use_id.is_none();
         if picture {
-            if pictures.first().is_some_and(|first: &Item| first.seq != item.seq) {
+            if pictures.first().is_some_and(|first| first.seq != item.seq) {
                 ordered.append(&mut pictures);
             }
-            pictures.push(item.clone());
-            continue;
-        }
-        if let Some(first) = pictures.first() {
-            if item.kind == "text" && item.role == "user" && item.seq == first.seq {
-                ordered.push(item.clone());
-                ordered.append(&mut pictures);
-            } else {
-                ordered.append(&mut pictures);
-                ordered.push(item.clone());
-            }
+            pictures.push(item);
+        } else if item.kind == "text"
+            && item.role == "user"
+            && pictures.first().is_some_and(|first| first.seq == item.seq)
+        {
+            ordered.push(item);
+            ordered.append(&mut pictures);
         } else {
-            ordered.push(item.clone());
+            ordered.append(&mut pictures);
+            ordered.push(item);
         }
     }
     ordered.extend(pictures);
-    let ordered = compactions(&ordered);
+    compactions(&mut ordered);
+    // Index the visible prefix, after the frozen cut. The last matching result wins even when it has no timestamp.
+    let mut results = HashMap::new();
+    for item in &ordered {
+        if item.kind == "tool_result"
+            && let Some(id) = item.tool_use_id.as_deref()
+        {
+            results.insert(id, item.ts.as_deref());
+        }
+    }
     let mut rows = Vec::new();
     let mut tools: Vec<Row> = Vec::new();
     let mut thinking: Vec<Row> = Vec::new();
@@ -432,19 +409,16 @@ fn rows(items: &[Item]) -> Vec<Row> {
         });
         tools.clear();
     };
-    for item in &ordered {
+    for item in ordered {
         match item.kind.as_str() {
             "tool_use" => {
                 flush_thoughts(&mut rows, &mut tools, &mut thinking);
                 let timestamp = item.ts.as_deref().and_then(utc_timestamp);
-                let result_end = ordered
-                    .iter()
-                    .rfind(|other| {
-                        other.kind == "tool_result"
-                            && other.tool_use_id.is_some()
-                            && other.tool_use_id == item.tool_use_id
-                    })
-                    .and_then(|result| result.ts.as_deref().and_then(utc_timestamp));
+                let result_end = item
+                    .tool_use_id
+                    .as_deref()
+                    .and_then(|id| results.get(id).copied().flatten())
+                    .and_then(utc_timestamp);
                 tools.push(Row {
                     id: item.id.clone(),
                     kind: Kind::Tool,
@@ -492,7 +466,7 @@ fn rows(items: &[Item]) -> Vec<Row> {
                 if item.task.as_ref().is_some_and(|task| task.kind == "agent") && item.wake == Some(true) {
                     flush_thoughts(&mut rows, &mut tools, &mut thinking);
                     flush_run(&mut rows, &mut tools);
-                    let timestamp = || item.ts.as_deref().and_then(utc_timestamp);
+                    let timestamp = item.ts.as_deref().and_then(utc_timestamp);
                     rows.push(Row {
                         id: item.id.clone(),
                         kind: Kind::Notice,
@@ -502,8 +476,8 @@ fn rows(items: &[Item]) -> Vec<Row> {
                         wake: true,
                         refusal: false,
                         interrupt: false,
-                        start: timestamp(),
-                        end: timestamp(),
+                        start: timestamp,
+                        end: timestamp,
                         tools: 0,
                         thoughts: 0,
                     });

@@ -243,6 +243,15 @@ func (d *documentInbox) setOptions(o documentOptions) {
 	}
 }
 
+// forget drops what was read of the documents. A round under way ends without keeping anything (gen).
+func (d *documentInbox) forget() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gen++
+	d.docs, d.things, d.warnings = map[string]*watchedDocument{}, map[string]wire.ConnectorInboxThing{}, map[string]string{}
+	d.owned, d.ownedAt, d.missingScopes = nil, time.Time{}, nil
+}
+
 func (d *documentInbox) warning(lang string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()

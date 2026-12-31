@@ -31,6 +31,8 @@ type Delivery struct {
 	result     *result
 	notice     string
 	observedAt time.Time
+
+	progressNotes *bool
 }
 
 type checkpoint struct {
@@ -112,6 +114,9 @@ func (d *Delivery) Tell(text string) {
 
 // TellOnly has the owner told text alone once the message is delivered.
 func (d *Delivery) TellOnly(text string) { d.notice = text }
+
+// SetProgressNotes stages the preference for the same commit as the command receipt.
+func (d *Delivery) SetProgressNotes(on bool) { d.progressNotes = &on }
 
 // checkpointAt saves c, and values with it, for a message at generation of its thread: from owner from alone, unless nil.
 // The book's lock is held.
@@ -341,7 +346,7 @@ func (b *Book) commit(ctx context.Context, r channelpace.Binding, d *Delivery, t
 	starts := turn != nil && turn.Start != nil && !turn.Start.Main
 	delivered := d.result.state == assistantwire.ChannelDelivered && d.result.run != nil
 	saveTarget := !r.IsThread() && starts && !turn.TransientTarget
-	if saveTarget && delivered {
+	if saveTarget && delivered || d.progressNotes != nil {
 		b.routing.Lock()
 		defer b.routing.Unlock()
 	}
@@ -368,6 +373,18 @@ func (b *Book) commit(ctx context.Context, r channelpace.Binding, d *Delivery, t
 	}
 	write, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if next.State == assistantwire.ChannelDelivered && d.progressNotes != nil {
+		p := b.prefsOfLocked(r.Channel())
+		p.ProgressNotes = *d.progressNotes
+		all := b.prefsWithLocked(r.Channel(), p)
+		ack, err := d.write(write, next, map[string]any{Key: all}, nil)
+		if err == nil {
+			b.prefs = all
+		} else if !ack {
+			b.loaded = false
+		}
+		return nil, nil, err
+	}
 	if next.State != assistantwire.ChannelDelivered || d.result.run == nil {
 		_, err := d.write(write, next, nil, nil)
 		return nil, nil, err

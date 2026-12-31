@@ -40,6 +40,8 @@ type Connector struct {
 
 	mu      sync.Mutex
 	pending *adapter.LoginProcess
+
+	owner succession // who collects (inbox_owner.go)
 }
 
 // New creates the built-in connector from the configured CLI runner.
@@ -48,7 +50,8 @@ func New(cfg adapter.Config) *Connector {
 }
 
 func newConnector(runner *adapter.Runner, now func() time.Time, cfg adapter.Config) *Connector {
-	c := &Connector{runner: runner, now: now, profile: cfg.Profile}
+	c := &Connector{runner: runner, now: now, profile: cfg.Profile, owner: succession{asked: make(chan struct{}, 1),
+		bin: cfg.Bin, poll: cfg.InboxPoll, pages: cfg.InboxPageLimit, ownApp: cfg.OwnBotAppID}}
 	c.Collector = inboxread.New(runner, now)
 	c.Serve(func(ctx context.Context) string { return string(c.lang(ctx)) }, cfg.OwnBotAppID)
 	c.SetGuard(prompts.ContextBody)
@@ -178,7 +181,8 @@ func (c *Connector) Status(ctx context.Context) connectorwire.Status {
 	}
 	missing := append([]string(nil), auth.MissingScopes...)
 	missing = append(missing, missingRequiredScopes(auth.GrantedScopes)...)
-	missing = append(missing, c.MissingScopes()...)
+	lacks, warning := c.collectionStatus(ctx)
+	missing = append(missing, lacks...)
 	if missing = uniqueScopes(missing); len(missing) > 0 {
 		return c.statusMissingScopes(ctx, st, missing, auth.AppID, auth.Brand)
 	}
@@ -190,7 +194,7 @@ func (c *Connector) Status(ctx context.Context) connectorwire.Status {
 			"command": c.loginCommand(),
 		})
 	}
-	if warning := c.Warning(ctx); warning != "" {
+	if warning != "" {
 		if st.Error != "" {
 			st.Error += " · " + warning
 		} else {

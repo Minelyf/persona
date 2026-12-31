@@ -116,10 +116,7 @@ func (r *extensionRecords) RecordsCommit(ctx context.Context, b ext.RecordBatch)
 		if err != nil {
 			return wire.RecordsCommitResult{}, err
 		}
-		kind := extension.RecordOpRemove
-		if op.Op == "put" {
-			kind = extension.RecordOpPut
-		}
+		kind := map[string]extension.RecordOpKind{"check": extension.RecordOpCheck, "put": extension.RecordOpPut, "remove": extension.RecordOpRemove}[op.Op]
 		ops[i] = extension.RecordOperation{Op: kind, Collection: extension.RecordCollection(op.Collection),
 			Key: extension.RecordLogicalKey(op.Key), Expected: extension.RecordRevision(rev)}
 		if op.Op == "put" {

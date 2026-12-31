@@ -231,3 +231,67 @@ func TestInstalledChannelDisabledLeavesDecisionInCore(t *testing.T) {
 		t.Fatalf("resolution=%v err=%v pending=%d edits=%d", result, err, len(c.up), len(c.edits))
 	}
 }
+
+type noteChat struct {
+	boardChat
+	changes []bool
+}
+
+func (c *noteChat) SetProgressNotes(on bool) { c.changes = append(c.changes, on) }
+
+func TestSendOnlyProgressPrivateCommand(t *testing.T) {
+	owner := true
+	for _, name := range []string{"private", "legacy private", "group", "topic", "unknown chat", "mention", "editable", "disabled", "unverified"} {
+		t.Run(name, func(t *testing.T) {
+			b := &noteChat{boardChat: boardChat{view: installedChat()}}
+			b.view.Capabilities.Progress = false
+			m := channel.Message{ID: "cmd", Owner: &owner, ChatKind: channel.ChatKindDirect}
+			switch name {
+			case "legacy private":
+				m.ChatKind = ""
+			case "group":
+				m.ChatKind = channel.ChatKindGroup
+			case "topic":
+				m.ChatKind = channel.ChatKindTopic
+			case "unknown chat":
+				m.ChatKind, m.ChatID = "", "other"
+			case "mention":
+				b.view.Kind = channel.KindMention
+			case "editable":
+				b.view.Capabilities.Progress = true
+			case "disabled":
+				b.view.State, b.view.Enabled = channel.StateDisabled, false
+			case "unverified":
+				m.Owner = nil
+			}
+			allowed := name == "private" || name == "legacy private"
+			for _, arg := range []string{"", "on", "off"} {
+				m.Text = "/progress " + arg
+				var reply string
+				hooks := channelpace.NewReceiveHooks(true, nil, func(s string) { reply = s }, nil, nil, nil)
+				_, handled, err := channelpace.Receive(t.Context(), b, nil, channelpace.NewBinding(buttonChat, "", 0, 0, 0), m, "", hooks)
+				if name == "unverified" {
+					if err == nil || handled {
+						t.Fatal("unverified command accepted")
+					}
+					continue
+				}
+				if err != nil || !handled || reply == "" {
+					t.Fatalf("handled=%v err=%v reply=%q", handled, err, reply)
+				}
+			}
+			if allowed {
+				if len(b.changes) != 2 || !b.changes[0] || b.changes[1] {
+					t.Fatalf("changes %v", b.changes)
+				}
+			} else if len(b.changes) != 0 {
+				t.Fatalf("unexpected changes %v", b.changes)
+			}
+			run := channel.Run{ID: "run", Channel: buttonChat, Ext: m.PluginRunExt(b.view)}
+			p := channelpace.NewProgress(b.view, run, i18n.En, nil, t.Logf)
+			if name != "unverified" && p.CanNote(&run) != allowed {
+				t.Fatal("unexpected send eligibility")
+			}
+		})
+	}
+}

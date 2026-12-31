@@ -52,10 +52,28 @@ type SuccessorDecl struct {
 	Point          string
 	ExtensionID    SuccessorID
 	ContributionID ContributionID
+	// Feeds is the hub contribution that stays registered and hands on what ContributionID gives it. ContributionID is
+	// then never registered itself. "": ContributionID takes the hub contribution's place.
+	Feeds ContributionID
 }
 
 // ErrNotOwner refuses a write under a tenure that is over or no longer current.
 var ErrNotOwner = errors.New("capability owner changed")
+
+// ErrNoSuccessor is the refusal when no verified extension can take a capability over. Nothing was changed.
+var ErrNoSuccessor = errors.New("no verified extension can take the capability over")
+
+// Successor is the host's verified extension side of a handover.
+type Successor interface {
+	// Ready answers the extension's public id once its program runs, before anything is stopped or copied.
+	Ready(ctx context.Context) (SuccessorID, error)
+	// Stop ends the program and its permission to write, and gives its storage to the host.
+	Stop(ctx context.Context) (Records, error)
+	// Start runs the program again and waits until it is ready.
+	Start(ctx context.Context) (Records, error)
+	// Records is the storage beside the running program.
+	Records(ctx context.Context) (Records, error)
+}
 
 // Records is a successor extension's structured record storage as one run may use it. A commit is
 // the whole batch, stored together or not at all; its guards and operations are held to the same

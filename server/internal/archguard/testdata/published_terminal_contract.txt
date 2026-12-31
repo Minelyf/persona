@@ -1,0 +1,22 @@
+# Published extension terminal_sessions and machines.exec contracts shipped in #33713
+# (releases v0.26–v0.31, Refs #33836).
+# Frozen like public_contract.txt: rows may only be removed if retired or promoted to
+# two_domain.txt. Additions fail the guard.
+schema/extension/machines.schema.json rpc:program.machines.exec
+schema/extension/manifest.schema.json Contributes.terminal_sessions
+schema/extension/terminal.schema.json rpc:hub.terminal.close
+schema/extension/terminal.schema.json rpc:hub.terminal.input
+schema/extension/terminal.schema.json rpc:hub.terminal.open
+schema/extension/terminal.schema.json rpc:hub.terminal.resize
+sdk/go/ext/calls.go sdk:ext.Hub.MachinesExec
+sdk/go/ext/terminal.go sdk:ext.Hub.TerminalClosed
+sdk/go/ext/terminal.go sdk:ext.Hub.TerminalFrame
+sdk/go/ext/terminal.go sdk:ext.TerminalFuncs.Close
+sdk/go/ext/terminal.go sdk:ext.TerminalFuncs.Input
+sdk/go/ext/terminal.go sdk:ext.TerminalFuncs.Open
+sdk/go/ext/terminal.go sdk:ext.TerminalFuncs.Resize
+sdk/go/ext/terminal.go sdk:ext.TerminalHandler.Close
+sdk/go/ext/terminal.go sdk:ext.TerminalHandler.Input
+sdk/go/ext/terminal.go sdk:ext.TerminalHandler.Open
+sdk/go/ext/terminal.go sdk:ext.TerminalHandler.Resize
+server/internal/extension/scopes.go scope:machines.exec

@@ -1694,6 +1694,8 @@ export interface ChatLinesOptions {
   /** The model the conversation was last asked to run (Session.requested_model): which model its latest replies were
    *  picked to run on, for their footers (markReplyModels, #26534). */
   asked?: string;
+  /** Other IDs on the current launcher's catalog row for `asked`, never a future pick. */
+  askedAliases?: readonly string[];
   /** The live engine, used only in the latest engine stretch when showing reply model details. */
   replyModelAgent?: string;
   /** The live session's fallback record can corroborate the newest reply if its model matches the fallback target. */

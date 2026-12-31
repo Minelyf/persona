@@ -561,9 +561,8 @@ type Node struct {
 	// live in internal/modules/screen-share/nodescreen behind this port.
 	media screenport.Media
 	// links: the screen sessions (#6398, screenlink): a live screen whose phone asked for one has its RFB and video
-	// streams as channels of one session, so they can move between routes without losing a byte. nil: never.
-	links   screenport.Links
-	linksMu sync.Mutex // serialize session admission with module shutdown
+	// streams as channels of one session, so they can move between routes without losing a byte.
+	links machineops.ScreenLinks
 	// inputs: pixel scrolling (#7775, machineops/inputhelper): on a Mac, each paired 5900 stream is read for the phone's scroll
 	// records, which go to Persona Input. The RFB record parser is the screen-share module's InputWrap; without it the
 	// streams pass as they come.
@@ -755,7 +754,7 @@ func New(version string, args ...any) (*Node, error) {
 	// on this computer's LAN and Tailscale addresses, only while a session is live, and never when the macOS firewall
 	// would ask about it. Without the module a live screen is the plain relayed stream.
 	if newLinks := screenport.New(); newLinks != nil {
-		n.links = newLinks(n.logger.Printf)
+		n.links.Set(newLinks(n.logger.Printf))
 	}
 	n.configureCodex(proto.CodexConfig{})
 	n.hosts = host.NewRegistry(nodeHosts(proto.EngineHerdr, false, n.logger.Printf)...) // herdr until engine.use, botmux until the hub says

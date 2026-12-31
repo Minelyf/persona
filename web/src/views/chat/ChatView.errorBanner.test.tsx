@@ -961,3 +961,47 @@ describe("a turn the safeguards refused in a Persona chat", () => {
     expect(button(banner(), "重新发送")).toBeUndefined();
   });
 });
+
+it("reads the assistant catalog for an embedded assistant chat's reply aliases", async () => {
+  const { readModels, resetModelListsForTests } = await import("../../lib/session-models");
+  const asked = "example-2-blue-route";
+  const answer = "example-2";
+  const launcher = "example-launcher";
+  captured.session = { ...IDLE, assistant: true, requested_model: asked, model: answer, launcher };
+  transcript.items = [msg("u1", 1, "user", "Question"), msg("a1", 2, "assistant", "Answer", { model: answer })];
+  const off = () => host.querySelector('[data-reply-model="off"]');
+  try {
+    await draw();
+    await waitFor(() => expect(off()).not.toBeNull());
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => String(input).includes("/models")
+      ? json({ agent: "claude", models: [{ id: answer, name: "Example", aliases: [asked] }] }) : json({})));
+    await act(async () => { await readModels("hub", launcher, { again: true }); });
+    expect(off()).not.toBeNull();
+    await act(async () => { await readModels("hub", launcher, { purpose: "assistant", again: true }); });
+    expect(off()).toBeNull();
+  } finally {
+    act(() => resetModelListsForTests());
+  }
+});
+
+it("reconciles the reply warning when the current launcher's aliases arrive", async () => {
+  const { readModels, resetModelListsForTests } = await import("../../lib/session-models");
+  const asked = "example-2-blue-route";
+  const answer = "example-2";
+  const launcher = "example-launcher";
+  captured.session = { ...IDLE, requested_model: asked, model: answer, launcher };
+  transcript.items = [msg("u1", 1, "user", "Question"), msg("a1", 2, "assistant", "Answer", { model: answer })];
+  const off = () => host.querySelector('[data-reply-model="off"]');
+  try {
+    await draw();
+    await waitFor(() => expect(off()).not.toBeNull());
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => String(input).includes("/models")
+      ? json({ agent: "claude", models: [{ id: answer, name: "Example", aliases: [asked] }] }) : json({})));
+    await act(async () => { await readModels("hub", "other", { again: true }); });
+    expect(off()).not.toBeNull();
+    await act(async () => { await readModels("hub", launcher, { again: true }); });
+    expect(off()).toBeNull();
+  } finally {
+    act(() => resetModelListsForTests());
+  }
+});

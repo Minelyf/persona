@@ -105,8 +105,9 @@ type BridgeLocal interface {
 	KeepBotQuestions([]orcawire.BotQuestion)
 	PublishChats(map[string]string)
 	PublishBotHomes(*BotHomes)
-	// BotsChanged tells the manager that what BotRoster answers changed.
-	BotsChanged()
+	// BotsChanged tells the manager that what BotRoster answers changed, or whose a chat is. With ofBots, the chats that Orca lists of its
+	// bots, by its session ids, it does so only when the book had one of them, open or closed, as nobody's. It has it as the bot's then.
+	BotsChanged(ofBots map[string]proto.BotRef)
 	Watched(session string) bool // whether the hub watches the session
 	Preview(string) string
 	Images([]proto.Image) ([]string, error)

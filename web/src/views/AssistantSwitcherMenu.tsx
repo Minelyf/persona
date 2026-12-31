@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../i18n";
 import { withUse } from "../lib/ui-placement-activation";
-import { managerHostName, managerOrder, statusLine, switcherLine, switcherManagers, type Manager, type ManagerList } from "../lib/managers";
+import { managerHostName, managerOrder, switcherLine, switcherManagers, type Manager, type ManagerList } from "../lib/managers";
 import { navigate } from "../lib/router";
 import { useStore } from "../lib/store";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
@@ -111,7 +111,8 @@ function useAssistantItems({ roster, current, badges, now, onSwitch, onShowCode,
     label: m.name,
     tag: several && m.id === roster.default ? t("settings-managers.default") : undefined,
     detail: switcherLine(m, now, managerHostName(m, machines)),
-    lead: <AssistantAvatar id={m.id} name={m.name} isDefault={m.id === roster.default} size={28} status={statusLine(m, now).tone} ring="ring-surface" className={!m.online && !m.installing ? "opacity-55" : undefined} />,
+    // no status dot on the 28 px face: the line under the name says it, and the row's count is the one mark
+    lead: <AssistantAvatar id={m.id} name={m.name} isDefault={m.id === roster.default} size={28} className={!m.online && !m.installing ? "opacity-55" : undefined} />,
     dim: !m.online && !m.installing,
     ...(m.installing ? {} : { radio: true, checked: m.id === current, badge: m.id === current ? 0 : badges[m.id] ?? 0, badgeLabel: t("sidebar.switcher_count", { count: badges[m.id] ?? 0 }) }),
     onSelect: () => {

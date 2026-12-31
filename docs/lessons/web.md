@@ -1,5 +1,12 @@
 # Lessons: web UI and interactions
 
+## Joined Tailwind classes do not override each other (#51485)
+
+`cx(base, className)` joins classes, it does not merge them: with `text-[12.5px]` in a primitive's base and `text-xs` from
+the caller, both apply and the one later in the generated stylesheet wins, whatever order the call wrote. A primitive
+that takes a `className` drops its own size when the caller names one (`textSize` in `web/src/ui/atoms.tsx`). A class
+nothing defines (`text-danger`) fails silently the same way: it draws nothing, so the font ratchet now refuses one.
+
 ## Check side panel navigation with real input (#51276)
 
 Chromium can run a microtask between a window capture listener and React's delegated click handler. Clearing the

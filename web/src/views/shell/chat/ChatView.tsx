@@ -95,6 +95,7 @@ import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKe
 import { useBotChatShut } from "../../../lib/bot-shut";
 import type { EphemeralChat } from "../../../lib/ephemeral-chat";
 import { acceptOutgoing, canRecoverEdgeAuthToDraft, checkOutbox, claimedLines, degradePendingToUnconfirmed, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, isFastSettleCommand, keepFailed, keepInChat, keepOutgoing, mergePlacedFailures, noteWritten, outboxEntry, outboxKey, outboxSent, outboxWentIn, outboxWhileLoading, placeFailed, placeUndelivered, pruneOutboxBefore, registerOutboxRecheck, relayNotice, releaseQueuedOutbox, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, standsInChat, takeFromChat, type DeliveryReply } from "../../../lib/outbox";
+import { useSessionLiveRetry } from "../../../lib/live";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
 import { beginMessageSend, markMessageQueued, messageFeedback, messageOpen, messageWentIn, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback, useMessageFeedbackDelivered, useMessageFeedbackFlightId } from "../../../lib/message-send";
@@ -5450,12 +5451,16 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   const tailKey = tailError ? `${errorChat}|${errorKey(tailError)}` : "";
   const bannerError =
     tailError && !working && canDirectSend && !failureNote && errorKey(tailError) !== errorClosed && tailKey !== errorRetried ? tailError : undefined;
+  // A live retry owns the current error. Keep the transcript intact so a stopped retry can show it again.
+  const liveRetry = useSessionLiveRetry(mid, sid, Boolean(tailError && lastLive && state === "working" &&
+    !viewingHistory && !backgroundTail && tailError.info.transient !== false));
+  const hiddenErrorId = (liveRetry ? tailError : bannerError)?.id;
   const hasVisibleMessage = useMemo(() => groupedAssistantLines.some((row) => {
-    if (row.kind !== "chat" || row.line.kind === "supervision" || row.line.id === bannerError?.id) return false;
+    if (row.kind !== "chat" || row.line.kind === "supervision" || row.line.id === hiddenErrorId) return false;
     // A page can hold just the folded steps of an exchange whose messages are on other pages.
     return row.line.kind !== "segment" || row.line.seg.user || row.line.seg.answer ||
       row.line.seg.steps.some((step) => step.kind === "image" || step.kind === "visualization");
-  }), [groupedAssistantLines, bannerError?.id]);
+  }), [groupedAssistantLines, hiddenErrorId]);
   const onFirstVisibleItems = live.onFirstVisibleItems;
   useEffect(() => {
     if (hasVisibleMessage) onFirstVisibleItems?.();
@@ -6652,7 +6657,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
                       transcriptRows.push({ key: d.id, kind: "day", estimate: 24, node: <DayLine key={d.id} date={d.date} /> });
                     } else if (d.kind === "auto_section") {
                       transcriptRows.push({ key: d.id, kind: "auto_section", estimate: 48, node: d.divider });
-                    } else if (d.kind === "chat" && d.line.id !== bannerError?.id) {
+                    } else if (d.kind === "chat" && d.line.id !== hiddenErrorId) {
                       pushLineRow(d.id, d.line, (
                         <ChatLineView
                           line={d.line}
@@ -6689,7 +6694,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
                       pushFailedRows(row.line.id, renderUndelivered);
                       if (open?.line === row.line.id) {
                         transcriptRows.push({ key: row.line.id, kind: "recap", estimate: 72, node: <OpenRecapLine key={row.line.id} open={open} onClose={dismissRecap} /> });
-                      } else if (row.line.id !== bannerError?.id) {
+                      } else if (row.line.id !== hiddenErrorId) {
                         pushLineRow(row.line.id, row.line, (
                           <ChatLineView
                             line={row.line}

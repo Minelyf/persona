@@ -1147,7 +1147,7 @@ func (s *Service) todoView(ctx context.Context, id string) (json.RawMessage, err
 	if !ok {
 		return nil, db.ErrTodoNotFound
 	}
-	return json.Marshal(s.withBrief(formatOwnedTodo(t)))
+	return json.Marshal(s.withBrief(formatOwnedTodo(*t.Told(ctx, s.taskRunLinks))))
 }
 
 func (s *Service) taskOf(ctx context.Context, mid, sid string) (Todo, bool) {
@@ -1523,7 +1523,7 @@ func (s *Service) todoRoutes() {
 		if fullRole(r) {
 			s.decorateTodoCategory(ctx, &resTodo)
 		}
-		apierr.WriteJSON(w, map[string]any{"todo": resTodo})
+		apierr.WriteJSON(w, map[string]any{"todo": resTodo.Told(ctx, s.taskRunLinks)})
 		return nil
 	}, errConcernNoStore))
 

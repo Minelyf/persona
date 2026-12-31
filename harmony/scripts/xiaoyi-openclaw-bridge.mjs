@@ -922,13 +922,14 @@ export class PersonaHubClient {
       if (!s) return false;
       const mId = s.machine_id || s.machine || '';
       if (!machineById.has(mId) || s.assistant) return false;
-      if (s.archived || s.deleted || s.hidden_by_directory || s.starting || s.awaiting_first_message) return false;
+      if (s.archived || s.deleted || s.hidden_by_directory) return false;
       const status = String(s.status || '').toLowerCase();
       const state = String(s.state || '').toLowerCase();
       if (status === 'offline' || state === 'offline') return false;
-      const readOnly = Boolean(s.read_only) || Boolean(s.read_only_reason) || s.source_kind === 'identity_conflict';
-      const canSend = !readOnly && s.capabilities?.send !== false && (!s.source_kind || Boolean(s.capabilities?.send));
-      return canSend;
+      if (s.read_only || s.source_kind === 'identity_conflict') return false;
+      // An explicit send grant can coexist with an explanatory reason. Keep legacy reason-only rows closed.
+      const send = s.capabilities?.send;
+      return s.source_kind || s.read_only_reason ? send === true : send !== false;
     }).sort((a, b) => {
       const ta = Date.parse(a.updated_at || '');
       const tb = Date.parse(b.updated_at || '');

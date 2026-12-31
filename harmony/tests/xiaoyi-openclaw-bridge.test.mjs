@@ -808,6 +808,43 @@ test('runPreflightCheck validates Hub + live WS stay-open handshake, catches pos
   }
 });
 
+test('PersonaHubClient.sendAgentTask checks send permission independently of startup progress', async (t) => {
+  const writable = { read_only: false, capabilities: { send: true } };
+  const explained = { ...writable, read_only_reason: 'external_origin' };
+  for (const [name, fields, allowed] of [
+    ['writable with a reason', explained, true],
+    ['sourced with a reason', { ...explained, source_kind: 'codex_app_server' }, true],
+    ['starting', { starting: true }, true],
+    ['waiting for input', { awaiting_first_message: true }, true],
+    ['read-only', { ...explained, read_only: true }, false],
+    ['conflicting identity', { ...writable, source_kind: 'identity_conflict' }, false],
+    ['missing send permission', { source_kind: 'codex_history', starting: true }, false],
+    ['send disabled', { awaiting_first_message: true, capabilities: { send: false } }, false],
+    ['archived', { ...writable, archived: true }, false],
+    ['deleted', { ...writable, deleted: true }, false],
+    ['hidden', { ...writable, hidden_by_directory: true }, false],
+    ['offline', { ...writable, status: 'offline' }, false]
+  ]) {
+    await t.test(name, async () => {
+      const posted = [];
+      const client = new PersonaHubClient({ hubUrl: 'https://hub.example.test', hubToken: 'tok' }, async (url, init) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/v1/machines') return Response.json({ machines: [{ id: 'm', online: true }] });
+        if (path === '/api/v1/sessions') return Response.json({ sessions: [{ id: 's', machine_id: 'm', ...fields }] });
+        if (init.method === 'POST') posted.push(path);
+        return Response.json({ ok: true });
+      });
+      if (allowed) {
+        await client.sendAgentTask('hello');
+        assert.deepEqual(posted, ['/api/v1/sessions/m/s/messages']);
+      } else {
+        await assert.rejects(client.sendAgentTask('hello'), /No active session/);
+        assert.deepEqual(posted, []);
+      }
+    });
+  }
+});
+
 test('PersonaHubClient.sendAgentTask skips archived/non-sendable sessions and falls back across online machines when machineName is omitted', async () => {
   const posted = [];
   const fetchImpl = async (url, init = {}) => {

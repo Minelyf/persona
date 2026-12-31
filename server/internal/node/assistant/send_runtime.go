@@ -13,10 +13,28 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/telemetry"
 )
+
+// AgyInputScope describes the conversation before looking up its live owner.
+type AgyInputScope struct {
+	local, noOwnerData, public, router, inbox, readOnly, first bool
+}
+
+func NewAgyInputScope(local, noOwnerData, public, router, inbox, readOnly, first bool) AgyInputScope {
+	return AgyInputScope{local, noOwnerData, public, router, inbox, readOnly, first}
+}
+
+// CanDefer checks the submission before consulting the runtime registry. Only
+// the current owner of an idle conversation can yield an ordinary follow-up.
+func (s AgyInputScope) CanDefer(ctx context.Context, text string, images, skills int, owns, turnActive func() bool) bool {
+	return s.local && !s.noOwnerData && !s.public && !s.router && !s.inbox && !s.readOnly && !s.first &&
+		!sessionassistant.Interjects(ctx) && skills == 0 && !nodekit.RuntimeCommandOnly(text, images) &&
+		owns() && !turnActive()
+}
 
 // DeferColdAgyInput allows the manager to keep a direct device submission before
 // ACP starts. A kept delivery retains the hub time and ID but lacks owner_input,

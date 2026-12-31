@@ -867,10 +867,10 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 	}
 	isInbox := origin == originInbox || (!originKnown && st.Origin() == originInbox)
 	if !startedNew && !originChanged && isAgy {
-		if localAgy && !noOwnerData && !public && !router && !isInbox && !roEnforce &&
-			!st.AwaitingFirstMessage() && !sessionassistant.Interjects(ctx) && len(selected) == 0 &&
-			!nodekit.RuntimeCommandOnly(text, len(images)) && n.ownsAgyIdle(h, id) &&
-			!n.runtimes.agyTurnActive(h, id) && h.deferColdAgyInput(ctx, id) {
+		scope := nodeassistant.NewAgyInputScope(localAgy, noOwnerData, public, router, isInbox, roEnforce, st.AwaitingFirstMessage())
+		if scope.CanDefer(ctx, text, len(images), len(selected),
+			func() bool { return n.ownsAgyIdle(h, id) },
+			func() bool { return n.runtimes.agyTurnActive(h, id) }) && h.deferColdAgyInput(ctx, id) {
 			if err := n.agyRevokedGuest(id); err != nil {
 				return "", err
 			}

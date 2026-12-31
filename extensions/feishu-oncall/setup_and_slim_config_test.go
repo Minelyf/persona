@@ -30,8 +30,9 @@ func TestManifestSlimConfigAndVersion(t *testing.T) {
 		} `json:"contributes"`
 		Configuration struct {
 			Properties map[string]struct {
-				Title   string `json:"title"`
-				Default any    `json:"default"`
+				Title    string `json:"title"`
+				Default  any    `json:"default"`
+				MaxItems int    `json:"maxItems"`
 			} `json:"properties"`
 		} `json:"configuration"`
 	}
@@ -78,6 +79,18 @@ func TestManifestSlimConfigAndVersion(t *testing.T) {
 	for _, k := range removed {
 		if _, exists := raw.Configuration.Properties[k]; exists {
 			t.Fatalf("deprecated config property %q must be removed from persona-extension.json", k)
+		}
+	}
+
+	machines := raw.Configuration.Properties["diagnostic_machines"]
+	if ids, ok := machines.Default.([]any); !ok || len(ids) != 0 || machines.MaxItems != 1 {
+		t.Fatalf("diagnostic computers must default to local and allow at most one selection: %+v", machines)
+	}
+	for _, ids := range [][]string{nil, {}, {"first"}, {"first", "second"}} {
+		cfg := defaultExtConfig()
+		cfg.Machines = ids
+		if err := cfg.validateWorkflow(); (err == nil) != (len(ids) <= machines.MaxItems) {
+			t.Fatalf("manifest and runtime disagree on selection %v: %v", ids, err)
 		}
 	}
 

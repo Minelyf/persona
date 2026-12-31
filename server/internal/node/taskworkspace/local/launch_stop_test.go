@@ -243,6 +243,43 @@ func TestEvaluateTerminalLaunchStoppedShortWindowAndSafety(t *testing.T) {
 		}
 	})
 
+	t.Run("unlisted Codex transcript without cwd uses the saved checkout", func(t *testing.T) {
+		const root = `C:\work\task`
+		for _, tc := range []struct {
+			name     string
+			savedCwd string
+			explicit bool
+			fresh    bool
+			stopped  bool
+			want     bool
+		}{
+			{name: "confirmed stop", savedCwd: root, explicit: true, stopped: true, want: true},
+			{name: "missing saved cwd", explicit: true, stopped: true},
+			{name: "sibling checkout", savedCwd: root + "-other", explicit: true, stopped: true},
+			{name: "fresh open turn", savedCwd: root, explicit: true, fresh: true, stopped: true},
+			{name: "stop unconfirmed", savedCwd: root, explicit: true},
+			{name: "implicit release", savedCwd: root, stopped: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := baseProbes()
+				p.root = root
+				p.sessionID = "rework-session"
+				p.explicitRelease = tc.explicit
+				p.withinStartWindow = func(int64) bool { return false }
+				p.sessions = func(context.Context) []proto.Session { return nil }
+				p.unlistedEligible = func() bool { return true }
+				p.unlistedCodex = func() (bool, string, bool) { return true, "", tc.fresh }
+				p.stateStamp = func() LaunchStateStamp {
+					return NewLaunchStateStamp(true, tc.savedCwd, time.Unix(1, 0), proto.StopUnknown, 0)
+				}
+				p.codexStoppedProof = func(context.Context, bool) bool { return tc.stopped }
+				if got := EvaluateTerminalLaunchStopped(t.Context(), p); got != tc.want {
+					t.Fatalf("EvaluateTerminalLaunchStopped = %t, want %t", got, tc.want)
+				}
+			})
+		}
+	})
+
 	t.Run("host inventory failure always fails closed", func(t *testing.T) {
 		p := baseProbes()
 		p.refreshHosts = func(context.Context) error { return errors.New("herdr disconnected") }

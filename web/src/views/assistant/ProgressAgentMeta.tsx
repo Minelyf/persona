@@ -126,6 +126,8 @@ export function ProgressAgentMetaLine({
   rolesEnabled,
   deviceName,
   deviceOffline,
+  rerouteFrom,
+  rerouteReason,
   timeText,
 }: {
   binding: string;
@@ -133,9 +135,17 @@ export function ProgressAgentMetaLine({
   rolesEnabled?: boolean;
   deviceName: string;
   deviceOffline: boolean;
+  rerouteFrom?: string;
+  rerouteReason?: string;
   timeText?: string;
 }) {
   if (!binding && !deviceName && !timeText) return null;
+  const rerouteBadge = rerouteFrom ? t("assistant-tasks.handoff_device_rerouted", { from: rerouteFrom }) : undefined;
+  const deviceTitle = [
+    deviceName,
+    rerouteReason || rerouteBadge,
+    deviceOffline ? t("assistant-tasks.handoff_device_offline") : undefined,
+  ].filter(Boolean).join(" · ");
   return (
     <span data-task-agent-meta className="mt-0.5 flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden text-label leading-4 text-ink-2">
       {binding && (
@@ -155,11 +165,18 @@ export function ProgressAgentMetaLine({
         <span
           data-task-device
           data-task-device-offline={deviceOffline || undefined}
-          title={deviceOffline ? `${deviceName} · ${t("assistant-tasks.handoff_device_offline")}` : deviceName}
+          data-task-device-rerouted={Boolean(rerouteBadge) || undefined}
+          title={deviceTitle}
           className="inline-flex min-w-0 shrink items-center gap-1"
         >
           <Icon name="monitor" size={12} stroke={2} className="shrink-0 text-ink-3" />
           <span className="min-w-0 truncate">{deviceName}</span>
+          {rerouteBadge && (
+            <>
+              <span aria-hidden className="shrink-0 text-ink-3">·</span>
+              <span data-task-reroute className="min-w-0 truncate text-ink-3">{rerouteBadge}</span>
+            </>
+          )}
           {deviceOffline && (
             <>
               <span aria-hidden className="shrink-0 text-ink-3">·</span>

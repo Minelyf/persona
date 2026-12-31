@@ -359,6 +359,80 @@ describe("ProgressTaskRow Handoff-aligned UI", () => {
     const stepsEl = host.querySelector<HTMLElement>("[data-row-steps='todo-steps']")!;
     expect(stepsEl.className).toMatch(/(^| )pl-13( |$)/);
   });
+
+  it("shows compact reroute indicator on ProgressTaskRow when planned task moved machines", async () => {
+    const backup = makeMachine({ id: "linux-2", name: "Linux Backup", os: "linux", arch: "amd64" });
+    const plan: TaskPlan = {
+      id: "plan-tray-reroute",
+      conversation: "conv-main",
+      state: "started",
+      created_at: fiveMinAgo,
+      tasks: [{
+        title: "Verify build",
+        prompt: "Run build",
+        cwd: "/home/dev/repo",
+        machine: "linux-2",
+        todo_id: "todo-tray-rr",
+        reroute: {
+          from_machine: "Linux Primary",
+          to_machine: "Linux Backup",
+          reason: "Moved from Linux Primary to Linux Backup: load exceeded limit",
+        },
+      }],
+    };
+    getFeedState().plans[plan.id] = plan;
+    const session: Session = {
+      machine_id: "linux-2",
+      session_id: "s-rr",
+      title: "Build worker",
+      cwd: "/home/dev/repo",
+      agent: "claude",
+      state: "working",
+      status: "working",
+      activity_at: justNow,
+      updated_at: justNow,
+    } as Session;
+    const todo: Todo = {
+      id: "todo-tray-rr",
+      title: "Verify build",
+      origin: "conv-main",
+      plan_id: plan.id,
+      created_at: fiveMinAgo,
+      updated_at: justNow,
+      agents: [{ machine_id: "linux-2", session_id: "s-rr", linked_at: fiveMinAgo, agent: "claude" }],
+    };
+    Object.assign(getState(), {
+      assistant: { manager: "assistant", main: "conv-main", collaboration_roles: false, conversations: [] },
+      machines: [backup],
+      todos: [todo],
+      sessions: { "linux-2": [session] },
+      interactions: [],
+      answered: [],
+      sessionSummaries: [],
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <Suspense fallback={null}>
+            <ProgressTaskRow
+              card={{ id: "card-rr", todo_id: todo.id, plan_id: plan.id, index: 0, at: fiveMinAgo, updated_at: justNow, state: "working" }}
+              conversation="conv-main"
+              countsOpen
+            />
+          </Suspense>,
+        );
+      });
+
+      const device = host.querySelector<HTMLElement>("[data-task-slot='card-rr'] [data-task-device]")!;
+      expect(device.getAttribute("data-task-device-rerouted")).toBe("true");
+      expect(device.textContent).toContain("Linux Backup");
+      expect(device.querySelector("[data-task-reroute]")?.textContent).toBe("Moved from Linux Primary");
+      expect(device.getAttribute("title")).toContain("Moved from Linux Primary to Linux Backup");
+    } finally {
+      delete getFeedState().plans[plan.id];
+    }
+  });
 });
 
 describe("RunningAgentRow Handoff-aligned UI", () => {

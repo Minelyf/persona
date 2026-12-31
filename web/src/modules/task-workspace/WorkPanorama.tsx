@@ -1,12 +1,13 @@
 // A read-only lens over the workspace. Only the selected record requests a Journey.
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { taskWaitWords, type TaskSummary } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
 import { todoID } from "../../lib/ids-wire";
 import { servedChangeClaim } from "../../lib/task-story";
 import type { TodoJourneyNextAction, TodoServedStory, TodoStoryChange } from "../../lib/task-story-journey";
 import { Button, cx, PageLoading } from "../../ui/atoms";
-import { DisclosureHeader, DisclosureSection } from "../../ui/DisclosureSection";
+import { DisclosureButton } from "../../ui/Disclosure";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
 import { useJourney } from "../../views/assistant/TaskStory";
@@ -184,11 +185,12 @@ function Node({ name, title, icon, children, focus, dashed }: {
 // is never substituted for the full text in the source or a decision action.
 function Excerpt({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  const textId = useId();
   if (text.length <= 46 && !text.includes("\n")) return <p>{text}</p>;
-  return <DisclosureHeader open={open} onToggle={() => setOpen(!open)} chevron="end"
-    className="flex w-full min-w-0 items-start justify-between gap-1 text-left" chevronClassName="mt-1 text-accent-ink">
-    <span className={cx("min-w-0 whitespace-pre-line", !open && "line-clamp-3")}>{text}</span>
-  </DisclosureHeader>;
+  return <div className="flex min-w-0 flex-col">
+    <p id={textId} className={cx("min-w-0 whitespace-pre-line [overflow-wrap:anywhere]", !open && "line-clamp-3")}>{text}</p>
+    <DisclosureButton kind="full" open={open} onToggle={() => setOpen(!open)} controls={textId} className="mt-1 self-start" />
+  </div>;
 }
 
 function Progress({ story }: { story: TodoServedStory }) {

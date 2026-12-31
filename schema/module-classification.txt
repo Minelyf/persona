@@ -1249,6 +1249,8 @@ go server/internal/outboundhook core
 go server/internal/outboundhookwire core
 go server/internal/pageruntime core
 go server/internal/passwordpake core
+go server/internal/permissionmodel core
+go server/internal/permissionmodel/modelwire core
 go server/internal/pgdocker core
 go server/internal/pinneddial core
 go server/internal/preview core

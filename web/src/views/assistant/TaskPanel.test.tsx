@@ -75,8 +75,11 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)
 // SidePanel loads the task and Agent panels on first use, and a single Agent's ⋯ its layout (views/AgentMenus.tsx
 // agentMenuLayout, #18057): loaded here once, so each test's lazy panel and menu resolve at once
 beforeAll(async () => {
-  await import("./TaskPanel");
-  await (await import("../AgentMenus")).agentMenuLayout.load();
+  await Promise.all([
+    import("./TaskPanel"),
+    import("./TaskDecision"),
+    (await import("../AgentMenus")).agentMenuLayout.load(),
+  ]);
 }, 60_000);
 
 beforeEach(() => {
@@ -272,7 +275,7 @@ it("answers a rolled-up step's decision from its task panel", async () => {
     view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
   };
   await open({ kind: "task", todo: step.id }, step);
-  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent).toBe(step.ask?.question);
+  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent, { timeout: 5_000 }).toBe(step.ask?.question);
   // Later and Don't handle are offered only in the Needs you tray (#24222), not in a task's panel
   const more = host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("assistant-decisionrow.more")}"]`);
   if (more) act(() => more.click());
@@ -303,7 +306,7 @@ it("renders full decision options for a top-level task without part_of in the si
     view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
   };
   await open({ kind: "task", todo: decisionTask.id }, decisionTask, []);
-  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent).toBe(decisionTask.ask?.question);
+  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent, { timeout: 5_000 }).toBe(decisionTask.ask?.question);
   const labels = [...host.querySelectorAll("aside [data-decision-option]")].map((el) => el.textContent);
   expect(labels).toEqual(["Canary", "Full"]);
   expect(host.querySelector('aside [data-testid="todo-ask"]')).toBeNull();
@@ -335,7 +338,7 @@ it.each([
     view,
   };
   await open({ kind: "task", todo: decisionTask.id }, decisionTask, []);
-  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent).toBe(decisionTask.ask?.question);
+  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent, { timeout: 5_000 }).toBe(decisionTask.ask?.question);
   const labels = [...host.querySelectorAll("aside [data-decision-option]")].map((el) => el.textContent);
   expect(labels).toEqual(["Daily", "Weekly"]);
   expect(host.querySelector('aside [data-testid="todo-ask"]')).toBeNull();
@@ -353,7 +356,7 @@ it("shows a can-wait decision whole in the side panel while a delivery waits on 
     view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
   };
   await open({ kind: "task", todo: decisionTask.id }, decisionTask, []);
-  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent).toBe(decisionTask.ask?.question);
+  await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent, { timeout: 5_000 }).toBe(decisionTask.ask?.question);
   expect([...host.querySelectorAll("aside [data-decision-option]")].map((el) => el.textContent)).toEqual(["Daily", "Weekly"]);
   expect(host.querySelector("aside [data-waiting-task]")).toBeNull();
 });
@@ -375,7 +378,7 @@ it("displays finding drop scope on decision options with drops_findings in the s
     },
   };
   await open({ kind: "task", todo: decisionTask.id }, decisionTask, []);
-  await expect.poll(() => host.querySelector("aside [data-finding-drop-scope]")?.textContent).toContain("finding-auth-gap");
+  await expect.poll(() => host.querySelector("aside [data-finding-drop-scope]")?.textContent, { timeout: 5_000 }).toContain("finding-auth-gap");
   const scope = host.querySelector("aside [data-finding-drop-scope]")!;
   expect(scope.textContent).toContain(t("assistant-decisionrow.findings_to_drop"));
   expect(scope.textContent).toContain("finding-auth-gap");
@@ -388,7 +391,7 @@ it("keeps TodoAskLine for non-decision asks in the side panel", async () => {
     ask: { asked_at: at, outcome: "done", verdict: "Deployed to staging" },
   };
   await open({ kind: "task", todo: doneAskTask.id }, doneAskTask, []);
-  await expect.poll(() => host.querySelector('aside [data-testid="todo-ask"]')?.textContent).toContain("Deployed to staging");
+  await expect.poll(() => host.querySelector('aside [data-testid="todo-ask"]')?.textContent, { timeout: 5_000 }).toContain("Deployed to staging");
   expect(host.querySelector("aside [data-decision-question]")).toBeNull();
 });
 

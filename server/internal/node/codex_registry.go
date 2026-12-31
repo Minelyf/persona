@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -150,6 +151,27 @@ func canonicalCodexHomeIn(home, base string, pass *listFS) string {
 	return codexhome.CanonicalHome(home, base, pass.realPath)
 }
 
+// A saved control URL can still use the old spelling of an already resolved home.
+// Resolve only the home. SocketPath and PrivateSocket must see the original control
+// directory and socket, including any symlink Codex installed there.
+func codexRegistryEndpoint(home, endpoint string) string {
+	path, ok := strings.CutPrefix(endpoint, "unix://")
+	if !ok || !filepath.IsAbs(path) || endpoint == codexhome.ControlEndpoint(home) {
+		return endpoint
+	}
+	root := filepath.Dir(filepath.Dir(path))
+	if endpoint != codexhome.ControlEndpoint(root) {
+		return endpoint
+	}
+	if u, err := url.Parse(endpoint); err != nil || u.Path != path {
+		return endpoint
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved == home {
+		return codexhome.ControlEndpoint(home)
+	}
+	return endpoint
+}
+
 func (n *Node) codexTemporaryHome(home string) bool {
 	return n.sessionScope == nil && !n.allowTempCodexHomes && codexhome.InSystemTemp(home)
 }
@@ -175,8 +197,12 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 	if r == nil {
 		return
 	}
+	servers := slices.Clone(c.Servers)
+	for i, s := range servers {
+		servers[i].Home = canonicalCodexHome(s.Home, n.home)
+		servers[i].Endpoint = codexRegistryEndpoint(servers[i].Home, s.Endpoint)
+	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for _, id := range c.BlockedIDs {
 		if validID(id) && !slices.Contains(r.config.BlockedIDs, id) {
 			r.config.BlockedIDs = append(r.config.BlockedIDs, id)
@@ -214,13 +240,11 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 	r.config.Homes = slices.DeleteFunc(r.config.Homes, func(h string) bool {
 		return n.codexDirBlockedLocked(h) || n.codexTemporaryHome(h)
 	})
-	for _, s := range c.Servers {
-		raw := s.Home
-		s.Home = canonicalCodexHome(raw, n.home)
+	for idx, s := range servers {
 		if s.ID == "" || s.Home == "" || s.Endpoint == "" || n.codexDirBlockedLocked(s.Home) || n.codexTemporaryHome(s.Home) {
 			continue
 		}
-		if !strings.HasPrefix(s.ID, "discovered-") || !echo(raw, s.Home) {
+		if !strings.HasPrefix(s.ID, "discovered-") || !echo(c.Servers[idx].Home, s.Home) {
 			codexhome.ProtectHome(r.configuredHomes, r.autoHomes, s.Home)
 		}
 		i := slices.IndexFunc(r.config.Servers, func(v proto.CodexServer) bool { return v.ID == s.ID })
@@ -244,6 +268,75 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 			r.config.Joined[id] = instance
 		}
 	}
+	retired := r.mergeControlServersLocked()
+	r.mu.Unlock()
+	for _, remote := range retired {
+		remote.close()
+	}
+}
+
+func discoveredCodexServerID(home, endpoint string) string {
+	sum := sha256.Sum256([]byte(home + "\x00" + endpoint))
+	return "discovered-" + hex.EncodeToString(sum[:12])
+}
+
+func discoveredControlServer(s proto.CodexServer) bool {
+	return s.Name == "" && strings.HasPrefix(s.ID, "discovered-") && s.Endpoint == codexhome.ControlEndpoint(s.Home)
+}
+
+// Discovery may have attached before the hub handed back its inventory.
+// Keep the first discovery unless a single explicit ID owns that control socket.
+func (r *codexRegistry) mergeControlServersLocked() []*codexRemote {
+	owners := map[string]proto.CodexServer{}
+	registered := map[string]bool{}
+	for _, s := range r.config.Servers {
+		registered[s.ID] = true
+		if s.Endpoint != codexhome.ControlEndpoint(s.Home) {
+			continue
+		}
+		old, found := owners[s.Home]
+		switch {
+		case !found:
+			owners[s.Home] = s
+		case discoveredControlServer(s):
+			continue
+		case discoveredControlServer(old):
+			owners[s.Home] = s
+		default:
+			owners[s.Home] = proto.CodexServer{} // several explicit IDs: do not redirect joins
+		}
+	}
+	replaced := map[string]string{}
+	var retired []*codexRemote
+	r.config.Servers = slices.DeleteFunc(r.config.Servers, func(s proto.CodexServer) bool {
+		keep := owners[s.Home].ID
+		if keep == "" || keep == s.ID || !discoveredControlServer(s) {
+			return false
+		}
+		replaced[s.ID] = keep
+		r.retryBook.Forget(s.ID)
+		if remote := r.remotes[s.ID]; remote != nil {
+			remote.queues.Retire()
+			delete(r.remotes, s.ID)
+			retired = append(retired, remote)
+		}
+		return true
+	})
+	// A repeated configuration can still name the local discovery in Joined
+	// without sending its server entry again. Only its exact generated ID matches.
+	for home, s := range owners {
+		if s.ID != "" {
+			if id := discoveredCodexServerID(home, s.Endpoint); !registered[id] {
+				replaced[id] = s.ID
+			}
+		}
+	}
+	for id, instance := range r.config.Joined {
+		if keep := replaced[instance]; keep != "" {
+			r.config.Joined[id] = keep
+		}
+	}
+	return retired
 }
 
 func (n *Node) codexInventory() proto.CodexConfig {
@@ -558,6 +651,7 @@ func (n *Node) discoverCodex() {
 		if home == "" || n.codexDirBlockedIn(home, nil) || n.codexTemporaryHome(home) {
 			continue
 		}
+		endpoint := codexRegistryEndpoint(home, codexhome.ResolvedEndpoint(home, p.endpoint, codexhome.ControlEndpoint(home)))
 		r.mu.Lock()
 		if !n.codexDirBlockedLocked(home) {
 			if !slices.Contains(r.config.Homes, home) {
@@ -565,9 +659,8 @@ func (n *Node) discoverCodex() {
 				changed = true
 				r.autoHomes[home] = r.autoHomes[home] || !r.configuredHomes[home]
 			}
-			if endpoint := codexhome.ResolvedEndpoint(home, p.endpoint, codexhome.ControlEndpoint(home)); endpoint != "" {
-				sum := sha256.Sum256([]byte(home + "\x00" + endpoint))
-				id := "discovered-" + hex.EncodeToString(sum[:12])
+			if endpoint != "" {
+				id := discoveredCodexServerID(home, endpoint)
 				if !slices.ContainsFunc(r.config.Servers, func(s proto.CodexServer) bool { return s.Home == home && s.Endpoint == endpoint }) {
 					r.config.Servers = append(r.config.Servers, proto.CodexServer{ID: id, Home: home, Endpoint: endpoint})
 					changed = true
@@ -601,9 +694,9 @@ func (n *Node) discoverCodex() {
 		} else if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSocket != 0 {
 			endpoint := "unix://" + socket
 			r.mu.Lock()
-			if !slices.ContainsFunc(r.config.Servers, func(s proto.CodexServer) bool { return s.Endpoint == endpoint }) {
-				sum := sha256.Sum256([]byte(home + "\x00" + endpoint))
-				r.config.Servers = append(r.config.Servers, proto.CodexServer{ID: "discovered-" + hex.EncodeToString(sum[:12]), Home: home, Endpoint: endpoint})
+			if !slices.ContainsFunc(r.config.Servers, func(s proto.CodexServer) bool { return s.Home == home && s.Endpoint == endpoint }) {
+				id := discoveredCodexServerID(home, endpoint)
+				r.config.Servers = append(r.config.Servers, proto.CodexServer{ID: id, Home: home, Endpoint: endpoint})
 				changed = true
 			}
 			r.mu.Unlock()

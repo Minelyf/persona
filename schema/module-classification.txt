@@ -1113,6 +1113,7 @@ go server/internal/node/agyswarm core
 go server/internal/node/agyswarmtest core
 go server/internal/node/agytranscripttest core
 go server/internal/node/assistant core
+go server/internal/node/assistant/tui core
 go server/internal/node/assistant/tuisubmit core
 go server/internal/node/assistant/tuisubmit/tuisubmittest core
 go server/internal/node/assistant/turnend core

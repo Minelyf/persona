@@ -59,6 +59,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantmemory "github.com/nwverse/persona/server/internal/node/assistant/memory"
+	"github.com/nwverse/persona/server/internal/node/assistant/tui"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
@@ -230,6 +231,8 @@ type Node struct {
 	sessionListingPending      atomic.Bool
 	sessionConfigReady         chan struct{} // closed once this connection receives its initial session policy
 	assistantConfigReady       chan struct{} // closed by the first full node.configure
+	tui                        *tui.Owner    // interactive Claude Code bridge and input-journal recovery owner
+	tuiOnce                    sync.Once     // assembles tui on first use, including test-built nodes
 	// Program is what bin is (nodeproto.ProgramPersonad / ProgramPersonaNode), for node.info; "" says nothing.
 	Program string
 	// Edition is the edition bin was built as (nodeproto.EditionFull when nothing says), for node.info.
@@ -996,7 +999,7 @@ func (n *Node) startState(ctx context.Context, adopted []*nodeassistant.Process)
 		n.state.NoteVisitorProcesses(n.runtimes.runsIn) // of what the runtimes listed before
 		if ok {
 			close(n.stateReady)
-			go n.recoverTUIInputsAfterConfig(ctx)
+			go n.tuiOwner().RecoverAfterConfig(ctx, n.firstPromptParent, n.serveCtx, n.assistantConfigReady)
 		} else {
 			close(n.stateMissed)
 		}
@@ -1007,11 +1010,11 @@ func (n *Node) startState(ctx context.Context, adopted []*nodeassistant.Process)
 			n.state.NoteVisitorProcesses(n.runtimes.runsIn)
 			n.ultraSwitches().StateReloaded() // stored observations read in again; what was seen meanwhile of Persona's sessions written
 			close(n.stateReady)
-			go n.recoverTUIInputsAfterConfig(ctx)
+			go n.tuiOwner().RecoverAfterConfig(ctx, n.firstPromptParent, n.serveCtx, n.assistantConfigReady)
 		}
 	}()
 	go n.retryWorkerReports(ctx)
-	go n.retryTUIInputReports(ctx)
+	go n.tuiOwner().RetryReports(ctx)
 	if n.spool != nil {
 		n.replayed = make(chan struct{})
 		go func() {
@@ -2411,8 +2414,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					if !syntheticSegment {
 						msgCtx = runtimeextras.WithClientMsgID(msgCtx, opts.ClientMsgID)
 						if p.RecoverOwnerInput && p.MessageSource == nil && opts.OnceID == "" {
-							msgCtx = context.WithValue(msgCtx, tuiOwnerInputKey{}, opts.ClientMsgID)
-							msgCtx = context.WithValue(msgCtx, tuiHubTimeKey{}, p.HubInputAt)
+							msgCtx = tui.WithOwnerInput(msgCtx, opts.ClientMsgID)
+							msgCtx = tui.WithHubTime(msgCtx, p.HubInputAt)
 						}
 					}
 					// The assistant branch returns before sendCompacting, so carry compact_if_full into admitAssistant.

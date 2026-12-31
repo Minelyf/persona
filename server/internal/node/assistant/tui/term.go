@@ -1,10 +1,9 @@
-package node
+package tui
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"io"
 	"os"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/tmux"
@@ -39,8 +39,8 @@ import (
 // tuiNoTranscript is what Claude Code shows when it keeps no transcript (2.1.325).
 const tuiNoTranscript = "Transcript saving is off"
 
-// tuiPane is the pane the bridge's session runs in.
-const tuiPane = "a"
+// pane is the pane the bridge's session runs in.
+const pane = "a"
 
 // tuiConf is the private server's configuration.
 // destroy-unattached is set once the bridge's client is attached (launch): a session created detached would go at once.
@@ -53,8 +53,8 @@ set -sg escape-time 0
 set -wg remain-on-exit on
 `
 
-type tuiBridge struct {
-	spec   tuiSpec
+type bridge struct {
+	spec   Spec
 	out    *tuisubmit.Stream
 	stderr io.Writer
 
@@ -72,14 +72,15 @@ type tuiBridge struct {
 	interruptMark steerrest.InterruptMarker  // latest Esc attempt bound to the next screen settle
 	taskInventory screen.ClaudeTaskInventory // last reported background-task key and refresh flag
 
-	clientOut  *tuiTail      // what the tmux client printed, last bytes
+	clientOut  *tail         // what the tmux client printed, last bytes
 	clientDone chan struct{} // closed once the tmux client exited and what it printed is in clientOut
 	clientErr  error         // how it exited
-	serverOut  *tuiTail      // what the tmux server printed
+	serverOut  *tail         // what the tmux server printed
 	serverDone chan struct{} // closed once the tmux server exited
 	serverErr  error         // how it exited
 
 	typeText     func(context.Context, string) error // types a message in place of submit (tests)
+	matchDialog  StartDialogMatcher                  // start-up dialog table supplied by the process entry
 	inputJournal *tuisubmit.InputJournal
 	waiting      *tuisubmit.Waiting
 	replayInputs [][]byte
@@ -87,7 +88,7 @@ type tuiBridge struct {
 }
 
 // tmuxRun runs a tmux command against the private server.
-func (b *tuiBridge) tmuxRun(ctx context.Context, args ...string) (string, error) {
+func (b *bridge) tmuxRun(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, b.tm.Bin, append([]string{"-S", b.tm.Socket}, args...)...)
 	cmd.Env = tuisubmit.EnvWithoutTMUX(os.Environ())
 	out, err := cmd.CombinedOutput()
@@ -99,7 +100,7 @@ func (b *tuiBridge) tmuxRun(ctx context.Context, args ...string) (string, error)
 // The pane runs a script holding Claude Code's command, not the command itself: tmux hands a new session's command to
 // its server in one message of at most 16 KB (MAX_IMSGSIZE) and refuses longer ones ("command too long"), and an
 // assistant's start, with its system prompt and tool rules, is often longer than that.
-func (b *tuiBridge) launch() error {
+func (b *bridge) launch() error {
 	p, err := exec.LookPath("tmux")
 	if err != nil {
 		return errors.New("tmux is not installed on this computer")
@@ -120,7 +121,7 @@ func (b *tuiBridge) launch() error {
 	env := append(tuisubmit.EnvWithoutTMUX(os.Environ()), "TERM=xterm-256color")
 	b.server = exec.Command(p, "-D", "-S", b.tm.Socket, "-f", conf)
 	b.server.Dir, b.server.Env = b.spec.Cwd, env
-	b.serverOut, b.serverDone = &tuiTail{}, make(chan struct{})
+	b.serverOut, b.serverDone = &tail{}, make(chan struct{})
 	b.server.Stdout, b.server.Stderr = b.serverOut, b.serverOut
 	if err := b.server.Start(); err != nil {
 		return fmt.Errorf("start tmux: %w", err)
@@ -130,13 +131,13 @@ func (b *tuiBridge) launch() error {
 		return err
 	}
 	// The client attaches, and then the session goes with it (destroy-unattached), in one command list.
-	b.client = exec.Command(p, "-S", b.tm.Socket, "attach-session", "-t", tuiPane, ";", "set-option", "-g", "destroy-unattached", "on")
+	b.client = exec.Command(p, "-S", b.tm.Socket, "attach-session", "-t", pane, ";", "set-option", "-g", "destroy-unattached", "on")
 	b.client.Dir, b.client.Env = b.spec.Cwd, env
 	if b.ptmx, err = pty.StartWithSize(b.client, &pty.Winsize{Rows: 50, Cols: 200}); err != nil {
 		return fmt.Errorf("start tmux: %w", err)
 	}
 	// What the client prints is kept: a tmux that refuses to start says why there, and nowhere else.
-	b.clientOut = &tuiTail{}
+	b.clientOut = &tail{}
 	b.clientDone = make(chan struct{})
 	copied := make(chan struct{})
 	go func() { _, _ = io.Copy(b.clientOut, b.ptmx); close(copied) }()
@@ -152,21 +153,21 @@ func (b *tuiBridge) launch() error {
 	return nil
 }
 
-// tuiServerWait bounds how long the private server takes to listen.
-const tuiServerWait = 10 * time.Second
+// serverWait bounds how long the private server takes to listen.
+const serverWait = 10 * time.Second
 
 // newSession creates the pane, running script, once the server listens; a server that exits first says why.
 //
 // -N: new-session starts a server of its own (a daemon) when none listens on the socket yet. Asked before the bridge's
 // server listened, it did, and the bridge's server, finding one there, acted as a client and exited ("open terminal
 // failed: not a terminal"): Claude Code ran under the daemon, again no process the node runs (1 start in 4 in tests).
-func (b *tuiBridge) newSession(script string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), tuiServerWait)
+func (b *bridge) newSession(script string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), serverWait)
 	defer cancel()
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		out, err := b.tmuxRun(ctx, "-N", "new-session", "-d", "-s", tuiPane, "-x", "200", "-y", "50", "-c", b.spec.Cwd, "--", "/bin/sh", script)
+		out, err := b.tmuxRun(ctx, "-N", "new-session", "-d", "-s", pane, "-x", "200", "-y", "50", "-c", b.spec.Cwd, "--", "/bin/sh", script)
 		if err == nil {
 			return b.ownSession(ctx)
 		}
@@ -178,15 +179,15 @@ func (b *tuiBridge) newSession(script string) error {
 			}
 			return errors.New(note)
 		case <-ctx.Done():
-			return fmt.Errorf("tmux did not start within %s: %s", tuiServerWait, strings.TrimSpace(out))
+			return fmt.Errorf("tmux did not start within %s: %s", serverWait, strings.TrimSpace(out))
 		case <-tick.C:
 		}
 	}
 }
 
 // ownSession checks that the session is the bridge's server's: the process Claude Code must descend from.
-func (b *tuiBridge) ownSession(ctx context.Context) error {
-	out, err := b.tmuxRun(ctx, "display-message", "-p", "-t", tuiPane, "#{pid}")
+func (b *bridge) ownSession(ctx context.Context) error {
+	out, err := b.tmuxRun(ctx, "display-message", "-p", "-t", pane, "#{pid}")
 	if err != nil {
 		return fmt.Errorf("tmux: %s", strings.TrimSpace(out))
 	}
@@ -196,37 +197,37 @@ func (b *tuiBridge) ownSession(ctx context.Context) error {
 	return nil
 }
 
-// tuiTail keeps the last bytes written to it.
-type tuiTail struct {
+// tail keeps the last bytes written to it.
+type tail struct {
 	mu  sync.Mutex
 	buf []byte
 }
 
-const tuiTailSize = 4096
+const tailSize = 4096
 
-func (t *tuiTail) Write(p []byte) (int, error) {
+func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
-	if len(t.buf) > tuiTailSize {
-		t.buf = t.buf[len(t.buf)-tuiTailSize:]
+	if len(t.buf) > tailSize {
+		t.buf = t.buf[len(t.buf)-tailSize:]
 	}
 	return len(p), nil
 }
 
-// tuiEscape matches a terminal's control sequences: CSI, OSC and the short ones.
-var tuiEscape = lazyre.New(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[@-_]`)
+// escape matches a terminal's control sequences: CSI, OSC and the short ones.
+var escape = lazyre.New(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[@-_]`)
 
 // lines are the last n non-blank lines written, as plain text.
-func (t *tuiTail) lines(n int) []string {
+func (t *tail) lines(n int) []string {
 	t.mu.Lock()
 	text := string(t.buf)
 	t.mu.Unlock()
-	return screenTail(strings.ReplaceAll(tuiEscape.ReplaceAllString(text, ""), "\r", "\n"), n)
+	return screenTail(strings.ReplaceAll(escape.ReplaceAllString(text, ""), "\r", "\n"), n)
 }
 
 // shutdown ends the private server and removes its directory.
-func (b *tuiBridge) shutdown() {
+func (b *bridge) shutdown() {
 	if b.tm.Socket != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_, _ = b.tmuxRun(ctx, "kill-server")
@@ -247,17 +248,17 @@ func (b *tuiBridge) shutdown() {
 }
 
 // screens reads the pane, plain and with its colors.
-func (b *tuiBridge) screens(ctx context.Context) (plain, ansi string, err error) {
-	if plain, err = b.tm.Capture(ctx, tuiPane, "visible", 0, false); err != nil {
+func (b *bridge) screens(ctx context.Context) (plain, ansi string, err error) {
+	if plain, err = b.tm.Capture(ctx, pane, "visible", 0, false); err != nil {
 		return "", "", err
 	}
-	ansi, err = b.tm.Capture(ctx, tuiPane, "visible", 0, true)
+	ansi, err = b.tm.Capture(ctx, pane, "visible", 0, true)
 	return plain, ansi, err
 }
 
 // dead says whether Claude Code exited, and with what status.
-func (b *tuiBridge) dead(ctx context.Context) (bool, int) {
-	out, err := b.tmuxRun(ctx, "display-message", "-p", "-t", tuiPane, "#{pane_dead} #{pane_dead_status}")
+func (b *bridge) dead(ctx context.Context) (bool, int) {
+	out, err := b.tmuxRun(ctx, "display-message", "-p", "-t", pane, "#{pane_dead} #{pane_dead_status}")
 	if err != nil {
 		return true, 1 // the server is gone
 	}
@@ -270,7 +271,7 @@ func (b *tuiBridge) dead(ctx context.Context) (bool, int) {
 
 // ended says why Claude Code is gone (before it was ready, or later), from the pane's last lines (plain) or, when its
 // tmux is gone too, from what the tmux client printed as it exited.
-func (b *tuiBridge) ended(ctx context.Context, plain string, status int, early bool) string {
+func (b *bridge) ended(ctx context.Context, plain string, status int, early bool) string {
 	when, whenTmux := "", ""
 	if early {
 		when, whenTmux = " before it was ready", " before Claude Code was ready"
@@ -278,7 +279,7 @@ func (b *tuiBridge) ended(ctx context.Context, plain string, status int, early b
 	if tail := screenTail(plain, 5); len(tail) > 0 {
 		return fmt.Sprintf("Claude Code exited%s (status %d): %s", when, status, strings.Join(tail, " | "))
 	}
-	if _, err := b.tmuxRun(ctx, "has-session", "-t", tuiPane); err == nil {
+	if _, err := b.tmuxRun(ctx, "has-session", "-t", pane); err == nil {
 		return fmt.Sprintf("Claude Code exited%s (status %d) and printed nothing", when, status)
 	}
 	if b.serverDone != nil {
@@ -299,7 +300,7 @@ func (b *tuiBridge) ended(ctx context.Context, plain string, status int, early b
 }
 
 // exitNote says how a tmux process ended (what: who ended, err: its Wait's, out: what it printed).
-func (b *tuiBridge) exitNote(what string, err error, out *tuiTail) string {
+func (b *bridge) exitNote(what string, err error, out *tail) string {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		what = fmt.Sprintf("%s (status %d)", what, exit.ExitCode())
@@ -330,8 +331,8 @@ func screenTail(plain string, n int) []string {
 // (claudeready.go waitReady): the folder's trust, the first-run screens, the Bypass Permissions confirmation when the
 // start asked for that mode, and a guide that declines with Esc. Any other screen that waits for a person ends the
 // start with what it says.
-func (b *tuiBridge) awaitReady(ctx context.Context) error {
-	deadline := time.Now().Add(tuiStartTimeout)
+func (b *bridge) awaitReady(ctx context.Context) error {
+	deadline := time.Now().Add(startTimeout)
 	streak, bypassTries, head := 0, 0, ""
 	for time.Now().Before(deadline) {
 		select {
@@ -343,18 +344,18 @@ func (b *tuiBridge) awaitReady(ctx context.Context) error {
 		if dead, status := b.dead(ctx); dead || err != nil {
 			return errors.New(b.ended(ctx, plain, status, true))
 		}
-		// The start-up dialogs a terminal start answers (startdialogs.go claudeStartDialogs).
-		d, keys := matchStartDialog(claudeStartDialogs, plain, startDialogPolicy{AcceptBypass: b.spec.AcceptBypass})
-		if d != nil && d.Name == startDialogBypass {
-			if bypassTries++; bypassTries > bypassConfirmTries {
-				return errors.New(bypassNotAccepted)
+		// The start-up dialogs a terminal start answers (the node's start-dialog table, injected by the entry).
+		name, keys, bypass := b.dialogAnswer(plain)
+		if bypass || name == "claude_bypass_confirm" {
+			if bypassTries++; bypassTries > claude.BypassConfirmTries {
+				return errors.New(claude.BypassNotAccepted)
 			}
 		}
 		if keys == nil && screen.Guide(plain) != "" {
 			keys = screen.GuideKeys
 		}
 		if keys != nil {
-			_ = b.tm.Keys(ctx, tuiPane, keys...)
+			_ = b.tm.Keys(ctx, pane, keys...)
 			streak = 0
 			time.Sleep(time.Second)
 			continue
@@ -382,5 +383,5 @@ func (b *tuiBridge) awaitReady(ctx context.Context) error {
 	if head != "" {
 		return fmt.Errorf("Claude Code is waiting on %q, which Persona does not answer", head)
 	}
-	return fmt.Errorf("Claude Code showed no input box within %s", tuiStartTimeout)
+	return fmt.Errorf("Claude Code showed no input box within %s", startTimeout)
 }

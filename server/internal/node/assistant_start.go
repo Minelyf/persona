@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/assistant/tui"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -379,7 +380,11 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	var fixedEffort string
 	if !isolated && !proto.IsExternalLauncher(launcher) {
 		fixedEffort = n.fixedAssistantEffort(cwd, configPath, settings, compaction)
-		_, wanted := n.tuiStartModes(id, "", execution)
+		_, tuiSavedEffort := n.modesOf(id)
+		n.mu.Lock()
+		tuiRawEffort := n.settings.Effort(id)
+		n.mu.Unlock()
+		_, wanted := tui.StartModes("", tuiSavedEffort, tuiRawEffort, execution.Execution)
 		if err := nodeassistant.CheckFixedAssistantEffort(fixedEffort, wanted); err != nil {
 			return nil, err
 		}
@@ -496,7 +501,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	// Interactive Claude Code in place of claude -p when the setting asks for it (assistant_tui.go): the bridge gets
 	// both commands, and runs the print-mode one when the interactive one does not start. Not for an external
 	// launcher, whose adapter is the command.
-	var tui bool
+	var wantTUI bool
 	var promptSuggestions bool
 	// Only a conversation started with the boundary says so in its hooks (nodeclient.Request.WriteBoundary): never one
 	// that inherited the variable from the node's own environment.
@@ -513,21 +518,27 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 			return nil, err
 		}
 	} else {
-		tui, tuiNote = tuiWanted(execution, guest, spare, round, wantMode)
-		if n.claudePromptSuggestionsWanted(startCtx, launcher, procOrigin, isolated, router, spare, tui, round, execution) {
+		wantTUI, tuiNote = tui.Wanted(execution.Interactive, guest, spare, round.anchor, wantMode)
+		if n.claudePromptSuggestionsWanted(startCtx, launcher, procOrigin, isolated, router, spare, wantTUI, round, execution) {
 			args = append(args, "--prompt-suggestions")
 			promptSuggestions = true
 		}
 		cmd = n.assistantCLICommand(shell, launcher, cwd, itself, args, env)
-		if tui {
-			tuiMode, tuiEffort = n.tuiStartModes(id, wantMode, execution)
-			full := withStartModes(args, tuiMode, tuiEffort)
-			interactive := n.assistantCLICommand(shell, launcher, cwd, itself, tuiArgs(full), env)
-			inputJournal, inputLaunch = n.tuiInputPath(id), newUUID()
+		if wantTUI {
+			_, tuiSavedEffort := n.modesOf(id)
+			n.mu.Lock()
+			tuiRawEffort := n.settings.Effort(id)
+			n.mu.Unlock()
+			tuiMode, tuiEffort = tui.StartModes(wantMode, tuiSavedEffort, tuiRawEffort, execution.Execution)
+			full := tui.WithStartModes(args, tuiMode, tuiEffort)
+			interactive := n.assistantCLICommand(shell, launcher, cwd, itself, tui.Args(full), env)
+			inputJournal, inputLaunch = tui.InputPath(n.dir, id), newUUID()
 			printCmd := n.assistantCLICommand(shell, launcher, cwd, itself, full, env)
-			cmd, tuiLine = n.assistantTUICommand(tuiSpec{Session: id, Cwd: cwd, Resume: resume, AcceptBypass: tuiMode == proto.ModeBypass,
-				ConfigDirs: slices.Compact(append([]string{envValue(env, "CLAUDE_CONFIG_DIR")}, n.claudeDirsOwner().ConfigDirs()...)), SubmitConfirm: execution.TUISubmitConfirm,
-				InputJournal: inputJournal, InputLaunch: inputLaunch}, interactive, printCmd)
+			spec := tui.NewSpec(id, cwd,
+				slices.Compact(append([]string{envValue(env, "CLAUDE_CONFIG_DIR")}, n.claudeDirsOwner().ConfigDirs()...)),
+				resume, tuiMode == proto.ModeBypass, execution.TUISubmitConfirm,
+				inputJournal, inputLaunch)
+			cmd, tuiLine = tui.Command(n.bin, spec, interactive, printCmd)
 		}
 	}
 	cmd, err = n.confineClaudeStart(writePolicy, cwd, cmd)
@@ -550,7 +561,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	// launcher environment/policy can override a flag. SyncSettings must
 	// receive its ACK before the user's first input, just as for live changes.
 	mode, effort := startMode, ""
-	if tui {
+	if wantTUI {
 		mode, effort = tuiMode, tuiEffort // its start flags: nothing to set by control request (Process.SyncSettings)
 	}
 	effects := assistantClaudeStart{n: n, spare: spare, isolated: isolated, router: router, main: execution.IsMain, inbox: execution.Origin == originInbox}
@@ -569,10 +580,10 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 		CompactIdleAt: compaction.idle(), DeclaredWindow: compaction.declared(), Endpoint: compaction.endpoint,
 		ToolSearchEnv: toolSearch.env, ToolSearchOff: toolSearch.forceOff,
 		Round: round.anchor != "" && !round.rewind, RequireInit: round.anchor != "", ToolSet: round.toolSet,
-		TUI: tui, TUINote: tuiNote, PromptSuggestions: promptSuggestions, InputJournal: inputJournal, InputLaunch: inputLaunch, ControlWait: n.controlWait, StartupWait: n.startupWait},
+		TUI: wantTUI, TUINote: tuiNote, PromptSuggestions: promptSuggestions, InputJournal: inputJournal, InputLaunch: inputLaunch, ControlWait: n.controlWait, StartupWait: n.startupWait},
 		processExecution.Execution, processExecution.opening, runner, effects).Resumes(resume).Through(cacheProxy).Says(tuiLine).
 		Holds(cleanupMCP, cleanupAdapter, releaseGates)
-	if local, managed := n.managed.Launcher(launcher); managed && local.Local && !tui {
+	if local, managed := n.managed.Launcher(launcher); managed && local.Local && !wantTUI {
 		var dir, note string
 		if !resume {
 			dir, note = n.localFirstTurnOf(startCtx, launcher, configDir)
@@ -664,7 +675,7 @@ func (n *Node) AssistantExited(p *nodeassistant.Process, waitErr error) {
 	o.emitLive(p, "")
 	o.notifySessions()
 	if p.StartedWith().TUI || p.StartedWith().Round { // a supervision round runs without the bridge that replays what waits
-		go o.recoverTUIInputs(o.firstPromptParent, id)
+		go o.tuiOwner().Recover(o.firstPromptParent, o.firstPromptParent, o.serveCtx, id)
 	}
 }
 

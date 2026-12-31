@@ -1254,6 +1254,7 @@ private struct HTMLCardSample: ViewModifier {
                         .padding(Theme.Space.page)
                     }
                 }
+                .accessibilityIdentifier("html-card-sample-sheet")
                 .background(showingV14Demo || showingV14MatrixDemo || showingSeamlessDemo ? EditorialV35.page : Theme.systemPage)
                 .navigationTitle(showingV14Demo || showingV14MatrixDemo ? "Intelligent Chat UI v3.5" : showingSeamlessDemo ? "Seamless Tier-1 HTML" : "HTML 卡片") // i18n-ignore
                 .navigationBarTitleDisplayMode(.inline)

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { HerdrWatch } from "../../lib/herdr-notice";
-import { applyMachine, refresh, reset } from "../../lib/store";
+import { applyMachine, getState, refresh, reset } from "../../lib/store";
 import type { Machine } from "../../lib/types";
 import { HerdrNotices } from "./HerdrNotices";
 
@@ -17,10 +17,9 @@ let host: HTMLDivElement;
 let root: Root;
 let gate: Promise<void>;
 
-vi.mock("../../lib/first-screen-gate", () => ({
+vi.mock("../../lib/first-screen-gate", async (original) => ({
+  ...await original<typeof import("../../lib/first-screen-gate")>(),
   afterFirstMessages: () => gate,
-  afterStartupSidebar: () => gate,
-  isMainFirstScreenPending: () => false,
 }));
 
 function holdGate() {
@@ -38,10 +37,11 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
     new URL(url, "http://hub.example.com").pathname === "/api/v1/machines" ? { machines: [machine, secondMachine] } : {},
   ), { headers: { "Content-Type": "application/json" } })));
-  await refresh();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  await refresh();
+  expect(getState().machines).toEqual([machine, secondMachine]);
 });
 
 afterEach(() => {

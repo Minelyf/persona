@@ -317,6 +317,7 @@ func (c *Component) noteDeltaSynced(k searchKey, change uint64, revision int64) 
 	if r, ok := c.history.retry[k]; ok && r.revision <= revision && r.change <= change {
 		delete(c.history.retry, k)
 	}
+	delete(c.history.commitWait, k)
 	c.history.mu.Unlock()
 }
 
@@ -477,7 +478,7 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 	if st == nil {
 		return
 	}
-	_, force, idle := c.historyState(k, listed, c.historyNow())
+	change, force, idle := c.historyState(k, listed, c.historyNow())
 	if idle || !force {
 		return
 	}
@@ -500,6 +501,10 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 	switch res.kind {
 	case deltaPersisted:
 		if res.updated == nil {
+			if res.commitPending {
+				c.recordHistoryCommitWait(k, listed, change, false, c.historyNow())
+				return
+			}
 			c.Wake()
 			return
 		}
@@ -512,9 +517,9 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 		c.startDeltaUpgrade(ctx, st, k.machine, k.session, res.updated, res)
 		c.notifyAfterHistorySync(ctx, st, k.machine, listed)
 		if res.commitPending {
-			// Only the committed prefix landed; the live projection tail is not yet exported. Do not clear the
-			// change as synced: wake the sweep so a later pass settles the replacement.
-			c.Wake()
+			// Only the committed prefix landed; the live projection tail is not yet exported. Keep the
+			// conversation dirty and pace background re-polling via commitWait instead of spinning every second.
+			c.recordHistoryCommitWait(k, listed, res.change, true, c.historyNow())
 			return
 		}
 		if res.summaryPending {

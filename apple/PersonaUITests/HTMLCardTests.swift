@@ -17,9 +17,11 @@ final class HTMLCardTests: XCTestCase {
 
     @MainActor func testOpenRequiresConfirmationAndDeclinesMuteThePage() {
         app = XCUIApplication()
-        app.launchArguments = ["-showSampleHTMLCard", "open"]
+        app.launchArguments = ["-openWelcome", "YES", "-showSampleHTMLCard", "open"]
         app.launchPinned()
-        let choose = app.webViews.buttons["打开链接"].firstMatch
+        let sheet = app.scrollViews["html-card-sample-sheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 20), "the sample HTML card sheet is not there")
+        let choose = sheet.webViews.buttons["打开链接"].firstMatch
         XCTAssertTrue(choose.waitForExistence(timeout: 20))
         choose.tap()
         let alert = app.alerts["卡片要打开链接"]
@@ -29,16 +31,16 @@ final class HTMLCardTests: XCTestCase {
         alert.buttons["取消"].tap()
         choose.tap()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2), "a declined page kept asking")
-        XCTAssertFalse(app.staticTexts["html-card-opened"].exists)
+        XCTAssertFalse(sheet.staticTexts["html-card-opened"].exists)
 
         // The second card is the running one; restart that same card, not the first waiting card.
-        app.buttons["html-card-stop"].firstMatch.tap()
-        app.buttons.matching(identifier: "html-card-run").element(boundBy: 1).tap()
+        sheet.buttons["html-card-stop"].firstMatch.tap()
+        sheet.buttons.matching(identifier: "html-card-run").element(boundBy: 1).tap()
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         choose.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["打开"].tap()
-        XCTAssertTrue(app.staticTexts["html-card-opened"].waitForExistence(timeout: 5))
+        XCTAssertTrue(sheet.staticTexts["html-card-opened"].waitForExistence(timeout: 5))
         choose.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 5), "a repeat open must still ask")
         alert.buttons["取消"].tap()
@@ -49,16 +51,18 @@ final class HTMLCardTests: XCTestCase {
 
     @MainActor func testRunsOnTapAndAsksBeforeReplying() {
         app = XCUIApplication()
-        app.launchArguments = ["-showSampleHTMLCard", "YES"]
+        app.launchArguments = ["-openWelcome", "YES", "-showSampleHTMLCard", "YES"]
         app.launchPinned()
-        let run = app.buttons["html-card-run"]
+        let sheet = app.scrollViews["html-card-sample-sheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 20), "the sample HTML card sheet is not there")
+        let run = sheet.buttons["html-card-run"]
         XCTAssertTrue(run.waitForExistence(timeout: 20), "the waiting card is not there")
         // One page runs (the second card runs by itself), the first waits for Run.
-        XCTAssertTrue(app.descendants(matching: .any)["html-card-page"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "html-card-page").count, 1)
+        XCTAssertTrue(sheet.descendants(matching: .any)["html-card-page"].waitForExistence(timeout: 10))
+        XCTAssertEqual(sheet.descendants(matching: .any).matching(identifier: "html-card-page").count, 1)
         shot("first")
 
-        let choose = app.webViews.buttons["选 B"].firstMatch
+        let choose = sheet.webViews.buttons["选 B"].firstMatch
         XCTAssertTrue(choose.waitForExistence(timeout: 10), "the page's button is not there")
         choose.tap()
         let alert = app.alerts["卡片要替你回复"]
@@ -66,18 +70,18 @@ final class HTMLCardTests: XCTestCase {
         XCTAssertTrue(alert.staticTexts["选 B"].exists, "the dialog does not show what is sent")
         shot("asking")
         alert.buttons["发送"].tap()
-        XCTAssertTrue(app.staticTexts["html-card-replied"].waitForExistence(timeout: 5), "the reply was not sent")
+        XCTAssertTrue(sheet.staticTexts["html-card-replied"].waitForExistence(timeout: 5), "the reply was not sent")
 
         // Sent once: the page asking again shows nothing.
         choose.tap()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2), "a card sent a second reply")
 
         run.tap()
-        XCTAssertTrue(app.buttons["html-card-run"].waitForNonExistence(timeout: 5), "运行 did not start the page")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "html-card-page").count, 2)
+        XCTAssertTrue(sheet.buttons["html-card-run"].waitForNonExistence(timeout: 5), "运行 did not start the page")
+        XCTAssertEqual(sheet.descendants(matching: .any).matching(identifier: "html-card-page").count, 2)
         // Stop takes the page away again.
-        app.buttons["html-card-stop"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["html-card-run"].waitForExistence(timeout: 5))
+        sheet.buttons["html-card-stop"].firstMatch.tap()
+        XCTAssertTrue(sheet.buttons["html-card-run"].waitForExistence(timeout: 5))
         shot("stopped")
     }
 }

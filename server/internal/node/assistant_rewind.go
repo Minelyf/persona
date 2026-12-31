@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -610,7 +611,7 @@ func (n *Node) sendHeld(ctx context.Context, id string) error {
 		if m.Supervision {
 			ctx = sessionassistant.WithSupervision(ctx)
 		}
-		_, err = n.admitAssistant(withSkillOwner(ctx, m.SkillOwner), assistantMessage{id: id, launcher: launcher, text: m.Text, images: m.Images}, execution)
+		_, err = n.admitAssistant(localext.WithOwner(ctx, m.SkillOwner), assistantMessage{id: id, launcher: launcher, text: m.Text, images: m.Images}, execution)
 		return err
 	})
 }

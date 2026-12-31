@@ -499,7 +499,8 @@ func (b *todoBook) workSource(holds briefingHolds, starting func(string) bool) f
 					continue
 				}
 				h, until := held(t.ID)
-				yield(supervisorOf(*t), t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, t.Supervision.StateOf(*t), t.HasWorkWithoutPhase(starting), h, until)
+				phase, wait := t.EffectiveRuntime()
+				yield(supervisorOf(*t), t.Origin, t.DoneAt, t.StartError, wait, t.DoneBy, t.CancelledAt, phase, t.Supervision.WorkStateOf(*t), t.HasWorkWithoutPhase(starting), h, until)
 			}
 		})
 	}

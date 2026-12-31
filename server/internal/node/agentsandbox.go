@@ -191,6 +191,13 @@ var claudeManagedSettings = []string{"/Library/Application Support/ClaudeCode/ma
 // claudeManagedSettingsDirs hold more of them, one file each.
 var claudeManagedSettingsDirs = []string{"/Library/Application Support/ClaudeCode/managed-settings.d"}
 
+// claudeLinuxManagedSettings and claudeLinuxManagedSettingsDirs are the same
+// administrator locations on Linux and WSL.
+var (
+	claudeLinuxManagedSettings     = []string{"/etc/claude-code/managed-settings.json"}
+	claudeLinuxManagedSettingsDirs = []string{"/etc/claude-code/managed-settings.d"}
+)
+
 // claudeInner says why a Claude started with argv (its arguments, the program first or not) in cwd may run its
 // own sandbox (Claude Code's /sandbox, settings `sandbox.enabled`), "" when none of its settings turn it on: the
 // user's (settings.json in env's CLAUDE_CONFIG_DIR or ~/.claude, and in each of dirs: a shell launcher may set its own

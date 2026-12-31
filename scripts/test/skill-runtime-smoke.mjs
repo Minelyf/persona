@@ -92,7 +92,7 @@ try {
   } else {
     if (!runModel) throw new Error("Claude has no inventory RPC in this adapter; use --model for its exact-file delivery smoke");
     const root = fileURLToPath(new URL("../../", import.meta.url));
-    child = spawn("go", ["-C", join(root, "server"), "test", "-p", "1", "./internal/node", "-run", "^TestClaudeSkillRuntimeSmokeContract$", "-count=1"], {
+    child = spawn("go", ["-C", join(root, "server"), "test", "-p", "1", "./internal/node/localext", "-run", "^TestClaudeSkillRuntimeSmokeContract$", "-count=1"], {
       cwd: root, stdio: ["ignore", "ignore", "ignore"], detached: true,
       env: { ...process.env, GOMAXPROCS: "2", PERSONA_SKILL_SMOKE_DIR: dir, PERSONA_SKILL_SMOKE_PROFILE: process.env.CLAUDE_CONFIG_DIR || "default" },
     });

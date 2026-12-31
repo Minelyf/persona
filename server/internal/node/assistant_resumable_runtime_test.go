@@ -242,3 +242,9 @@ func TestResumeOnlyStillReportsGoneForTrulyMissingSessions(t *testing.T) {
 		}
 	}
 }
+
+func agyAssistantHello() map[string]any {
+	hello := assistantRuntimeHello()
+	hello["runtime"], hello["name"], hello["agent"], hello["launcher"] = agyRuntimeID, "Antigravity", agyAgent, agyAgent
+	return hello
+}

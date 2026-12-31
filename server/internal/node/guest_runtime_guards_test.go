@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
@@ -640,7 +641,9 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if string(mustHistoryJSON(t, corruptTools)) != `{"tools":[]}` {
 			t.Fatalf("corrupted guest mcp.tools = %s, want empty tools", string(mustHistoryJSON(t, corruptTools)))
 		}
-		if _, err := n.skillCatalog(context.Background(), skillCatalogRequest{Owner: "owner", SessionID: corruptExtID, Cwd: extSubCwd}); err == nil {
+		req := localext.NewRequest("owner", "", corruptExtID, extSubCwd, "", "")
+		_, env, _ := n.skillCatalogFor(context.Background(), req)
+		if _, err := localext.Catalog(context.Background(), req, env); err == nil {
 			t.Fatal("skillCatalog succeeded for corrupted .persona/guest session")
 		}
 

@@ -27,11 +27,13 @@ export COMPOSE_PROJECT_NAME="persona-ci-$(basename "$fixture" | tr '[:upper:]' '
 cleanup() {
   local status=$?
   if [ -f "$fixture/.env" ]; then
-    (cd "$fixture" && docker compose logs --tail=40 && docker compose down --volumes --remove-orphans) || true
+    # --profile green: the cutover starts hub-green, which a plain down leaves running.
+    (cd "$fixture" && docker compose logs --tail=40 && docker compose --profile green down --volumes --remove-orphans) || true
     docker run --rm --user 0 --entrypoint sh \
       --mount "type=bind,src=$fixture,dst=/fixture" "$image" -c 'rm -rf /fixture/data /fixture/postgres' || true
   fi
-  rm -f "$fixture/.env" "$fixture/compose.yaml" "$fixture/extension-seccomp.json" "$fixture/switch.sh"
+  rm -f "$fixture/.env" "$fixture/compose.yaml" "$fixture/compose.apparmor.yaml" "$fixture/compose.protected-proc.yaml" \
+    "$fixture/extension-seccomp.json" "$fixture/switch.sh" "$fixture/sandboxprogram"
   rmdir "$fixture" 2>/dev/null || true
   printf 'Hub image smoke finished (exit %s)\n' "$status"
 }
@@ -50,6 +52,17 @@ fi
 cp deploy/docker/compose.yaml "$fixture/compose.yaml"
 cp deploy/docker/extension-seccomp.json "$fixture/extension-seccomp.json"
 cp deploy/docker/switch.sh "$fixture/switch.sh"
+# An AppArmor host runs the hub with the narrow profile, as docs/operations/docker.md describes: Docker's default
+# profile refuses the extension sandbox's mounts. `extension-container.py apparmor-load` loads it first.
+if docker info --format '{{json .SecurityOptions}}' | grep -q apparmor; then
+  case ",${PERSONA_CI_APPARMOR_PROFILES:-}," in
+    *,persona-hub,*) ;;
+    *) printf 'AppArmor host: run sudo python3 scripts/ci/extension-container.py apparmor-load --protected-proc and set PERSONA_CI_APPARMOR_PROFILES first\n' >&2
+       exit 1 ;;
+  esac
+  cp deploy/docker/compose.apparmor.yaml "$fixture/compose.apparmor.yaml"
+  export COMPOSE_FILE="compose.yaml:compose.apparmor.yaml"
+fi
 chmod 755 "$fixture/switch.sh"
 read -r port tls_port < <(python3 - <<'PY'
 import socket
@@ -59,7 +72,13 @@ for sock in sockets:
 print(*(sock.getsockname()[1] for sock in sockets))
 PY
 )
+# CI_IMAGE_PGID runs the hub with a group other than the caller's, as deployments with a separate group do.
 printf 'PERSONA_IMAGE=%s\nPERSONA_ADMIN_ACCESS=loopback\nPERSONA_PORT=127.0.0.1:%s\nPERSONA_TLS_PORT=127.0.0.1:%s\nPERSONA_PUBLIC_URL=http://127.0.0.1:%s\nPUID=%s\nPGID=%s\n' \
-  "$image" "$port" "$tls_port" "$port" "$(id -u)" "$(id -g)" > "$fixture/.env"
+  "$image" "$port" "$tls_port" "$port" "$(id -u)" "${CI_IMAGE_PGID:-$(id -g)}" > "$fixture/.env"
 export CI_IMAGE_VERSION="$version" CI_IMAGE_FIXTURE="$fixture" CI_IMAGE_PORT="$port" CI_IMAGE_TLS_PORT="$tls_port"
-ci_run 'Compose hub smoke' 300 bash "$CI_ROOT/scripts/ci/image-smoke.sh"
+# The extension the smoke installs runs this program in its sandbox (scripts/ci/extension-container.py release).
+ci_run 'Extension sandbox test program' 900 python3 scripts/ci/extension-container.py build-program --image "$image" \
+  --out "$fixture/sandboxprogram"
+export CI_SANDBOX_PROGRAM="$fixture/sandboxprogram"
+# 600 s: the extension sandbox check adds an install, a fail-closed restart and a rollback to the smoke.
+ci_run 'Compose hub smoke' 600 bash "$CI_ROOT/scripts/ci/image-smoke.sh"

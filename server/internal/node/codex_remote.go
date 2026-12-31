@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -1356,7 +1357,7 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 		return codexOwnerRefusal(err, "仅查看")
 	}
 	if len(selected) > 0 && c != previous {
-		return skillSelectionError(assistantskills.ErrReference)
+		return localext.SelectionError(assistantskills.ErrReference)
 	}
 	if c != previous || t.permissions.Uncertain() {
 		return nodeassistant.CodexSettingsUnknown(ctx)

@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -272,10 +273,10 @@ func (n *Node) sendCreatedCodexApp(ctx context.Context, id, text string, images 
 	}
 	refs, err := assistantskills.References(text)
 	if err != nil {
-		return true, skillSelectionError(err)
+		return true, localext.SelectionError(err)
 	}
 	if len(refs) > 0 {
-		return true, skillSelectionError(assistantskills.ErrReference)
+		return true, localext.SelectionError(assistantskills.ErrReference)
 	}
 	src, known := n.codexSource(id)
 	if !known {

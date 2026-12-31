@@ -10,9 +10,9 @@
   },
   "files": {
     "src/acp.js": {
-      "srcSha256": "7ef51baa6b09eb8e8dc3d10b95e2c4fb0b1ad0b24fd3e211c58f64fef72d974f",
+      "srcSha256": "573b9043946d7ce41c4b31d089af10c5e21b9c9b1becaa0def8b6a460a57f94d",
       "out": "lib/acp.js",
-      "outSha256": "ac5a5364bcae91f971eb3b658f708c0afc2371ff46b99d0f86551e483dc494d7"
+      "outSha256": "7bdd77c6a56a670bbabfeac48a2370cb7477a16f1c3550dd1cb9cbb139a64379"
     },
     "src/background.js": {
       "srcSha256": "9b685b2669d81ce661f6059618bf7150162345b6cb552b3eb16a4479bf0efaef",
@@ -20,9 +20,9 @@
       "outSha256": "2ddb30db33c3eae0a4edf81daaefc276d5dfb48a18889771be854492ce75f55a"
     },
     "src/cli-presence.ts": {
-      "srcSha256": "08d9ac259ea8dc3c5d2f137496c5240ab96c9ab76ce16f1981867d036db3f500",
+      "srcSha256": "0c8ad148687ec15bd0d6ff796ef176f23a2e466820fb2afe37436f7fca23a3f7",
       "out": "lib/cli-presence.js",
-      "outSha256": "17ba37ba91ac24ccaed990cd9bc0b7b0b097ef0333d59efb8ecef7b3cf01229d"
+      "outSha256": "7d3f48895c87a1f48c8f9a921ca667775c0fcd9ea8830fbc8e05ca48d871c1c8"
     },
     "src/cold-history.ts": {
       "srcSha256": "5c935a5bbbf87de44e3e7c10ab23623d9c6e9898a09894d681c8a047a74d5070",
@@ -170,9 +170,9 @@
       "outSha256": "425d579fd99f28f81fe40513d1a3ffa6302688b224ba6cf25783519a07d47717"
     },
     "src/runtime.js": {
-      "srcSha256": "eb9f276b9e2327ff4d707ee1718b4d32ff6e3a5b88cd6313258546f7241152fd",
+      "srcSha256": "be6e8dd641e09edb4bec39a5c3da2b2105cf0cd4f0144ea7eeadd6a93e9e9f25",
       "out": "lib/runtime.js",
-      "outSha256": "ace09707f8fedcc68103921329e7270412527791a9806d146d1ae3ee2ab16044"
+      "outSha256": "f43765109afc731e1b0c9e21f1fdf3601b5c9b2c46c795e17220eb7834231b7d"
     },
     "src/session-state.ts": {
       "srcSha256": "53ffcfec6da210eb2450d47540fac6b049fdb825d6675c21020f27636790ba32",

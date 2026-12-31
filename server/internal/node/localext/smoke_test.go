@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"context"
@@ -10,8 +10,9 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// Opt-in bridge for the real CLI smoke: discover and resolve through production code,
-// then hand only the selected disposable file's instruction to the runtime harness.
+// TestClaudeSkillRuntimeSmokeContract is an opt-in bridge for the real CLI
+// smoke harness: discover and resolve through production code, then hand only
+// the selected disposable file's instruction to the harness.
 func TestClaudeSkillRuntimeSmokeContract(t *testing.T) {
 	cwd := os.Getenv("PERSONA_SKILL_SMOKE_DIR")
 	if cwd == "" {
@@ -25,11 +26,11 @@ func TestClaudeSkillRuntimeSmokeContract(t *testing.T) {
 	if profile == "" {
 		profile = "default"
 	}
-	n := &Node{home: home, dir: t.TempDir(), machineID: "skill-smoke", runtimes: &runtimeRegistry{}}
-	ctx := withSkillOwner(context.Background(), "skill-smoke")
-	request := skillCatalogRequest{Owner: "skill-smoke", Machine: n.machineID, Cwd: cwd,
+	p := facts{Machine: "skill-smoke", AgentFamily: "claude", Home: home}
+	ctx := WithOwner(context.Background(), "skill-smoke")
+	request := request{Owner: "skill-smoke", Machine: p.Machine, Cwd: cwd,
 		Launcher: "claude", ConfigDir: profile}
-	catalog, err := n.skillCatalog(ctx, request)
+	catalog, err := Catalog(ctx, request, p)
 	if err != nil {
 		t.Fatal("effective Claude catalog unavailable; details redacted")
 	}
@@ -44,8 +45,7 @@ func TestClaudeSkillRuntimeSmokeContract(t *testing.T) {
 		t.Fatal("disposable project skill missing from effective catalog")
 	}
 	text := `<persona-context kind="skill" ref="` + reference + `">project</persona-context>`
-	selected, err := n.selectedSkills(ctx, "", cwd, "claude", text,
-		modelExecution{ConfigDir: profile})
+	selected, err := SelectMentions(ctx, "", cwd, "claude", profile, text, p)
 	if err != nil || len(selected) != 1 || selected[0].Path != file {
 		t.Fatal("exact selected reference did not resolve")
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // The row is filled by reflection, so a field added later is covered without a line here.
@@ -89,5 +90,25 @@ func TestQueryResultsDoNotReachTheRow(t *testing.T) {
 	}
 	if snap, _ := RowSnapshot(rows, "t"); snap.ToolEnv["BIN"] != "a" || snap.Agents[0].ReleasedAt.IsZero() {
 		t.Errorf("a changed copy reached the row: %+v", snap)
+	}
+}
+
+func TestTodoEffectiveRuntimeClearsStaleWaitOnReopenAndDone(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	earlier := now.Add(-10 * time.Minute)
+	later := now.Add(time.Minute)
+	waitUser := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitUser, Reason: "old ask"}
+
+	reopened := Todo{Phase: assistantwire.TaskPhaseWaiting, WaitState: waitUser, RuntimeAt: earlier, ReopenedAt: &now}
+	if phase, wait := reopened.EffectiveRuntime(); phase != assistantwire.TaskPhaseWorking || wait != nil {
+		t.Fatalf("reopened stale wait = (%q, %+v), want (working, nil)", phase, wait)
+	}
+	freshAfterReopen := Todo{Phase: assistantwire.TaskPhaseWaiting, WaitState: waitUser, RuntimeAt: later, ReopenedAt: &now}
+	if phase, wait := freshAfterReopen.EffectiveRuntime(); phase != assistantwire.TaskPhaseWaiting || wait != waitUser {
+		t.Fatalf("post-reopen wait = (%q, %+v), want (waiting, waitUser)", phase, wait)
+	}
+	done := Todo{Phase: assistantwire.TaskPhaseWaiting, WaitState: waitUser, RuntimeAt: earlier, DoneAt: &now}
+	if phase, wait := done.EffectiveRuntime(); phase != assistantwire.TaskPhaseDone || wait != nil {
+		t.Fatalf("done wait = (%q, %+v), want (done, nil)", phase, wait)
 	}
 }

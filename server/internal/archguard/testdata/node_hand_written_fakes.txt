@@ -1,6 +1,5 @@
 # Per test file of server/internal/node built on Windows: the #! scripts it still writes some other way than
 # fakeexe (node_fake_tools_test.go, #32726). The counts only go down; a file at 0 comes off.
-agent_skills_test.go 1
 agentplugin_test.go 1
 agentsandbox_test.go 1
 agy_desktop_mcp_test.go 2

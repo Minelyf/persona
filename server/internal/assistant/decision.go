@@ -855,11 +855,7 @@ func (s *Service) releaseHold(ctx context.Context, id string) {
 
 // ownerDecisionReturned says the latest needs_user review is back with its supervisor, so neither its ask nor the bare review may still look like a live owner decision. Fixed responses deliberately keep their existing visibility rules.
 func ownerDecisionReturned(v *Supervision) bool {
-	if v == nil || v.State != todobook.ReviewNeedsUser || len(v.Reviews) == 0 {
-		return false
-	}
-	r := v.Reviews[len(v.Reviews)-1]
-	return r.Verdict == todobook.ReviewNeedsUser && (!r.RecheckAt.IsZero() || !r.RestateAt.IsZero() && r.OwnerResponse == "")
+	return v.OwnerDecisionReturned()
 }
 
 // agedTaskDecision is shared by the read-only digest and the recheck sweep. Only the sweep requires a recommendation and excludes park extensions.

@@ -921,7 +921,7 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 		}
 	}
 	if len(selected) > 0 && !noOwnerData {
-		skillBlock := selectedSkillInstructions(selected)
+		skillBlock := localext.Instructions(selected)
 		if live != "" {
 			live = strings.TrimSpace(live + "\n" + skillBlock)
 		} else {

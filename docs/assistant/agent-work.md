@@ -188,10 +188,17 @@ for 24 hours. A row with no triage state keeps `phase` empty and carries only th
 when zero, so older clients and hubs remain compatible. Clients use the same counts for managed tasks and for
 runtime-native background agents instead of special-casing assistant conversations.
 
-An Assistant conversation can stay in the working phase after its turn ends while it supervises active work or
-work that needs follow-up. When all such tasks are waiting, it shows background waiting. A report awaiting review
-keeps the conversation active. When the only open to-dos are unstarted, the conversation shows its usual unread
-or seen state. Supervision follows the current supervisor even after a handoff, and the work counts above still
+Once its latest turn has been seen (`state = idle`), an Assistant conversation supervising active or
+externally blocked tasks projects into the working phase (`background_working`). An unread turn
+(`state = unread`) keeps its unread state until the owner views it so fresh replies remain visible. When all
+remaining supervised tasks are waiting externally (or parked, or have a failed launch awaiting remedy), the
+seen conversation shows `background_waiting`. A worker report still awaiting review (`pending_review`,
+including a returned owner decision awaiting recheck/restate) keeps the conversation active even if an earlier
+runtime wait remained on the row. When the only open to-dos are unstarted, owner-held (`user_check`,
+`needs_user`, or waiting on the user), or confirmed `timed_out` stops, the conversation keeps its usual unread
+or seen state and does not hold channel progress receipts; owner-held tasks still follow their own attention
+and count rules. A cancelled sibling cannot end other work, and closing the last supervised task restores the
+seen state. Supervision follows the current supervisor even after a handoff, while the work counts above still
 belong to the origin. The runtime remains free to accept messages and supervisor wakes.
 
 ## Responsibilities (in the manager since 2026-11-04)

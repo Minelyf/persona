@@ -170,22 +170,91 @@ install the supplied narrower profile before enabling the optional Compose overr
 selecting `apparmor=unconfined` or enabling privileged mode. Without the needed host support, required extensions remain stopped.
 
 Check `docker info --format '{{json .SecurityOptions}}'` on a host you administer.
-When it lists AppArmor, copy `persona-hub.apparmor` and `compose.apparmor.yaml` from
-`deploy/docker/` beside the base Compose file. With AppArmor 4.x userspace installed,
-load the profile on the host with `sudo apparmor_parser -r persona-hub.apparmor`, then
-use `docker compose -f compose.yaml -f compose.apparmor.yaml up -d`. It retains Docker's
-proc/sys write denials, signal/ptrace peer restrictions and obsolete socket-family
+When it lists AppArmor, copy the profile for your AppArmor userspace and `compose.apparmor.yaml` from
+`deploy/docker/` beside the base Compose file. Both profiles define `persona-hub`, so the override is the same.
+They retain Docker's proc/sys write denials, signal/ptrace peer restrictions and obsolete socket-family
 denials, adding user namespaces, tmpfs/proc/devpts mounts, bind mounts, propagation
-changes, remounts and pivot_root. It does not permit arbitrary filesystem mounts.
+changes, remounts and pivot_root. They do not permit arbitrary filesystem mounts.
 These permissions remain gated by the non-root hub's kernel capabilities. Hosts
 without AppArmor use only the base file; an image update alone cannot alter the host's
 security configuration. An older compose file on an AppArmor host may therefore need
 the documented profile/override before required extensions can run.
 
+### Choosing the AppArmor profile
+
+`apparmor_parser --version` names the userspace generation. The kernel's version does not decide it.
+
+| Parser | Profile | Notes |
+| --- | --- | --- |
+| 4.x | `persona-hub.apparmor` | `abi <abi/4.0>` and the `userns` rule, needed where the kernel restricts unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`). |
+| 3.x (for example 3.0.8) | `persona-hub-3x.apparmor` | `abi <abi/3.0>`, the same rules without `userns`, which 3.x cannot parse. Use it only where `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` is absent or `0`. |
+| 2.x or older | none | Unsupported. Required extensions remain stopped. |
+
+A 3.x parser rejects `persona-hub.apparmor` (`Could not open 'abi/4.0'`, or a syntax error at `userns`).
+That rejection does not mean the parser is missing. A host whose kernel restricts user namespaces but
+has only 3.x userspace needs 4.x userspace. Do not weaken the profile.
+
+### Loading, checking and rolling back
+
+Check the file without loading it, then install and load it (`<profile>` is the file from the table):
+
+```sh
+apparmor_parser -Q -K <profile>
+sudo install -m 0644 <profile> /etc/apparmor.d/persona-hub
+sudo apparmor_parser -r /etc/apparmor.d/persona-hub
+sudo grep '^persona-hub ' /sys/kernel/security/apparmor/profiles
+docker compose -f compose.yaml -f compose.apparmor.yaml up -d
+```
+
+The copy under `/etc/apparmor.d/` is loaded again at boot. Extension details then show the sandbox
+active (`personad extension show <id>`, `sandbox.active`).
+
+To roll back, recreate the services from the base file first, then remove the profile. A loaded profile
+cannot be removed while containers still use it:
+
+```sh
+docker compose -f compose.yaml up -d
+sudo apparmor_parser -R /etc/apparmor.d/persona-hub
+sudo rm /etc/apparmor.d/persona-hub
+```
+
+Under the base file, Docker's default AppArmor profile refuses the sandbox's mounts. Required
+extensions then stay stopped with a sandbox reason rather than running unconfined. The owner's
+per-extension sandbox choices are stored by the hub and do not change with the profile.
+
+### Retiring `apparmor=unconfined` and `systempaths=unconfined`
+
+Some hubs ran a temporary per-hub override with both options. `apparmor=unconfined` removes host
+AppArmor confinement. `systempaths=unconfined` removes Docker's masked and read-only `/proc` and
+`/sys` paths. Neither is needed now. The narrow profile above replaces the first. The sandbox binds
+the outer `/proc` read-only, so Docker's protected paths can stay. A fresh procfs under those paths
+is still refused (`bwrap: Can't mount proc on /proc: Operation not permitted`), and the sandbox no
+longer mounts one. To retire both options, load the matching profile, delete both lines from the
+per-hub override and recreate the services. Then confirm `sandbox.active` for a required extension.
+To roll back, restore the previous override and recreate the services. Never replace them with
+privileged mode or host `SYS_ADMIN`.
+
+### What CI covers
+
 `server-other` CI runs the real extension filesystem/network isolation test as the
 non-root image user in a disposable container built from the same runtime stage,
 with all outer capabilities dropped and the supplied security options. It also requires the manager tests for refusal, `active=true` and the official
-exemption to pass inside that container. A skipped isolation test fails that check. On GitHub-hosted test VMs that advertise AppArmor, the workflow loads the checked-in host profile before starting the test container. This does not require a running hub or real state.
+exemption to pass inside that container. A skipped isolation test fails that check. On GitHub-hosted test VMs that advertise AppArmor,
+the workflow loads the profile matching the VM's parser (`scripts/ci/extension-container.py apparmor-load`). The check parses
+`persona-hub.apparmor` with AppArmor 4.x and `persona-hub-3x.apparmor` with AppArmor 3.0.8 (Debian 12). This
+stage-only result does not run a hub or real state.
+
+The release image smoke (`scripts/ci/image-smoke.sh`) also runs `extension-container.py release` against the full image,
+started through Compose, the entrypoint and `PUID`/`PGID`, with `compose.apparmor.yaml` on AppArmor hosts. It installs a real
+extension and requires `sandbox.active=true` with the extension running. It prints the kernel, Docker and runtime versions,
+the bwrap version, the image and seccomp digests, the security options, `MaskedPaths`, `ReadonlyPaths` and the `/proc` mount
+topology, and fails when a protected path is missing or an unconfined option is set. It attaches a disposable network
+fixture that the manager container reaches directly, so the sandbox's refused direct dial to it is a real denial. It also
+shows that a fresh procfs is refused under Docker's protected paths. The same container with only
+`systempaths=unconfined` added is reported as a labelled compatibility exception. To prove a fail-closed start, it
+recreates the manager under a CI-only profile that refuses `/proc` mounts. The extension must then stay stopped with a
+`/proc` reason in `personad extension show`. Restoring the configuration must make the sandbox active again. A host
+without AppArmor reports that fail-closed case as unverified.
 
 ## Environment variables (override hub.json, not written back to the file)
 

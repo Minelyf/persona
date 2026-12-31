@@ -125,7 +125,7 @@ func ContainsAnyFold(text string, markers []string) bool {
 
 // HasPermanentTransientMarker reports whether text carries a permanent HTTP status code or failure marker.
 func HasPermanentTransientMarker(text string) bool {
-	return safetyrefusal.Text(text) || httpstatus.Has(text, transientPermanentStatusCodes...) || ContainsAnyFold(text, transientPermanentMarkers)
+	return modelretry.AccountRestricted(text) || safetyrefusal.Text(text) || httpstatus.Has(text, transientPermanentStatusCodes...) || ContainsAnyFold(text, transientPermanentMarkers)
 }
 
 // IsLauncherFallbackDeniedText reports whether text carries a content, context, media, safeguard, tool-loop,
@@ -162,7 +162,8 @@ func ClassifyTransientErrorText(text string) string {
 	if t == "" {
 		return ""
 	}
-	if safetyrefusal.Text(t) ||
+	if modelretry.AccountRestricted(t) ||
+		safetyrefusal.Text(t) ||
 		proto.UnrecoverableTurnErrorCode(t) != "" ||
 		assistantwire.InlineMediaBudgetErrorText(t) ||
 		assistantwire.ImageLimitErrorText(t) ||

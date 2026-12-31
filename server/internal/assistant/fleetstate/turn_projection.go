@@ -46,7 +46,7 @@ func ClassifyTurnError(row *proto.Session, isUserError func(string) bool, isTran
 	if proto.UnrecoverableTurnErrorCode(row.TurnError) != "" {
 		row.TurnErrorKind = proto.TurnErrorUnrecoverable
 	}
-	if row.TurnErrorCode == proto.TurnErrorModelFallbackUnavailable {
+	if row.TurnErrorCode == proto.TurnErrorModelFallbackUnavailable || row.TurnErrorCode == proto.TurnErrorAccountRestricted {
 		row.TurnErrorKind = proto.TurnErrorUser
 	}
 	if row.TurnErrorKind == "" && isUserError(row.TurnErrorCode) && !isTransient(row.TurnError) {

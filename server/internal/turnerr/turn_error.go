@@ -56,7 +56,8 @@ func ClassifyUpstreamError(code, kind, text string) string {
 	code = strings.TrimSpace(code)
 	kind = strings.TrimSpace(kind)
 	text = strings.TrimSpace(text)
-	if proto.SilentTurnKind(kind) || kind == proto.TurnErrorUser || kind == proto.TurnErrorUnrecoverable {
+	if proto.SilentTurnKind(kind) || kind == proto.TurnErrorUser || kind == proto.TurnErrorUnrecoverable ||
+		code == proto.TurnErrorAccountRestricted || modelretry.AccountRestricted(text) {
 		return UpstreamNone
 	}
 	if modelretry.AccountExhausted(text) {
@@ -95,7 +96,7 @@ func GatewayOrUpstreamTurnFailure(c proto.Session) (string, bool) {
 		return "", false
 	}
 	switch TurnErrorCode(text) {
-	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed, proto.TurnErrorRateLimited,
+	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed, proto.TurnErrorAccountRestricted, proto.TurnErrorRateLimited,
 		proto.TurnErrorToolSearchUnsupported, proto.TurnErrorModelFallbackUnavailable, proto.TurnErrorImagesTooLarge,
 		proto.TurnErrorMediaBudgetExceeded, proto.TurnErrorContextTooLong:
 		return "", false
@@ -159,6 +160,9 @@ func turnErrorCode(text string) string {
 	}
 	t := strings.TrimSpace(text)
 	switch {
+	case modelretry.AccountRestricted(t):
+		// Explicit account-restriction error envelope (#51866): wins over outer 429/503 status and pool hints.
+		return proto.TurnErrorAccountRestricted
 	case strings.HasPrefix(strings.ToLower(t), "not logged in"):
 		return proto.TurnErrorNotLoggedIn
 	case strings.Contains(t, "There's an issue with the selected model"):
@@ -222,7 +226,7 @@ func SessionTurnErrorCode(c proto.Session) string {
 		return ""
 	}
 	code := TurnErrorCode(c.TurnError)
-	if proto.UnrecoverableTurnErrorCode(c.TurnError) != "" {
+	if proto.UnrecoverableTurnErrorCode(c.TurnError) != "" || code == proto.TurnErrorAccountRestricted {
 		return code
 	}
 	if c.TurnErrorKind == proto.TurnErrorUsageLimit || code == "" && c.TurnErrorCode == proto.TurnErrorRateLimited {
@@ -287,7 +291,7 @@ func SignedOut(c proto.Session) bool {
 // agent's record says so).
 func UserTurnError(code string) bool {
 	switch code {
-	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed, proto.TurnErrorModelRoute, proto.TurnErrorModelFallbackUnavailable, proto.TurnErrorImagesTooLarge, proto.TurnErrorMediaBudgetExceeded, proto.TurnErrorContextStalled, proto.TurnErrorContextTooLong:
+	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed, proto.TurnErrorAccountRestricted, proto.TurnErrorModelRoute, proto.TurnErrorModelFallbackUnavailable, proto.TurnErrorImagesTooLarge, proto.TurnErrorMediaBudgetExceeded, proto.TurnErrorContextStalled, proto.TurnErrorContextTooLong:
 		return true
 	}
 	return false
@@ -321,6 +325,7 @@ func TurnErrorTransient(c proto.Session) bool {
 		return false
 	}
 	if code := SessionTurnErrorCode(c); code == proto.TurnErrorRuntimeRetryStopped ||
+		code == proto.TurnErrorAccountRestricted ||
 		safetyrefusal.BlocksAutoRetry(c, code) || code == proto.TurnErrorImagesTooLarge ||
 		code == proto.TurnErrorMediaBudgetExceeded || code == proto.TurnErrorContextTooLong ||
 		code == proto.TurnErrorModelRoute && !modelretry.GatewayOrUpstreamFailure(c.TurnError) {
@@ -364,8 +369,8 @@ func TransientRateLimited(c proto.Session) bool {
 	if c.TurnError == "" && c.TurnErrorCode != proto.TurnErrorRateLimited {
 		return false // neither the code nor any text says it: the same answer without reading an empty text
 	}
-	if c.TurnErrorResetsAt != nil || c.TurnErrorResumes || modelretry.AccountExhausted(c.TurnError) ||
-		modelretry.Permanent(c.TurnError) || RuntimeStepDesync(c) {
+	if c.TurnErrorCode == proto.TurnErrorAccountRestricted || c.TurnErrorResetsAt != nil || c.TurnErrorResumes ||
+		modelretry.AccountExhausted(c.TurnError) || modelretry.Permanent(c.TurnError) || RuntimeStepDesync(c) {
 		return false
 	}
 	return c.TurnErrorCode == proto.TurnErrorRateLimited || modelretry.RateLimited(c.TurnError)
@@ -385,7 +390,7 @@ var (
 
 // PermanentUserError reports whether retrying the same input cannot fix the error.
 func PermanentUserError(text string) bool {
-	if assistantwire.InlineMediaBudgetErrorText(text) {
+	if modelretry.AccountRestricted(text) || assistantwire.InlineMediaBudgetErrorText(text) {
 		return true
 	}
 	text = strings.ToLower(text)

@@ -121,9 +121,14 @@ type WorkspaceConfigPort interface {
 
 	// Tool writes use the Manager's owner confirmation flow.
 	ProposeDirectionNotes(context.Context, ToolCall, string, WorkspaceDirectionID, string) (string, error)
-	ProposeDirectionProject(context.Context, ToolCall, string, WorkspaceDirectionID, string) (string, error)
 	ProposeProfile(context.Context, ToolCall, string, WorkspaceProfileEdit) (string, error)
 	ProposeAttentionPrefs(context.Context, ToolCall, string, int) (string, error)
+}
+
+// WorkspaceDirectionProjectProposer lets a workspace configuration offer owner-approved
+// project changes for conversation-backed directions. An empty project clears the binding.
+type WorkspaceDirectionProjectProposer interface {
+	ProposeDirectionProject(context.Context, ToolCall, string, WorkspaceDirectionID, string) (string, error)
 }
 
 var ErrWorkspaceConfigInvalid = errors.New("invalid workspace configuration")

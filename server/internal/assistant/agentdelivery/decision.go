@@ -32,6 +32,7 @@ type decisionAnswerReceipt struct {
 	Observed              *db.TodoDecisionRow        `json:"observed_decision,omitempty"`
 	ProbeMachine          string                     `json:"probe_machine,omitempty"`
 	ProbeSession          string                     `json:"probe_session,omitempty"`
+	ProbeLinkSession      string                     `json:"probe_link_session,omitempty"`
 	ProbeID               string                     `json:"probe_id,omitempty"`
 	ProbePhase            proto.SessionDeliveryState `json:"probe_phase,omitempty"`
 	BindingPending        bool                       `json:"binding_pending,omitempty"`
@@ -191,6 +192,9 @@ func prepareDecisionProbe(ctx context.Context, machine, session, msgID string, e
 	}
 	intent := *r
 	intent.ProbeMachine, intent.ProbeSession, intent.ProbeID = machine, session, msgID
+	if linkSession := decisionLinkSession(ctx); linkSession != "" && linkSession != session {
+		intent.ProbeLinkSession = linkSession
+	}
 	intent.Resume.Required, intent.Resume.Entity = resume, entity
 	intent.ProbePhase, intent.NeedsReconcile = proto.SessionDeliveryPrepared, true
 	intent.BindingPending, intent.OwnershipBlocked, intent.ProbeLinkedAt = !ready, !owned, link.linkedAt

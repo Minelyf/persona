@@ -440,3 +440,59 @@ func TestWaitAndWaitRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestAccountRestricted(t *testing.T) {
+	for _, text := range []string{
+		`API Error: 429 {"error":{"type":"account_suspended"}}`,
+		`API Error: 503 {"error":{"code":"account_disabled"}}`,
+		`API Error: 429 {"type":"error","error":{"type":"account_suspended","message":"Suspended"}}`,
+		`API Error: 503 {"error":{"code":503,"status":"ACCOUNT_DISABLED"}}`,
+		`⚠ RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}`,
+		`⚠ UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}`,
+		`API Error: ⚠ RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}`,
+		`API Error: ⚠ UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}`,
+		`RESOURCE_EXHAUSTED (code 429): {"error":{"type":"account_suspended"}}`,
+		`UNAVAILABLE (code 503): {"error":{"code":"account_disabled"}}`,
+		`{"error":{"type":"account_suspended"}}`,
+		`{"type":"response.failed","response":{"error":{"code":"account_disabled"}}}`,
+		`API Error: 503 {"error":{"code":"account_disabled","message":"no eligible upstream account"}}`,
+	} {
+		if !AccountRestricted(text) {
+			t.Errorf("AccountRestricted(%q) = false, want true", text)
+		}
+		if !PermanentClientError(text) || !Permanent(text) {
+			t.Errorf("Permanent(%q) = false, want true", text)
+		}
+		if Temporary(text) || UpstreamServerError(text) || GatewayOrUpstreamFailure(text) || AccountExhausted(text) {
+			t.Errorf("account restriction remained retryable/upstream: %q", text)
+		}
+	}
+	for _, text := range []string{
+		"API Error: 429 Too Many Requests",
+		"API Error: 503 temporarily unavailable",
+		`API Error: 503 {"error":{"code":"no_account","message":"no eligible upstream account"}}`,
+		`API Error: 429 {"error":{"type":"rate_limit_error","message":"account_suspended docs"}}`,
+		`⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 30m.`,
+		`⚠ UNAVAILABLE (code 503): temporarily unavailable`,
+		`The test checked account_suspended and account_disabled.`,
+		`grep: fixture.json:1: {"error":{"code":"account_disabled"}}`,
+		`Status report: {"status":"ok","code":"account_disabled"}`,
+		`Error handling: {"code":"account_disabled"}`,
+		`Error: I ran grep {"error":{"code":"account_disabled"}}`,
+		`INFO: {"status":"ok","code":"account_disabled"}`,
+		`⚠ Careful: {"error":{"code":"account_disabled"}}`,
+		`{"status":"ok","code":"account_disabled"}`,
+	} {
+		if AccountRestricted(text) {
+			t.Errorf("AccountRestricted(%q) = true, want false", text)
+		}
+	}
+	for _, sample := range []string{
+		"API Error: 429 Too Many Requests",
+		`API Error: 503 {"error":{"code":"no_account","message":"no eligible upstream account"}}`,
+	} {
+		if allocs := testing.AllocsPerRun(100, func() { _ = AccountRestricted(sample) }); allocs != 0 {
+			t.Fatalf("AccountRestricted(%q) allocated %v per call, want 0", sample, allocs)
+		}
+	}
+}

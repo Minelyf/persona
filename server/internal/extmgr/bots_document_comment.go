@@ -18,10 +18,10 @@ const documentCommentMaxAge = 10 * time.Minute
 
 func (h *Manager) queueDocumentComment(api botport.Client, appID, eventID string, at time.Time, ev larkcommentwire.Event) {
 	meta := ev.NoticeMeta
-	if appID == "" || eventID == "" || at.IsZero() || !ev.IsMentioned || meta.FileType != "docx" ||
+	if appID == "" || eventID == "" || at.IsZero() || !ev.IsMentioned || meta.FileType != larkcommentwire.FileTypeDocx ||
 		!documentCommentID(string(meta.FileToken)) || !documentCommentID(string(ev.CommentID)) ||
-		meta.NoticeType != "add_comment" && meta.NoticeType != "add_reply" ||
-		(ev.ReplyID != "" || meta.NoticeType == "add_reply") && !documentCommentID(string(ev.ReplyID)) {
+		!meta.NoticeType.Valid() ||
+		(ev.ReplyID != "" || meta.NoticeType == larkcommentwire.NoticeTypeAddReply) && !documentCommentID(string(ev.ReplyID)) {
 		return
 	}
 	b := &h.bots

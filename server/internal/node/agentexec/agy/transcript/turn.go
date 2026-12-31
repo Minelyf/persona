@@ -69,6 +69,9 @@ type AgyTurnEvidence struct {
 
 // ClassifyTurnErrorKind classifies a turn error into a product error category.
 func ClassifyTurnErrorKind(text string) string {
+	if modelretry.AccountRestricted(text) {
+		return proto.TurnErrorUser
+	}
 	if assistantwire.UsageLimitText(text) {
 		return proto.TurnErrorUsageLimit
 	}

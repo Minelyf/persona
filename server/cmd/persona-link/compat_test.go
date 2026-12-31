@@ -195,6 +195,70 @@ func TestCompatTransitionalPersonadNodeMigratesToPersonaNode(t *testing.T) {
 	}
 }
 
+func TestCompatCanonicalLinuxServicesSelfHealAliasSymlinksAndResidualLegacyText(t *testing.T) {
+	f := newFakeEnv(t)
+	dir := filepath.Dir(f.unitPath())
+	newUnit := filepath.Join(dir, unitName)
+	newNode := filepath.Join(dir, nodeUnitName)
+	oldUnit := filepath.Join(dir, legacyLinkUnit)
+	oldNode := filepath.Join(dir, legacyNodeUnit)
+	sibling := filepath.Join(dir, "persona-agy8-runtime.service")
+	_, legacyHome := compat.EnvNames("PERSONA_HOME")
+
+	compatSeed(t, filepath.Join(f.personaDir(), "bin", programPersonad), "new daemon")
+	compatSeed(t, newUnit, "[Service]\nExecStart=old\n")
+	compatSeed(t, filepath.Join(newUnit+".d", "80-proxy.conf"),
+		"[Unit]\nAfter="+legacyLinkUnit+"\n[Service]\nEnvironment=\""+legacyHome+"="+f.personaDir()+"\"\nEnvironment=HTTP_PROXY=http://127.0.0.1:8080\n")
+	compatSeed(t, newNode, "[Unit]\nDescription=Migrated node\n[Service]\nExecStart=\""+filepath.Join(f.personaDir(), "bin", legacyNodeBinary)+"\" node --attach\nEnvironment=\"PERSONA_HOME="+f.personaDir()+"\"\nEnvironment=\""+legacyHome+"="+f.personaDir()+"\"\nEnvironmentFile=%h/node.env\nEnvironment=CUSTOM_KEY=keep\n")
+	if err := os.Chmod(newNode, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compatSeed(t, sibling, "[Unit]\nAfter="+legacyNodeUnit+" "+legacyLinkUnit+"\n[Service]\nExecStart=/usr/bin/true\n")
+	if err := os.Chmod(sibling, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(unitName, oldUnit); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(nodeUnitName, oldNode); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := install(f.env, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{oldUnit, oldNode} {
+		if _, err := os.Lstat(old); !os.IsNotExist(err) {
+			t.Fatalf("residual alias symlink %s was not removed: %v", old, err)
+		}
+	}
+	if b, err := os.ReadFile(sibling); err != nil || !strings.Contains(string(b), "After="+nodeUnitName+" "+unitName) {
+		t.Fatalf("sibling unit not rewritten during self-heal: %v\n%s", err, string(b))
+	}
+	if info, err := os.Lstat(sibling); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("sibling file mode = %v (%v), want 0600", info.Mode().Perm(), err)
+	}
+	nodeText, err := os.ReadFile(newNode)
+	if err != nil || strings.Contains(string(nodeText), legacyHome) || strings.Contains(string(nodeText), "/bin/"+legacyNodeBinary) ||
+		!strings.Contains(string(nodeText), "PERSONA_HOME="+f.personaDir()) ||
+		!strings.Contains(string(nodeText), filepath.Join(f.personaDir(), "bin", programPersonad)) ||
+		!strings.Contains(string(nodeText), "EnvironmentFile=%h/node.env") ||
+		!strings.Contains(string(nodeText), "CUSTOM_KEY=keep") {
+		t.Fatalf("canonical node unit not self-healed cleanly: %v\n%s", err, string(nodeText))
+	}
+	if strings.Count(string(nodeText), "PERSONA_HOME=") != 1 {
+		t.Fatalf("duplicate PERSONA_HOME after deduplicating legacy env:\n%s", string(nodeText))
+	}
+	if info, err := os.Lstat(newNode); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("canonical node unit mode = %v (%v), want 0600", info.Mode().Perm(), err)
+	}
+	if b, err := os.ReadFile(filepath.Join(newUnit+".d", "80-proxy.conf")); err != nil ||
+		strings.Contains(string(b), legacyHome) || !strings.Contains(string(b), "After="+unitName) ||
+		!strings.Contains(string(b), "HTTP_PROXY=http://127.0.0.1:8080") {
+		t.Fatalf("link drop-in not self-healed: %v\n%s", err, string(b))
+	}
+}
+
 func TestCompatNodeMigrationRollsBackOnFailure(t *testing.T) {
 	f := newFakeEnv(t)
 	dir := filepath.Dir(f.unitPath())

@@ -495,6 +495,7 @@ func isPermanentTurnErrorCode(code, text string) bool {
 	switch code {
 	case proto.TurnErrorNotLoggedIn,
 		proto.TurnErrorAuthFailed,
+		proto.TurnErrorAccountRestricted,
 		proto.TurnErrorModelFallbackUnavailable,
 		proto.TurnErrorImagesTooLarge,
 		proto.TurnErrorMediaBudgetExceeded,

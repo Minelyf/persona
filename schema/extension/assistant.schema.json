@@ -377,6 +377,7 @@
     },
     "AssistantMessageSenderKind": {
       "type": "string",
+      "x-enum": "closed",
       "enum": [
         "human",
         "bot",

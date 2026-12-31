@@ -477,6 +477,10 @@ var (
 	userTypeSpaced    = []byte(`"type": "user"`)
 	toolResultKey     = []byte(`"tool_result"`)
 	sidechainTrueKey  = []byte(`"isSidechain":true`)
+	messageKey        = []byte("message")
+	contentKey        = []byte("content")
+	typeKey           = []byte("type")
+	toolResultValue   = []byte("tool_result")
 )
 
 // lookBack reads how the transcript stood before end, where a tail read's whole
@@ -555,6 +559,9 @@ func lookBackMode(f io.ReaderAt, end, floor int64, from transcript.Meta, wantPro
 	var foundAt time.Time
 	var lastPromptAt time.Time
 	modeDone := false
+	done := func() bool {
+		return modeDone && (!wantPrompt || !lastPromptAt.IsZero())
+	}
 	visit := func(line []byte) bool {
 		if wantPrompt && lastPromptAt.IsZero() {
 			if pt := linePromptTime(line, from); !pt.IsZero() {
@@ -582,7 +589,7 @@ func lookBackMode(f io.ReaderAt, end, floor int64, from transcript.Meta, wantPro
 				modeDone = true
 			}
 		}
-		return !modeDone
+		return !done()
 	}
 
 	buf := make([]byte, min(int64(Window), end-floor))
@@ -620,7 +627,7 @@ func lookBackMode(f io.ReaderAt, end, floor int64, from transcript.Meta, wantPro
 		}
 		pos = start
 	}
-	if !modeDone && floor == 0 && len(rest) > 0 {
+	if !done() && floor == 0 && len(rest) > 0 {
 		rest = bytes.TrimPrefix(rest, utf8BOM)
 		if len(rest) > 0 {
 			visit(rest)
@@ -630,7 +637,7 @@ func lookBackMode(f io.ReaderAt, end, floor int64, from transcript.Meta, wantPro
 }
 
 // linePromptTime returns the LastPromptAt timestamp that Line(line, &tm, nil)
-// would record for a Claude user prompt line, skipping tool results, meta
+// would record for a Claude user prompt line, skipping pure tool results, meta
 // lines, sidechains, and non-user records without JSON decoding.
 func linePromptTime(line []byte, from transcript.Meta) time.Time {
 	if !bytes.Contains(line, userTypeCompact) && !bytes.Contains(line, userTypeSpaced) {
@@ -642,12 +649,140 @@ func linePromptTime(line []byte, from transcript.Meta) time.Time {
 		}
 		return LineTime(line)
 	}
-	if bytes.Contains(line, toolResultKey) || bytes.Contains(line, sidechainTrueKey) || notAPrompt(line) {
+	if bytes.Contains(line, sidechainTrueKey) || notAPrompt(line) {
+		return time.Time{}
+	}
+	if bytes.Contains(line, toolResultKey) && isPureToolResultUserLine(line) {
 		return time.Time{}
 	}
 	tm := from
 	Line(line, &tm, nil)
 	return tm.LastPromptAt
+}
+
+// isPureToolResultUserLine reports whether a JSONL user record's message.content
+// is an array whose every element is an object with "type":"tool_result". Such
+// records never emit a user KindText item in transcript.ParseLine, so they can
+// be skipped without JSON decoding while still parsing prompts that mention the
+// literal text "tool_result" or mix tool_result blocks with text blocks.
+func isPureToolResultUserLine(line []byte) bool {
+	msgStart, msgEnd, ok := findJSONObjectField(line, 0, len(line), messageKey)
+	if !ok || line[msgStart] != '{' {
+		return false
+	}
+	contentStart, contentEnd, ok := findJSONObjectField(line, msgStart, msgEnd, contentKey)
+	if !ok || line[contentStart] != '[' {
+		return false
+	}
+	i := skipSpaceIndex(line, contentStart+1, contentEnd)
+	if i >= contentEnd || line[i] == ']' {
+		return false
+	}
+	for {
+		if i >= contentEnd || line[i] != '{' {
+			return false
+		}
+		elemEnd := jsonSkipComposite(line, i)
+		if elemEnd < 0 || elemEnd > contentEnd {
+			return false
+		}
+		typeStart, typeEnd, ok := findJSONObjectField(line, i, elemEnd, typeKey)
+		if !ok || line[typeStart] != '"' || typeEnd-typeStart < 2 {
+			return false
+		}
+		if !bytes.Equal(line[typeStart+1:typeEnd-1], toolResultValue) {
+			return false
+		}
+		i = skipSpaceIndex(line, elemEnd, contentEnd)
+		if i >= contentEnd {
+			return false
+		}
+		if line[i] == ']' {
+			return true
+		}
+		if line[i] != ',' {
+			return false
+		}
+		i = skipSpaceIndex(line, i+1, contentEnd)
+	}
+}
+
+func skipSpaceIndex(line []byte, i, limit int) int {
+	for i < limit && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+		i++
+	}
+	return i
+}
+
+// findJSONObjectField finds the last value span [valStart, valEnd) for an
+// unescaped top-level key inside the JSON object at line[objStart:objEnd].
+// If a key is escaped or the object is malformed, it returns ok=false so callers
+// fall back to full parsing.
+func findJSONObjectField(line []byte, objStart, objEnd int, target []byte) (int, int, bool) {
+	i := skipSpaceIndex(line, objStart, objEnd)
+	if i >= objEnd || line[i] != '{' {
+		return 0, 0, false
+	}
+	i++
+	var foundStart, foundEnd int
+	found := false
+	for {
+		i = skipSpaceIndex(line, i, objEnd)
+		if i >= objEnd {
+			return 0, 0, false
+		}
+		if line[i] == '}' {
+			return foundStart, foundEnd, found
+		}
+		if line[i] == ',' {
+			i++
+			continue
+		}
+		if line[i] != '"' {
+			return 0, 0, false
+		}
+		keyEnd := jsonStringEnd(line, i)
+		if keyEnd < 0 || keyEnd >= objEnd {
+			return 0, 0, false
+		}
+		key := line[i+1 : keyEnd]
+		if bytes.IndexByte(key, '\\') >= 0 {
+			return 0, 0, false
+		}
+		i = skipSpaceIndex(line, keyEnd+1, objEnd)
+		if i >= objEnd || line[i] != ':' {
+			return 0, 0, false
+		}
+		i = skipSpaceIndex(line, i+1, objEnd)
+		if i >= objEnd {
+			return 0, 0, false
+		}
+		valStart := i
+		var valEnd int
+		switch line[i] {
+		case '"':
+			end := jsonStringEnd(line, i)
+			if end < 0 || end >= objEnd {
+				return 0, 0, false
+			}
+			valEnd = end + 1
+		case '{', '[':
+			end := jsonSkipComposite(line, i)
+			if end < 0 || end > objEnd {
+				return 0, 0, false
+			}
+			valEnd = end
+		default:
+			for i < objEnd && line[i] != ',' && line[i] != '}' && line[i] != ' ' && line[i] != '\t' && line[i] != '\n' && line[i] != '\r' {
+				i++
+			}
+			valEnd = i
+		}
+		if bytes.Equal(key, target) {
+			foundStart, foundEnd, found = valStart, valEnd, true
+		}
+		i = valEnd
+	}
 }
 
 // isSkippedLargeUserLine reports whether Line skips full transcript.ParseLine

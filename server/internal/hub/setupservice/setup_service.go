@@ -555,6 +555,8 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	servicePath, socketPath := filepath.Join(dir, units.service+".service"), filepath.Join(dir, units.socket)
 	serviceBefore, _ := os.ReadFile(servicePath)
 	socketBefore, _ := os.ReadFile(socketPath)
+	// Self-heal residual legacy alias symlinks and drop-in env/binary references left by earlier migrations.
+	healed := healCanonicalSystemdHub(dir, servicePath, socketPath)
 	split, splitNote := s.splitHub(ctx)
 	wantProgram := filepath.Join(s.Root, "bin", "personad")
 	if split != "" {
@@ -574,7 +576,7 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	if useSocket {
 		socket = HubSocketUnit(listens)
 	}
-	if err := os.WriteFile(servicePath, []byte(service), 0o644); err != nil {
+	if err := os.WriteFile(servicePath, []byte(service), fileModeOrDefault(servicePath, 0o644)); err != nil {
 		return s.Fail("service", s.WriteFailed(servicePath, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
 	}
 	if useSocket {
@@ -584,7 +586,7 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	} else {
 		_ = os.Remove(socketPath)
 	}
-	changed := string(serviceBefore) != service
+	changed := string(serviceBefore) != service || healed
 	dropin := filepath.Join(servicePath+".d", CompatDropin)
 	dropinChanged, err := syncDropin(dropin, hubExecStart(s.Root, split != ""))
 	if err != nil {

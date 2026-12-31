@@ -352,8 +352,210 @@ func TestLookBackModeEndToEndReadQuickMeta(t *testing.T) {
 	if m.Mode != "acceptEdits" || !m.ModeAt.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("ReadQuickMeta mode=(%q, %v), want (acceptEdits, %v)", m.Mode, m.ModeAt, t0.Add(time.Minute))
 	}
+	if !m.LastPromptAt.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("ReadQuickMeta LastPromptAt=%v, want %v", m.LastPromptAt, t0.Add(time.Minute))
+	}
 	if m.LastText != "Final reply." || !m.TurnClosed || m.ClaudeTurn {
 		t.Fatalf("ReadQuickMeta tail fields unexpected: lastText=%q closed=%v open=%v", m.LastText, m.TurnClosed, m.ClaudeTurn)
+	}
+}
+
+func TestLookBackModeContinuesForLastPromptAfterStandalonePermissionMode(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	tSecondPrompt := t0.Add(2 * time.Minute)
+	tModeChange := t0.Add(3 * time.Minute)
+	tReply := t0.Add(10 * time.Minute)
+	tClose := tReply.Add(time.Second)
+
+	t.Run("standalone permission-mode after prompt keeps scanning to latest prompt", func(t *testing.T) {
+		lines := []string{
+			`{"type":"user","uuid":"u1","timestamp":"2026-12-06T09:00:00Z","cwd":"/work","permissionMode":"default","message":{"role":"user","content":"first"}}`,
+			`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-06T09:00:05Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"ok"}]}}`,
+			`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","timestamp":"2026-12-06T09:00:06Z","durationMs":5000}`,
+			fmt.Sprintf(`{"type":"user","uuid":"u2","parentUuid":"d1","timestamp":%q,"cwd":"/work","permissionMode":"plan","message":{"role":"user","content":"second"}}`, tSecondPrompt.Format(time.RFC3339)),
+		}
+		lines = append(lines, buildToolPaddingLines(tSecondPrompt.Add(time.Second), 8, 64<<10)...)
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"permission-mode","timestamp":%q,"permissionMode":"bypassPermissions","sessionId":"s1"}`, tModeChange.Format(time.RFC3339)),
+		)
+		lines = append(lines, buildToolPaddingLines(tModeChange.Add(time.Second), 8, 64<<10)...)
+		raw := strings.Join(lines, "\n") + "\n"
+		end := int64(len(raw))
+
+		r := strings.NewReader(raw)
+		got := lookBack(r, end, transcript.Meta{}, false, false, false, true)
+		want := referenceFullScan(r, end, transcript.Meta{})
+		assertQuickMetaModeEquivalent(t, "standalone permission-mode after prompt", got, want, true)
+		if got.Mode != "bypassPermissions" || !got.ModeAt.Equal(tModeChange) || !got.LastPromptAt.Equal(tSecondPrompt) {
+			t.Fatalf("got mode=(%q,%v) lastPrompt=%v, want (bypassPermissions,%v) lastPrompt=%v", got.Mode, got.ModeAt, got.LastPromptAt, tModeChange, tSecondPrompt)
+		}
+
+		// End-to-end ReadQuickMeta: tail has reply + close without mode or prompt.
+		// Cold read must resolve LastPromptAt to tSecondPrompt (not head's t0).
+		path := filepath.Join(t.TempDir(), "standalone-mode-after-prompt.jsonl")
+		e2eLines := append(append([]string(nil), lines...),
+			fmt.Sprintf(`{"type":"assistant","uuid":"a_final","timestamp":%q,"message":{"id":"m_final","role":"assistant","content":[{"type":"text","text":"Done."}]}}`, tReply.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"system","subtype":"turn_duration","uuid":"d_final","parentUuid":"a_final","timestamp":%q,"durationMs":420000}`, tClose.Format(time.RFC3339)),
+		)
+		st := writeTailLines(t, path, e2eLines)
+		m := ReadQuickMeta(path, st)
+		if m.Mode != "bypassPermissions" || !m.ModeAt.Equal(tModeChange) {
+			t.Fatalf("ReadQuickMeta mode=(%q,%v), want (bypassPermissions,%v)", m.Mode, m.ModeAt, tModeChange)
+		}
+		if !m.LastPromptAt.Equal(tSecondPrompt) {
+			t.Fatalf("ReadQuickMeta LastPromptAt=%v, want %v (must not fall back to head %v)", m.LastPromptAt, tSecondPrompt, t0)
+		}
+	})
+
+	t.Run("bom first line prompt found even after later standalone permission-mode resolved modeDone", func(t *testing.T) {
+		raw := "\xef\xbb\xbf" +
+			fmt.Sprintf(`{"type":"user","uuid":"u1","timestamp":%q,"message":{"role":"user","content":"first with bom"}}`, t0.Format(time.RFC3339)) + "\n" +
+			strings.Join(buildToolPaddingLines(t0.Add(time.Second), 7, 64<<10), "\n") + "\n" +
+			fmt.Sprintf(`{"type":"permission-mode","timestamp":%q,"permissionMode":"acceptEdits","sessionId":"s1"}`, tModeChange.Format(time.RFC3339)) + "\n" +
+			strings.Join(buildToolPaddingLines(tModeChange.Add(time.Second), 7, 64<<10), "\n") + "\n"
+		r := strings.NewReader(raw)
+		end := int64(len(raw))
+		got := lookBack(r, end, transcript.Meta{}, false, false, false, true)
+		want := referenceFullScan(r, end, transcript.Meta{})
+		assertQuickMetaModeEquivalent(t, "bom first-line prompt after standalone mode", got, want, true)
+		if got.Mode != "acceptEdits" || !got.ModeAt.Equal(tModeChange) || !got.LastPromptAt.Equal(t0) {
+			t.Fatalf("got mode=(%q,%v) lastPrompt=%v, want (acceptEdits,%v) lastPrompt=%v", got.Mode, got.ModeAt, got.LastPromptAt, tModeChange, t0)
+		}
+	})
+
+	t.Run("wantPrompt false stops immediately once modeDone", func(t *testing.T) {
+		lines := []string{
+			fmt.Sprintf(`{"type":"user","uuid":"u1","timestamp":%q,"permissionMode":"plan","message":{"role":"user","content":"old"}}`, t0.Format(time.RFC3339)),
+		}
+		lines = append(lines, buildToolPaddingLines(t0.Add(time.Second), 20, 64<<10)...)
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"permission-mode","timestamp":%q,"permissionMode":"dontAsk","sessionId":"s1"}`, tModeChange.Format(time.RFC3339)),
+		)
+		raw := strings.Join(lines, "\n") + "\n"
+		end := int64(len(raw))
+
+		cr := &countingReaderAt{r: strings.NewReader(raw)}
+		got := lookBack(cr, end, transcript.Meta{}, false, false, false, true, false)
+		if got.Mode != "dontAsk" || !got.ModeAt.Equal(tModeChange) || !got.LastPromptAt.IsZero() {
+			t.Fatalf("got mode=(%q,%v) lastPrompt=%v, want (dontAsk,%v) zero", got.Mode, got.ModeAt, got.LastPromptAt, tModeChange)
+		}
+		if cr.bytes.Load() > int64(Window) {
+			t.Fatalf("wantPrompt=false should stop in first Window block: read %d bytes", cr.bytes.Load())
+		}
+	})
+}
+
+func TestLookBackModePromptWithLiteralToolResult(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+	t2 := t0.Add(2 * time.Minute)
+	tReply := t0.Add(10 * time.Minute)
+	tClose := tReply.Add(time.Second)
+
+	cases := []struct {
+		name           string
+		promptLine     string
+		wantMode       string
+		wantModeAt     time.Time
+		wantLastPrompt time.Time
+	}{
+		{
+			name:           "<=8KiB string content mentioning literal tool_result (unquoted substring in JSON)",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u2","timestamp":%q,"cwd":"/work","permissionMode":"acceptEdits","message":{"role":"user","content":"Why did \"tool_result\" fail to parse?"}}`, t1.Format(time.RFC3339)),
+			wantMode:       "acceptEdits",
+			wantModeAt:     t1,
+			wantLastPrompt: t1,
+		},
+		{
+			name:           "<=8KiB user prompt whose record contains literal unescaped tool_result value outside blocks",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u2","timestamp":%q,"cwd":"/work","permissionMode":"acceptEdits","message":{"role":"user","content":"Fix the bug"},"extra":"tool_result"}`, t1.Format(time.RFC3339)),
+			wantMode:       "acceptEdits",
+			wantModeAt:     t1,
+			wantLastPrompt: t1,
+		},
+		{
+			name:           "<=8KiB block array with literal tool_result in text and toolUseResult key",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u2","timestamp":%q,"cwd":"/work","permissionMode":"acceptEdits","message":{"role":"user","content":[{"type":"text","text":"Explain the \"tool_result\" block"}]},"extra":"tool_result"}`, t1.Format(time.RFC3339)),
+			wantMode:       "acceptEdits",
+			wantModeAt:     t1,
+			wantLastPrompt: t1,
+		},
+		{
+			name:           "<=8KiB block array mixing tool_result and real text block",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u2","timestamp":%q,"cwd":"/work","permissionMode":"plan","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"},{"type":"text","text":"Please fix the regression."}]}}`, t1.Format(time.RFC3339)),
+			wantMode:       "plan",
+			wantModeAt:     t1,
+			wantLastPrompt: t1,
+		},
+		{
+			name:           "<=8KiB pure tool_result array does not update LastPromptAt",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u_tr","timestamp":%q,"cwd":"/work","permissionMode":"bypassPermissions","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"short output"},{"type":"tool_result","tool_use_id":"tu2","content":"second output"}]}}`, t2.Format(time.RFC3339)),
+			wantMode:       "bypassPermissions",
+			wantModeAt:     t2,
+			wantLastPrompt: t0,
+		},
+		{
+			name:           ">8KiB Orca prompt mentioning literal tool_result (escaped)",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u_orca","entrypoint":"orca","timestamp":%q,"cwd":"/work","permissionMode":"acceptEdits","message":{"role":"user","content":"Please inspect \"tool_result\" handling: %s"}}`, t1.Format(time.RFC3339), strings.Repeat("a", 12<<10)),
+			wantMode:       "acceptEdits",
+			wantModeAt:     t1,
+			wantLastPrompt: t1,
+		},
+		{
+			name:           ">8KiB Orca prompt with text block array",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u_orca2","entrypoint":"orca","timestamp":%q,"cwd":"/work","permissionMode":"plan","message":{"role":"user","content":[{"type":"text","text":"Long orca ask: %s"}]}}`, t1.Format(time.RFC3339), strings.Repeat("b", 12<<10)),
+			wantMode:       "plan",
+			wantModeAt:     t1,
+			wantLastPrompt: t1,
+		},
+		{
+			name:           ">8KiB non-Orca user line with unescaped tool_result key matches Line skipped-large-user semantics",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u_big","timestamp":%q,"cwd":"/work","permissionMode":"dontAsk","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"%s"},{"type":"text","text":"inline note"}]}}`, t2.Format(time.RFC3339), strings.Repeat("c", 12<<10)),
+			wantMode:       "dontAsk",
+			wantModeAt:     t2,
+			wantLastPrompt: t0,
+		},
+		{
+			name:           ">8KiB non-Orca user line with escaped tool_result in string content updates LastPromptAt",
+			promptLine:     fmt.Sprintf(`{"type":"user","uuid":"u_big2","timestamp":%q,"cwd":"/work","permissionMode":"dontAsk","message":{"role":"user","content":"big prompt with \"tool_result\": %s"}}`, t2.Format(time.RFC3339), strings.Repeat("d", 12<<10)),
+			wantMode:       "dontAsk",
+			wantModeAt:     t2,
+			wantLastPrompt: t2,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := []string{
+				fmt.Sprintf(`{"type":"user","uuid":"u1","timestamp":%q,"cwd":"/work","permissionMode":"default","message":{"role":"user","content":"initial prompt"}}`, t0.Format(time.RFC3339)),
+				`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-07T10:00:05Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"ok"}]}}`,
+				`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","timestamp":"2026-12-07T10:00:06Z","durationMs":5000}`,
+				tc.promptLine,
+			}
+			lines = append(lines, buildToolPaddingLines(t2.Add(time.Second), 8, 64<<10)...)
+			raw := strings.Join(lines, "\n") + "\n"
+			end := int64(len(raw))
+
+			r := strings.NewReader(raw)
+			got := lookBack(r, end, transcript.Meta{}, false, false, false, true)
+			want := referenceFullScan(r, end, transcript.Meta{})
+			assertQuickMetaModeEquivalent(t, tc.name, got, want, true)
+			if got.Mode != tc.wantMode || !got.ModeAt.Equal(tc.wantModeAt) || !got.LastPromptAt.Equal(tc.wantLastPrompt) {
+				t.Fatalf("got mode=(%q,%v) lastPrompt=%v, want (%q,%v) lastPrompt=%v", got.Mode, got.ModeAt, got.LastPromptAt, tc.wantMode, tc.wantModeAt, tc.wantLastPrompt)
+			}
+
+			// Verify end-to-end ReadQuickMeta consistency.
+			path := filepath.Join(t.TempDir(), "literal-tool-result.jsonl")
+			e2eLines := append(append([]string(nil), lines...),
+				fmt.Sprintf(`{"type":"assistant","uuid":"a_final","timestamp":%q,"message":{"id":"m_final","role":"assistant","content":[{"type":"text","text":"Done."}]}}`, tReply.Format(time.RFC3339)),
+				fmt.Sprintf(`{"type":"system","subtype":"turn_duration","uuid":"d_final","parentUuid":"a_final","timestamp":%q,"durationMs":420000}`, tClose.Format(time.RFC3339)),
+			)
+			st := writeTailLines(t, path, e2eLines)
+			m := ReadQuickMeta(path, st)
+			if m.Mode != tc.wantMode || !m.ModeAt.Equal(tc.wantModeAt) || !m.LastPromptAt.Equal(tc.wantLastPrompt) {
+				t.Fatalf("ReadQuickMeta got mode=(%q,%v) lastPrompt=%v, want (%q,%v) lastPrompt=%v", m.Mode, m.ModeAt, m.LastPromptAt, tc.wantMode, tc.wantModeAt, tc.wantLastPrompt)
+			}
+		})
 	}
 }
 
@@ -391,7 +593,7 @@ func TestRapidLookBackModeMatchesFullScan(t *testing.T) {
 		for i := range nLines {
 			cur = cur.Add(time.Second)
 			ts := cur.Format(time.RFC3339)
-			kind := rapid.IntRange(0, 7).Draw(rt, fmt.Sprintf("kind_%d", i))
+			kind := rapid.IntRange(0, 10).Draw(rt, fmt.Sprintf("kind_%d", i))
 			padLen := rapid.SampledFrom([]int{0, 64, 16 << 10, 128 << 10}).Draw(rt, fmt.Sprintf("pad_%d", i))
 			pad := strings.Repeat("p", padLen)
 			switch kind {
@@ -415,6 +617,13 @@ func TestRapidLookBackModeMatchesFullScan(t *testing.T) {
 				lines = append(lines, fmt.Sprintf(`{"type":"system","subtype":"async_hook_response","content":"%s"}`, pad))
 			case 7: // user prompt without mode
 				lines = append(lines, fmt.Sprintf(`{"type":"user","uuid":"un%d","timestamp":%q,"message":{"role":"user","content":"plain %s"}}`, i, ts, pad))
+			case 8: // user prompt mentioning literal "tool_result"
+				lines = append(lines, fmt.Sprintf(`{"type":"user","uuid":"ul%d","timestamp":%q,"message":{"role":"user","content":"explain \"tool_result\" %s"}}`, i, ts, pad))
+			case 9: // user line mixing tool_result and text block
+				lines = append(lines, fmt.Sprintf(`{"type":"user","uuid":"um%d","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tm%d","content":"ok"},{"type":"text","text":"follow-up %s"}]}}`, i, ts, i, pad))
+			case 10: // small pure tool_result (<=8 KiB)
+				smallPad := strings.Repeat("r", rapid.SampledFrom([]int{0, 64, 2 << 10}).Draw(rt, fmt.Sprintf("smallpad_%d", i)))
+				lines = append(lines, fmt.Sprintf(`{"type":"user","uuid":"ts%d","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ts%d","content":"%s"}]}}`, i, ts, i, smallPad))
 			}
 		}
 		raw := strings.Join(lines, "\n") + "\n"
@@ -428,11 +637,7 @@ func TestRapidLookBackModeMatchesFullScan(t *testing.T) {
 		if got.Mode != want.Mode || !got.ModeAt.Equal(want.ModeAt) {
 			rt.Fatalf("mode mismatch: got=(%q,%v) want=(%q,%v)", got.Mode, got.ModeAt, want.Mode, want.ModeAt)
 		}
-		// When a mode line is found before reaching an older user prompt (e.g. a
-		// permission-mode event followed a prompt), lookBackMode stops at the mode
-		// line just like doubling stops at the first chunk containing mode. Check
-		// that whenever got.LastPromptAt is non-zero it matches the latest prompt.
-		if !got.LastPromptAt.IsZero() && !got.LastPromptAt.Equal(want.LastPromptAt) {
+		if !got.LastPromptAt.Equal(want.LastPromptAt) {
 			rt.Fatalf("LastPromptAt mismatch: got=%v want=%v", got.LastPromptAt, want.LastPromptAt)
 		}
 	})
@@ -441,18 +646,20 @@ func TestRapidLookBackModeMatchesFullScan(t *testing.T) {
 func BenchmarkLookBackModeOnly(b *testing.B) {
 	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name      string
-		toolPairs int
+		name         string
+		toolPairs    int
+		payloadBytes int
 	}{
-		{"1MiB_gap", 16},
-		{"4MiB_gap", 64},
-		{"no_mode_8MiB_reach", 140},
+		{"1MiB_gap", 16, 64 << 10},
+		{"4MiB_gap", 64, 64 << 10},
+		{"1MiB_small_2KiB_tool_results", 512, 2 << 10},
+		{"no_mode_8MiB_reach", 140, 64 << 10},
 	} {
 		var lines []string
 		if tc.name != "no_mode_8MiB_reach" {
 			lines = append(lines, `{"type":"user","uuid":"u1","timestamp":"2026-12-05T10:00:00Z","permissionMode":"bypassPermissions","message":{"role":"user","content":"run"}}`)
 		}
-		lines = append(lines, buildToolPaddingLines(t0.Add(time.Second), tc.toolPairs, 64<<10)...)
+		lines = append(lines, buildToolPaddingLines(t0.Add(time.Second), tc.toolPairs, tc.payloadBytes)...)
 		raw := strings.Join(lines, "\n") + "\n"
 		end := int64(len(raw))
 		reader := strings.NewReader(raw)

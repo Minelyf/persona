@@ -157,7 +157,7 @@ import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "./Composer"
 import { CollapsibleComposer } from "./CollapsibleComposer";
 import { agentCommands, canClearTerminalSession, canRequestTerminalClear, canUseGoalCommand } from "../../../lib/composer-commands";
 import { goalCommand } from "../../../lib/goal-command";
-import { compactResendKind } from "../../../lib/api-errors";
+import { ACCOUNT_RESTRICTED_CODE, compactResendKind } from "../../../lib/api-errors";
 import { canStartFreshSession, ASSISTANT_SEGMENTS_FEATURE, COMPACT_FEATURE } from "../../../lib/compaction";
 import { canResendFailedTurn, compactResendSupport, failedTurnHasCompletedWork, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../../lib/compact-resend";
 import { CLEAR_MAIN_FEATURE, clearMainContext, isClearCommand, mainCommands } from "../../../lib/main-clear";
@@ -5433,6 +5433,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   const canRetry =
     Boolean(tailErrorLine) && state !== "working" && !outgoing && sessionCan(session, "send") &&
     session?.turn_error_code !== FALLBACK_UNAVAILABLE && session?.turn_error_code !== "compaction_sealed" &&
+    session?.turn_error_code !== ACCOUNT_RESTRICTED_CODE &&
     compactResendKind(undefined, session?.turn_error_code) === null &&
     session?.turn_error_kind !== "unrecoverable" && !gate.blocked;
   // An exhausted recovery chain (#7824): the last error card names the cause and reset time, and Retry stays offered

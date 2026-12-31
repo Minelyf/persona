@@ -22,4 +22,13 @@ func TestClassifyTurnError(t *testing.T) {
 	if empty.TurnErrorKind != "" {
 		t.Fatalf("empty error kind = %q, want empty", empty.TurnErrorKind)
 	}
+	restricted := proto.Session{
+		TurnError:     `API Error: 429 {"error":{"type":"account_suspended"}}`,
+		TurnErrorKind: proto.TurnErrorTransient,
+		TurnErrorCode: proto.TurnErrorAccountRestricted,
+	}
+	ClassifyTurnError(&restricted, func(string) bool { return true }, func(string) bool { return false })
+	if restricted.TurnErrorKind != proto.TurnErrorUser {
+		t.Fatalf("restricted kind = %q, want %q", restricted.TurnErrorKind, proto.TurnErrorUser)
+	}
 }

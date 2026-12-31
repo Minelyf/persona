@@ -12165,8 +12165,23 @@ export const ASSISTANT_MESSAGE_VIAS = ["voice"] as const;
 export type AssistantMessageOrigin = "human_direct" | "channel_human" | "channel_bot" | "assistant_event" | "alert" | "a2a_relay" | "system_snapshot" | "cron" | (string & {});
 export const ASSISTANT_MESSAGE_ORIGINS = ["human_direct", "channel_human", "channel_bot", "assistant_event", "alert", "a2a_relay", "system_snapshot", "cron"] as const;
 
-export type AssistantMessageSenderKind = "human" | "bot" | "agent" | "system" | (string & {});
-export const ASSISTANT_MESSAGE_SENDER_KINDS = ["human", "bot", "agent", "system"] as const;
+export type AssistantMessageSenderKind = "human" | "bot" | "agent" | "system";
+export const ASSISTANT_MESSAGE_SENDER_KINDS: readonly AssistantMessageSenderKind[] = ["human", "bot", "agent", "system"];
+
+/** A AssistantMessageSenderKind this app does not know, kept as it came. */
+export interface UnknownAssistantMessageSenderKind {
+  unknown: string;
+}
+
+/** A raw AssistantMessageSenderKind: one this app knows, or UnknownAssistantMessageSenderKind with the raw value. */
+export function parseAssistantMessageSenderKind(raw: string): AssistantMessageSenderKind | UnknownAssistantMessageSenderKind {
+  const known = ASSISTANT_MESSAGE_SENDER_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownAssistantMessageSenderKind = { unknown: raw };
+  return unknown;
+}
 
 export type AssistantPastedKind = "code" | "quote" | "log" | "forward" | (string & {});
 export const ASSISTANT_PASTED_KINDS = ["code", "quote", "log", "forward"] as const;

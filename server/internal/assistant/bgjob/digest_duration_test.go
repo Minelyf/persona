@@ -52,7 +52,7 @@ func TestDigestDurationWordingAndLatestReason(t *testing.T) {
 				IncidentSeq: 1, AlertState: w.AlertState(tc.alert), ObservedState: tc.observed,
 				ReasonCode: "episode_reason", LatestReasonCode: "latest_detail",
 				IncidentOpenedAt: w.TimeAt(opened), StoppedAt: w.TimeAt(stopped), UpdatedAt: now}
-			wake := w.Wake{JobID: f.j.ID, Supervisor: f.j.SupervisorID, IncidentSeq: 1, AlertState: tc.alert}
+			wake := w.Wake{JobID: f.j.ID, Supervisor: f.j.SupervisorID, IncidentSeq: 1, AlertState: w.AlertState(tc.alert)}
 			entry, valid, retry := DigestEntry(context.Background(), f, wake, Alert, "lead", "")
 			if !valid || retry {
 				t.Fatalf("DigestEntry valid=%t retry=%t", valid, retry)

@@ -105,7 +105,7 @@ func Run(ctx context.Context, engine *kb.Engine, raw json.RawMessage, outward bo
 	visible := kbrel.Visible(caller)
 	if len(allowedKinds) > 0 {
 		baseVisible := visible
-		visible = func(edge kbwire.Relation) bool { return allowedKinds[edge.Kind] && baseVisible(edge) }
+		visible = func(edge kbwire.Relation) bool { return allowedKinds[string(edge.Kind)] && baseVisible(edge) }
 	}
 	resolveRef := func(ref string) (string, bool) {
 		kind, id, ok := kbrel.SplitRef(ref)

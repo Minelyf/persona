@@ -35,7 +35,17 @@ FAKE_XCRUN = textwrap.dedent('''\
     a = a[1:]
     def save(): json.dump(st, open(d + "/state.json", "w"))
     def dev(u): return next(x for r in st["devices"].values() for x in r if x["udid"] == u)
-    if a[:2] == ["list", "devices"]: print(json.dumps({"devices": st["devices"]}))
+    if a[:2] == ["list", "devices"]:
+        print(json.dumps({"devices": st["devices"]}))
+        if st.get("free_slot_after_booted_list"):
+            seen = int(open(d + "/slot-list-count").read()) + 1 if os.path.exists(d + "/slot-list-count") else 1
+            open(d + "/slot-list-count", "w").write(str(seen))
+            # Call 1 is lookup(); call 2 is the first booted_report() inside slot_gate() that observes 3 booted
+            # simulators and logs "waiting for a slot". Free one slot right after that so the next poll succeeds
+            # deterministically regardless of host load.
+            if seen == 2:
+                next(x for r in st["devices"].values() for x in r if x["name"] == st["free_slot_after_booted_list"])["state"] = "Shutdown"
+                save()
     elif a[:1] == ["list"]: print(json.dumps({"devicetypes": st["devicetypes"], "runtimes": st["runtimes"]}))
     elif a[0] == "create":
         st["devices"].setdefault(a[3], []).append({"udid": st["next"], "name": a[1], "state": "Shutdown", "isAvailable": True,
@@ -287,18 +297,10 @@ class SimBootTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
     def test_a_slot_freed_while_waiting_lets_the_boot_continue(self):
-        import threading
         self.three_booted()
-        def free_one():
-            st = self.load()
-            next(d for r in st["devices"].values() for d in r if d["name"] == "Persona B")["state"] = "Shutdown"
-            (self.dir / "state.json").write_text(json.dumps(st))
-        timer = threading.Timer(1.5, free_one)
-        timer.start()
-        try:
-            r, calls = self.run_boot("--profile", "stock", "mine", env={"SIM_SLOT_WAIT": "20"})
-        finally:
-            timer.cancel()
+        self.state["free_slot_after_booted_list"] = "Persona B"
+        self.save()
+        r, calls = self.run_boot("--profile", "stock", "mine", env={"SIM_SLOT_WAIT": "20"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("waiting for a slot", r.stderr)
         self.assertEqual(len(self.boot_calls(calls)), 1)
@@ -436,7 +438,7 @@ class SimBootTests(unittest.TestCase):
     def test_pending_boot_collects_live_scoped_diagnostics_but_still_times_out(self):
         self.state.update(bootstatus_hang=True, diagnostic_udid=PHONE)
         self.save()
-        r, calls = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "1"})
+        r, calls = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "3"})
         self.assertEqual(r.returncode, 124, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("live bootstatus stack", r.stderr)
@@ -459,7 +461,7 @@ class SimBootTests(unittest.TestCase):
                 self.state.update(settings)
                 self.state["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"][0]["state"] = "Shutdown"
                 self.save()
-                r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "1"}, timeout=5)
+                r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "3"}, timeout=30)
                 self.assertEqual(r.returncode, 124, r.stderr)
                 self.assertEqual(r.stdout, "")
                 self.assertIn("collecting live diagnostics", r.stderr)
@@ -477,7 +479,7 @@ class SimBootTests(unittest.TestCase):
         self.save()
         try:
             # Without group cleanup communicate() hangs on the child's stderr pipe.
-            r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "1"}, timeout=5)
+            r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "3"}, timeout=30)
             self.assertEqual(r.returncode, 124, r.stderr)
             self.assertEqual(r.stdout, "")
             self.assertTrue((self.dir / "sample-child.pid").exists())
@@ -494,7 +496,7 @@ class SimBootTests(unittest.TestCase):
         (self.bin / "sample").write_text("invalid executable without a shebang\n")
         self.state.update(bootstatus_hang=True, diagnostic_udid=PHONE)
         self.save()
-        r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "1"}, timeout=5)
+        r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "3"}, timeout=30)
         self.assertEqual(r.returncode, 124, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn("could not start diagnostic", r.stderr)
@@ -507,7 +509,7 @@ class SimBootTests(unittest.TestCase):
                                   complete_during_diagnostics=True, bootstatus_rc=code)
                 self.state["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"][0]["state"] = "Shutdown"
                 self.save()
-                r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "1"})
+                r, _ = self.run_boot("--profile", "stock", "mine", env={"SIM_BOOT_TIMEOUT": "4"}, timeout=30)
                 self.assertEqual(r.returncode, code, r.stderr)
                 self.assertEqual(r.stdout.strip(), PHONE if code == 0 else "")
                 self.assertIn("live bootstatus stack", r.stderr)

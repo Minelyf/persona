@@ -450,6 +450,88 @@ func rewriteSiblingSystemdUnits(dir, oldName, newName string) {
 	}
 }
 
+// isAliasSymlink reports whether path is a symlink resolving to the same file as target.
+func isAliasSymlink(path, target string) bool {
+	linfo, err := os.Lstat(path)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	tinfo, err := os.Stat(target)
+	if err != nil {
+		return false
+	}
+	pinfo, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(pinfo, tinfo)
+}
+
+// healCanonicalSystemdService cleans residual legacy alias symlinks pointing to canonicalFile (never touching
+// independent files), updates sibling *.service dependency lines when an alias symlink is removed, and scrubs
+// residual legacy env/binary references inside canonicalFile and its drop-ins (preserving file modes).
+// Returns true when any file or symlink changed on disk.
+func healCanonicalSystemdService(e *env, canonicalFile, canonicalName string, legacyNames []string, scrubBody, scrubDropins bool) bool {
+	dir := filepath.Dir(canonicalFile)
+	changed := false
+	for _, oldName := range legacyNames {
+		if oldName == "" || oldName == canonicalName {
+			continue
+		}
+		oldPath := filepath.Join(dir, oldName)
+		if isAliasSymlink(oldPath, canonicalFile) {
+			if os.Remove(oldPath) == nil {
+				rewriteSiblingSystemdUnits(dir, oldName, canonicalName)
+				changed = true
+			}
+		}
+	}
+	scrubText := func(text string) string {
+		for _, oldName := range legacyNames {
+			text = scrubLegacySystemdUnit(text, oldName, canonicalName)
+		}
+		if e != nil && canonicalName == nodeUnitName {
+			text = rewriteLegacyNodeUnitExec(e, text)
+		}
+		return text
+	}
+	if scrubBody {
+		if linfo, err := os.Lstat(canonicalFile); err == nil && linfo.Mode()&os.ModeSymlink == 0 {
+			if data, err := os.ReadFile(canonicalFile); err == nil {
+				if updated := scrubText(string(data)); updated != string(data) {
+					if os.WriteFile(canonicalFile, []byte(updated), linfo.Mode().Perm()) == nil {
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	if scrubDropins {
+		if entries, err := os.ReadDir(canonicalFile + ".d"); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") {
+					continue
+				}
+				p := filepath.Join(canonicalFile+".d", entry.Name())
+				linfo, err := os.Lstat(p)
+				if err != nil || linfo.Mode()&os.ModeSymlink != 0 {
+					continue
+				}
+				data, err := os.ReadFile(p)
+				if err != nil {
+					continue
+				}
+				if updated := scrubText(string(data)); updated != string(data) {
+					if os.WriteFile(p, []byte(updated), linfo.Mode().Perm()) == nil {
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	return changed
+}
+
 // removeAliasSymlinks removes any symlink in dir pointing to target (same file) before target is deleted.
 func removeAliasSymlinks(dir, target string) {
 	tInfo, err := os.Stat(target)

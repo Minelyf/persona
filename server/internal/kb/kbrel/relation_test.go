@@ -13,7 +13,7 @@ import (
 )
 
 func testRelation(from, kind, to string) kbwire.Relation {
-	return kbwire.Relation{From: from, Kind: kind, To: to, Origin: kbwire.RelationOriginAgent, At: time.Unix(100, 0).UTC()}
+	return kbwire.Relation{From: from, Kind: kbwire.RelationKind(kind), To: to, Origin: kbwire.RelationOriginAgent, At: time.Unix(100, 0).UTC()}
 }
 
 func TestRelationEndpointMatrixAndValidation(t *testing.T) {

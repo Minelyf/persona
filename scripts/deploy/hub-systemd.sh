@@ -467,8 +467,37 @@ if legacy_unit:
     else:
         service.write_text('\n'.join(unit))
 elif service.exists() and service.read_text() != '\n'.join(unit):
-    # Preserve operator EnvironmentFile, drop-ins, credentials and other service settings.
-    dropin = service.with_name(service.name + '.d') / '90-persona-compat.conf'
+    # Preserve operator EnvironmentFile, drop-ins, credentials and other service settings,
+    # while scrubbing any residual legacy service env keys / binary paths left by an earlier migration.
+    existing_text = service.read_text()
+    legacy_candidates = [name for name in os.environ.get('_PERSONA_HUB_LEGACY_UNITS', '').split() if name and name != unit_name]
+    scrubbed_text = existing_text
+    if legacy_candidates:
+        for old_base in legacy_candidates:
+            scrubbed_text = scrub_legacy_service_text(scrubbed_text, old_base, unit_name)
+    else:
+        scrubbed_text = scrub_legacy_service_text(scrubbed_text, '', unit_name)
+    if scrubbed_text != existing_text:
+        mode = service.lstat().st_mode & 0o777
+        service.write_text(scrubbed_text)
+        os.chmod(service, mode)
+    dropin_dir = service.with_name(service.name + '.d')
+    if dropin_dir.is_dir():
+        for conf in sorted(dropin_dir.glob('*.conf')):
+            if conf.name == '90-persona-compat.conf':
+                continue
+            conf_text = conf.read_text()
+            conf_scrubbed = conf_text
+            if legacy_candidates:
+                for old_base in legacy_candidates:
+                    conf_scrubbed = scrub_legacy_service_text(conf_scrubbed, old_base, unit_name)
+            else:
+                conf_scrubbed = scrub_legacy_service_text(conf_scrubbed, '', unit_name)
+            if conf_scrubbed != conf_text:
+                mode = conf.lstat().st_mode & 0o777
+                conf.write_text(conf_scrubbed)
+                os.chmod(conf, mode)
+    dropin = dropin_dir / '90-persona-compat.conf'
     dropin.parent.mkdir(parents=True, exist_ok=True)
     dropin.write_text('\n'.join([
         '[Service]', 'ExecStart=',
@@ -567,6 +596,65 @@ PY
   echo "hub: migrated systemd service $LEGACY_UNIT.service -> $UNIT.service"
   exit 0
 fi
+# Self-heal legacy alias symlinks left behind by earlier migrations (only remove symlinks pointing to the canonical unit/socket,
+# never independent files) and rewrite sibling *.service dependency directives before daemon-reload.
+_HEAL_DIR="$UNIT_DIR" _HEAL_CANONICAL="$UNIT" _HEAL_LEGACY_LIST="${_PERSONA_HUB_LEGACY_UNITS:-}" python3 - <<'PY'
+import os, re
+from pathlib import Path
+unit_dir = Path(os.environ['_HEAL_DIR'])
+canonical = os.environ['_HEAL_CANONICAL']
+legacy_bases = [name for name in os.environ.get('_HEAL_LEGACY_LIST', '').split() if name and name != canonical]
+canon_svc = unit_dir / (canonical + '.service')
+canon_sock = unit_dir / (canonical + '.socket')
+dep_key = re.compile(r'^(\s*(?:After|Before|Wants|Requires|BindsTo|PartOf|Requisite|Upholds|Conflicts|Service)\s*=)(.*)$')
+def replace_unit_token(val, old_token, new_token):
+    return re.sub(r'(?<![A-Za-z0-9_.@-])' + re.escape(old_token) + r'(?![A-Za-z0-9_.@-])', new_token, val)
+def is_alias_symlink(path, target):
+    if not path.is_symlink() or not target.exists():
+        return False
+    try:
+        return os.path.samefile(path, target)
+    except OSError:
+        return False
+healed = []
+for old_base in legacy_bases:
+    old_svc = unit_dir / (old_base + '.service')
+    old_sock = unit_dir / (old_base + '.socket')
+    removed = False
+    if is_alias_symlink(old_svc, canon_svc):
+        old_svc.unlink()
+        removed = True
+    if is_alias_symlink(old_sock, canon_sock):
+        old_sock.unlink()
+        removed = True
+    if removed:
+        healed.append(old_base)
+if healed:
+    skip = {canonical + '.service'} | {b + '.service' for b in healed}
+    for other in sorted(unit_dir.glob('*.service')):
+        if other.name in skip or other.is_symlink():
+            continue
+        try:
+            mode = other.lstat().st_mode & 0o777
+            text = other.read_text()
+        except OSError:
+            continue
+        out = []
+        for line in text.splitlines(keepends=True):
+            m = dep_key.match(line)
+            if m:
+                val = m.group(2)
+                for old_base in healed:
+                    val = replace_unit_token(val, old_base + '.socket', canonical + '.socket')
+                    val = replace_unit_token(val, old_base + '.service', canonical + '.service')
+                line = m.group(1) + val + line[len(m.group(0)):]
+            out.append(line)
+        updated = ''.join(out)
+        if updated != text:
+            other.write_text(updated)
+            os.chmod(other, mode)
+    print(f"hub: cleaned legacy alias symlinks for {', '.join(healed)} -> {canonical}")
+PY
 systemctl --user daemon-reload
 systemctl --user enable "$UNIT" >/dev/null 2>&1
 # The units as they were and the hub running: switch to the new binary instead of restarting.

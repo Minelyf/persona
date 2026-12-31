@@ -261,7 +261,9 @@ func RouteConversation(w http.ResponseWriter, r *http.Request, start func(func()
 	verify func(context.Context, string, string, string, string) (wire.FeedItem, error),
 	decide func(context.Context, string, string, string, string) (wire.FeedItem, wire.TodoAskAnswered, error),
 	send func(context.Context, string, string, string) (wire.FeedItem, error),
-	writeTypedNothing func(http.ResponseWriter, int, string, error), writeFailure func(error, bool),
+	writeTypedNothing func(http.ResponseWriter, int, string, error),
+	writeFailure func(http.ResponseWriter, error, map[string]string), routeKeys, answerKeys map[string]string,
+	staleErr error, writeStale func(http.ResponseWriter, *http.Request, string, error),
 ) {
 	var in struct {
 		TodoID       string                    `json:"todo_id"`
@@ -288,7 +290,15 @@ func RouteConversation(w http.ResponseWriter, r *http.Request, start func(func()
 		it, err = send(ctx, r.PathValue("id"), in.TodoID, in.Text)
 	}
 	if err != nil { // 409 with delivered: send_in_doubt for words that may be with the Agent (todo_write_outcome.go)
-		writeFailure(err, in.AskedAt != "")
+		if in.AskedAt != "" && in.TodoID != "" && staleErr != nil && writeStale != nil && errors.Is(err, staleErr) {
+			writeStale(w, r, in.TodoID, err)
+			return
+		}
+		keys := routeKeys
+		if in.AskedAt != "" {
+			keys = answerKeys
+		}
+		writeFailure(w, err, keys)
 		return
 	} else if answered.Delivered == "pending" {
 		apierr.WriteJSON(w, map[string]any{"item": it, "delivered": "pending", "delivery_ref": answered.DeliveryRef})

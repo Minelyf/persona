@@ -1007,6 +1007,23 @@ describe("withSessionTurnError", () => {
     expect(noOut[1].kind === "apiError" && noOut[1].info.reason).toBe("This turn had no output");
 
     expect(withSessionTurnError(base, { turn_error: "Stopped in the agent", turn_error_kind: "user_stopped" })).toBe(base);
+
+    for (const raw of [
+      'API Error: 429 {"error":{"type":"account_suspended"}}',
+      'API Error: 503 {"error":{"code":"account_disabled"}}',
+    ]) {
+      const restricted = withSessionTurnError(base, { turn_error: raw, turn_error_kind: "transient" });
+      expect(restricted[1].kind === "apiError" && restricted[1].info.code).toBe("account_restricted");
+      expect(restricted[1].kind === "apiError" && restricted[1].info.transient).toBe(false);
+    }
+
+    // Synthetic retry prefixing must not promote plain status prose containing an account_disabled key into account_restricted.
+    const statusReport = withSessionTurnError(base, {
+      turn_error: 'Status report: {"status":"ok","code":"account_disabled"}',
+      turn_error_kind: "transient",
+    });
+    expect(statusReport[1].kind === "apiError" && statusReport[1].info.code).toBeUndefined();
+    expect(statusReport[1].kind === "apiError" && statusReport[1].info.transient).toBe(true);
   });
 
   it("does not mark a normally completed answer cut when a no_output error follows", () => {

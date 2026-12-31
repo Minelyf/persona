@@ -11,6 +11,7 @@
   "failed": "The model request failed",
   "not_logged_in": "Claude Code isn't signed in",
   "bad_key": "The model's key is wrong or has expired",
+  "account_restricted": "This account is suspended or disabled",
   "bad_model": "This model isn't available now",
   "safeguards": "The model's safeguards flagged this message",
   "conversation_invalid": "Conversation invalid: its compacted context belongs to another account. Start a new conversation to continue.",

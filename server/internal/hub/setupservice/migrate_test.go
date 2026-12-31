@@ -264,3 +264,73 @@ func TestMigrateLegacySystemdHubPreservesSplitHubDropin(t *testing.T) {
 		t.Fatalf("UnitProgram(personad.service) = %q, want %q", got, splitBin)
 	}
 }
+
+func TestCanonicalSystemdHubSelfHealsResidualAliasSymlinksAndDropins(t *testing.T) {
+	runner := &fakeRun{}
+	env, bin := newMigrationEnv(t, "linux", runner)
+	unitDir := UnitDir(env)
+	if err := os.MkdirAll(unitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonSvc := filepath.Join(unitDir, "personad.service")
+	canonSock := filepath.Join(unitDir, "personad.socket")
+	oldSvc := filepath.Join(unitDir, compat.HubService+".service")
+	oldSock := filepath.Join(unitDir, compat.HubSocket)
+	sibling := filepath.Join(unitDir, "persona-sidecar.service")
+	_, legacyHome := compat.EnvNames("PERSONA_HOME")
+	_, legacyEdge := compat.EnvNames("PERSONA_HUB_EDGE")
+	// Simulate a host already migrated by an earlier version: canonical unit exists with residual legacy
+	// env/binary lines, legacy alias symlinks still exist, and a sibling unit still references the old name.
+	residual := "[Unit]\nAfter=" + compat.HubSocket + "\n[Service]\nExecStart=\"" + filepath.Join(env.Root, "bin", compat.DaemonBinary) + "\" hub\nEnvironment=\"PERSONA_HOME=" + env.Root + "\"\nEnvironment=\"" + legacyHome + "=" + env.Root + "\"\nEnvironment=\"" + legacyEdge + "=0\"\n"
+	if err := os.WriteFile(canonSvc, []byte(residual), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(canonSock, []byte(HubSocketUnit([]string{":18660"})), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("personad.service", oldSvc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("personad.socket", oldSock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sibling, []byte("[Unit]\nAfter="+compat.HubService+".service\nWants="+compat.HubSocket+"\n[Service]\nExecStart=/usr/bin/true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(canonSvc+".d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	customDropin := filepath.Join(canonSvc+".d", "80-proxy.conf")
+	if err := os.WriteFile(customDropin, []byte("[Unit]\nAfter="+compat.HubSocket+"\n[Service]\nEnvironment=\""+legacyEdge+"=0\"\nEnvironment=HTTP_PROXY=http://127.0.0.1:8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SystemdService(context.Background(), env, SetupServiceConfig{Listen: ":18660"}, bin); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{oldSvc, oldSock} {
+		if _, err := os.Lstat(old); !os.IsNotExist(err) {
+			t.Fatalf("residual alias symlink %s not removed: %v", old, err)
+		}
+	}
+	if b, err := os.ReadFile(sibling); err != nil || !strings.Contains(string(b), "After=personad.service") || !strings.Contains(string(b), "Wants=personad.socket") {
+		t.Fatalf("sibling unit not rewritten during self-heal: %v\n%s", err, string(b))
+	}
+	if info, err := os.Lstat(sibling); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("sibling file mode = %v (%v), want 0600", info.Mode().Perm(), err)
+	}
+	if b, err := os.ReadFile(canonSvc); err != nil || strings.Contains(string(b), legacyHome) || strings.Contains(string(b), "/bin/"+compat.DaemonBinary) {
+		t.Fatalf("canonical unit still has legacy references: %v\n%s", err, string(b))
+	}
+	if info, err := os.Lstat(canonSvc); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("canonical service file mode = %v (%v), want 0600", info.Mode().Perm(), err)
+	}
+	if b, err := os.ReadFile(customDropin); err != nil || strings.Contains(string(b), legacyEdge) ||
+		!strings.Contains(string(b), "PERSONA_HUB_EDGE=0") || !strings.Contains(string(b), "After=personad.socket") ||
+		!strings.Contains(string(b), "HTTP_PROXY=http://127.0.0.1:8080") {
+		t.Fatalf("custom drop-in not scrubbed cleanly: %v\n%s", err, string(b))
+	}
+	if info, err := os.Lstat(customDropin); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("custom drop-in file mode = %v (%v), want 0600", info.Mode().Perm(), err)
+	}
+}

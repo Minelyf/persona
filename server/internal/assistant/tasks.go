@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
@@ -1631,13 +1632,7 @@ func (s *Service) taskRoutes() {
 			r = r.WithContext(withOwnerFindingDrop(r.Context()))
 		}
 		taskapp.RouteConversation(w, r, s.startEventWrite, s.routeVerificationFeedback, s.routeDecisionAnswer, s.routeToTask,
-			writeTypedNothing, func(err error, answer bool) {
-				keys := routeInDoubtKeys
-				if answer {
-					keys = answerInDoubtKeys
-				}
-				writeRouteError(w, err, keys)
-			})
+			writeTypedNothing, writeRouteError, routeInDoubtKeys, answerInDoubtKeys, acceptance.ErrRoundOver, s.writeAskStale)
 	})
 }
 

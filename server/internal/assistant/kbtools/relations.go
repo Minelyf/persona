@@ -130,7 +130,7 @@ func validateRelationPayload(engine *kb.Engine, caller *kbrel.Caller, fromKind, 
 		if err != nil {
 			return err
 		}
-		edge := kbwire.Relation{From: from, Kind: arg.Kind, To: to, Weight: arg.Weight, Basis: arg.Basis, Source: arg.Source,
+		edge := kbwire.Relation{From: from, Kind: kbwire.RelationKind(arg.Kind), To: to, Weight: arg.Weight, Basis: arg.Basis, Source: arg.Source,
 			Origin: kbwire.RelationOriginAgent, Space: caller.Space}
 		if _, err := kbrel.Normalize(edge); err != nil {
 			return err
@@ -141,7 +141,7 @@ func validateRelationPayload(engine *kb.Engine, caller *kbrel.Caller, fromKind, 
 		if err != nil {
 			return err
 		}
-		edge := kbwire.Relation{From: from, Kind: arg.Kind, To: to, Origin: kbwire.RelationOriginAgent, Space: caller.Space}
+		edge := kbwire.Relation{From: from, Kind: kbwire.RelationKind(arg.Kind), To: to, Origin: kbwire.RelationOriginAgent, Space: caller.Space}
 		if _, err := kbrel.Normalize(edge); err != nil {
 			return err
 		}
@@ -169,7 +169,7 @@ func applyRelationArgs(ctx context.Context, engine *kb.Engine, kind, id string, 
 			return err
 		}
 		normalizedAdds = append(normalizedAdds, kbwire.Relation{
-			From: from, Kind: arg.Kind, To: to, Weight: arg.Weight, Basis: arg.Basis, Source: arg.Source,
+			From: from, Kind: kbwire.RelationKind(arg.Kind), To: to, Weight: arg.Weight, Basis: arg.Basis, Source: arg.Source,
 			Origin: kbwire.RelationOriginAgent, Space: caller.Space,
 		})
 	}
@@ -180,7 +180,7 @@ func applyRelationArgs(ctx context.Context, engine *kb.Engine, kind, id string, 
 			return err
 		}
 		normalizedRemoves = append(normalizedRemoves, kbwire.Relation{
-			From: from, Kind: arg.Kind, To: to, Origin: kbwire.RelationOriginAgent, Space: caller.Space,
+			From: from, Kind: kbwire.RelationKind(arg.Kind), To: to, Origin: kbwire.RelationOriginAgent, Space: caller.Space,
 		})
 	}
 	return engine.Store.UpdateRelations(normalizedAdds, normalizedRemoves)

@@ -249,14 +249,14 @@ type callID = skydivecore.CallID
 
 // typedFunctionCall is the strongly typed form of evToolCall's call.
 type typedFunctionCall struct {
-	callID    callID `json:"call_id"`
+	CallID    callID `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 }
 
 // typedToolResult is the strongly typed result sent back on a function call.
 type typedToolResult struct {
-	callID callID `json:"call_id"`
+	CallID callID `json:"call_id"`
 	Name   string `json:"name,omitempty"`
 	Output string `json:"output"`
 	Final  bool   `json:"final"`
@@ -331,7 +331,7 @@ func dataURL(format videoFormat, data []byte) string {
 func replyFrames(w wire, delegation, text string, final bool, id string) []any {
 	if delegation != "" && final {
 		if tw, ok := w.(ToolResultWire); ok {
-			if frames, err := tw.toolResult(typedToolResult{callID: callID(delegation), Output: text, Final: final}); err == nil && len(frames) > 0 {
+			if frames, err := tw.toolResult(typedToolResult{CallID: callID(delegation), Output: text, Final: final}); err == nil && len(frames) > 0 {
 				return frames
 			}
 		}
@@ -343,7 +343,7 @@ func functionCallFromEvent(e event) *typedFunctionCall {
 	if e.kind != evToolCall || e.callID == "" || e.name == "" {
 		return nil
 	}
-	return &typedFunctionCall{callID: callID(e.callID), Name: e.name, Arguments: e.args}
+	return &typedFunctionCall{CallID: callID(e.callID), Name: e.name, Arguments: e.args}
 }
 
 func decodeJSONFrame(raw []byte) map[string]any {

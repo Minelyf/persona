@@ -40,6 +40,138 @@ if [ "$(uname -s)" = Linux ]; then
   UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   UNIT_FILE="$UNIT_DIR/$UNIT"
   CANONICAL_FILE="$UNIT_DIR/$CANONICAL_UNIT"
+  heal_linux_node() {
+      [ -f "$CANONICAL_FILE" ] || return 0
+      _HEAL_CHANGED=$(_HEAL_DIR="$UNIT_DIR" _HEAL_CANONICAL="$CANONICAL_BASE" _HEAL_LEGACY_LIST="${_PERSONA_NODE_LEGACY_UNITS:-}" python3 - <<'PY'
+import os, re, shlex
+from pathlib import Path
+unit_dir = Path(os.environ['_HEAL_DIR'])
+canonical = os.environ['_HEAL_CANONICAL']
+legacy_bases = [name for name in os.environ.get('_HEAL_LEGACY_LIST', '').split() if name and name != canonical]
+canon_svc = unit_dir / (canonical + '.service')
+legacy_prefix = os.environ.get('_PERSONA_LEGACY_PREFIX', '')
+legacy_daemon_bin = os.environ.get('_PERSONA_LEGACY_DAEMON_BIN', '')
+legacy_link_bin = os.environ.get('_PERSONA_LEGACY_LINK_BIN', '')
+known_env_suffixes = ('HOME', 'HUB_EDGE', 'HUB_SOCKET', 'SPLIT_PROGRAMS', 'LOCAL_NODE', 'NODE_PREVENT_IDLE_SLEEP')
+dep_key = re.compile(r'^(\s*(?:After|Before|Wants|Requires|BindsTo|PartOf|Requisite|Upholds|Conflicts|Service)\s*=)(.*)$')
+def replace_unit_token(val, old_token, new_token):
+    return re.sub(r'(?<![A-Za-z0-9_.@-])' + re.escape(old_token) + r'(?![A-Za-z0-9_.@-])', new_token, val)
+def scrub(text):
+    for old_base in legacy_bases:
+        text = replace_unit_token(text, old_base + '.service', canonical + '.service')
+    env_pairs = [(legacy_prefix + s, 'PERSONA_' + s) for s in known_env_suffixes] if legacy_prefix else []
+    bin_pairs = []
+    if legacy_daemon_bin:
+        bin_pairs.append((legacy_daemon_bin, 'personad'))
+    if legacy_link_bin:
+        bin_pairs.append((legacy_link_bin, 'persona-link'))
+    present_canonical = set()
+    lines = text.splitlines(keepends=True)
+    for raw in lines:
+        stripped = raw.strip()
+        key, sep, val = stripped.partition('=')
+        if sep and key.strip() == 'Environment':
+            for _, new_k in env_pairs:
+                if re.search(r'(?:^|[\s"\'])' + re.escape(new_k) + r'=', val):
+                    present_canonical.add(new_k)
+    out = []
+    section = ''
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith('['):
+            section = stripped
+            out.append(raw)
+            continue
+        if section == '[Service]' and '=' in stripped and not stripped.startswith(('#', ';')):
+            nl = '\r\n' if raw.endswith('\r\n') else ('\n' if raw.endswith('\n') else '')
+            body = raw[:-len(nl)] if nl else raw
+            kpart, _, vpart = body.partition('=')
+            kname = kpart.strip()
+            if kname == 'Environment' and env_pairs:
+                drop_line = False
+                for old_k, new_k in env_pairs:
+                    if re.search(r'(?:^|[\s"\'])' + re.escape(old_k) + r'=', vpart):
+                        try:
+                            entries = shlex.split(vpart)
+                        except ValueError:
+                            entries = []
+                        if len(entries) == 1 and entries[0].startswith(old_k + '=') and new_k in present_canonical:
+                            drop_line = True
+                            break
+                        vpart = re.sub(r'(^|[\s"\'])' + re.escape(old_k) + r'(?==)', lambda m, nk=new_k: m.group(1) + nk, vpart)
+                        present_canonical.add(new_k)
+                if drop_line:
+                    continue
+                raw = kpart + '=' + vpart + nl
+            elif kname == 'ExecStart' and bin_pairs:
+                for old_b, new_b in bin_pairs:
+                    vpart = re.sub(r'(/bin/)' + re.escape(old_b) + r'(?=[\s"\']|$)', r'\1' + new_b, vpart)
+                raw = kpart + '=' + vpart + nl
+        out.append(raw)
+    return ''.join(out)
+changed = False
+if canon_svc.is_file() and not canon_svc.is_symlink():
+    orig = canon_svc.read_text()
+    updated = scrub(orig)
+    if updated != orig:
+        mode = canon_svc.lstat().st_mode & 0o777
+        canon_svc.write_text(updated)
+        os.chmod(canon_svc, mode)
+        changed = True
+dropin_dir = canon_svc.with_name(canon_svc.name + '.d')
+if dropin_dir.is_dir():
+    for conf in sorted(dropin_dir.glob('*.conf')):
+        if conf.name == '90-persona-compat.conf' or conf.is_symlink():
+            continue
+        orig = conf.read_text()
+        updated = scrub(orig)
+        if updated != orig:
+            mode = conf.lstat().st_mode & 0o777
+            conf.write_text(updated)
+            os.chmod(conf, mode)
+            changed = True
+healed = []
+for old_base in legacy_bases:
+    old_svc = unit_dir / (old_base + '.service')
+    if old_svc.is_symlink():
+        try:
+            if os.path.samefile(old_svc, canon_svc):
+                old_svc.unlink()
+                healed.append(old_base)
+                changed = True
+        except OSError:
+            pass
+if healed:
+    skip = {canonical + '.service'} | {b + '.service' for b in healed}
+    for other in sorted(unit_dir.glob('*.service')):
+        if other.name in skip or other.is_symlink():
+            continue
+        try:
+            mode = other.lstat().st_mode & 0o777
+            text = other.read_text()
+        except OSError:
+            continue
+        out = []
+        for line in text.splitlines(keepends=True):
+            m = dep_key.match(line)
+            if m:
+                val = m.group(2)
+                for old_base in healed:
+                    val = replace_unit_token(val, old_base + '.service', canonical + '.service')
+                line = m.group(1) + val + line[len(m.group(0)):]
+            out.append(line)
+        updated = ''.join(out)
+        if updated != text:
+            other.write_text(updated)
+            os.chmod(other, mode)
+if changed:
+    print('1')
+PY
+)
+      if [ "$_HEAL_CHANGED" = 1 ]; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+      fi
+  }
   install_linux_node() {
       [ -x "$BIN" ] || { echo "no $BIN: deploy this machine first (scripts/deploy/deploy.sh)" >&2; exit 1; }
       mkdir -p "$UNIT_DIR" "$ROOT"
@@ -234,6 +366,8 @@ PY
         return 0
       fi
       if [ -f "$CANONICAL_FILE" ]; then
+        # Self-heal residual legacy alias symlinks and legacy env/binary references before refreshing the compat drop-in.
+        heal_linux_node
         # Preserve an existing unit file (operator EnvironmentFile, credentials) via a pure [Service] drop-in.
         TARGET_FILE="$CANONICAL_FILE.d/90-persona-compat.conf"
         mkdir -p "$(dirname "$TARGET_FILE")"
@@ -292,11 +426,15 @@ UN
       if [ -n "$LEGACY_BASE" ] && [ -x "$BIN" ]; then
         install_linux_node
       elif systemctl --user is-enabled "$UNIT" >/dev/null 2>&1; then
+        heal_linux_node
         systemctl --user restart "$UNIT" && echo "restarted $UNIT"
       fi ;;
     restart-idle)
       # The node only: a signal to the whole unit would reach the conversations' claude processes too.
       # --kill-who=: systemd before 252 knows no other name (--kill-whom= is 252's), and later ones still read it.
+      if [ -z "$LEGACY_BASE" ]; then
+        heal_linux_node
+      fi
       if systemctl --user is-active --quiet "$UNIT"; then
         systemctl --user kill -s HUP --kill-who=main "$UNIT" && echo "$UNIT restarts once no conversation is busy"
         if [ -n "$LEGACY_BASE" ]; then

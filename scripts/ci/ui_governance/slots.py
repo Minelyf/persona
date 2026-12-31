@@ -216,6 +216,9 @@ class Catalog:
             raise ValueError(f"{PATH}: ambiguous placement binding")
         self.migrations = migrations(data.get("migrations", []), self.source_paths)
         self.retirements = retirement_records(data.get("retirements"))
+        self._builders = {path: frozenset().union(*roles.values()) for path, roles in self.roles.items()
+                          if native_source(path)}
+        self._native_paths = frozenset(self._builders) | frozenset(self.placements.values())
 
     def location(self, path, symbol):
         """Distinguish two suppliers with the same name in different declared roles."""
@@ -229,12 +232,11 @@ class Catalog:
     @property
     def builders(self):
         """Symbols used for lexical lookup only. Coverage keeps all three roles."""
-        return {path: set().union(*roles.values()) for path, roles in self.roles.items()
-                if native_source(path)}
+        return self._builders
 
     @property
     def native_paths(self):
-        return self.builders.keys() | set(self.placements.values())
+        return self._native_paths
 
     @property
     def source_paths(self):

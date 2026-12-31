@@ -154,3 +154,32 @@ func TestSafeguardsRefusalMatchesSharedSafetyRefusalSamples(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountRestrictedWithModelUnavailableWordingStopsNodeRecovery(t *testing.T) {
+	now := time.Now()
+	for _, raw := range []string{
+		`API Error: 503 {"error":{"code":"account_disabled","message":"Model not available for this account"}}`,
+		`API Error: 429 {"error":{"type":"account_suspended","message":"Model not available for this account"}}`,
+		`⚠ UNAVAILABLE (code 503): {"error":{"code":"account_disabled","message":"Model not available"}}`,
+	} {
+		if ModelRouteUnavailable(raw) {
+			t.Errorf("ModelRouteUnavailable(%q) = true, want false", raw)
+		}
+		if RecoverableError(true, raw, false) || RecoverableError(true, raw, true) {
+			t.Errorf("RecoverableError(%q) = true, want false", raw)
+		}
+		if Recoverable(true, raw, []string{proto.TurnErrorTransient, ModelServiceFailure}) {
+			t.Errorf("Recoverable(%q) = true, want false", raw)
+		}
+		for _, strict := range []bool{false, true} {
+			for _, switched := range []bool{false, true} {
+				v := ClassifyFailure(true, strict, false, switched, false, false, "claude",
+					raw, "primary-model", now.Add(-time.Minute), now, AnsweredRecently,
+					[]string{proto.TurnErrorTransient, ModelServiceFailure})
+				if !v.Stop() || v.Missing() || v.Unavailable() || v.Transient404() || v.Ordinary() || v.DeferScheduler() || v.ToolSearch() {
+					t.Errorf("ClassifyFailure(%q, strict=%v, switched=%v) = %+v, want stop-only verdict", raw, strict, switched, v)
+				}
+			}
+		}
+	}
+}

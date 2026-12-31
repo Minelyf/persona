@@ -37,7 +37,7 @@ func putGraphPerson(t *testing.T, e *kb.Engine, id string) {
 }
 
 func graphRelation(from, kind, to, space string) kbwire.Relation {
-	return kbwire.Relation{From: from, Kind: kind, To: to, Origin: kbwire.RelationOriginAgent, Space: space, Weight: 1}
+	return kbwire.Relation{From: from, Kind: kbwire.RelationKind(kind), To: to, Origin: kbwire.RelationOriginAgent, Space: space, Weight: 1}
 }
 
 func graphContext() context.Context {

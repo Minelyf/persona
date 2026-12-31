@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -24,7 +25,7 @@ func (s *Service) recordCriterionReports(ctx context.Context, t Todo, machine, s
 	if t.Supervision != nil && slices.ContainsFunc(t.Supervision.Criteria, func(c db.TodoCriterion) bool { return c.ReturnPending }) {
 		for _, r := range reports {
 			if r.Number < 1 || r.Number > len(t.Supervision.Criteria) || !t.Supervision.Criteria[r.Number-1].ReturnPending {
-				return fmt.Errorf("criteria: owner requested rework only on returned entries")
+				return supervisequeue.InvalidReport(fmt.Errorf("criteria: owner requested rework only on returned entries"))
 			}
 		}
 	}
@@ -32,7 +33,7 @@ func (s *Service) recordCriterionReports(ctx context.Context, t Todo, machine, s
 		var err error
 		reports[i].Artifacts, err = cleanCriterionArtifactsForSession(t, machine, session, reports[i].Artifacts, s.settings(ctx).PRValidation)
 		if err != nil {
-			return fmt.Errorf("criteria[%d].%w", reports[i].Number, err)
+			return supervisequeue.InvalidReport(fmt.Errorf("criteria[%d].%w", reports[i].Number, err))
 		}
 	}
 	moved := false // a reading changed: progress (supervise_progress.go)

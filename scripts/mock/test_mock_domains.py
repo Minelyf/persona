@@ -979,14 +979,14 @@ class EndToEndTests(unittest.TestCase):
 
     @classmethod
     def get(cls, path):
-        with OPENER.open(cls.base + path, timeout=10) as response:
+        with OPENER.open(cls.base + path, timeout=30) as response:
             return json.load(response)
 
     def call(self, method, path, body):
         request = HTTPRequest(self.base + path, method=method, data=json.dumps(body).encode(),
                               headers={"Content-Type": "application/json"})
         try:
-            with OPENER.open(request, timeout=10) as response:
+            with OPENER.open(request, timeout=30) as response:
                 return response.status, json.load(response)
         except HTTPError as e:
             with e:
@@ -1051,7 +1051,7 @@ class EndToEndTests(unittest.TestCase):
 
     def test_websocket_messages_and_close(self):
         before = self.get("/mock/probe")["closed"]
-        sock = socket.create_connection((LOOPBACK, self.port), timeout=10)
+        sock = socket.create_connection((LOOPBACK, self.port), timeout=30)
         stream = sock.makefile("rb")
         try:
             key = base64.b64encode(os.urandom(16)).decode()

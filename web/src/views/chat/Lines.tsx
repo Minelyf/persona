@@ -7,7 +7,7 @@ import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
 import { useReveal } from "./search-reveal";
 import { ago, clock } from "../../lib/format";
-import { retryable, compactResendKind, CONTEXT_STALLED_CODE, CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE, type APIErrorInfo } from "../../lib/api-errors";
+import { retryable, compactResendKind, ACCOUNT_RESTRICTED_CODE, CONTEXT_STALLED_CODE, CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE, type APIErrorInfo } from "../../lib/api-errors";
 import type { RefusedTurn } from "./RefusalNotice";
 import type { RecoveryExhaustedView } from "../../lib/model-fallback";
 import { runAction, TURN_FIX_CODES, turnErrorFix, type TurnFix } from "../../lib/readiness";
@@ -413,10 +413,11 @@ export function ErrorBanner({ line, assistant, launcher, limit, fix, turnErrorCo
   // Image-limit (#13045) and context-too-long (#24951) failures share the Compact-and-send-again recovery: no Fix-it
   // or ordinary Retry, and the card's own localized title/body keyed by the kind.
   const compactKind = compactResendKind(line.info.code, turnErrorCode);
-  const f = compactKind ? null : own.fix;
+  const accountRestricted = line.info.code === ACCOUNT_RESTRICTED_CODE || turnErrorCode === ACCOUNT_RESTRICTED_CODE;
+  const f = compactKind || accountRestricted ? null : own.fix;
   // A fix-type error (sign-in, model route) keeps its own fix card: an exhausted marker never overrides it (#7824).
   // A safeguards refusal is no such error: why the other models failed too stays on its card.
-  const shownExhausted = f && !f.resend || compactKind || own.waiting ? null : exhausted;
+  const shownExhausted = f && !f.resend || compactKind || accountRestricted || own.waiting ? null : exhausted;
   return (
     <>
       <APIErrorCard
@@ -426,7 +427,7 @@ export function ErrorBanner({ line, assistant, launcher, limit, fix, turnErrorCo
         fix={f}
         turnErrorCode={turnErrorCode}
         exhausted={shownExhausted}
-        onRetry={!compactKind && !own.waiting && onRetry && (f ? f.action === "retry" || f.retry : shownExhausted || retryable(line.info)) ? onRetry : undefined}
+        onRetry={!compactKind && !accountRestricted && !own.waiting && onRetry && (f ? f.action === "retry" || f.retry : shownExhausted || retryable(line.info)) ? onRetry : undefined}
         onEditLastMessage={!assistant && line.info.code === "safeguards" ? onEditLastMessage : undefined}
         onCompactAndResend={compactKind ? onCompactAndResend : undefined}
         compactingToResend={compactingToResend}
@@ -453,10 +454,14 @@ function APIErrorCard({ info, count, at, onRetry, onEditLastMessage, onCompactAn
   const fix = fixFor ? own.fix : given;
   const exhausted = fixFor && (fix || own.waiting) ? null : gaveUp;
   const compactKind = compactResendKind(info.code, turnErrorCode);
+  const accountRestricted = info.code === ACCOUNT_RESTRICTED_CODE || turnErrorCode === ACCOUNT_RESTRICTED_CODE;
   const freshContext = compactKind === MEDIA_BUDGET_CODE || compactKind === CONTEXT_STALLED_CODE;
   let reason = fix ? fix.title : info.reason || t("chat-lines.reply_failed");
   let sub = fix ? fix.detail : info.transient === true ? t("chat-lines.api_transient") : info.transient === false ? t("chat-lines.api_permanent") : "";
-  if (compactKind === CONTEXT_STALLED_CODE) {
+  if (accountRestricted) {
+    reason = t("lib-api-errors.account_restricted");
+    sub = t("chat-lines.api_permanent");
+  } else if (compactKind === CONTEXT_STALLED_CODE) {
     reason = t("lib-api-errors.context_stalled");
     sub = t(onCompactAndResend ? "lib-api-errors.context_stalled_hint" : "lib-api-errors.context_stalled_new_chat_hint");
   } else if (compactKind === MEDIA_BUDGET_CODE) {

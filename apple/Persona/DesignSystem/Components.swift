@@ -72,16 +72,63 @@ struct WorkingIndicator: View {
     }
 }
 
-/// A dense row's state at its end (the Assistant sidebar's main chat and Directions, All Chats, #4538): Needs You a
-/// still blue dot, Working the amber spinner, Unread a green dot, nothing for the rest. Still in a dense list, so only
-/// the spinner turns; the row's own label says the state in words.
+/// A dense row's state at its end (the Assistant sidebar's main chat and Directions, All Chats, #4538, #51731):
+/// Needs You a still blue dot, Unread a green dot, foreground Working the amber spinner, background-only work
+/// (finished turn with background tasks/workflows, or subordinate Agents under an idle row) a neutral pulsing waveform,
+/// background-only waiting the lighter amber clock, and nothing for the rest.
 struct RowStateMark: View {
-    var state: AgentState
-    /// A lead row whose Agents work while its own conversation is idle spins the same mark (#6230). A row that itself
-    /// needs the user or is unread keeps its dot, so the quiet activity never hides something that asks for attention.
-    var working = false
+    /// Resolved visual state for a dense conversation row (#51731), ordered by attention priority.
+    nonisolated enum Kind: Equatable, Sendable {
+        case needsYou
+        case unread
+        case foregroundWorking
+        case backgroundWorking
+        case backgroundWaiting
+        case none
+    }
 
-    /// The dot's color; nil where the mark is the spinner or nothing.
+    var state: AgentState
+    /// A lead row whose subordinate Agents work while its own conversation is idle (#6230, #51731).
+    /// A row that itself needs the user or is unread keeps its dot, so quiet activity never hides attention requests.
+    var working = false
+    /// The conversation's own turn ended, but background tasks or workflows still run (`Session.isBackgroundWorking`).
+    var backgroundWorking = false
+    /// The conversation only waits in the background (`Session.waitsInBackground`).
+    var backgroundWaiting = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Pure classification shared by `RowStateMark`, avatar orbits, and VoiceOver labels.
+    nonisolated static func resolve(
+        state: AgentState,
+        working: Bool = false,
+        backgroundWorking: Bool = false,
+        backgroundWaiting: Bool = false
+    ) -> Kind {
+        switch state {
+        case .needsYou: return .needsYou
+        case .unread: return .unread
+        case .working:
+            if !backgroundWorking && !backgroundWaiting { return .foregroundWorking }
+            if backgroundWorking && !backgroundWaiting { return .backgroundWorking }
+            if backgroundWaiting && !working { return .backgroundWaiting }
+            return .backgroundWorking
+        default:
+            return working ? .backgroundWorking : .none
+        }
+    }
+
+    /// Convenience classifier reading a `Session`'s background flags directly.
+    nonisolated static func resolve(_ session: Session, working: Bool = false) -> Kind {
+        resolve(
+            state: session.state,
+            working: working,
+            backgroundWorking: session.isBackgroundWorking,
+            backgroundWaiting: session.waitsInBackground
+        )
+    }
+
+    /// The dot's color; nil where the mark is a spinner, background waveform, waiting clock, or nothing.
     nonisolated static func dot(_ state: AgentState) -> Color? {
         switch state {
         case .needsYou: StatusPalette.needsYou.dot
@@ -90,20 +137,62 @@ struct RowStateMark: View {
         }
     }
 
-    /// Whether this row carries the working spinner (#6230): its own turn at work, or a lead whose Agents work while the
-    /// conversation itself is idle. A row that needs the user or is unread keeps its dot, so quiet activity never hides
-    /// something that asks for attention.
-    var spins: Bool {
-        state == .working || (working && Self.dot(state) == nil)
+    /// Resolved mark kind for this row instance.
+    nonisolated var kind: Kind {
+        Self.resolve(
+            state: state,
+            working: working,
+            backgroundWorking: backgroundWorking,
+            backgroundWaiting: backgroundWaiting
+        )
+    }
+
+    /// Whether this row carries the foreground working spinner (amber).
+    nonisolated var spins: Bool { kind == .foregroundWorking }
+
+    /// Whether the background-working waveform should animate: only while visible on screen and Reduce Motion is off.
+    nonisolated static func pulsesBackground(eligible: Bool, reduceMotion: Bool) -> Bool {
+        eligible && !reduceMotion
     }
 
     var body: some View {
-        if spins {
+        switch kind {
+        case .foregroundWorking:
             WorkingIndicator()
-        } else if let color = Self.dot(state) {
-            Circle().fill(color).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
-                .accessibilityLabel(state.label)
+        case .backgroundWorking:
+            VisibleWork { eligible in
+                ThemedIcon(Theme.Icon.backgroundWorking, fitted: true)
+                    .scaledFrame(width: Theme.Size.markXS, height: Theme.Size.markXS)
+                    .foregroundStyle(Color.secondary)
+                    .symbolEffect(.pulse, isActive: Self.pulsesBackground(eligible: eligible, reduceMotion: reduceMotion))
+            }
+            .accessibilityLabel(AgentViewWords.backgroundWorking)
+        case .backgroundWaiting:
+            ThemedIcon(Theme.Icon.backgroundWaiting, fitted: true)
+                .scaledFrame(width: Theme.Size.markXS, height: Theme.Size.markXS)
+                .foregroundStyle(StatusPalette.backgroundWaiting.dot)
+                .accessibilityLabel(AgentViewWords.backgroundWaiting)
+        case .needsYou:
+            Circle().fill(StatusPalette.needsYou.dot).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
+                .accessibilityLabel(AgentState.needsYou.label)
+        case .unread:
+            Circle().fill(StatusPalette.unread.dot).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
+                .accessibilityLabel(AgentState.unread.label)
+        case .none:
+            EmptyView()
         }
+    }
+}
+
+extension RowStateMark {
+    /// Builds a row state mark directly from a `Session` and optional subordinate-Agent activity.
+    init(session: Session, working: Bool = false) {
+        self.init(
+            state: session.state,
+            working: working,
+            backgroundWorking: session.isBackgroundWorking,
+            backgroundWaiting: session.waitsInBackground
+        )
     }
 }
 

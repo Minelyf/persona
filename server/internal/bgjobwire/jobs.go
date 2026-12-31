@@ -188,7 +188,7 @@ type SupervisorID string
 type Wake struct {
 	JobID       JobID        `json:"job_id"`
 	Supervisor  SupervisorID `json:"supervisor"`
-	AlertState  string       `json:"alert_state"`
+	AlertState  AlertState   `json:"alert_state"`
 	ReasonCode  string       `json:"reason_code,omitempty"`
 	IncidentSeq int          `json:"incident_seq"`
 	Reminder    int          `json:"reminder"`

@@ -6,7 +6,7 @@ import { splitInlineTrailer } from "./inline-mentions";
 // words before the next message as the answer.
 
 import { t } from "../i18n";
-import { errorSignature, CONTEXT_STALLED_CODE, CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE, MEDIA_BUDGET_CODE, isRetryText, parseAPIError, parseRetryAPIError, type APIErrorInfo } from "./api-errors";
+import { errorSignature, ACCOUNT_RESTRICTED_CODE, CONTEXT_STALLED_CODE, CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE, MEDIA_BUDGET_CODE, isRetryText, parseAPIError, parseRetryAPIError, type APIErrorInfo } from "./api-errors";
 import { compactionNotice, foldCompactions, isCompaction, isCompactionCommand, isStandaloneCompaction } from "./compaction";
 import { roundClass, roundLocked, type RoundClasses, type RoundLocks } from "./background-fold";
 import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
@@ -2372,9 +2372,9 @@ export function withSessionTurnError(
     if (sameErrorInfo(terminal.line.info, parsed)) return lines;
   }
   let transient = parsed.transient;
-  if (kind === "unrecoverable" || kind === "user" || code === "compaction_sealed" || code === MEDIA_BUDGET_CODE || code === IMAGE_LIMIT_CODE || code === CONTEXT_TOO_LONG_CODE) {
+  if (kind === "unrecoverable" || kind === "user" || code === "compaction_sealed" || code === ACCOUNT_RESTRICTED_CODE || code === MEDIA_BUDGET_CODE || code === IMAGE_LIMIT_CODE || code === CONTEXT_TOO_LONG_CODE) {
     transient = false;
-  } else if (kind === "transient" || kind === "no_output") {
+  } else if ((kind === "transient" || kind === "no_output") && parsed.transient !== false) {
     transient = true;
   }
   const reason = kind === "no_output" && parsed.reason === t("lib-api-errors.failed") ? raw : parsed.reason;

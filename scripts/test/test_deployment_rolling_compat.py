@@ -428,6 +428,100 @@ class DeploymentRollingCompatibilityTests(unittest.TestCase):
                 else:
                     self.assertIn('systemctl --user restart personad', result.stdout)
 
+    def test_already_migrated_hub_and_node_self_heal_residual_alias_symlinks_and_legacy_body(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            state = home / "selfheal profile"
+            (state / "bin").mkdir(parents=True)
+            executable(state / "bin/personad", "#!/bin/sh\nexit 3\n")
+            (state / "hub.json").write_text('{"listen":":18660"}')
+            unit_dir = home / ".config/systemd/user"
+            unit_dir.mkdir(parents=True)
+
+            # Simulate a host already migrated by an earlier migrator: canonical personad.service + personad.socket
+            # exist, but legacy alias symlinks remain and the unit body still holds duplicate former HOME env + binary path.
+            hub_svc = unit_dir / "personad.service"
+            hub_sock = unit_dir / "personad.socket"
+            old_hub_svc = unit_dir / (FORMER + "d.service")
+            old_hub_sock = unit_dir / (FORMER + "d.socket")
+            hub_envfile = home / "hub.env"
+            hub_envfile.write_text('SECRET=keep-me\n')
+            hub_svc.write_text(
+                '[Unit]\nAfter=' + FORMER + 'd.socket\n'
+                '[Service]\n'
+                'ExecStart="' + str(state / 'bin' / (FORMER + 'd')) + '" hub\n'
+                'Environment="PERSONA_HOME=' + str(state) + '"\n'
+                'Environment="' + PREFIX + 'HOME=' + str(state) + '"\n'
+                'Environment="' + PREFIX + 'HUB_EDGE=0"\n'
+                'EnvironmentFile=' + str(hub_envfile) + '\n'
+                'Environment=CUSTOM_HUB_VAR=keep\n'
+            )
+            hub_svc.chmod(0o600)
+            hub_sock.write_text('[Socket]\nListenStream=18660\nService=personad.service\n')
+            old_hub_svc.symlink_to('personad.service')
+            old_hub_sock.symlink_to('personad.socket')
+            hub_sibling = unit_dir / "persona-companion.service"
+            hub_sibling.write_text('[Unit]\nAfter=' + FORMER + 'd.service\nWants=' + FORMER + 'd.socket\n[Service]\nExecStart=/usr/bin/true\n')
+            hub_sibling.chmod(0o600)
+
+            # Likewise for persona-node.service with residual legacy alias symlink and dirty body.
+            node_svc = unit_dir / "persona-node.service"
+            old_node_svc = unit_dir / (FORMER + "d-node.service")
+            node_svc.write_text(
+                '[Service]\n'
+                'ExecStart="' + str(state / 'bin' / (FORMER + 'd')) + '" node --attach\n'
+                'Environment="PERSONA_HOME=' + str(state) + '"\n'
+                'Environment="' + PREFIX + 'HOME=' + str(state) + '"\n'
+                'Environment=CUSTOM_NODE_VAR=keep\n'
+            )
+            node_svc.chmod(0o600)
+            old_node_svc.symlink_to('persona-node.service')
+            node_sibling = unit_dir / "persona-agy8-runtime.service"
+            node_sibling.write_text('[Unit]\nAfter=' + FORMER + 'd-node.service\n[Service]\nExecStart=/usr/bin/true\n')
+            node_sibling.chmod(0o600)
+
+            commands = home / "commands"
+            commands.mkdir()
+            executable(commands / "uname", '#!/bin/sh\necho Linux\n')
+            executable(commands / "systemctl", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nexit 0\n')
+            executable(commands / "loginctl", '#!/bin/sh\nprintf "Linger=yes\\n"\n')
+            env = environment(home, PATH=str(commands) + ":" + os.environ["PATH"])
+
+            # Regular hub-systemd.sh deploy run self-heals hub symlinks, sibling deps, and residual unit body.
+            hub_res = subprocess.run([host_bash.bash(), str(ROOT / "scripts/deploy/hub-systemd.sh")],
+                                     env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(hub_res.returncode, 0, hub_res.stderr)
+            self.assertFalse(os.path.lexists(old_hub_svc))
+            self.assertFalse(os.path.lexists(old_hub_sock))
+            self.assertIn('After=personad.service', hub_sibling.read_text())
+            self.assertIn('Wants=personad.socket', hub_sibling.read_text())
+            self.assertEqual(hub_sibling.stat().st_mode & 0o777, 0o600)
+            hub_text = hub_svc.read_text()
+            self.assertNotIn(PREFIX + 'HOME', hub_text)
+            self.assertNotIn(PREFIX + 'HUB_EDGE', hub_text)
+            self.assertNotIn('/bin/' + FORMER + 'd', hub_text)
+            self.assertEqual(hub_text.count('PERSONA_HOME='), 1)
+            self.assertIn('PERSONA_HUB_EDGE=0', hub_text)
+            self.assertIn('/bin/personad', hub_text)
+            self.assertIn('EnvironmentFile=' + str(hub_envfile), hub_text)
+            self.assertIn('CUSTOM_HUB_VAR=keep', hub_text)
+            self.assertEqual(hub_svc.stat().st_mode & 0o777, 0o600)
+
+            # Regular node-launchd.sh restart-idle (used by deploy.sh) self-heals node symlink, sibling deps, and residual body.
+            node_res = subprocess.run([host_bash.bash(), str(ROOT / "scripts/deploy/node-launchd.sh"), "restart-idle"],
+                                      env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(node_res.returncode, 0, node_res.stderr)
+            self.assertFalse(os.path.lexists(old_node_svc))
+            self.assertIn('After=persona-node.service', node_sibling.read_text())
+            self.assertEqual(node_sibling.stat().st_mode & 0o777, 0o600)
+            node_text = node_svc.read_text()
+            self.assertNotIn(PREFIX + 'HOME', node_text)
+            self.assertNotIn('/bin/' + FORMER + 'd', node_text)
+            self.assertEqual(node_text.count('PERSONA_HOME='), 1)
+            self.assertIn('/bin/personad', node_text)
+            self.assertIn('CUSTOM_NODE_VAR=keep', node_text)
+            self.assertEqual(node_svc.stat().st_mode & 0o777, 0o600)
+
     def test_rendered_installer_carries_credential_free_service_resolver(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

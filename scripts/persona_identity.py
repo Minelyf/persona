@@ -413,6 +413,7 @@ def shell_environment(role="auto", prepare=False):
         values["_PERSONA_" + item.upper() + "_UNIT"] = unit
         values["_PERSONA_" + item.upper() + "_CANONICAL_UNIT"] = canonical_unit
         values["_PERSONA_" + item.upper() + "_LEGACY_UNIT"] = "" if unit == canonical_unit else unit
+        values["_PERSONA_" + item.upper() + "_LEGACY_UNITS"] = " ".join(SERVICE_NAMES[item][1:])
         values["_PERSONA_" + item.upper() + "_LABEL"] = label
         values["_PERSONA_" + item.upper() + "_CANONICAL_LABEL"] = canonical_label
         values["_PERSONA_" + item.upper() + "_LEGACY_LABEL"] = "" if label == canonical_label else label

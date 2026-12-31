@@ -329,7 +329,7 @@ func (m *Module) poll(ctx context.Context, st Store, j w.Job, src Source, sample
 		return nil
 	}
 	plan := modeladapt.Plan(j, main, parent, private)
-	wake := w.Wake{JobID: j.ID, Supervisor: j.SupervisorID, AlertState: string(j.AlertState), IncidentSeq: j.IncidentSeq, ReasonCode: j.ReasonCode, Reminder: j.NotifyCount}
+	wake := w.Wake{JobID: j.ID, Supervisor: j.SupervisorID, AlertState: j.AlertState, IncidentSeq: j.IncidentSeq, ReasonCode: j.ReasonCode, Reminder: j.NotifyCount}
 	send := func(kind, to string) bool {
 		if to == "" || st.SupervisedJobsWritable(ctx) != nil {
 			return false

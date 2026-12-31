@@ -55,7 +55,7 @@ func ValidRef(ref string) bool {
 // Normalize validates an edge and canonicalizes symmetric overlap ordering.
 func Normalize(r kbwire.Relation) (kbwire.Relation, error) {
 	r.From = strings.TrimSpace(r.From)
-	r.Kind = strings.TrimSpace(r.Kind)
+	r.Kind = kbwire.RelationKind(strings.TrimSpace(string(r.Kind)))
 	r.To = strings.TrimSpace(r.To)
 	r.Origin = strings.TrimSpace(r.Origin)
 	if _, _, ok := SplitRef(r.From); !ok {

@@ -9,11 +9,13 @@ import SwiftUI
 /// and it is drawn at its own size rather than a text mark's (`markXS`, scaled).
 struct WorkingArc: View {
     var size: CGFloat = Theme.Size.markXS
+    /// Foreground reply uses Working's amber; background-only activity uses neutral secondary ink (#51731).
+    var color: Color = StatusPalette.working.dot
 
     var body: some View {
         SpinningArc(
             track: nil,
-            head: StatusPalette.working.dot,
+            head: color,
             lineWidth: Theme.Size.workingArcLine,
             period: Theme.Motion.workingArcTurn,
             from: 0,

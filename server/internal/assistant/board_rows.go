@@ -164,10 +164,11 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 		return nil
 	}
 	policy := s.settings(ctx).Permissions.SavedPolicy()
+	list := acceptance.CacheSessionAliases(func(m string) ([]proto.Session, bool) { return completeDecisionSessions(ctx, s, m) })
 	var out []awaitingAccept
 	for id, a := range asks {
 		t, ok := s.todoNow(id)
-		if !ok || !a.Waits(taskFacts(t), policy, includeReturned) && !a.BlockedWaits(taskFacts(t)) {
+		if !ok || !a.Waits(taskFacts(t), policy, includeReturned) && !a.BlockedWaits(acceptance.WithLiveAliases(taskFacts(t), &a, list)) {
 			continue
 		}
 		var review *TaskReview

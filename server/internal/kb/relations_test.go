@@ -14,7 +14,7 @@ import (
 
 func relationForStore(from, kind, to, origin string) kbwire.Relation {
 	return kbwire.Relation{
-		From: from, Kind: kind, To: to, Origin: origin,
+		From: from, Kind: kbwire.RelationKind(kind), To: to, Origin: origin,
 		At: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
 	}
 }

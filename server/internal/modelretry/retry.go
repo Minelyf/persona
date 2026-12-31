@@ -189,8 +189,9 @@ var permanentQuotaWords = []string{
 // AccountExhausted recognizes a provider response saying that its upstream
 // account pool has no account available for another attempt. It remains a
 // transient classification; the caller's policy decides whether to retry it.
+// Explicit account-restriction envelopes win over pool exhaustion.
 func AccountExhausted(text string) bool {
-	return containsMarker(text, accountExhaustedWords) || hasASCIIWordToken(text, "no_account")
+	return !AccountRestricted(text) && (containsMarker(text, accountExhaustedWords) || hasASCIIWordToken(text, "no_account"))
 }
 
 // Overloaded recognizes an upstream 529 or explicit model/service overload error,
@@ -260,10 +261,11 @@ func GatewayOrUpstreamFailure(text string) bool {
 		(upstreamFailure(text) || upstreamStreamFailure(text) || gatewayFailure(text))
 }
 
-// PermanentClientError recognizes non-quota 4xx, auth, request, context, or user-abort
-// permanent errors (excluding quota_exhausted / insufficient_quota markers).
+// PermanentClientError recognizes non-quota 4xx, auth, explicit account-restriction,
+// request, context, or user-abort permanent errors (excluding quota_exhausted /
+// insufficient_quota markers).
 func PermanentClientError(text string) bool {
-	return httpstatus.Has(text, permanentStatusCodes...) && !assistantwire.BareNotFound(text) || containsMarker(text, assistantwire.AuthErrorWords) ||
+	return AccountRestricted(text) || httpstatus.Has(text, permanentStatusCodes...) && !assistantwire.BareNotFound(text) || containsMarker(text, assistantwire.AuthErrorWords) ||
 		assistantwire.InlineMediaBudgetErrorText(text) || containsMarker(text, permanentClientWords)
 }
 

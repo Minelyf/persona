@@ -23,6 +23,8 @@
   "auth_failed_title": "モデルのキーが正しくありません",
   "auth_failed_launcher_title": "{launcher}のキーが無効です",
   "auth_failed_detail": "モデルのキーが間違っているか期限切れです。使えるキーに替えてください。",
+  "account_restricted_title": "このアカウントは停止または無効化されています",
+  "account_restricted_detail": "モデル提供元によりこのアカウントが制限されています。自動再試行や自動切り替えでは解決しないため、アカウントの状態を確認するか別の設定を選んでください。",
   "model_fallback_unavailable_title": "拒否後に切り替えた代替モデルを利用できません",
   "model_fallback_unavailable_detail": "上流サービスがリクエストを拒否したため、Claude Code がこのセッションをサービスで利用できない代替モデルに切り替えました。新しい会話を始めるか、Claude Code のターミナルで /model を使って元のモデルを選んでください。内容は自動で再送されません。同じリクエストは再び拒否される可能性があります。",
   "tool_search_unsupported_title": "ゲートウェイがツールのオンデマンド読み込みを拒否しました",

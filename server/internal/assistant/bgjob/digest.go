@@ -26,8 +26,8 @@ func DigestEntry(ctx context.Context, h Host, wake w.Wake, kind, to, web string)
 		return empty, false, !errors.Is(err, pgx.ErrNoRows)
 	}
 	if !j.Enabled || j.Shadow || j.SupervisorID != wake.Supervisor || j.IncidentSeq != wake.IncidentSeq ||
-		(string(j.AlertState) != wake.AlertState &&
-			!(stallChain(string(j.AlertState)) && stallChain(wake.AlertState))) {
+		(j.AlertState != wake.AlertState &&
+			!(stallChain(j.AlertState) && stallChain(wake.AlertState))) {
 		return empty, false, false
 	}
 	if muted(ctx, st) {
@@ -95,8 +95,8 @@ func DigestEntry(ctx context.Context, h Host, wake w.Wake, kind, to, web string)
 	return prompts.SuperviseEntry{Kind: kind, Title: title, Detail: detail, Link: h.JobLink(ctx, web, string(j.SupervisorID))}, true, false
 }
 
-func stallChain(state string) bool {
-	return state == "stalled" || state == "resting_overdue"
+func stallChain(state w.AlertState) bool {
+	return state == w.AlertStateStalled || state == w.AlertStateRestingOverdue
 }
 
 // incidentDuration names the interval that the timestamp actually proves.

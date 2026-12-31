@@ -81,14 +81,22 @@ extension AssistantSidebar {
 
 
     func mainButton(_ main: Session?, key: SessionKey?, selected: Bool, drawsShade: Bool = true) -> some View {
-        let running = main?.state == .working
-        let state = main.flatMap { stateWord($0, under: false) }
+        let mainDirection = envModel.directionTree?.secretary(main?.sessionID) ?? envModel.directionTree?.secretary()
+        let mainRunning = mainDirection?.running ?? false
+        let markKind = main.map { RowStateMark.resolve($0, working: mainRunning) } ?? .none
+        let state = main.flatMap { stateWord($0, under: mainRunning) }
         return sidebarButtonRow(selected: selected, drawsShade: drawsShade, action: {
             if let key { open(key) } else { newConversation() }
         }) {
             if envShell?.phoneChats == true {
                 PersonaAvatar(size: Theme.Sidebar.glyph)
-                    .overlay { if running { WorkingArc(size: Theme.Sidebar.glyphColumn) } }
+                    .overlay {
+                        if markKind == .foregroundWorking {
+                            WorkingArc(size: Theme.Sidebar.glyphColumn)
+                        } else if markKind == .backgroundWorking {
+                            WorkingArc(size: Theme.Sidebar.glyphColumn, color: Color.secondary)
+                        }
+                    }
                     .scaledFrame(width: Theme.Sidebar.glyphColumn)
             } else {
                 sidebarSymbolGlyph(Theme.Icon.home)
@@ -98,7 +106,7 @@ extension AssistantSidebar {
             if envShell?.phoneChats == true, selected { ThemedIcon(Theme.Icon.done).foregroundStyle(Theme.accent) }
         } trailing: {
             if let main {
-                RowStateMark(state: main.state)
+                RowStateMark(session: main, working: mainRunning)
             }
         }
         .accessibilityLabel([String(localized: "Main Chat"), state].compactMap { $0 }

@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/assistant/tui"
@@ -173,7 +174,7 @@ func claudeShellBuiltins(goos, tools string) string { return nodekit.ClaudeShell
 func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, args, env []string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		env = osproc.PowerShellEnvironment(shell, env)
-		env = append(withoutEnv(env, []string{claude.PowerShellToolEnv}), claude.PowerShellToolEnv+"=1")
+		env = append(modelswitch.WithoutEnv(env, []string{claude.PowerShellToolEnv}), claude.PowerShellToolEnv+"=1")
 	}
 	command := n.profiles().LauncherCommand(launcher, envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
 	if itself {
@@ -190,7 +191,7 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	}
 	// Clear the shell default after login scripts as well as in the runner
 	// environment. A forced effort otherwise overrides every session control.
-	env = withoutEnv(env, []string{assistantEffortEnv})
+	env = modelswitch.WithoutEnv(env, []string{assistantEffortEnv})
 	if runtime.GOOS == "windows" {
 		prefix += "$env:CLAUDE_CODE_EFFORT_LEVEL = $null; "
 	} else {
@@ -235,7 +236,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	if err := execution.check("claude"); err != nil {
 		return nil, err
 	}
-	resolvedModel, err := n.resolveClaudeModelArg(startCtx, launcher, execution.Model)
+	resolvedModel, err := n.launcherConfig().ResolveClaudeModelArg(startCtx, launcher, execution.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +312,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 		procOrigin = n.assistantOrigin(id)
 	}
 	compaction.direct = nodekit.DirectRole(execution.IsMain, execution.SupervisionRole, execution.DirectLeader, procOrigin == originInbox) && !isolated && !router && round.toolSet == "" && n.preparedPrompt(cwd).direct
-	if hooks == "" && n.launcherOwnSettings(startCtx, launcher) != "" {
+	if hooks == "" && n.launcherConfig(startCtx).LauncherOwnSettings(startCtx, launcher) != "" {
 		compaction.ownSettings = ""
 	}
 	toolSearch := n.assistantToolSearch(launcher, execution.Model, compaction)
@@ -421,7 +422,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	if execution.Model == "" && resume && execution.Fingerprint != "" && !guest {
 		// The model configuration names none: the launcher's default, not the model the session ran on last
 		// (assistant_resume_model.go). A guest keeps what it started on.
-		model = n.claudeModelArg(launcher, n.resumeModel(launcher, cwd, settings, configPath))
+		model = n.launcherConfig().ClaudeModelArg(launcher, n.resumeModel(launcher, cwd, settings, configPath))
 	}
 	// bypassPermissions only takes as a flag at start; the other modes are set with a control request (Process.SyncSettings).
 	var startMode, wantMode string
@@ -445,7 +446,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	if toolSearch.env != "" {
 		startEnv = append(startEnv, toolSearchEnv+"="+toolSearch.env)
 	}
-	env := identity.Environment(withoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv, categoriesFileEnv}), append(startEnv, compaction.env()...)...)
+	env := identity.Environment(modelswitch.WithoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv, categoriesFileEnv}), append(startEnv, compaction.env()...)...)
 	env = n.profiles().ProcessEnv(env, configDir)
 	if cacheProxy != nil {
 		env = identity.Environment(env,
@@ -506,7 +507,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 	var promptSuggestions bool
 	// Only a conversation started with the boundary says so in its hooks (nodeclient.Request.WriteBoundary): never one
 	// that inherited the variable from the node's own environment.
-	env = withoutEnv(env, []string{"PERSONA_MAIN_WRITE_BOUNDARY"})
+	env = modelswitch.WithoutEnv(env, []string{"PERSONA_MAIN_WRITE_BOUNDARY"})
 	if !writePolicy.IsZero() {
 		env = append(env, "PERSONA_MAIN_WRITE_BOUNDARY=1")
 	}

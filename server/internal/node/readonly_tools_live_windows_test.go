@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -134,7 +135,7 @@ Write-Output 'PROJECT_CREATE_MODIFY_DELETE_RENAME_MKDIR_DENIED'
 		callCtx, stop := context.WithTimeout(ctx, 45*time.Second)
 		defer stop()
 		cmd := exec.CommandContext(callCtx, codex, args...)
-		cmd.Env = append(withoutEnv(os.Environ(), []string{"CODEX_HOME", "CODEX_THREAD_ID", "PERSONA_HOME", "HERDR_PANE_ID", "HERDR_PANE", "HERDR_SESSION", "HC_TERMINAL_ID", "TERN_PANE", "TMUX_PANE", "ORCA_AGENT_PANE"}),
+		cmd.Env = append(modelswitch.WithoutEnv(os.Environ(), []string{"CODEX_HOME", "CODEX_THREAD_ID", "PERSONA_HOME", "HERDR_PANE_ID", "HERDR_PANE", "HERDR_SESSION", "HC_TERMINAL_ID", "TERN_PANE", "TMUX_PANE", "ORCA_AGENT_PANE"}),
 			"CODEX_HOME="+capHome, "CODEX_THREAD_ID="+thread, "PERSONA_HOME="+dir, "PERSONA_CLI_BIN="+cli)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
@@ -205,7 +206,7 @@ Write-Output 'OFFLINE_COORDINATION_DENIED'
 	offlineCtx, stopOffline := context.WithTimeout(t.Context(), 45*time.Second)
 	defer stopOffline()
 	offline := exec.CommandContext(offlineCtx, codex, args...)
-	offline.Env = append(withoutEnv(os.Environ(), []string{"CODEX_HOME", "CODEX_THREAD_ID", "PERSONA_HOME", "HERDR_PANE_ID", "HERDR_PANE", "HERDR_SESSION", "HC_TERMINAL_ID", "TERN_PANE", "TMUX_PANE", "ORCA_AGENT_PANE"}), "CODEX_HOME="+capHome, "CODEX_THREAD_ID="+thread, "PERSONA_HOME="+dir, "PERSONA_CLI_BIN="+cli)
+	offline.Env = append(modelswitch.WithoutEnv(os.Environ(), []string{"CODEX_HOME", "CODEX_THREAD_ID", "PERSONA_HOME", "HERDR_PANE_ID", "HERDR_PANE", "HERDR_SESSION", "HC_TERMINAL_ID", "TERN_PANE", "TMUX_PANE", "ORCA_AGENT_PANE"}), "CODEX_HOME="+capHome, "CODEX_THREAD_ID="+thread, "PERSONA_HOME="+dir, "PERSONA_CLI_BIN="+cli)
 	offlineOutput, offlineErr := offline.CombinedOutput()
 	t.Logf("real Codex sandbox offline: %s", offlineOutput)
 	if offlineErr != nil || !strings.Contains(string(offlineOutput), "OFFLINE_COORDINATION_DENIED") || tokenQueries.Load() <= beforeQueries {

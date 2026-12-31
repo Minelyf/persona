@@ -10,6 +10,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
@@ -144,13 +145,13 @@ func (n *Node) claudeWriteBoundarySettings(cwd, base string) (string, error) {
 	settings := map[string]any{}
 	if base != "" {
 		var err error
-		if settings, err = readLauncherSettings(base, cwd, n.home); err != nil {
+		if settings, err = launchers.ReadSettings(base, cwd, n.home); err != nil {
 			return "", fmt.Errorf("read main conversation settings for the write boundary: %w", err)
 		}
 	}
-	out, err := n.writes().ClaudeHook(settings, mergeClaudeSettings)
+	out, err := n.writes().ClaudeHook(settings, launchers.MergeClaudeSettings)
 	if err != nil {
 		return "", err
 	}
-	return writeModelSettings(n.dir, "assistant-write-boundary", out)
+	return launchers.WriteModelSettings(n.dir, "assistant-write-boundary", out)
 }

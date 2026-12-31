@@ -10,29 +10,13 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func readonlyStartUnsupported() error {
 	return refusal("readonly_unsupported", i18n.T(i18n.Default, "rpc-errors.readonly_unsupported"), nil)
-}
-
-func agyPathPlanUnsupported(path string) bool {
-	if path == "" {
-		return false
-	}
-	head, err := scriptHead(path)
-	if err != nil {
-		return err.Error() != "not a script" || !panebind.IsNativeExecutablePath(path)
-	}
-	w, ok := wrapperScript(head)
-	if !ok || w.agent != agyAgent || w.branch || w.envUnknown || !forwardsArgs(w.args) || panebind.AgyPlanArgvConflict(w.args) {
-		return true
-	}
-	return slices.ContainsFunc(w.args, func(arg string) bool {
-		return !isScriptArgs(arg) && strings.ContainsAny(arg, "$`*?[")
-	})
 }
 
 func (n *Node) ensureLaunchersLoaded(ctx context.Context) {
@@ -44,10 +28,10 @@ func (n *Node) ensureLaunchersLoaded(ctx context.Context) {
 func (n *Node) agyCanonicalShellOverridden(ctx context.Context) bool {
 	n.ensureLaunchersLoaded(ctx)
 	failed, shellTaken, agyBin := mprobe.DefaultDiscovery.AgyCanonicalState(agyAgent)
-	if failed || shellTaken || agyPathPlanUnsupported(agyBin) {
+	if failed || shellTaken || launchers.AgyPathPlanUnsupported(agyBin) {
 		return true
 	}
-	if p, err := exec.LookPath(agyAgent); err == nil && p != agyBin && agyPathPlanUnsupported(p) {
+	if p, err := exec.LookPath(agyAgent); err == nil && p != agyBin && launchers.AgyPathPlanUnsupported(p) {
 		return true
 	}
 	return false
@@ -60,7 +44,7 @@ func (n *Node) agyPlanStartAllowed(ctx context.Context, launcher string, argv []
 		return false
 	}
 	n.ensureLaunchersLoaded(ctx)
-	if panebind.AgyPlanArgvConflict(strings.Fields(n.agyPaneLauncherQ(launcher, localShellQuote))) {
+	if panebind.AgyPlanArgvConflict(strings.Fields(n.launcherConfig().AgyPaneCommand(launcher, localShellQuote))) {
 		return false
 	}
 	if l, ok := n.managed.Launcher(launcher); ok {
@@ -76,8 +60,8 @@ func (n *Node) codexArgvScriptReadonlyUnsupported(launcher string, argv []string
 	if _, managed := n.managed.Launcher(launcher); managed {
 		return false
 	}
-	return codexwrapper.CodexArgvScriptReadonlyUnsupported(launcher, codexwrapper.CodexShimArgv(argv, mprobe.DefaultDiscovery.ScriptPath("codex")), n.bin, codexdiscovery.IsCLIExecutable, codexPathReadonlyUnsupported,
-		func(p string) (bool, bool, bool, bool) { return codexScriptStaticAudit(p, n.home) },
+	return codexwrapper.CodexArgvScriptReadonlyUnsupported(launcher, codexwrapper.CodexShimArgv(argv, mprobe.DefaultDiscovery.ScriptPath("codex")), n.bin, codexdiscovery.IsCLIExecutable, launchers.CodexPathReadonlyUnsupported,
+		func(p string) (bool, bool, bool, bool) { return launchers.CodexScriptStaticAudit(p, n.home) },
 		n.codexScriptProgram, mprobe.DefaultDiscovery.ScriptPath(launcher), n.cachedCodexReadonlyUnsupported("codex"), n.codexCanonicalBin())
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -75,11 +76,9 @@ func (n *Node) switchOrchDeps() agy.SwitchOrchDeps {
 	d.Home = n.home
 	d.HasRuntimes = n.runtimes != nil
 
-	d.Fingerprint = n.catalogFingerprint
+	d.Fingerprint = n.launcherConfig().CatalogFingerprint
 	d.CachedModels = func(key string) ([]proto.AgentModel, bool) {
-		launcherModelsCache.Lock()
-		cached, ok := launcherModelsCache.got[key]
-		launcherModelsCache.Unlock()
+		cached, _, ok := launchers.CachedModels(key)
 		return cached.Models, ok
 	}
 	d.RuntimeCatalog = func(name, model string) (agy.SwitchOrchEntry, bool) {
@@ -208,10 +207,8 @@ func (n *Node) agyCatalogModels(launcher string) []proto.AgentModel {
 		return nil
 	}
 	name := cmp.Or(strings.TrimSpace(launcher), agyAgent)
-	key := n.home + "\x00" + name + "\x00" + agyAgent + "\x00" + n.catalogFingerprint(name)
-	launcherModelsCache.Lock()
-	cached, ok := launcherModelsCache.got[key]
-	launcherModelsCache.Unlock()
+	key := n.home + "\x00" + name + "\x00" + agyAgent + "\x00" + n.launcherConfig().CatalogFingerprint(name)
+	cached, _, ok := launchers.CachedModels(key)
 	if ok && len(cached.Models) > 0 {
 		return cached.Models
 	}
@@ -353,7 +350,7 @@ func (c agyCLI) Folder(id string, a host.Agent) string {
 }
 
 func (c agyCLI) runsInTerminal(ctx context.Context, launcher string) bool {
-	return agy.TerminalLauncher(c.n.agentKindOf(launcher, ""), launcher, func() ([]proto.Launcher, error) { return c.n.launchers(ctx) })
+	return agy.TerminalLauncher(c.n.launcherConfig().AgentKind(launcher, ""), launcher, func() ([]proto.Launcher, error) { return c.n.launchers(ctx) })
 }
 
 func (c agyCLI) VerifyOwn(ctx context.Context, own string) error {
@@ -431,7 +428,7 @@ func (c agyCLI) Fresh(ctx context.Context, ps proto.PendingSwitch) (model, effor
 // Parked: an Antigravity conversation (agy-<uuid>) needs its files, and no process or other pane having it open.
 func (c agyCLI) Parked(_ context.Context, p *switchflow.Plan, id string) (cwd, model, why string) {
 	conv, ok := modelswitch.AgySessionConversation(id)
-	if c.n.launcherRemoteAgent(p.Launcher()) {
+	if c.n.launcherConfig().LauncherRemoteAgent(p.Launcher()) {
 		return "", p.Model(), "the launcher runs Antigravity on remote agents"
 	} else if !ok {
 		return "", p.Model(), "not an Antigravity conversation"

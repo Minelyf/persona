@@ -76,7 +76,7 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 	// A launchers.list here fills the package's launcher cache from this test's home, where no claude is: a later test
 	// in the process would be answered that list for its own home until the cache expires, and refused its claude
 	// launcher (TestScheduledPromptDeliveryThroughNode after TestRuntimeLaunchers). The next list reads its own.
-	t.Cleanup(invalidateLauncherCache)
+	t.Cleanup(localShell.Invalidate)
 	n, _ := testNode(t)
 	n.logger = log.New(io.Discard, "", 0)
 	n.runtimes = newRuntimeRegistry()

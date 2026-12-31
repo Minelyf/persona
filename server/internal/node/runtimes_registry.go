@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
@@ -234,7 +235,7 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 		b.warnOnce("shell launcher "+l.Name, "runtime %s: launcher %q has the name of a launcher in the login shell, which a start in a terminal host "+"runs instead; a start whose host is %s runs its own", l.Source, l.Name, l.Source)
 		b.mu.Unlock()
 	}
-	runtimeextras.ApplyAgyShellAssistantMetadata(out, agyRuntime, hasDiscoveredAgyWrapperEnv)
+	runtimeextras.ApplyAgyShellAssistantMetadata(out, agyRuntime, launchers.HasDiscoveredAgyWrapperEnv)
 	return out
 }
 func shellLauncherNames() map[string]bool {

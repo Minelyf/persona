@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -444,7 +445,7 @@ func (n *Node) discoverCodex() {
 		found = scan()
 	}
 	found = slices.DeleteFunc(slices.Clone(found), func(process codexProcess) bool {
-		return isLauncherCheckDir(filepath.ToSlash(process.home))
+		return launchers.IsCheckDir(filepath.ToSlash(process.home))
 	})
 	byPane := map[string]string{}
 	byPanePID := map[string]int{}

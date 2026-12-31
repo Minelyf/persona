@@ -6,10 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"errors"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"io"
+	"sync"
 )
 
 const piTestKey = "sk-test-pi-provider-secret"
@@ -131,4 +134,49 @@ func TestPiProvidersNeedTheLaunchKey(t *testing.T) {
 	if !ok || len(got.Providers) != 1 || got.Providers[0].APIKey != piTestKey {
 		t.Fatalf("with the key: %+v", got)
 	}
+}
+
+// pullHub answers the node's launchers.pull like the manager: the providers it has, by name, or its refusal.
+type pullHub struct {
+	mu     sync.Mutex
+	asked  []map[string]any
+	answer func(name string) (any, error)
+	// agentsDefault answers launchers.agents_default (Model Settings › Agents for pi, pi_providers.go); nil: an older
+	// manager that does not know it.
+	agentsDefault map[string]any
+}
+
+func withPullHub(t *testing.T, n *Node, h *pullHub) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	n2hR, n2hW := io.Pipe()
+	h2nR, h2nW := io.Pipe()
+	// The Serve goroutine below serves this peer, not whatever n.peer holds when it runs (#3938's pattern).
+	peer := rpc.New("n", n2hW)
+	n.peer = peer
+	hub := rpc.New("h", h2nW)
+	hub.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		if method == "launchers.agents_default" && h.agentsDefault != nil {
+			return h.agentsDefault, nil
+		}
+		if method != "launchers.pull" {
+			return nil, errors.New("unknown method " + method)
+		}
+		var p map[string]any
+		_ = json.Unmarshal(params, &p)
+		h.mu.Lock()
+		h.asked = append(h.asked, p)
+		h.mu.Unlock()
+		name, _ := p["name"].(string)
+		return h.answer(name)
+	}
+	go func() { _ = hub.Serve(ctx, n2hR) }()
+	go func() { _ = peer.Serve(ctx, h2nR) }()
+	t.Cleanup(func() { cancel(); _ = n2hW.Close(); _ = h2nW.Close() })
+}
+
+func (h *pullHub) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.asked)
 }

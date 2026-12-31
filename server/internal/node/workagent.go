@@ -15,7 +15,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
@@ -25,7 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
-	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -52,66 +51,7 @@ const (
 	cursorAgent             = "cursor"
 	agyAgent                = "agy"
 	workAgentPaneLockPrefix = "run-agent-in-pane:"
-	// agyRemoteCLILauncher runs the interactive Antigravity CLI with `--remote-agent` in a herdr pane: the
-	// conversations run in a hosted remote project (agy's own default; a wrapper or alias names another with --project).
-	// It is not the ACP companion's `agy-remote` launcher (integrations/antigravity/lib/remote-agent.js), which stays
-	// fail-closed until `agy acp` takes --remote-agent; the two never share a name, a process or a config directory.
-	agyRemoteCLILauncher    = "agy-remote-cli"
-	agyRemoteCLIDisplayName = "Antigravity CLI (remote)"
-	agyRemoteAgentFlag      = "--remote-agent"
 )
-
-func isAgyRemoteCLIRow(l proto.Launcher) bool {
-	return runtimeextras.IsAgyRemoteCLIRow(l, agyRemoteCLILauncher, agyAgent, agyRemoteCLIDisplayName)
-}
-
-// isAgyRemoteCLI: name runs as the built-in remote row. Never for a managed or external launcher of that name, nor
-// when the listed row of that name is the user's own. Before the first listing (a herdr resume right after the node
-// started) a pane line (discover) reads the list first, so a user's own launcher of that name keeps its words; when
-// the list cannot be read, the name is the built-in row's, the only one Persona lists by default.
-func (n *Node) isAgyRemoteCLI(name string, discover bool) bool {
-	if name != agyRemoteCLILauncher || proto.IsExternalLauncher(name) {
-		return false
-	}
-	if _, ok := n.managed.Launcher(name); ok {
-		return false
-	}
-	list := mprobe.DefaultDiscovery.List()
-	if list == nil {
-		if !discover {
-			return false
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		read, err := n.launchers(ctx)
-		if err != nil {
-			return true
-		}
-		list = read
-	}
-	return slices.ContainsFunc(list, isAgyRemoteCLIRow)
-}
-
-// launcherRemoteAgent: the listed launcher name runs agy on remote agents (proto.Launcher.RemoteAgent). A launcher
-// managed in Persona is listed by the hub, not this discovery, and is never one, whatever a row of its name says.
-func (n *Node) launcherRemoteAgent(name string) bool {
-	if _, ok := n.managed.Launcher(name); ok {
-		return false
-	}
-	return slices.ContainsFunc(mprobe.DefaultDiscovery.List(), func(l proto.Launcher) bool { return l.Name == name && l.RemoteAgent })
-}
-
-// agyPaneLauncherQ is what an agy pane's start and herdr resume line begins with: `agy --remote-agent` for the
-// built-in remote row, else the launcher's own command (launcherCommandQ). The row is no command of its own, so model
-// lists and sign-in checks run plain agy for it (launcherCommandQ); agy 1.5.22 lists the same models either way.
-func (n *Node) agyPaneLauncherQ(name string, q func(string) string) string {
-	if n.isAgyRemoteCLI(name, true) {
-		return agyAgent + " " + agyRemoteAgentFlag
-	}
-	return n.launcherCommandQ(name, q)
-}
-
-var agyRemoteProjectRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // workAgent is one such agent: its herdr name, and the program a start types when the launcher is the agent itself.
 // The closed family rule lives in agentexec so the start path and the read-only resolver share one classification.
@@ -181,10 +121,8 @@ func (n *Node) cursorPaneStartModel(ctx context.Context, launcher, model, effort
 		return "", nil
 	}
 	name := cmp.Or(launcher, cursorAgent)
-	key := n.home + "\x00" + name + "\x00" + cursorAgent + "\x00" + n.catalogFingerprint(name)
-	launcherModelsCache.Lock()
-	cached, ok := launcherModelsCache.got[key]
-	launcherModelsCache.Unlock()
+	key := n.home + "\x00" + name + "\x00" + cursorAgent + "\x00" + n.launcherConfig().CatalogFingerprint(name)
+	cached, _, ok := launchers.CachedModels(key)
 	if !ok {
 		c, err := n.launcherModels(ctx, name, cursorAgent, false)
 		if err != nil {
@@ -195,24 +133,7 @@ func (n *Node) cursorPaneStartModel(ctx context.Context, launcher, model, effort
 		}
 		cached = c
 	}
-	for _, m := range cached.Models {
-		if m.ID != model || (len(m.EffortOptions) == 0 && len(m.EffortModels) == 0) {
-			continue
-		}
-		want := cmp.Or(effort, m.DefaultEffort)
-		if concrete := agentexec.CursorEffortModel(m, want); concrete != "" {
-			return concrete, nil
-		}
-		if effort != "" {
-			return "", fmt.Errorf("Cursor model %q does not offer effort %q", model, effort)
-		}
-		for _, level := range []string{"high", "medium", "xhigh", "max", "low", "minimal", "none"} {
-			if concrete := agentexec.CursorEffortModel(m, level); concrete != "" {
-				return concrete, nil
-			}
-		}
-	}
-	return model, nil
+	return launchers.CursorModel(cached, model, effort)
 }
 
 // cursorStartMode is the permission mode a Cursor start runs in: the one it names, else Allow all, as Persona starts
@@ -252,8 +173,8 @@ func workAgentResume(kind, cmd, id string) string {
 	if kind == piAgent && id != "" {
 		return cmd + " --session " + dquote(id)
 	}
-	if kind == agyAgent && sessionassistant.UUIDPattern.MatchString(id) {
-		return cmd + " --conversation " + id
+	if kind == agyAgent {
+		return launchers.AgyResumeCommand(cmd, id)
 	}
 	if kind == cursorAgent {
 		if native, ok := cursor.ECursorNativeID(id); ok {
@@ -1090,7 +1011,7 @@ func (o agyWorkAgentStartOwner) prepare(ctx context.Context, launcher, model, ef
 	return workAgentStartSettings{model: resolved, effort: effort, mode: mode, settingsJSON: settingsJSON, autoDegraded: autoDegraded}, nil
 }
 func (o agyWorkAgentStartOwner) baseCommand(launcher string) string {
-	return o.n.agyPaneLauncherQ(launcher, localShellQuote)
+	return o.n.launcherConfig().AgyPaneCommand(launcher, localShellQuote)
 }
 func (o agyWorkAgentStartOwner) resumeCommand(pane, resumeConv, rawCmd string) string {
 	if !sessionassistant.UUIDPattern.MatchString(resumeConv) {

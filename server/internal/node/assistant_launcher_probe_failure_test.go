@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,11 +35,11 @@ func TestAssistantLauncherProbeFailureClosesStart(t *testing.T) {
 			if tc.listed == "listed" {
 				setManagedEntries(n, map[string]proto.ManagedLauncher{"listed": {}})
 			}
-			old := launcherProbeTimeout
 			if tc.name == "timeout" {
-				launcherProbeTimeout = 100 * time.Millisecond
+				old := localShell
+				localShell = launchers.NewShell(launcherShellOutput, 100*time.Millisecond)
+				t.Cleanup(func() { localShell = old })
 			}
-			t.Cleanup(func() { launcherProbeTimeout = old })
 			writeFile(t, filepath.Join(n.home, ".zshrc"), tc.rc+"\n")
 			settleFile(t, filepath.Join(n.home, ".zshrc"))
 			refused := func(err error, start bool) { // start: a start's step, whose timeout sent nothing and may go again (#34479)
@@ -146,7 +147,7 @@ func TestLauncherProbeFailureIsNotCached(t *testing.T) {
 	if agent, err := n.launcherModelCheck(t.Context(), "probe_failure", "test-model"); agent != "" || err == nil || !strings.Contains(err.Error(), "probe did not answer") {
 		t.Fatalf("model probe failure: %q, %v", agent, err)
 	}
-	first, _ := n.launcherProbeCached(t.Context(), "probe_failure")
+	first, _ := n.launcherConfig().ProbeCached(t.Context(), "probe_failure", n.keptProbe)
 	if first.Error == "" || first.Agent != "" {
 		t.Fatalf("failed discovery = %+v", first)
 	}
@@ -156,7 +157,7 @@ func TestLauncherProbeFailureIsNotCached(t *testing.T) {
 	if agent, err := n.launcherModelCheck(t.Context(), "probe_failure", "test-model"); agent != "claude" || err != nil {
 		t.Fatalf("model probe failure was cached: %q, %v", agent, err)
 	}
-	second, _ := n.launcherProbeCached(t.Context(), "probe_failure")
+	second, _ := n.launcherConfig().ProbeCached(t.Context(), "probe_failure", n.keptProbe)
 	if second.Error != "" || second.Agent != "claude" {
 		t.Fatalf("failure was cached: %+v", second)
 	}
@@ -215,7 +216,7 @@ func TestLauncherProbeMissingCommandAndShellFailures(t *testing.T) {
 						writeFile(t, filepath.Join(home, rc), tc.rc+"\n")
 					}
 					n := &Node{home: home}
-					_, err := n.launcherProbe(t.Context(), "probe_missing")
+					_, err := n.launcherConfig().Probe(t.Context(), "probe_missing")
 					if tc.status == 0 {
 						if !errors.Is(err, usagequota.ErrProbeUnseen) {
 							t.Fatalf("completed probe = %v, want usagequota.ErrProbeUnseen", err)

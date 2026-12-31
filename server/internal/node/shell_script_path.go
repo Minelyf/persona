@@ -18,7 +18,9 @@ func scriptPath(path string) string {
 
 // launcherForScript is launcherCommand for such a script: its paths (a managed launcher's personad, claude_start_dir)
 // quoted with scriptPath.
-func (n *Node) launcherForScript(name string) string { return n.launcherCommandQ(name, scriptPath) }
+func (n *Node) launcherForScript(name string) string {
+	return n.launcherConfig().LauncherCommandQ(name, scriptPath)
+}
 
 // launcherInDirScript is the login-shell script the launcher and sign-in checks run: launcher name with args, in dir,
 // reading nothing from the terminal.

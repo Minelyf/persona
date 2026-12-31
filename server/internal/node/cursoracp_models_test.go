@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
+	"time"
 )
 
 func findSessionRow(t *testing.T, n *Node, sid string) map[string]any {
@@ -91,9 +93,9 @@ func TestCursorACPNodeStateCatalogFoldingAndLegacyModelRecovery(t *testing.T) {
 	}
 	waitCursorACPSessionClosed(t, n, sid)
 
-	cacheKey := n.home + "\x00" + cursorAgent + "\x00" + cursorAgent + "\x00" + n.catalogFingerprint(cursorAgent)
-	launcherModelsCache.Lock()
-	launcherModelsCache.got[cacheKey] = proto.LauncherModels{
+	cacheKey := n.home + "\x00" + cursorAgent + "\x00" + cursorAgent + "\x00" + n.launcherConfig().CatalogFingerprint(cursorAgent)
+	observedAt := time.Now()
+	launchers.StoreModels(cacheKey, observedAt, proto.LauncherModels{
 		Agent:      cursorAgent,
 		EffortRule: proto.EffortRuleListed,
 		Models: []proto.AgentModel{
@@ -108,13 +110,8 @@ func TestCursorACPNodeStateCatalogFoldingAndLegacyModelRecovery(t *testing.T) {
 				DefaultEffort: "high",
 			},
 		},
-	}
-	launcherModelsCache.Unlock()
-	t.Cleanup(func() {
-		launcherModelsCache.Lock()
-		delete(launcherModelsCache.got, cacheKey)
-		launcherModelsCache.Unlock()
 	})
+	t.Cleanup(func() { launchers.DiscardModels(cacheKey, observedAt) })
 	if _, err := nodeCall(t, n, "session.start", map[string]any{
 		"cwd":      workDir,
 		"launcher": "cursor",

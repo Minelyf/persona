@@ -251,9 +251,9 @@ var codexArchiveCommand = func(ctx context.Context, n *Node, launcher, home, sub
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, shell, shellFlag(shell), codexSubcommandShell(n.launcherCommand(launcher), sub), "persona", thread)
+	cmd := exec.CommandContext(ctx, shell, shellFlag(shell), codexSubcommandShell(n.launcherConfig().LauncherCommand(launcher), sub), "persona", thread)
 	if runtime.GOOS == "windows" {
-		cmd = shellCLICommand(ctx, shell, n.launcherCommand(launcher)+" "+sub, []string{thread})
+		cmd = shellCLICommand(ctx, shell, n.launcherConfig().LauncherCommand(launcher)+" "+sub, []string{thread})
 	}
 	cmd.Dir = home
 	cmd.Env = identity.Environment(os.Environ(), "CODEX_HOME="+home)

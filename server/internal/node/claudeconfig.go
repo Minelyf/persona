@@ -1,7 +1,6 @@
 package node
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -27,11 +26,6 @@ type ClaudeSetting struct {
 	IgnoredValue string   `json:"ignored_value,omitempty"` // stored but not applied by Claude Code
 }
 
-// claudeSettingsPath is settings.json of the config directory most running claudes use (claudedirs.go).
-func (n *Node) claudeSettingsPath() string {
-	return claude.ResolveSettingsFile(n.claudeDirsOwner().PrimaryDir())
-}
-
 // claudeSettingsPaths: settings.json of every config directory, each file once. A machine setting applies to all of
 // them, whichever profile a claude runs with.
 func (n *Node) claudeSettingsPaths() []string {
@@ -44,41 +38,11 @@ func (n *Node) claudeSettingsPaths() []string {
 	return out
 }
 
-func settingsFile(dir string) string { return claude.ResolveSettingsFile(dir) }
-
-func (n *Node) readClaudeSettings() (map[string]any, error) {
-	return readSettingsFile(n.claudeSettingsPath())
-}
-
-// readSettingsFile is the node symbol white-box callers use; the read/decode core lives in
-// node/agentexec/claude (ReadSettingsRaw). The root keeps the historical generic-map surface:
-// the strict execution domain carries values as json.RawMessage, and this thin adapter decodes
-// them to the map[string]any node callers and tests index.
-func readSettingsFile(path string) (map[string]any, error) {
-	raw, err := claude.ReadSettingsRaw(path)
-	if err != nil {
-		return nil, err
-	}
-	// A JSON null document decodes to a nil map; preserve that distinction from a missing file.
-	if raw == nil {
-		return nil, nil
-	}
-	out := make(map[string]any, len(raw))
-	for key, value := range raw {
-		var decoded any
-		if err := json.Unmarshal(value, &decoded); err != nil {
-			return nil, fmt.Errorf("%s is not valid JSON: %w", path, err)
-		}
-		out[key] = decoded
-	}
-	return out, nil
-}
-
 // getClaudeSettings returns the editable options with their current values. The catalog projection, legacy-effort
 // handling and localized copy live in node/agentexec/claude (settings_view_w10c1.go); this reads the one file and maps the
 // typed views onto the shared ClaudeSetting record.
 func (n *Node) getClaudeSettings(lang i18n.Lang) ([]ClaudeSetting, error) {
-	path := n.claudeSettingsPath()
+	path := claude.ResolveSettingsFile(n.claudeDirsOwner().PrimaryDir())
 	b, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err

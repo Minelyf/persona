@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,7 +100,7 @@ func (f *discoveryFixture) setZero(zero bool) {
 func (f *discoveryFixture) publish() {
 	f.setZero(!f.loaded)
 	defer f.setZero(false)
-	_, _ = f.owner.Refresh(context.Background(), true, f.scan, launcherRCStamp, nil)
+	_, _ = f.owner.Refresh(context.Background(), true, f.scan, launchers.RCStamp, nil)
 }
 
 func arrangeDiscovery(change func(f *arrangedDiscovery)) {
@@ -162,7 +163,7 @@ func tkFailDiscovery() {
 		_, _ = testDiscovery.owner.Refresh(context.Background(), false, func(context.Context) (mprobe.DiscoveryScan, error) {
 			failed = true
 			return mprobe.DiscoveryScan{}, errors.New("simulated shell failure")
-		}, launcherRCStamp, nil)
+		}, launchers.RCStamp, nil)
 	}
 }
 

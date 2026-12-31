@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -52,7 +53,7 @@ func TestPaseoDaemonRuntimeOnlyWhilePaseoAnswers(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(home, "paseo.pid"), b, 0o600)
 	}
 	findJS := func(ctx context.Context) (light.JSRuntime, error) {
-		return light.FindPaseoJSRuntime(ctx, home, agentSystemDirs, distroNodeDir, light.Home(), fnmNodePaths, processExecutable)
+		return light.FindPaseoJSRuntime(ctx, home, agentSystemDirs, distroNodeDir, light.Home(), launchhook.FnmNodePaths, processExecutable)
 	}
 	ctx := context.Background()
 	gone, err := net.Listen("tcp", "127.0.0.1:0")

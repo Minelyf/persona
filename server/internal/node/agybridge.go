@@ -20,6 +20,8 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/launchhook"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -128,22 +130,7 @@ func (n *Node) agyChannelFor(ctx context.Context, launcher string) (*agyChannelS
 	if n == nil || launcher == "" || shellLauncherNames()[launcher] {
 		return nil, nil
 	}
-	cat, ok := n.managed.Catalog(launcher)
-	if !ok || cat.AgentType() != agyAgent {
-		return nil, nil
-	}
-	if err := n.ensureManaged(ctx, launcher); err != nil {
-		return nil, err
-	}
-	l, ok := n.managed.Launcher(launcher)
-	if !ok || l.AgentType() != agyAgent {
-		return nil, nil
-	}
-	rawEnv := managedEnv(l)
-	if len(rawEnv) == 0 && l.APIKey == "" {
-		return nil, nil
-	}
-	return panebind.NewChannelSpecFromEnvList(l.Name, l.Rev, rawEnv), nil
+	return n.launcherConfig().AgyChannel(ctx, launcher, n)
 }
 
 // agyChannelForRuntime keeps shell account settings on the local companion selected for Assistant.
@@ -155,7 +142,7 @@ func (n *Node) agyChannelForRuntime(ctx context.Context, h *runtimeConn, launche
 			return nil, errors.New("agy-profile: a local Antigravity companion is required")
 		}
 		ch, err = n.agyChannelFor(ctx, launcher)
-	} else if env, ok := discoveredAgyWrapperEnv(launcher); ok {
+	} else if env, ok := launchers.DiscoveredAgyWrapperEnv(launcher); ok {
 		if h == nil || h != n.runtimes.discoveredAgyAssistant() {
 			return nil, nil
 		}
@@ -319,7 +306,7 @@ var findAgyExecutable = func() string {
 		candidates = append(candidates, filepath.Join(dir, bin))
 	}
 	candidates = append(candidates, filepath.Join(home, ".volta", "bin", bin))
-	candidates = append(candidates, nvmBinPaths(filepath.Join(home, ".nvm", "versions", "node"), bin)...)
+	candidates = append(candidates, launchhook.NvmBinPaths(filepath.Join(home, ".nvm", "versions", "node"), bin)...)
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() && (st.Mode().Perm()&0o111 != 0 || runtime.GOOS == "windows") {
 			return p

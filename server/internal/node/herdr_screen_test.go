@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -474,8 +475,8 @@ func TestTerminalEffortRejectsSilentClamp(t *testing.T) {
 func TestTerminalEffortRechecksCLICatalogBeforeTyping(t *testing.T) {
 	n, f, _ := modelQueueFixture(t, proto.StatusWorking, true)
 	queueTestModel(t, n, "sonnet", "xhigh")
-	key := n.home + "\x00claude\x00claude\x00" + n.catalogFingerprint("claude")
-	_, err := readLauncherModelsCache(key, true, nil, func() (proto.LauncherModels, error) {
+	key := n.home + "\x00claude\x00claude\x00" + n.launcherConfig().CatalogFingerprint("claude")
+	_, err := launchers.ReadModels(key, true, nil, func() (proto.LauncherModels, error) {
 		return proto.LauncherModels{Models: []proto.AgentModel{{ID: "sonnet", Resolved: "claude-sonnet-4-6", Efforts: []string{"low", "medium", "high", "max"}}}}, nil
 	})
 	if err != nil {

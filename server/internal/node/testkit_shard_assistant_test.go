@@ -4,12 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/node/agentexec"
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/testkit"
-	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 	"io"
 	"log"
 	"os"
@@ -23,6 +17,14 @@ import (
 	"testing"
 	"time"
 	"weak"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/testkit"
+	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
 // Universal assistant helpers for every node compile shard. Mechanically split from the former
@@ -850,7 +852,7 @@ func writtenSettings(t *testing.T, n *Node, cwd, settings, profile string) map[s
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := readLauncherSettings(path, cwd, n.home)
+	s, err := launchers.ReadSettings(path, cwd, n.home)
 	if err != nil {
 		t.Fatal(err)
 	}

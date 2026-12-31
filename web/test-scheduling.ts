@@ -207,6 +207,18 @@ export class WeightedShardSequencer {
   }
 }
 
+export function parseConfiguredWorkers(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new Error(`PERSONA_WEB_VITEST_MAX_WORKERS must be a positive integer; got ${JSON.stringify(value)}`);
+  }
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) {
+    throw new Error(`PERSONA_WEB_VITEST_MAX_WORKERS must be a safe positive integer; got ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
 export const testWorkerLimit = (
   parallelism?: number,
   env: Record<string, string | undefined> = process.env,
@@ -214,7 +226,9 @@ export const testWorkerLimit = (
   name: "persona-test-worker-limit",
   config(config) {
     const patch: { maxWorkers?: number | string; sequence?: { sequencer: typeof WeightedShardSequencer } } = {};
-    if (config.test?.maxWorkers === undefined) patch.maxWorkers = testWorkers(parallelism);
+    if (config.test?.maxWorkers === undefined) {
+      patch.maxWorkers = testWorkers(parallelism, parseConfiguredWorkers(env.PERSONA_WEB_VITEST_MAX_WORKERS));
+    }
     if (config.test?.sequence?.sequencer === undefined && env.PERSONA_WEB_TEST_SHARD) {
       patch.sequence = { sequencer: WeightedShardSequencer };
     }

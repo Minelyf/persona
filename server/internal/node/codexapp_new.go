@@ -66,7 +66,7 @@ var (
 		if p := codexAppCLIOnDisk(); p != "" {
 			return p, nil
 		}
-		return agentExecutable("codex")
+		return agentPrograms.Lookup("codex", localShell, bundledCodexCLI)
 	}
 
 	// bundledCodexCLI is the Codex CLI a desktop app bundles on a Mac, "" when there is none (a variable: tests use
@@ -101,7 +101,7 @@ func codexAppCLIOnDisk() string {
 	if p := bundledCodexCLI(); p != "" {
 		return p
 	}
-	return agentExecutableOnDisk("codex")
+	return agentPrograms.OnDisk("codex")
 }
 
 // Prefer Codex's own bundle, then the older ChatGPT bundle. Keep discovery shared with queue delivery.

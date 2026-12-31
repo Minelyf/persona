@@ -1148,6 +1148,7 @@ go server/internal/node/hooks/reportindex core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/integration/fileops core
+go server/internal/node/integration/launchers core
 go server/internal/node/integration/localext core
 go server/internal/node/integration/localops core
 go server/internal/node/integration/policyrefresh core
@@ -1165,6 +1166,7 @@ go server/internal/node/machineops core
 go server/internal/node/machineops/displays core
 go server/internal/node/machineops/doctor core
 go server/internal/node/machineops/inputhelper core
+go server/internal/node/machineops/launchers core
 go server/internal/node/machineops/local core
 go server/internal/node/machineops/local/archive core
 go server/internal/node/machineops/local/archive/archivetest core

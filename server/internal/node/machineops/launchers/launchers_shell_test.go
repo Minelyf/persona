@@ -1,0 +1,323 @@
+package launchers
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func TestConcurrentLaunchersShareFailedShellScan(t *testing.T) {
+	home := zshHome(t)
+	stale := []proto.Launcher{{Name: "stale"}}
+	saveAndRestoreNodeLauncherState(t)
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList(stale)
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
+	rc, started, release := filepath.Join(home, ".zshrc"), filepath.Join(home, "started"), filepath.Join(home, "release")
+	const recordStart = `printf 'start\n' >> "$HOME/started"` + "\n"
+	writeFile(t, rc, recordStart+`while [ ! -f "$HOME/release" ]; do /bin/sleep 0.02; done
+exit 1
+`)
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, nil, 0o600)
+	})
+
+	readCached := func() []proto.Launcher {
+		t.Helper()
+		done := make(chan []proto.Launcher, 1)
+		go func() {
+			ls, _ := mprobe.DefaultDiscovery.CachedWithSettings(testShell.Discover, RCStamp, nil)
+			done <- ls
+		}()
+		select {
+		case list := <-done:
+			return list
+		case <-time.After(2 * time.Second):
+			t.Fatal("cached launcher list waited for the shell")
+			return nil
+		}
+	}
+	if got := readCached(); !slices.Equal(got, stale) {
+		t.Fatalf("cached launcher list at refresh start = %v, want %v", got, stale)
+	}
+	waitFor(t, "launcher scan startup", func() bool { _, err := os.Stat(started); return err == nil })
+	type answer struct {
+		list   []proto.Launcher
+		err    error
+		forced bool
+	}
+	const requests = 5
+	ready, done := make(chan struct{}, requests), make(chan answer, requests)
+	for request := range requests {
+		go func() {
+
+			forced := request%2 == 0
+			list, err := mprobe.DefaultDiscovery.Refresh(t.Context(), forced, testShell.Discover, RCStamp, func() { ready <- struct{}{} })
+			done <- answer{list: list, err: err, forced: forced}
+		}()
+	}
+	queued := time.After(5 * time.Second)
+	for range requests {
+		select {
+		case <-ready:
+		case <-queued:
+			t.Fatal("launcher requests did not join the running scan")
+		}
+	}
+	for range requests {
+		if got := readCached(); !slices.Equal(got, stale) {
+			t.Fatalf("cached launcher list during refresh = %v, want %v", got, stale)
+		}
+	}
+	writeFile(t, release, "")
+	deadline := time.After(10 * time.Second)
+	for range requests {
+		select {
+		case got := <-done:
+			if got.forced {
+				if got.err == nil || got.list != nil {
+					t.Errorf("forced read after shared scan failure = %v, %v; want the discovery error", got.list, got.err)
+				}
+				continue
+			}
+			if got.err != nil || !slices.Equal(got.list, stale) {
+				t.Errorf("launcher list after scan failure = %v, error = %v, want %v", got.list, got.err, stale)
+			}
+		case <-deadline:
+			t.Fatal("launcher requests did not return after the shell exited")
+		}
+	}
+	if list, err := testShell.List(t.Context()); err != nil || !slices.Equal(list, stale) {
+		t.Fatalf("launcher list before the fallback expires = %v, error = %v, want %v", list, err, stale)
+	}
+	if got := readCached(); !slices.Equal(got, stale) {
+		t.Fatalf("cached launcher list before the fallback expires = %v, want %v", got, stale)
+	}
+	if starts, err := os.ReadFile(started); err != nil || string(starts) != "start\n" {
+		t.Fatalf("concurrent calls and fallback reads started %q, %v", starts, err)
+	}
+	writeFile(t, rc, recordStart+"alias retry_test='claude --model model-a'\n")
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
+	for range 2 {
+		list, err := testShell.List(t.Context())
+		if err != nil || byName(list)["retry_test"].Model != "model-a" {
+			t.Fatalf("a new call should retry and cache the recovered launchers: %+v, %v", list, err)
+		}
+	}
+	if list := readCached(); byName(list)["retry_test"].Model != "model-a" {
+		t.Fatalf("cached launcher list after recovery = %+v", list)
+	}
+	if starts, err := os.ReadFile(started); err != nil || string(starts) != "start\nstart\n" {
+		t.Fatalf("retry and cache should run the shell once more: %q, %v", starts, err)
+	}
+}
+
+func TestFreshLauncherCacheDoesNotJoinShellScan(t *testing.T) {
+	saveAndRestoreNodeLauncherState(t)
+	tkSetDiscoveryList([]proto.Launcher{{Name: "cached"}})
+	tkSetDiscoveryLoaded(true)
+	started, release := make(chan struct{}), make(chan struct{})
+
+	sh := NewShell(func(context.Context, string, ...string) ([]byte, error) {
+		close(started)
+		<-release
+		return nil, errors.New("shell scan failed")
+	}, ProbeTimeout)
+
+	scanDone := make(chan struct{})
+	go func() {
+		_, _ = sh.List(t.Context(), true)
+		close(scanDone)
+	}()
+	defer func() {
+		close(release)
+		<-scanDone
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shell refresh did not start")
+	}
+
+	type answer struct {
+		list []proto.Launcher
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		list, err := sh.List(t.Context())
+		done <- answer{list, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil || !slices.Equal(got.list, []proto.Launcher{{Name: "cached"}}) {
+			t.Fatalf("fresh launcher list = %v, error = %v", got.list, got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fresh cache read waited for the in-flight scan")
+	}
+}
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	waitWithin(t, 5*time.Second, what, ok)
+}
+
+func waitWithin(t *testing.T, d time.Duration, what string, ok func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	ticks := time.NewTicker(20 * time.Millisecond)
+	defer ticks.Stop()
+	for !ok() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s", what)
+		case <-ticks.C:
+		}
+	}
+}
+
+func emptyLauncherCache(t *testing.T) {
+	t.Helper()
+	saveAndRestoreNodeLauncherState(t)
+	tkSetDiscoveryLoaded(false)
+	tkSetDiscoveryList(nil)
+}
+
+func TestLauncherScanTimeoutDiscardsIncompleteFramesAndBoundsChildOutput(t *testing.T) {
+	home := zshHome(t)
+	const hang = "exec /bin/sh -c '/bin/sleep 8 & wait'"
+	for name, rc := range map[string]string{
+		"startup":       "echo 'Welcome back'\n" + hang,
+		"no rows":       "_claude_launchers() { " + hang + "; }",
+		"helper banner": "_claude_launchers() { echo 'Starting discovery'; " + hang + "; }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFile(t, filepath.Join(home, ".zshrc"), rc+"\n")
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			start := time.Now()
+			out, err := testShell.Scan(ctx)
+			if err == nil || len(out) != 0 || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				t.Fatalf("scan should fail without reporting launchers: output=%q error=%v context=%v", out, err, ctx.Err())
+			}
+			if took := time.Since(start); took > 6*time.Second {
+				t.Fatalf("scan waited %s for a child that held stdout open", took)
+			}
+		})
+	}
+}
+
+// The list's login shell carries PERSONA_LAUNCHER_SCAN=1, so an rc file can skip what the list does not read.
+func TestLauncherScanShellCarriesTheScanMarker(t *testing.T) {
+	home := zshHome(t)
+	writeFile(t, filepath.Join(home, ".zshrc"), "[[ $PERSONA_LAUNCHER_SCAN == 1 ]] && alias scanmarked='claude --model opus'\n")
+	out, err := testShell.Scan(t.Context(), "PERSONA_LAUNCHER_SCAN=1")
+	if list, _, _, _, _ := testShell.MergeWithAgyEnv(string(out)); err != nil || !slices.ContainsFunc(list, func(l proto.Launcher) bool {
+		return l.Name == "scanmarked"
+	}) {
+		t.Fatalf("scan = %v, %v; want the alias only a shell with PERSONA_LAUNCHER_SCAN=1 defines", list, err)
+	}
+}
+
+// A machine whose login shell is bash lists the launchers in its ~/.bashrc: the same aliases as in a ~/.zshrc give
+// the same launchers, with the same gateways and models.
+func TestBashrcAliasLaunchers(t *testing.T) {
+	list, _, _, _ := testShell.Merge(asBash(t, fixture(t, "aliases.zsh"), ListScript))
+	var names []string
+	for _, l := range list {
+		names = append(names, l.Name)
+	}
+	want := []string{"dmcc", "envcc", "expcc", "kcc", "mycc", "ncc", "pathcc", "spaced", "ncodex"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("launchers %v, want %v", names, want)
+	}
+	m := byName(list)
+	for name, w := range map[string][2]string{
+		"kcc":    {"https://gw-a.example.com/anthropic", "model-a[1m]"},
+		"spaced": {"https://gw-c.example.com", "model with space"},
+		"envcc":  {"https://gw-d.example.com", ""},
+		"expcc":  {"https://gw-f.example.com", "eq-model"},
+	} {
+		if l := m[name]; l.BaseURL != w[0] || l.Model != w[1] {
+			t.Errorf("%s: base %q model %q, want %q %q", name, l.BaseURL, l.Model, w[0], w[1])
+		}
+	}
+	if m["ncodex"].Agent != "codex" {
+		t.Errorf("ncodex: %+v", m["ncodex"])
+	}
+}
+
+// What the rc files print is not the script's: Ubuntu's /etc/bash.bashrc prints a sudo hint until the user has run
+// sudo once (#6310), other rc files a greeting, and an exit trap prints after the script. None of it is a launcher,
+// and the last PATH entry (where a wrapper script is) stays whole.
+func TestRcFileOutputIsNotLaunchers(t *testing.T) {
+	skipPOSIXOnWindows(t, "launcher discovery in bash and zsh login shells")
+	defs := `cat <<'EOF'
+To run a command as administrator (user "root"), use "sudo <command>".
+See "man sudo_root" for details.
+
+EOF
+` + fixture(t, "aliases.zsh") + `export PATH="$PATH:$HOME/bin"
+echo "Welcome back, tester"
+trap 'echo bye' EXIT
+`
+	want := []string{"dmcc", "envcc", "expcc", "kcc", "mycc", "ncc", "pathcc", "spaced", "claude-demo", "ncodex"}
+	for _, sh := range []struct {
+		name string
+		run  func(t *testing.T, dir, defs, script string) string
+	}{{"bash", asBashIn}, {"zsh", asNodeIn}} {
+		t.Run(sh.name, func(t *testing.T) {
+			home := t.TempDir()
+			writeScript(t, filepath.Join(home, "bin", "claude-demo"), demoScript, 0o755)
+			list, _, _, _ := testShell.Merge(sh.run(t, home, defs, ListScript))
+			list = withoutInstalledWorkAgents(list)
+			var names []string
+			for _, l := range list {
+				names = append(names, l.Name)
+			}
+			if !slices.Equal(names, want) {
+				t.Fatalf("launchers %v, want %v", names, want)
+			}
+		})
+	}
+}
+
+// The parser on its own: what comes before the script's begin marker and after its end marker is never a launcher,
+// and output without the begin marker has none of the script's sections.
+func TestLauncherOutputReadsOnlyBetweenMarkers(t *testing.T) {
+	hint := "To run a command as administrator (user \"root\"), use \"sudo <command>\".\nSee \"man sudo_root\" for details.\n"
+	body := "\x1dkcc\x1fANTHROPIC_BASE_URL=https://gw.example.com\x1fclaude\x1f\x1e\x1d\x1d\x1d\x1d\x1d"
+	for name, c := range map[string]struct {
+		out  string
+		want []string
+	}{
+		"framed":          {hint + ListBegin + body + ListEnd + "bye\n", []string{"kcc"}},
+		"no end marker":   {hint + ListBegin + body, []string{"kcc"}},
+		"no begin marker": {hint + body, nil},
+	} {
+		list, _, _, _ := testShell.Merge(c.out)
+		var names []string
+		for _, l := range list {
+			names = append(names, l.Name)
+		}
+		if !slices.Equal(names, c.want) {
+			t.Errorf("%s: launchers %v, want %v", name, names, c.want)
+		}
+	}
+}
+
+func TestBashAliases(t *testing.T) {
+	got := bashAliases("alias kcc='ANTHROPIC_MODEL=\"m 1\" claude'\nalias -- odd='claude'\nnot an alias\n")
+	want := "kcc\x1fANTHROPIC_MODEL=m 1\x1fclaude\x1f\x1eodd\x1fclaude\x1f\x1e"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

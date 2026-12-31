@@ -20,6 +20,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/mcpserver"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
@@ -54,7 +56,8 @@ func bindReadonlyReport(t *testing.T, n *Node, pane, session string) string {
 func TestReadOnlyCodexLauncherDiscovery(t *testing.T) {
 	skipPOSIXOnWindows(t, "codex launchers from ~/.zshrc and PATH scripts")
 	t.Run("zshrc", func(t *testing.T) {
-		list := byName(listFrom(t, "alias codex-unsafe='codex --yolo'\nalias codex-safe='codex --model example'\n"))
+		rows, _, _, _ := localShell.Merge(asNode(t, "alias codex-unsafe='codex --yolo'\nalias codex-safe='codex --model example'\n", launchers.ListScript))
+		list := byName(rows)
 		if !list["codex-unsafe"].ReadonlyUnsupported || list["codex-safe"].Agent != "codex" || list["codex-safe"].ReadonlyUnsupported {
 			t.Fatalf("shell launchers: %+v", list)
 		}
@@ -64,12 +67,12 @@ func TestReadOnlyCodexLauncherDiscovery(t *testing.T) {
 		bad := filepath.Join(dir, "codex-unsafe")
 		writeScript(t, bad, "#!/bin/sh\nexec codex -c sandbox_mode=workspace-write \"$@\"\n", 0o755)
 		writeScript(t, filepath.Join(dir, "codex-safe"), "#!/bin/sh\nexec codex --model example \"$@\"\n", 0o755)
-		list, _, _ := pathLaunchers(dir, nil)
+		list, _, _ := launchers.ScanPath(dir, nil)
 		byName := byName(list)
 		if !byName["codex-unsafe"].ReadonlyUnsupported || byName["codex-safe"].Source != "path" || byName["codex-safe"].ReadonlyUnsupported {
 			t.Fatalf("PATH launchers: %+v", list)
 		}
-		if !codexPathReadonlyUnsupported(bad) || codexPathReadonlyUnsupported(filepath.Join(dir, "codex-safe")) {
+		if !launchers.CodexPathReadonlyUnsupported(bad) || launchers.CodexPathReadonlyUnsupported(filepath.Join(dir, "codex-safe")) {
 			t.Fatal("read-only start disagrees with PATH discovery")
 		}
 	})
@@ -222,7 +225,7 @@ func TestReadonlyReportingWorkerMCP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "mcp")
-	cmd.Env = append(withoutEnv(os.Environ(), []string{"HOME", "PERSONA_HOME"}), "HOME="+home, "PERSONA_HOME="+readonlyHome,
+	cmd.Env = append(modelswitch.WithoutEnv(os.Environ(), []string{"HOME", "PERSONA_HOME"}), "HOME="+home, "PERSONA_HOME="+readonlyHome,
 		nodeclient.ReadonlyReportTokenEnv+"="+token,
 		"PERSONA_TOOL_SET="+assistantwire.ReadonlyReportsToolSet, "PERSONA_A2A_TOKEN=", "PERSONA_ASSISTANT=0",
 		"PERSONA_SESSION_ID=forged", "PERSONA_MCP_EXCLUDE_A2A=0", nodeclient.HerdrPaneEnv+"=w9:p9",

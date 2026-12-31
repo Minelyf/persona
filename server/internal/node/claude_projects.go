@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
@@ -141,5 +142,5 @@ func resolveSessionSettingsPath(path, cwd, home string) string {
 	if resolved == "" {
 		return ""
 	}
-	return canonicalSettingsPath(resolved, home)
+	return launchers.CanonicalSettingsPath(resolved, home)
 }

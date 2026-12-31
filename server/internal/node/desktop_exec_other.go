@@ -4,7 +4,7 @@ package node
 
 import "os/exec"
 
-var desktopClaudeCLI = claudeExecutable
+var desktopClaudeCLI = func() (string, error) { return agentPrograms.Lookup("claude", localShell, bundledCodexCLI) }
 
 func desktopClaudeProgram(path string) (string, []string, error) { return path, nil, nil }
 

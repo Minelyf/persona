@@ -2,33 +2,11 @@ package node
 
 import (
 	"context"
-	"encoding/json"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// agyGeminiProvider is agy's modelProvider for its Gemini API key route (`GEMINI_API_KEY`, and for a self-hosted
-// gateway `GOOGLE_GEMINI_BASE_URL`).
-const agyGeminiProvider = "gemini"
-
-// agyLauncherProvider is the model provider an agy launcher's environment implies: gemini when it carries a Gemini API
-// key or a Gemini base URL, "" (agy's own Google sign-in) otherwise. The provider is a property of the launcher's
-// channel and travels with each process it starts (an agy `--settings` value or a worker's own isolated settings.json);
-// it is never read from or written to the machine's agy settings.json.
-func agyLauncherProvider(env []string) string {
-	if strings.TrimSpace(envValue(env, "GEMINI_API_KEY")) != "" || strings.TrimSpace(envValue(env, "GOOGLE_GEMINI_BASE_URL")) != "" {
-		return agyGeminiProvider
-	}
-	return ""
-}
-
-// agyProviderSettings is the agy `--settings` JSON that selects provider.
-func agyProviderSettings(provider string) string {
-	b, _ := json.Marshal(map[string]string{"modelProvider": provider})
-	return string(b)
-}
 
 // agyLaunchSettingsJSON encodes an inline `--settings` JSON payload combining modelProvider and orchestrator roles.
 func agyLaunchSettingsJSON(provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) string {
@@ -43,13 +21,13 @@ func (n *Node) agyManagedChannel(ctx context.Context, name string) (l proto.Mana
 	if _, ok := n.managed.Launcher(name); !ok {
 		return proto.ManagedLauncher{}, nil, "", false
 	}
-	if err := n.ensureManaged(ctx, name); err != nil {
+	if err := n.managed.Ensure(ctx, name, n); err != nil {
 		return proto.ManagedLauncher{}, nil, "", false
 	}
 	l, ok := n.managed.Launcher(name)
 	if !ok || l.Withheld || l.AgentType() != agyAgent {
 		return proto.ManagedLauncher{}, nil, "", false
 	}
-	env = managedEnv(l)
-	return l, env, agyLauncherProvider(env), true
+	env = launchers.ManagedEnv(l)
+	return l, env, launchers.AgyLauncherProvider(env), true
 }

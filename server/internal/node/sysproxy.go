@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/netproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 )
 
@@ -102,7 +103,7 @@ func readShellProxy(ctx context.Context) shellProxy {
 			cmd.Dir = home
 		}
 	}
-	env := withoutEnv(os.Environ(), shellProxyEnvClear)
+	env := modelswitch.WithoutEnv(os.Environ(), shellProxyEnvClear)
 	for _, kv := range shellProxyGuardEnv {
 		env = setEnvVar(env, kv[0], kv[1])
 	}

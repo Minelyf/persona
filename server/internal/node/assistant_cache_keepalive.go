@@ -11,7 +11,9 @@ import (
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
@@ -102,7 +104,7 @@ func (n *Node) startCacheWarmWith(id, launcher, cwd, settings, configPath string
 			n.logf("cache_proxy launcher=%s circuit=tripped cooldown=%s", launcher, nodeassistant.CacheWarmCooldown)
 		}
 	})
-	upper, lower := addNoProxy(nodeassistant.CacheProxyLoopbackNoProxy, func(k string) string { return resources.ProxyEnv[k] })
+	upper, lower := modelswitch.AddNoProxy(nodeassistant.CacheProxyLoopbackNoProxy, func(k string) string { return resources.ProxyEnv[k] })
 	return p, upper, lower
 }
 
@@ -150,12 +152,12 @@ func (n *Node) claudeEffectiveProxyEnv(launcher, cwd, settings, configPath strin
 }
 
 func (n *Node) managedSettingsProxyLayer(l proto.ManagedLauncher, profileDir, endpoint string) map[string]string {
-	env := managedSettingsEnv(l)
-	if ours := env["NO_PROXY"]; mergesNoProxy(l) && ours != "" {
-		user := n.userNoProxy(l, profileDir)
+	env := launchers.ManagedSettingsEnv(l)
+	if ours := env["NO_PROXY"]; modelswitch.MergesNoProxy(l) && ours != "" {
+		user := n.launcherConfig().UserNoProxy(l, profileDir)
 		for _, k := range []string{"NO_PROXY", "no_proxy"} {
 			if theirs := user[k]; theirs != "" {
-				env[k] = mergeNoProxy(ours, theirs)
+				env[k] = modelswitch.MergeNoProxy(ours, theirs)
 			} else {
 				delete(env, k)
 			}
@@ -165,7 +167,7 @@ func (n *Node) managedSettingsProxyLayer(l proto.ManagedLauncher, profileDir, en
 	for k, v := range env {
 		anyEnv[k] = v
 	}
-	for _, k := range n.deadSettingsProxies(anyEnv, cmp.Or(endpoint, l.BaseURL), profileDir) {
+	for _, k := range n.launcherConfig().DeadSettingsProxies(anyEnv, cmp.Or(endpoint, l.BaseURL), profileDir) {
 		env[k] = ""
 	}
 	return env
@@ -175,7 +177,7 @@ func readSettingsEnvMap(arg, cwd, home string) map[string]string {
 	if arg == "" {
 		return nil
 	}
-	s, err := readLauncherSettings(arg, cwd, home)
+	s, err := launchers.ReadSettings(arg, cwd, home)
 	if err != nil {
 		return nil
 	}
@@ -185,7 +187,7 @@ func readSettingsEnvMap(arg, cwd, home string) map[string]string {
 	}
 	out := make(map[string]string, len(env))
 	for k, v := range env {
-		if str, ok := settingsEnvString(v); ok {
+		if str, ok := launchers.SettingsEnvString(v); ok {
 			out[k] = str
 		}
 	}
@@ -252,7 +254,7 @@ func (w122CacheSettingsPort) SettingsArgIndex(argv []string) (string, int) {
 }
 
 func (w122CacheSettingsPort) ReadSettings(arg string) (nodeassistant.CacheSettingsDoc, error) {
-	settings, err := readLauncherSettings(arg, "", "")
+	settings, err := launchers.ReadSettings(arg, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -267,15 +269,15 @@ func (w122CacheSettingsPort) ReadSettings(arg string) (nodeassistant.CacheSettin
 }
 
 func (w122CacheSettingsPort) WriteModelSettings(dir, kind string, out []byte) (string, error) {
-	return writeModelSettings(dir, kind, out)
+	return launchers.WriteModelSettings(dir, kind, out)
 }
 
 func (w122CacheSettingsPort) AddNoProxy(ours string, lookup func(string) string) (string, string) {
-	return addNoProxy(ours, lookup)
+	return modelswitch.AddNoProxy(ours, lookup)
 }
 
 func (w122CacheSettingsPort) MergeNoProxy(a, b string) string {
-	return mergeNoProxy(a, b)
+	return modelswitch.MergeNoProxy(a, b)
 }
 
 // w122Deps gives the resolution of a start's proxy environment the node's launchers and settings files.
@@ -290,7 +292,7 @@ func (d w122Deps) ManagedLauncher(name string) (proto.ManagedLauncher, bool) {
 }
 
 func (d w122Deps) ProviderEnv(l proto.ManagedLauncher, a, b string, c bool) map[string]string {
-	return providerEnv(l, a, b, c)
+	return modelswitch.ProviderEnv(l, a, b, c)
 }
 
 func (d w122Deps) DefaultClaudeDir() string { return d.n.claudeDirsOwner().DefaultDir() }
@@ -303,23 +305,25 @@ func (d w122Deps) KeptProbe(ctx context.Context, launcher string) (nodeassistant
 	return nodeassistant.NewProbeView(p.Env, p.Shell, p.Unset), nil
 }
 
-func (d w122Deps) ManagedEnv(l proto.ManagedLauncher) []string { return managedEnv(l) }
+func (d w122Deps) ManagedEnv(l proto.ManagedLauncher) []string { return launchers.ManagedEnv(l) }
 
-func (d w122Deps) EnvClearFor(l proto.ManagedLauncher) []string { return envClearFor(l) }
+func (d w122Deps) EnvClearFor(l proto.ManagedLauncher) []string { return modelswitch.EnvClearFor(l) }
 
-func (d w122Deps) MergesNoProxy(l proto.ManagedLauncher) bool { return mergesNoProxy(l) }
+func (d w122Deps) MergesNoProxy(l proto.ManagedLauncher) bool { return modelswitch.MergesNoProxy(l) }
 
 func (d w122Deps) UserNoProxy(l proto.ManagedLauncher, profileDir string) map[string]string {
-	return d.n.userNoProxy(l, profileDir)
+	return d.n.launcherConfig().UserNoProxy(l, profileDir)
 }
 
 func (d w122Deps) WithInheritedNoProxy(own []string, lookup func(string) string) []string {
-	return withInheritedNoProxy(own, lookup)
+	return modelswitch.WithInheritedNoProxy(own, lookup)
 }
 
-func (d w122Deps) EnvList(m map[string]string) []string { return envList(m) }
+func (d w122Deps) EnvList(m map[string]string) []string { return modelswitch.EnvList(m) }
 
-func (d w122Deps) WithoutEnv(list, clear []string) []string { return withoutEnv(list, clear) }
+func (d w122Deps) WithoutEnv(list, clear []string) []string {
+	return modelswitch.WithoutEnv(list, clear)
+}
 
 func (d w122Deps) ReadSettingsEnvMap(arg, cwd, home string) map[string]string {
 	return readSettingsEnvMap(arg, cwd, home)

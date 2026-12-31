@@ -359,7 +359,7 @@ func (n *Node) settleSessionStart(ctx context.Context, method string, p *session
 	// A Persona-managed provider whose secrets this computer has not fetched yet: fetched before anything runs it
 	// (managed.go; the manager refuses one out of this computer's scope).
 	if name := nodekit.ManagedUser(method, p.Launcher, ""); name != "" {
-		if err := n.ensureManaged(ctx, name); err != nil {
+		if err := n.managed.Ensure(ctx, name, n); err != nil {
 			return nil, release, err
 		}
 	}

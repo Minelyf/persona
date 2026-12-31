@@ -54,7 +54,7 @@ func TestManagedLauncherCommandAndProbeUseVisibleProgram(t *testing.T) {
 	n := &Node{home: home, dir: filepath.Join(home, ".persona"), exe: exe, bin: agentProgram(exe, home, filepath.Join(home, ".persona"))}
 	n.setManaged([]proto.ManagedLauncher{{Name: "gw", BaseURL: "http://gw.example.com", Model: "m1", APIKey: "k"},
 		{Name: "cx", Agent: "codex", BaseURL: "http://gw.example.com/v1", APIKey: "k"}})
-	if cmd := n.launcherCommand("gw"); cmd != n.bin+" launch gw" || strings.Contains(cmd, real) {
+	if cmd := n.launcherConfig().LauncherCommand("gw"); cmd != n.bin+" launch gw" || strings.Contains(cmd, real) {
 		t.Fatalf("managed launcher command %q names the resolved path (bin %q)", cmd, n.bin)
 	}
 	p := n.probeFor(t.Context(), probeID, "gw", []string{"/bin/bash"})

@@ -1036,7 +1036,7 @@ func (n *Node) verifiedCodexPaneCaller(ctx context.Context, line []int, reqPane,
 			if err != nil || !ok {
 				return false
 			}
-			return classic.MatchesShellLineage(lookup, ref.ID, line, nodeLineage(), agentExecutableOnDisk("codex"), processExecPath)
+			return classic.MatchesShellLineage(lookup, ref.ID, line, nodeLineage(), agentPrograms.OnDisk("codex"), processExecPath)
 		})
 	}
 	return ""
@@ -1322,7 +1322,7 @@ func (n *Node) fillSkillBranch(ctx context.Context, in localext.SkillRequest, f 
 	// Keep an omitted launcher distinct from an explicit one. A runtime
 	// known only by its session can supply the former but cannot vouch for
 	// the latter when the recorded launcher has been cleared.
-	f.Fingerprint = n.catalogFingerprint(target.Launcher)
+	f.Fingerprint = n.launcherConfig().CatalogFingerprint(target.Launcher)
 	if target.Agy {
 		// The sync is a filesystem side effect that must happen before
 		// discovery; inspection is read-only and never syncs.
@@ -1344,7 +1344,7 @@ func (n *Node) fillSkillBranch(ctx context.Context, in localext.SkillRequest, f 
 		// skill IDs.
 		in.ConfigDir = selected
 		f.ProfileDir = n.profiles().ConfigDir(target.Launcher, selected)
-		f.OwnSettings = n.launcherOwnSettings(ctx, target.Launcher)
+		f.OwnSettings = n.launcherConfig(ctx).LauncherOwnSettings(ctx, target.Launcher)
 		f.ManagedPaths = localext.NewManagedSettingsPaths(
 			claudeManagedSettings, claudeManagedSettingsDirs,
 			claudeLinuxManagedSettings, claudeLinuxManagedSettingsDirs)
@@ -1370,7 +1370,7 @@ func (n *Node) fillCodexSkillFacts(id, cwd, launcher string, f *localext.SkillFa
 	f.Shell, f.ShellError = interactiveShell()
 	if f.ShellError == nil {
 		f.ShellFlag = shellFlag(f.Shell)
-		f.LauncherCommand = n.launcherCommand(launcher)
+		f.LauncherCommand = n.launcherConfig().LauncherCommand(launcher)
 	}
 }
 

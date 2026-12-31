@@ -108,7 +108,7 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *recordwir
 			// A tier alias on a gateway provider is its model for that tier (#10365); one it names none for is left out as a
 			// start leaves out its --model: `/model default` puts the session back on the provider's default, and no alias
 			// reaches the gateway as a model's name.
-			model = cmp.Or(n.claudeModelArg(st.Launcher(), rawModel), "default")
+			model = cmp.Or(n.launcherConfig().ClaudeModelArg(st.Launcher(), rawModel), "default")
 		}
 	}
 	cmd, err := modelswitch.ModelCommand(model)
@@ -251,7 +251,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 			if m != "" {
 				if n.state != nil {
 					if st, ok := n.state.Get(id); ok {
-						m = cmp.Or(n.claudeModelArg(st.Launcher(), m), "default")
+						m = cmp.Or(n.launcherConfig().ClaudeModelArg(st.Launcher(), m), "default")
 					}
 				}
 				if _, err := modelswitch.ModelCommand(m); err != nil {
@@ -322,7 +322,7 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *lis
 	}
 	model := "" // "default": the launcher's
 	if !modelswitch.IsDefaultAlias(m.claudeModelSet) {
-		model = n.claudeModelArg(st.Launcher(), m.claudeModelSet)
+		model = n.launcherConfig().ClaudeModelArg(st.Launcher(), m.claudeModelSet)
 	}
 	pending, pendingAt := "", time.Time{}
 	n.mu.Lock()

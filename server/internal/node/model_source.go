@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
@@ -81,9 +82,9 @@ func (n *Node) sourceClaudeSettingsFor(ctx context.Context, launcher, cwd, setti
 		profile = n.claudeDirsOwner().PrimaryDir()
 	}
 	var own map[string]any
-	if arg := settingsArg(probe.Args); arg != "" {
+	if arg := launchers.SettingsArg(probe.Args); arg != "" {
 		var err error
-		own, err = readLauncherSettings(arg, cwd, n.home)
+		own, err = launchers.ReadSettings(arg, cwd, n.home)
 		if err != nil {
 			return settings, nil // a dynamic/missing settings file makes the endpoint unknown
 		}
@@ -91,7 +92,7 @@ func (n *Node) sourceClaudeSettingsFor(ctx context.Context, launcher, cwd, setti
 	mine := map[string]any{}
 	if settings != "" {
 		var err error
-		mine, err = readLauncherSettings(settings, cwd, n.home)
+		mine, err = launchers.ReadSettings(settings, cwd, n.home)
 		if err != nil {
 			return "", errors.New("cannot read generated model-source settings")
 		}
@@ -101,14 +102,14 @@ func (n *Node) sourceClaudeSettingsFor(ctx context.Context, launcher, cwd, setti
 		// Never re-inject unfiltered owner launcher settings (hooks, permissions, plugins, outputStyle, statusLine)
 		// into a guest settings file; keep only Persona's sanitized guest settings and update the source env keys.
 	} else {
-		merged = mergeClaudeSettings(own, mine)
+		merged = launchers.MergeClaudeSettings(own, mine)
 	}
 	bundle, _ := json.Marshal(map[string]any{"merged": merged, "own": own, "mine": mine})
-	layers, shell := claudeEnvLayers(probe, settingsArg(probe.Args), profile, cwd, n.home)
+	layers, shell := claudeEnvLayers(probe, launchers.SettingsArg(probe.Args), profile, cwd, n.home)
 	// Persona's final settings precede the launcher's; administrator policy still precedes ours.
 	raw, applied, err := modelswitch.BuildClaudeSourceSettings(bundle, guest, layers, shell, len(claudeManagedEnvLayers()), source)
 	if err != nil || !applied {
 		return settings, err
 	}
-	return writeSettings(n.dir, "model-source-"+filepath.Base(cwd)+"-"+newUUID()+".json", raw)
+	return launchers.WriteSettings(n.dir, "model-source-"+filepath.Base(cwd)+"-"+newUUID()+".json", raw)
 }

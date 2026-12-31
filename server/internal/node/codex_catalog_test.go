@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -58,7 +59,7 @@ func forgetCodexCatalogs(t *testing.T) {
 		// The version SWR and missing-codex backoff state machines moved to
 		// codexdiscovery; reset the node-bound probe's shared caches.
 		codexProbe.Reset()
-		agentExecutables.Forget("codex")
+		agentPrograms = launchers.NewPrograms(agentSystemDirs, distroNodeDir)
 	}
 	reset()
 	t.Cleanup(reset)
@@ -364,7 +365,7 @@ func TestLauncherEnvCodexCatalog(t *testing.T) {
 	a, b := codexProvider(with.URL+"/v1"), codexProvider(without.URL+"/v1")
 	a.Name, b.Name = "with", "without"
 	n.setManaged([]proto.ManagedLauncher{a, b})
-	exe, _ := agentExecutable("codex")
+	exe, _ := agentPrograms.Lookup("codex", localShell, bundledCodexCLI)
 	if env := n.launcherEnv("with"); env["codex_catalog_url"] != with.URL+"/v1/models" || env["codex_catalog_codex"] != exe {
 		t.Fatalf("with a catalog: %v, checked codex %v", env["codex_catalog_url"], env["codex_catalog_codex"])
 	}
@@ -399,7 +400,7 @@ func TestLauncherEnvWaitsBrieflyForTheCatalog(t *testing.T) {
 			released := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(released)
 			if slow == "codex --version" {
-				exe, _ := agentExecutable("codex")
+				exe, _ := agentPrograms.Lookup("codex", localShell, bundledCodexCLI)
 				gate := filepath.Join(t.TempDir(), "gate")
 				writeFile(t, exe, "#!/bin/sh\nwhile [ ! -e '"+gate+"' ]; do /bin/sleep 0.05; done\necho 'codex-cli 0.167.0'\n")
 				go func() { <-release; os.WriteFile(gate, nil, 0o600) }()

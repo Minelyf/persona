@@ -64,7 +64,7 @@ func TestCodexUsageRefreshWithNPMCodex(t *testing.T) {
 			t.Setenv("PERSONA_NODEJS", "")
 			t.Setenv("PERSONA_TEST_CODEX_USAGE_APP", "1")
 			n := &Node{home: home, dir: t.TempDir()}
-			n.quotaWindows().SetCodexCLI(func() (string, error) { return agentExecutable("codex") })
+			n.quotaWindows().SetCodexCLI(func() (string, error) { return agentPrograms.Lookup("codex", localShell, bundledCodexCLI) })
 			mkdir(t, n.codexHome())
 			const accountID = "fixture-npm-account"
 			writeCodexUsageReply(t, n.codexHome(), fmt.Sprintf(`{"accountId":%q,

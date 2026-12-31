@@ -3,7 +3,9 @@ package node
 import (
 	"path/filepath"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 )
 
 // prepareAssistantProfile creates the selected profile and serializes the
@@ -17,8 +19,8 @@ func (n *Node) prepareAssistantProfile(configPath string) error {
 		filepath.Join(n.home, ".claude"),
 		n.claudeDirsOwner().ConfigDirs(),
 		func(dir string) (map[string]any, string, error) {
-			path := settingsFile(dir)
-			settings, err := readSettingsFile(path)
+			path := claude.ResolveSettingsFile(dir)
+			settings, err := launchers.ReadSettingsFile(path)
 			return settings, path, err
 		},
 		nil,

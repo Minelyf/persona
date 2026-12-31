@@ -2,12 +2,8 @@ package node
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"net/url"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -91,47 +88,17 @@ var codexCatalogCache = struct {
 	flight singleflight.Group
 }{got: map[string]codexCatalogAnswer{}}
 
-// codexCatalogInput is what a provider's catalog lookup depends on, as its codex will see it (managedEnv: the
-// provider's own env included): the gateway, the key and the proxies, with id naming them for one lookup at a time.
-type codexCatalogInput struct {
-	name, base, key, id string
-	env                 map[string]string
-}
-
-// codexCatalogInputOf is l's lookup input; false when l is no Codex provider with a gateway and a key of Persona's to
-// describe (its arguments choose their own provider or profile).
-func codexCatalogInputOf(l proto.ManagedLauncher) (codexCatalogInput, bool) {
-	if l.AgentType() != "codex" || codexstart.ChoosesProvider(l.Args) {
-		return codexCatalogInput{}, false
-	}
-	own := managedEnv(l)
-	base, key := strings.TrimRight(envValue(own, "OPENAI_BASE_URL"), "/"), envValue(own, "OPENAI_API_KEY")
-	if u, err := url.Parse(base); base == "" || key == "" || err != nil || u.RawQuery != "" || u.Fragment != "" {
-		return codexCatalogInput{}, false
-	}
-	env := map[string]string{}
-	for _, kv := range append(os.Environ(), own...) {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
-		}
-	}
-	sum := sha256.Sum256([]byte(key))
-	id := strings.Join([]string{base, hex.EncodeToString(sum[:]), env["http_proxy"], env["HTTP_PROXY"], env["https_proxy"],
-		env["HTTPS_PROXY"], env["no_proxy"], env["NO_PROXY"]}, "\x00")
-	return codexCatalogInput{name: l.Name, base: base, key: key, id: id, env: env}, true
-}
-
 // codexCatalogFor is codexCatalog as launcher.env asks for it: waited for at most codexCatalogWait, after which l's
 // codex starts without a catalog while the lookup goes on (one per gateway, key and proxy at a time).
 func (n *Node) codexCatalogFor(l proto.ManagedLauncher) (catalog, codex string) {
-	in, ok := codexCatalogInputOf(l)
+	in, ok := launchers.CodexCatalogInputOf(l)
 	if !ok {
 		return "", ""
 	}
-	got := codexCatalogLookups.DoChan(in.id, func() (any, error) {
+	got := codexCatalogLookups.DoChan(in.LookupKey(), func() (any, error) {
 		var v [2]string
-		defer n.survive(in.name, "looking for its gateway's Codex model catalog") // a goroutine of singleflight's
-		v[0], v[1] = n.codexCatalogOf(context.Background(), in)
+		defer n.survive(l.Name, "looking for its gateway's Codex model catalog") // a goroutine of singleflight's
+		v[0], v[1] = n.codexCatalogOf(context.Background(), l.Name, in)
 		return v, nil
 	})
 	wait := time.NewTimer(n.codexCatalogLookupWait())
@@ -158,11 +125,11 @@ func (n *Node) survive(launcher, what string) {
 // whose version allowed it; "" when l is no Codex provider with a gateway and a key, this computer's codex is too old
 // to read one, or its gateway serves none. It waits for the lookup; launcher.env uses codexCatalogFor.
 func (n *Node) codexCatalog(ctx context.Context, l proto.ManagedLauncher) (catalog, codex string) {
-	in, ok := codexCatalogInputOf(l)
+	in, ok := launchers.CodexCatalogInputOf(l)
 	if !ok {
 		return "", ""
 	}
-	return n.codexCatalogOf(ctx, in)
+	return n.codexCatalogOf(ctx, l.Name, in)
 }
 
 // codexCatalogProbe is how this node asks a gateway for its Codex catalog.
@@ -172,20 +139,20 @@ func (n *Node) codexCatalogProbe() codexmodel.CatalogProbeConfig {
 		Timeout:    n.codexCatalogProbeTimeout(),
 		MaxBytes:   codexCatalogMost,
 		SessionEnv: codexstart.OpenCodeSessionEnv,
-		NewClient:  gatewayClient,
+		NewClient:  launchers.GatewayClient,
 	}
 }
 
-func (n *Node) codexCatalogOf(ctx context.Context, in codexCatalogInput) (catalog, codex string) {
+func (n *Node) codexCatalogOf(ctx context.Context, name string, in launchers.CodexCatalogInput) (catalog, codex string) {
 	exe, version := codexVersion(ctx)
 	if !codexmodel.ReadsCatalog(version) {
 		return "", ""
 	}
-	cacheKey := version + "\x00" + in.id
+	cacheKey := in.CacheKey(version)
 	ask := func() (v any, err error) {
 		v = "" // what a panic below leaves
-		defer n.survive(in.name, "asking its gateway for Codex's model catalog")
-		found, sure := codexmodel.ProbeGatewayCatalog(context.WithoutCancel(ctx), n.codexCatalogProbe(), in.base, in.key, version, in.env)
+		defer n.survive(name, "asking its gateway for Codex's model catalog")
+		found, sure := in.Probe(context.WithoutCancel(ctx), n.codexCatalogProbe(), version)
 		now := time.Now()
 		codexCatalogCache.Lock()
 		defer codexCatalogCache.Unlock()
@@ -198,7 +165,7 @@ func (n *Node) codexCatalogOf(ctx context.Context, in codexCatalogInput) (catalo
 			}
 		}
 		if found != "" && prev.url != found { // the path only: a base URL can carry credentials
-			n.logf("launcher %s: its gateway serves Codex's model catalog (%s below its base URL)", in.name, strings.TrimPrefix(found, in.base))
+			n.logf("launcher %s: its gateway serves Codex's model catalog (%s below its base URL)", name, in.CatalogPath(found))
 		}
 		if !had && len(codexCatalogCache.got) >= 64 {
 			codexCatalogCache.got = map[string]codexCatalogAnswer{}
@@ -226,7 +193,7 @@ func (n *Node) codexCatalogOf(ctx context.Context, in codexCatalogInput) (catalo
 // codexProbe is the node binding of the node-free codexdiscovery version
 // state machine: the single-slot stale-while-revalidate cache and the
 // missing-executable backoff gate.
-var codexProbe = codexdiscovery.NewCodexProbe(agentExecutable,
+var codexProbe = codexdiscovery.NewCodexProbe(func(name string) (string, error) { return agentPrograms.Lookup(name, localShell, bundledCodexCLI) },
 	codexdiscovery.WithProbeSWR(codexdiscovery.NewVersionSWR(
 		codexdiscovery.WithSWRRunner(func(ctx context.Context, exe string) ([]byte, error) {
 			run, cancel := context.WithTimeout(ctx, codexdiscovery.VersionSWRTimeout)

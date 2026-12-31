@@ -95,7 +95,7 @@ func TestResumeLauncherFromTheTranscriptsProfile(t *testing.T) {
 	if launcher, ran := n.resumeLauncher(record.View{}, inProfile, sendOpts{}); launcher != "claude" || !ran.launcherGuessed {
 		t.Errorf("no Claude launcher on the profile = %q guessed=%t, want plain claude marked as a guess", launcher, ran.launcherGuessed)
 	}
-	if got := n.claudeLauncherNames(); !slices.Equal(got, []string{"claude-other"}) {
+	if got := n.launcherConfig().ClaudeNames(n.cachedLaunchers(), shellLauncherNames()); !slices.Equal(got, []string{"claude-other"}) {
 		t.Errorf("Claude launchers here = %q, want only claude-other", got)
 	}
 }

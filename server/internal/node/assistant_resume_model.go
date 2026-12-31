@@ -5,6 +5,7 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 )
 
 // resumeModel is the --model a Claude Code conversation resumed in cwd through launcher with no configured model
@@ -27,7 +28,7 @@ func (n *Node) resumeModelOf(launcher, cwd, settings, configDir string) (string,
 		return "", false
 	}
 	if settings == "" {
-		settings = settingsArg(p.Args)
+		settings = launchers.SettingsArg(p.Args)
 	}
 	in := nodeassistant.NewResumeModelInput(
 		p.Agent, p.Args, p.Env, p.Shell, p.Unset,
@@ -35,6 +36,6 @@ func (n *Node) resumeModelOf(launcher, cwd, settings, configDir string) (string,
 		claudeManagedSettingsDirs, claudeManagedSettings,
 	)
 	return nodeassistant.ResolveResumeModel(in, func(path string) (map[string]any, error) {
-		return readLauncherSettings(path, cwd, n.home)
+		return launchers.ReadSettings(path, cwd, n.home)
 	})
 }

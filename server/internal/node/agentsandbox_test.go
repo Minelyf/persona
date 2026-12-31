@@ -22,6 +22,7 @@ import (
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
@@ -384,14 +385,14 @@ func TestLaunchExec(t *testing.T) {
 	writeFile(t, filepath.Join(dir, sandbox.AgentOnFile), "")
 	t.Chdir(home)
 	argv := []string{"claude", "--model", "m"}
-	exe, got, env, st := launchExec("claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, []string{"K=v"})
+	exe, got, env, st := launchers.NewCommand("claude").Exec(sandboxLauncher, "/opt/bin/claude", argv, []string{"K=v"})
 	if st.State != sandbox.AgentActive || exe != got[0] || !inSandbox(got) || got[3] != "/opt/bin/claude" || !slices.Equal(got[4:], argv[1:]) || !slices.Contains(env, sandbox.AgentEnv+"=1") {
 		t.Errorf("claude: %s %q %q %+v", exe, got, env, st)
 	}
-	if exe, got, _, st := launchExec("agy", managedLaunchOwnerFor("agy"), "/opt/bin/agy", []string{"agy"}, nil); exe != "/opt/bin/agy" || !slices.Equal(got, []string{"agy"}) || st.State != sandbox.AgentSkipped || st.Why == "" {
+	if exe, got, _, st := launchers.NewCommand("agy").Exec(sandboxLauncher, "/opt/bin/agy", []string{"agy"}, nil); exe != "/opt/bin/agy" || !slices.Equal(got, []string{"agy"}) || st.State != sandbox.AgentSkipped || st.Why == "" {
 		t.Errorf("agy: %s %q %+v", exe, got, st)
 	}
-	exe, got, _, st = launchExec("claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, []string{sandbox.AgentEnv + "=1"})
+	exe, got, _, st = launchers.NewCommand("claude").Exec(sandboxLauncher, "/opt/bin/claude", argv, []string{sandbox.AgentEnv + "=1"})
 	if exe != "/opt/bin/claude" || !slices.Equal(got, argv) || st.State != sandbox.AgentActive {
 		t.Errorf("inside the assistant's sandbox: %s %q %+v", exe, got, st)
 	}
@@ -547,7 +548,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	t.Setenv("PERSONA_AGENT_SANDBOX", "off")
 	argv := []string{"claude", "--model", "m"}
 	env := []string{"PATH=/usr/bin:/bin", "KEEP=1"}
-	exe, gotArgv, gotEnv, st, err := launchExecWithHook(context.Background(), "work", "claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, env)
+	exe, gotArgv, gotEnv, st, err := launchers.NewCommand("claude").ExecWithHook(context.Background(), "work", sandboxLauncher, "/opt/bin/claude", argv, env)
 	if err != nil || exe != "/opt/bin/claude" || !slices.Equal(gotArgv, argv) || !slices.Equal(gotEnv, env) || st.State != sandbox.AgentOff {
 		t.Fatalf("default off changed launch: exe=%q argv=%q env=%q st=%+v err=%v", exe, gotArgv, gotEnv, st, err)
 	}
@@ -561,7 +562,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	hookEnv := []string{"PATH=/usr/bin:/bin", "SECRET=x", launchhook.EnvVar + "=" + wrapHook}
-	exe, gotArgv, gotEnv, st, err = launchExecWithHook(context.Background(), "ext", "claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, hookEnv)
+	exe, gotArgv, gotEnv, st, err = launchers.NewCommand("claude").ExecWithHook(context.Background(), "ext", sandboxLauncher, "/opt/bin/claude", argv, hookEnv)
 	if err != nil || st.State != sandbox.AgentActive || exe != "/usr/bin/bwrap" || inSandbox(gotArgv) {
 		t.Fatalf("wrap failed or double-wrapped: exe=%q argv=%q st=%+v err=%v", exe, gotArgv, st, err)
 	}
@@ -574,7 +575,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	if _, _, _, _, err := codexstart.ExecWithHook(context.Background(), "/opt/bin/codex", []string{"codex", "--remote", "ws://127.0.0.1:1"}, hookEnv, nil, codexLoginShell(), codexBoundary{}); err == nil || !strings.Contains(err.Error(), "--remote") {
 		t.Fatalf("codex --remote must fail closed: %v", err)
 	}
-	if _, _, _, _, err := launchExecWithHook(context.Background(), "codex-gw", "codex", managedLaunchOwnerFor("codex"), "/opt/bin/codex", []string{"codex", "--remote", "ws://127.0.0.1:1"}, hookEnv); err == nil || !strings.Contains(err.Error(), "--remote") {
+	if _, _, _, _, err := launchers.NewCommand("codex").ExecWithHook(context.Background(), "codex-gw", sandboxLauncher, "/opt/bin/codex", []string{"codex", "--remote", "ws://127.0.0.1:1"}, hookEnv); err == nil || !strings.Contains(err.Error(), "--remote") {
 		t.Fatalf("managed launch --remote must fail closed: %v", err)
 	}
 	t.Setenv(launchhook.EnvVar, wrapHook)

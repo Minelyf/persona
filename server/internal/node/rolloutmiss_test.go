@@ -94,13 +94,13 @@ func TestRolloutPathHitCached(t *testing.T) {
 	if got := rolloutPath(codex, id); got != src {
 		t.Fatalf("first hit = %q, want %q", got, src)
 	}
-	if got := perID.Load(); got != 1 {
-		t.Fatalf("first hit used %d per-ID globs, want 1", got)
+	if got := perID.Load(); got != 0 {
+		t.Fatalf("first hit used %d per-ID globs, want 0 (served from full relist)", got)
 	}
 	if got := rolloutPath(codex, id); got != src {
 		t.Fatalf("cached hit = %q, want %q", got, src)
 	}
-	if got := perID.Load(); got != 1 {
+	if got := perID.Load(); got != 0 {
 		t.Fatalf("unchanged hit globbed again: %d per-ID globs", got)
 	}
 
@@ -108,7 +108,7 @@ func TestRolloutPathHitCached(t *testing.T) {
 	if got := rolloutPath(codex, id); got != src {
 		t.Fatalf("hit after another recent rollout = %q, want %q", got, src)
 	}
-	if got := perID.Load(); got != 1 {
+	if got := perID.Load(); got != 0 {
 		t.Fatalf("another thread's recent rollout invalidated the hit: %d per-ID globs", got)
 	}
 
@@ -123,13 +123,13 @@ func TestRolloutPathHitCached(t *testing.T) {
 	if got := rolloutPath(codex, id); got != dst {
 		t.Fatalf("archived hit = %q, want %q", got, dst)
 	}
-	if got := perID.Load(); got != 3 {
+	if got := perID.Load(); got != 2 {
 		t.Fatalf("archiving did not rescan sessions and archived_sessions: %d per-ID globs", got)
 	}
 	if got := rolloutPath(codex, id); got != dst {
 		t.Fatalf("cached archived hit = %q, want %q", got, dst)
 	}
-	if got := perID.Load(); got != 3 {
+	if got := perID.Load(); got != 2 {
 		t.Fatalf("unchanged archived hit globbed again: %d per-ID globs", got)
 	}
 	if err := os.Remove(dst); err != nil {
@@ -138,7 +138,7 @@ func TestRolloutPathHitCached(t *testing.T) {
 	if got := rolloutPath(codex, id); got != "" {
 		t.Fatalf("lookup after losing the cached path = %q, want missing", got)
 	}
-	if got := perID.Load(); got != 5 {
+	if got := perID.Load(); got != 4 {
 		t.Fatalf("a missing cached path did not force both fresh globs: %d per-ID globs", got)
 	}
 }
@@ -374,8 +374,7 @@ func TestRolloutPathMissesOutliveRelisting(t *testing.T) {
 		}
 	}
 	dirs := int64(len(codexhistory.MissDirs(codex, now, usagemeterlocal.CodexWindow)))
-	none := len(ids) - len(want)
-	list("first look", int64(2*none+len(want)), 0) // no rollout: sessions/, then archived_sessions/; compressed: sessions/
+	list("first look", 0, 0) // answered directly from the settled full relist
 	list("second look", 0, 0)
 	expireRollouts(codex, true)
 	list("after the older days were listed again", 0, 0)
@@ -444,6 +443,7 @@ func TestRolloutPathMovedDuringTheLook(t *testing.T) {
 	if err := os.Rename(src, dst); err != nil {
 		t.Fatal(err)
 	}
+	rollouts(codex) // unsettled archived_sessions keeps rolloutPath on its two per-ID globs
 	ageDirs(t, codex)
 	glob := rolloutGlob
 	t.Cleanup(func() { rolloutGlob = glob })

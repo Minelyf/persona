@@ -68,7 +68,7 @@ namespace, so the node-started bwrap pid is the agent's `PPID` and both remain v
 | Start | Started by | Code |
 | --- | --- | --- |
 | The assistant's Claude on the CLI with plain `claude` or a `~/.zshrc` launcher, guests included | the node | `assistantCLICommand`, `server/internal/node/assistant_start.go` |
-| A managed launcher, `personad launch <name>`: in herdr, for the assistant, and when the node checks a launcher | a pane's shell, or the node | `launchExec`, `server/internal/node/managed.go` |
+| A managed launcher, `personad launch <name>`: in herdr, for the assistant, and when the node checks a launcher | a pane's shell, or the node | `launchExec`, `server/internal/node/machineops/launchers/managed.go` |
 | A Codex started from the phone, `personad codex-start` | the pane's shell | `codexStartExec`, `server/internal/node/codex_start.go` |
 
 `personad launch` itself stays outside the sandbox: it reads `launch.key` and fetches the launcher's settings from the

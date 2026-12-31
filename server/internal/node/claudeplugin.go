@@ -75,7 +75,7 @@ var claudePluginDirs = func(home, data, env string, extra ...string) []string {
 
 // findClaudeCLI picks the newest CLI on PATH (agentExecutable) or the desktop app's copy.
 var findClaudeCLI = func(ctx context.Context) (claudeplugin.Claude, bool) {
-	return claude.FindClaudeCLI(ctx, claudeExecutable, userHome())
+	return claude.FindClaudeCLI(ctx, func() (string, error) { return agentPrograms.Lookup("claude", localShell, bundledCodexCLI) }, userHome())
 }
 
 // claudeDesktopCLIs are the desktop app's bundled CLIs, newest first; the glob/order core is in the sink.

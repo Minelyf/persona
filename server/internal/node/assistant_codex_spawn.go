@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -253,10 +254,12 @@ func (p codexSparePort) Lock(id string) func() { return p.n.assistantExec().Life
 type w123bCodexCommandDeps struct{ n *Node }
 
 func (d w123bCodexCommandDeps) BaseEnv() []string {
-	return withoutEnv(os.Environ(), []string{categoriesEnv, categoriesFileEnv})
+	return modelswitch.WithoutEnv(os.Environ(), []string{categoriesEnv, categoriesFileEnv})
 }
-func (d w123bCodexCommandDeps) ClearEnv(env, clear []string) []string { return withoutEnv(env, clear) }
-func (d w123bCodexCommandDeps) NodeDir() string                       { return d.n.dir }
+func (d w123bCodexCommandDeps) ClearEnv(env, clear []string) []string {
+	return modelswitch.WithoutEnv(env, clear)
+}
+func (d w123bCodexCommandDeps) NodeDir() string { return d.n.dir }
 func (d w123bCodexCommandDeps) LauncherForScript(name string) string {
 	return d.n.launcherForScript(name)
 }
@@ -267,12 +270,18 @@ func (d w123bCodexCommandDeps) CodexCatalog(l proto.ManagedLauncher) string {
 	catalog, _ := d.n.codexCatalogFor(l)
 	return catalog
 }
-func (d w123bCodexCommandDeps) ManagedEnv(l proto.ManagedLauncher) []string { return managedEnv(l) }
-func (d w123bCodexCommandDeps) LaunchArgv(provider proto.ManagedLauncher, args []string, model string, env []string, catalog string) []string {
-	return managedLaunchArgv("codex", args, provider.Args, provider.CodexProvider, model, env, catalog)
+func (d w123bCodexCommandDeps) ManagedEnv(l proto.ManagedLauncher) []string {
+	return launchers.ManagedEnv(l)
 }
-func (d w123bCodexCommandDeps) EnvClearFor(l proto.ManagedLauncher) []string { return envClearFor(l) }
-func (d w123bCodexCommandDeps) OtherSpelling(key string) []string            { return otherSpelling(key) }
+func (d w123bCodexCommandDeps) LaunchArgv(provider proto.ManagedLauncher, args []string, model string, env []string, catalog string) []string {
+	return launchers.ManagedLaunchArgv("codex", args, provider.Args, provider.CodexProvider, model, env, catalog)
+}
+func (d w123bCodexCommandDeps) EnvClearFor(l proto.ManagedLauncher) []string {
+	return modelswitch.EnvClearFor(l)
+}
+func (d w123bCodexCommandDeps) OtherSpelling(key string) []string {
+	return modelswitch.OtherSpelling(key)
+}
 func (d w123bCodexCommandDeps) ShellEnvCarriers(assignments []string) (args, env []string) {
 	return codexstart.ShellEnvCarriers(assignments)
 }

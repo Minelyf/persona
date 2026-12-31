@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/warmtest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -972,7 +973,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			if p == nil || p == first || first.Alive() || cacheBase(p) != "" || p.StartupCatalog() != "launch" {
 				t.Fatal("next message did not replace the tripped CLI with a direct one")
 			}
-			settings, err := readLauncherSettings(filepath.Join(f.n.dir, "launcher-settings", "assistant-compact-"+id+".json"), cwd, f.n.home)
+			settings, err := launchers.ReadSettings(filepath.Join(f.n.dir, "launcher-settings", "assistant-compact-"+id+".json"), cwd, f.n.home)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -173,8 +173,13 @@ describe("a brief item", () => {
         { criterion: "Screenshot attached", state: "pending" },
       ] } };
     try {
+      // Preload NeedsYouPart's lazy TaskDecision chunk so cold parallel CI transforms never exceed vi.waitFor's 1 s default.
+      await import("./TaskDecision");
       await act(async () => root.render(<NeedsYouBody item={{ kind: "task", key: "task:todo_v1", todo: task, status: "needs_you", asks: [], countsOpen: true }} />));
-      await vi.waitFor(() => expect(host.querySelector("[data-acceptance-footer]")).toBeTruthy());
+      await vi.waitFor(async () => {
+        await act(async () => { await Promise.resolve(); });
+        expect(host.querySelector("[data-acceptance-footer]")).toBeTruthy();
+      }, { timeout: 4000 });
       const footer = host.querySelector("[data-acceptance-footer]")!;
       expect(footer).toBeTruthy();
       expect([...footer.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["通过", "打回"]);
@@ -708,7 +713,10 @@ describe("NeedsYouBody open acceptance ask", () => {
     await act(async () => {
       root.render(<NeedsYouBody item={{ kind: "task", key: "task:trip", todo, status: "needs_you", asks: [], countsOpen: true }} />);
     });
-    await vi.waitFor(() => expect(host.querySelector("a")?.href).toBe(link));
+    await vi.waitFor(async () => {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.querySelector("a")?.href).toBe(link);
+    }, { timeout: 4000 });
     expect(host.textContent).toContain(summary);
     expect(host.querySelector("a")?.textContent).toBe("PR #7");
     draw(item(body({ accept: [{ id: todo.id, title: todo.title, detail: summary, evidence_link: link, asked_at: ASKED }] })));

@@ -264,7 +264,7 @@ func scanRolloutsSnapshot(home string, pass *rolloutRound, indexRun *codexhome.S
 		func() { look = newMissLookIn(home, nil, false) }, // before listing: a rollout written meanwhile moves a directory past this stamp
 		func(all []string, olderDirs map[string]bool) {
 			c.olderStaleZst.Prune(olderDirs)
-			c.lookups.Relist(all, look.at, look.stamp, look.settled(), rolloutID)
+			c.lookups.Relist(all, look.at, codexhistory.UnchangedStamp(look.stamp, dirStampsIn(look.dirs, nil)), look.settled(), rolloutID)
 		},
 	)
 	out := make([]codexRollout, 0, len(index.Rollouts))
@@ -431,10 +431,10 @@ func rolloutPathIn(home, id string, pass *rolloutRound) string {
 	if c == nil {
 		return ""
 	}
-	hit, hitOK, missStamp, missOK := c.lookups.Lookup(id, look.at)
+	cached := c.lookups.Lookup(id, look.at)
 	c.unlock()
 	return codexhistory.ResolvePath(
-		home, id, look.stamp, hit, hitOK, missStamp, missOK,
+		home, id, look.stamp, cached,
 		func() bool { return pass.homeUnavailable(home) || pass.refreshingRollouts(home) },
 		func(dirs []string, usePass bool) []int64 {
 			if usePass {

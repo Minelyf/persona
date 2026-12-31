@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -16,40 +17,40 @@ import (
 func spaceLaunchSettings(n *Node) localws.SpaceLaunchSettings {
 	return localws.NewSpaceLaunchSettings(
 		func(path string) ([]byte, error) {
-			current, err := readSettingsFile(path)
+			current, err := launchers.ReadSettingsFile(path)
 			if err != nil {
 				return nil, err
 			}
 			return json.Marshal(current)
 		},
 		func(dir, name string, data []byte) (string, error) {
-			return writeSettings(dir, name, data)
+			return launchers.WriteSettings(dir, name, data)
 		},
 		func(arg, cwd, home string) ([]byte, error) {
-			current, err := readLauncherSettings(arg, cwd, home)
+			current, err := launchers.ReadSettings(arg, cwd, home)
 			if err != nil {
 				return nil, err
 			}
 			return json.Marshal(current)
 		},
 		func(ctx context.Context, launcher string) string {
-			return n.launcherOwnSettings(ctx, launcher)
+			return n.launcherConfig(ctx).LauncherOwnSettings(ctx, launcher)
 		},
 		func(launcher string) (proto.ManagedLauncher, bool) {
 			return n.managed.Launcher(launcher)
 		},
 		func(launcher string, launcherInfo proto.ManagedLauncher, ours string) (string, error) {
-			return n.mergeManagedSettings(launcher, launcherInfo, ours)
+			return n.launcherConfig().MergeManagedSettings(launcher, launcherInfo, ours)
 		},
 		func(name string) bool {
-			return n.localLauncher(name)
+			return n.launcherConfig().LocalLauncher(name)
 		},
 		func(ctx context.Context, launcher string) (string, error) {
-			probe, err := n.launcherProbe(ctx, launcher)
+			probe, err := n.launcherConfig().Probe(ctx, launcher)
 			if err != nil {
 				return "", err
 			}
-			return settingsArg(probe.Args), nil
+			return launchers.SettingsArg(probe.Args), nil
 		},
 	)
 }

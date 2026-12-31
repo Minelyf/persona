@@ -210,7 +210,7 @@ func (n *Node) launcherRuntime(ctx context.Context, launcher string) (string, er
 	if !shellcmd.NameRe.MatchString(launcher) {
 		return "", fmt.Errorf("invalid launcher %q", launcher)
 	}
-	if err := n.ensureManaged(ctx, launcher); err != nil {
+	if err := n.managed.Ensure(ctx, launcher, n); err != nil {
 		return "", err
 	}
 	if !n.knownLauncher(ctx, launcher) {

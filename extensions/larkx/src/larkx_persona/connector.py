@@ -7665,8 +7665,15 @@ def _thread_media(msg_id, media):
 
 
 def _archive_message(m):
+    text = m["text"]
+    if m["type"] in ("POST", "CARD", "MERGE_FORWARD"):
+        if m.get("deleted") or m.get("recalled"):
+            return {"id": m["id"], "position": str(m["position"]), "type": m["type"], "text": "",
+                    "at": rfc3339(m["at"])}
+        if m["type"] == "POST":
+            text = m.get("markdown") or text
     out = {"id": m["id"], "position": str(m["position"]), "sender_id": m["sender"], "sender_name": m["sender_name"],
-           "type": m["type"], "text": m["text"], "at": rfc3339(m["at"])}
+           "type": m["type"], "text": text, "at": rfc3339(m["at"])}
     if m.get("sender_type") in ("user", "bot", "agent"):
         out["sender_type"] = m["sender_type"]
     if m["mine"]:

@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.34.0 - 2026-12-31
+
+- Keep post links, quotes, code blocks and visible card fields and actions in archived messages. Expand embedded merged forwards in time order, with limits of four levels, 200 messages and 20,000 characters. Skip removed and hidden children and omit anonymous sender names.
+
 ## 0.33.1 - 2026-12-31
 
 - Switch the local SQLite cache to WAL mode with `busy_timeout=5000` and `synchronous=NORMAL`, so long-connection reads, history/feed catch-up writes and concurrent inbox queries no longer fail with `database is locked`. `secure_delete=ON` stays enabled; pruning runs `VACUUM` followed by `wal_checkpoint(TRUNCATE)`, and closing checkpoints the WAL, so deleted message plaintext is removed from both the main database and the `-wal` sidecar.

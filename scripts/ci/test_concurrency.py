@@ -421,8 +421,8 @@ class ConcurrencyTests(unittest.TestCase):
                 calls,
                 [
                     'npm run prebuild',
-                    'node scripts/heap.mjs vite build',
-                    'node scripts/build-subapps.mjs',
+                    'npm exec -c node scripts/heap.mjs vite build',
+                    'npm exec -c node scripts/build-subapps.mjs',
                 ],
             )
 
@@ -443,8 +443,8 @@ class ConcurrencyTests(unittest.TestCase):
                 [
                     'npm --prefix web ci --no-audit --no-fund',
                     'npm run prebuild',
-                    'node scripts/heap.mjs vite build',
-                    'node scripts/build-subapps.mjs',
+                    'npm exec -c node scripts/heap.mjs vite build',
+                    'npm exec -c node scripts/build-subapps.mjs',
                 ],
             )
 
@@ -457,9 +457,9 @@ class ConcurrencyTests(unittest.TestCase):
             (root / 'web/dist/pake/client.wasm').write_bytes(b'wasm')
             (root / 'web/dist/assets/main-abc.js').write_text('main')
             fake_exe.write(
-                root / 'bin/node',
+                root / 'bin/npm',
                 '#!/usr/bin/env bash\n'
-                'printf \'node %s\\n\' "$*" >> "$MOCK_LOG"\n'
+                'printf \'npm %s\\n\' "$*" >> "$MOCK_LOG"\n'
                 'if [[ "$*" == *"vite build"* ]]; then\n'
                 '  echo "error during build:"\n'
                 '  echo "the ja first screen is over its budget of 480000 B (ja 480100 B; over by 100 B)"\n'

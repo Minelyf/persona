@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useRef, useState } from "react";
 import { itemRoute, itemKey, sameItem, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
-import { handOffToMain, getInbox, loadRoutedItem, suggestionAct } from "../../lib/inbox-more";
+import { handOffToMain, getInbox, loadRoutedItem, suggestionAct, useStaleTargetReviewed } from "../../lib/inbox-more";
 import { chainTime, suggestionButtons } from "../../lib/inbox-events";
 import { handoffCardBody, handoffCardState, wrapUpWait, type HandoffCardBody, type HandoffCardState } from "../../lib/handoff-card";
 import { later, useFeed, type FeedItem } from "../../lib/feed";
@@ -75,8 +75,11 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
     : undefined;
   const live = st?.state === "live" && !!item;
   const reply = card?.kind === "reply";
-  const targetStale = Boolean((live || st?.state === "failed") && reply && item?.suggestion?.target_stale &&
+  const rawTargetStale = Boolean((live || st?.state === "failed") && reply && item?.suggestion?.target_stale &&
     item.suggestion.version === card?.version && item.suggestion.conversation?.session_id === feed.conversation);
+  const reviewedToken = useStaleTargetReviewed(item, item?.suggestion?.target_token);
+  const reviewedStale = Boolean(rawTargetStale && live && reviewedToken);
+  const targetStale = rawTargetStale && !reviewedStale;
   const retryable = Boolean(!targetStale && st?.state === "failed" && st.retryable && reply && item);
   const lockedAttempt = Boolean((st?.state === "sending" || st?.state === "uncertain") && reply && item);
   const showSenderPicker = Boolean(
@@ -128,7 +131,9 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
     if (!item || (reply && (!sender.canSend || toneAdapt.converting))) return;
     const body = reply && draft !== card.text ? draft : undefined;
     const sel = reply ? sender.effectiveSelected : undefined;
-    if (sel || showSenderPicker) await suggestionAct(item, "confirm", body, undefined, card.version, sel, onSendError);
+    const ackTarget = reviewedStale ? item.suggestion?.target_token : undefined;
+    if (ackTarget) await suggestionAct(item, "confirm", body, undefined, card.version, sel, onSendError, undefined, ackTarget);
+    else if (sel || showSenderPicker) await suggestionAct(item, "confirm", body, undefined, card.version, sel, onSendError);
     else await suggestionAct(item, "confirm", body);
   };
   const retry = async () => {
@@ -241,10 +246,11 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
           <Button className="min-h-11 self-start" onClick={() => navigate(itemRoute(item))} testId="handoff-card-review">{t("assistant-handoffcard.open_in_inbox")}</Button>
         </>
       )}
+      {reviewedStale && <p role="status" className="text-sm text-ink-2">{t("inbox-inboxevent.send_anyway_hint")}</p>}
       {live && !targetStale && (
         <div className="flex items-center gap-2">
           <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 max-sm:flex-1 sm:ml-auto" testId="handoff-card-confirm">
-            {suggestionButtons({ version: card.version, kind: card.kind, text: card.text }).confirm}
+            {reviewedStale ? t("inbox-inboxevent.send_anyway") : suggestionButtons({ version: card.version, kind: card.kind, text: card.text }).confirm}
           </Button>
           {/* Later is in ⋯, as on a decision and a draft (#23314), where the hub offers it (#24222) */}
           {offersLater && <IconButton icon="more" label={t("assistant-task-actions.more_actions")} onClick={menu.open} active={Boolean(menu.anchor)} disabled={sending} size={44} />}

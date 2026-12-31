@@ -605,6 +605,33 @@ func applyLarkEventWorkdir(cmd *exec.Cmd) {
 	cmd.Env = append(cmd.Env, "HOME=/proc/self/cwd")
 }
 
+// Keep the read ends independent of Cmd.Wait. The CLI can exit while the
+// consumer is still parsing an earlier line, leaving its final event unread.
+func startEventConsumer(cmd *exec.Cmd) (stdout, stderr *os.File, stdin io.WriteCloser, err error) {
+	stdout, out, err := os.Pipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer out.Close()
+	stderr, diag, err := os.Pipe()
+	if err != nil {
+		stdout.Close()
+		return nil, nil, nil, err
+	}
+	defer diag.Close()
+	cmd.Stdout, cmd.Stderr = out, diag
+	stdin, err = cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		stdout.Close()
+		stderr.Close()
+		return nil, nil, nil, err
+	}
+	return stdout, stderr, stdin, nil
+}
+
 func (b *feishuBot) runEventConsumerOnce(ctx context.Context, eventKey string) (notSubscribed bool) {
 	bin := resolveLarkCliBin()
 	profile := b.cfg.LarkProfile
@@ -618,27 +645,14 @@ func (b *feishuBot) runEventConsumerOnce(ctx context.Context, eventKey string) (
 	applyLarkEventWorkdir(cmd)
 	cmd.SysProcAttr = eventConsumerAttrs()
 
-	stdout, err := cmd.StdoutPipe()
+	stdout, stderr, stdin, err := startEventConsumer(cmd)
 	if err != nil {
 		b.setConsumerError(eventKey)
 		return false
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		b.setConsumerError(eventKey)
-		return false
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		b.setConsumerError(eventKey)
-		return false
-	}
+	defer stdout.Close()
+	defer stderr.Close()
 	defer stdin.Close()
-
-	if err := cmd.Start(); err != nil {
-		b.setConsumerError(eventKey)
-		return false
-	}
 
 	b.mu.Lock()
 	if b.stopped {
@@ -734,7 +748,14 @@ func (b *feishuBot) runEventConsumerOnce(ctx context.Context, eventKey string) (
 	}()
 
 	waitErr := cmd.Wait()
+	// A descendant may have inherited a writer. Bound the wait for EOF
+	// without closing a pipe as soon as the original process exits.
+	drain := time.AfterFunc(2*time.Second, func() {
+		stdout.Close()
+		stderr.Close()
+	})
 	wg.Wait()
+	drain.Stop()
 
 	b.mu.Lock()
 	if b.procs[eventKey] == cmd {

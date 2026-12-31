@@ -5,6 +5,8 @@
   "review_new_messages": "Review new messages",
   "redraft": "Redraft",
   "dismiss_draft": "Ignore draft",
+  "send_anyway": "Send anyway",
+  "send_anyway_hint": "Only send if you've checked the latest messages. If another message arrives first, sending will stop again.",
   "redraft_ask": "Read the latest messages in this Inbox conversation and draft a fresh reply based on them. Save it as a suggestion for me to review.",
   "redraft_failed": "Couldn't request a new draft ({error})",
   "preparing": "AI is preparing a suggestion",

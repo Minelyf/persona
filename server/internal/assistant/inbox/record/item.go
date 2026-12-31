@@ -379,6 +379,11 @@ func (it *InboxItem) Listed() InboxItem {
 	if g := CurrentSuggestion(it); g != nil {
 		g := *g
 		g.TargetStale = !g.Handback && it.Mail == nil && g.MailTarget == nil && ReplySuggestionTargetChanged(it, &g)
+		if g.TargetStale {
+			g.TargetToken = ReplyTargetToken(it)
+		} else {
+			g.TargetToken = ""
+		}
 		g.Cwd = ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
 		g.Owner, g.SourceOf, g.ReplyInstruction, g.ToneCard, g.DraftSeq, g.DraftSeqKnown = nil, "", "", proto.ToneCardRef{}, 0, false

@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
@@ -49,10 +47,7 @@ func suggestionSendOnly(ctx context.Context) bool {
 // send. The ledger checks and stores; what it cannot know (a judgement of the final text, the chosen sender's words,
 // what else went out to the chat) is found out here, between its steps.
 func (s *Service) confirmSuggestionReply(ctx context.Context, id string, answer ledger.Response, in suggestionReq, judged *record.InboxReplyPolicySnapshot, judgeErr error) (record.InboxItem, bool, error) {
-	clientID := strings.ToLower(strings.TrimSpace(in.ClientID))
-	if !validClientID(clientID) { // the same suggestion confirmed again is the same send
-		clientID = namedClientID(fmt.Sprintf("suggestion\n%s\n%d", id, in.Version))
-	}
+	clientID := inboxcontext.SuggestionConfirmClientID(in.ClientID, id, in.Version, in.AcknowledgeTarget, validClientID, namedClientID)
 	approved := in.SelectedSender
 	existing := inboxSelectedSenderFromCtx(ctx)
 	if approved == "" && existing != nil {

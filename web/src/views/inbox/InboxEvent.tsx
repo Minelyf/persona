@@ -8,7 +8,7 @@ import {
   canRetryHandling, type AgentConfirmOptions, type ChainEntry, type ChainTap, type InboxSuggestion, type InboxSuggestionLink,
 } from "../../lib/inbox-events";
 import { isDone, itemKey, itemRoute, reloadInbox, sameItem, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
-import { getInbox, handOffToMain, itemPath, itemRequest, replaceItem, suggestionAct } from "../../lib/inbox-more";
+import { getInbox, handOffToMain, itemPath, itemRequest, markStaleTargetReviewed, replaceItem, suggestionAct, useStaleTargetReviewed } from "../../lib/inbox-more";
 import { conversationRoute } from "../../lib/conversation-page";
 import { api, ApiError, errorText } from "../../lib/api";
 import { markdownBody, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
@@ -781,14 +781,27 @@ function AgentSuggestionBadges({ continueMode, readonly, tier, model }: { contin
   );
 }
 
-function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) {
+function TextSuggestion({ item, suggestion: s, onSource: openSource }: SuggestionCardProps) {
   const busy = useInbox((st) => st.sending.includes(itemKey(item)));
   const uncertain = useInbox((st) => st.uncertainReplies[uncertainReplyKey(item, s.version)]);
-  const attempt = s.kind === "reply" ? uncertain ?? item.suggestion_attempts?.find((a) => a.version === s.version) : undefined;
+  const rawAttempt = s.kind === "reply" ? uncertain ?? item.suggestion_attempts?.find((a) => a.version === s.version) : undefined;
   const readOnly = useItemReadOnly(item);
   const replyReadOnly = s.kind === "reply" && readOnly;
-  const targetStale = s.kind === "reply" && s.target_stale === true;
+  const rawTargetStale = s.kind === "reply" && s.target_stale === true;
   const isReplySuggestion = s.kind === "reply" && !s.handback && !(s.changes?.length) && !replyReadOnly;
+  const reviewedToken = useStaleTargetReviewed(item, s.target_token);
+  const reviewedStale = Boolean(
+    rawTargetStale && !replyReadOnly && reviewedToken &&
+    (!rawAttempt || (rawAttempt.status === "failed" && rawAttempt.code === "reply_target_changed")),
+  );
+  const targetStale = rawTargetStale && !reviewedStale;
+  const attempt = reviewedStale && rawAttempt?.status === "failed" && rawAttempt.code === "reply_target_changed" ? undefined : rawAttempt;
+  const onSource = openSource
+    ? (at: SourceAt) => {
+        if (rawTargetStale && s.target_token) markStaleTargetReviewed(item, s.target_token);
+        openSource(at);
+      }
+    : undefined;
   const retryableAttempt = Boolean(
     attempt && !replyReadOnly && attempt.status === "failed" && attempt.retryable && !isDone(item) && item.suggestion?.version === s.version,
   );
@@ -829,8 +842,10 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
   const effectiveReadonly = !effectiveContinue && agentReadonly;
   const effectiveTier = !effectiveContinue ? s.tier?.trim() : undefined;
   const effectiveModel = !effectiveContinue ? s.model?.trim() : undefined;
-  const b = suggestionButtons(s);
-  const confirmLabel = isAgentSuggestion && proposedContinue && startNew ? t("lib-inbox-events.start") : b.confirm;
+  const b = suggestionButtons(reviewedStale ? { ...s, actions: undefined } : s);
+  const confirmLabel = isAgentSuggestion && proposedContinue && startNew
+    ? t("lib-inbox-events.start")
+    : reviewedStale ? t("inbox-inboxevent.send_anyway") : b.confirm;
   const buildAgentConfirmOptions = (): AgentConfirmOptions | undefined => {
     if (!isAgentSuggestion) return undefined;
     const opts: AgentConfirmOptions = {};
@@ -872,6 +887,10 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
     if ((replyReadOnly && action !== "reject") || busy || inFlightRef.current) return;
     if (action === "instruct" && !body?.trim()) return;
     if (action === "confirm" && (targetStale || (isReplySuggestion && (!sender.canSend || tone.converting)))) return;
+    const acknowledgeTarget = action === "confirm" && reviewedStale ? s.target_token : undefined;
+    const confirmBody = action === "confirm" && reviewedStale && body === undefined && rawAttempt?.text && rawAttempt.text !== s.text
+      ? rawAttempt.text
+      : body;
     inFlightRef.current = true;
     setActing(action);
     try {
@@ -879,7 +898,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
         ? await suggestionAct(
           item,
           action,
-          body,
+          confirmBody,
           undefined,
           s.version,
           sender.effectiveSelected,
@@ -888,6 +907,8 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
                 if (isSenderInvalidationCode(code)) invalidateInboxSenders(item.id, item.manager);
               }
             : undefined,
+          undefined,
+          acknowledgeTarget,
         )
         : await suggestionAct(item, action, body, undefined, s.version, undefined, undefined, action === "confirm" ? buildAgentConfirmOptions() : undefined);
       if (ok && mountedRef.current) {
@@ -936,7 +957,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
       </section>
     );
   }
-  const draft = attempt?.text ?? s.text;
+  const draft = rawAttempt?.text ?? s.text;
   const latestMessage = targetStale
     ? item.chain?.findLast((entry) => entry.kind === "received" && entry.link?.type === "source")?.link
     : undefined;
@@ -962,6 +983,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
         </p>
       )}
       {targetStale && <p role="status" className="mt-2 text-meta text-ink-2">{t("inbox-inboxevent.reply_target_changed")}</p>}
+      {reviewedStale && <p role="status" className="mt-2 text-meta text-ink-2">{t("inbox-inboxevent.send_anyway_hint")}</p>}
       {editing ? (
         <div className="mt-2 flex flex-col gap-2">
           <ReplyDraftEditor

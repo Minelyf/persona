@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
@@ -146,4 +148,40 @@ func (g *ReplyGuard) WriteStale(w http.ResponseWriter, err error) bool {
 	apierr.WriteBody(w, http.StatusConflict, map[string]any{"code": "suggestion_stale",
 		"error": i18n.T(i18n.OfWriter(w), "assistant-inbox.suggestion_stale"), "retryable": false, "delivered": "none"})
 	return true
+}
+
+// ValidateSuggestionActionFields enforces full-device and confirm-only constraints for selected_sender and
+// acknowledge_target on POST /api/v1/inbox/{id}/suggestion.
+func ValidateSuggestionActionFields(action, confirmAction, rawAck string, hasSelectedSender bool, full bool, validSender func() bool, errAnswerOnly, errInvalidSender, errStale error) (string, error) {
+	if hasSelectedSender {
+		if !full {
+			return "", errAnswerOnly
+		}
+		if action != confirmAction || !validSender() {
+			return "", errInvalidSender
+		}
+	}
+	ack := strings.TrimSpace(rawAck)
+	if ack != "" {
+		if !full {
+			return "", errAnswerOnly
+		}
+		if action != confirmAction {
+			return "", errStale
+		}
+	}
+	return ack, nil
+}
+
+// SuggestionConfirmClientID normalizes clientID or derives a deterministic fallback bound to id, version, and any
+// acknowledged reply target token.
+func SuggestionConfirmClientID(rawClientID, id string, version int, rawAck string, valid func(string) bool, named func(string) string) string {
+	clientID := strings.ToLower(strings.TrimSpace(rawClientID))
+	if valid(clientID) {
+		return clientID
+	}
+	if ack := strings.TrimSpace(rawAck); ack != "" {
+		return named(fmt.Sprintf("suggestion\n%s\n%d\n%s", id, version, ack))
+	}
+	return named(fmt.Sprintf("suggestion\n%s\n%d", id, version))
 }

@@ -66,6 +66,7 @@ func SameReplySuggestion(a, b *InboxSuggestion, ignoreDraftingProvenance bool) b
 	x.Links, y.Links = nil, nil
 	x.ReplyPolicy, y.ReplyPolicy = nil, nil
 	x.LintReport, y.LintReport, x.TelemetryLintReport, y.TelemetryLintReport, x.ComposeAnnotated, y.ComposeAnnotated = nil, nil, nil, nil, false, false
+	x.TargetStale, y.TargetStale, x.TargetToken, y.TargetToken = false, false, "", ""
 	x.Version, y.Version, x.At, y.At, x.ToneCard, x.DraftSeq, y.DraftSeq, x.DraftSeqKnown, y.DraftSeqKnown = 0, 0, time.Time{}, time.Time{}, y.ToneCard, 0, 0, false, false // the card and watermark are no part of the reply
 	return reflect.DeepEqual(x, y)
 }

@@ -8,7 +8,7 @@
     },
     "target": {
       "title": "归档目标",
-      "description": "设置本地目录或可信的上传命令。"
+      "description": "可填本地目录、hook:// 上传命令或 s3://、tos:// 桶目录。使用桶时，请在高级设置中指定上传工具。"
     },
     "chat_ids": {
       "title": "允许归档的群聊",
@@ -37,6 +37,10 @@
     "larkx_db_path": {
       "title": "larkx 缓存路径",
       "description": "本地 larkx 缓存数据库的路径。"
+    },
+    "bucket_uploader": {
+      "title": "桶上传工具",
+      "description": "填写可信工具的路径，或使用含 {src} 和 {dst} 的命令。{src} 是脱敏后的目录，{dst} 是带归档编号的桶目录。凭据请在工具中配置。"
     }
   }
 }

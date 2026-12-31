@@ -8,7 +8,7 @@
     },
     "target": {
       "title": "Archive destination",
-      "description": "Set a local directory or a trusted upload command."
+      "description": "Set a local directory, hook:// command or s3:// or tos:// bucket directory. For a bucket, configure the uploader in Advanced."
     },
     "chat_ids": {
       "title": "Allowed group chats",
@@ -37,6 +37,10 @@
     "larkx_db_path": {
       "title": "larkx cache path",
       "description": "Local path to the larkx cache database."
+    },
+    "bucket_uploader": {
+      "title": "Bucket uploader",
+      "description": "Enter a trusted executable path or a command with {src} for the sanitized folder and {dst} for the bucket directory and bundle key. Keep credentials in the uploader."
     }
   }
 }

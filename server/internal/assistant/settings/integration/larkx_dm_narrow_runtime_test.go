@@ -25,7 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func startNarrowDMTestBus(t *testing.T, hub *visitorHub, store *platformtest.MemStore, onDevice func(method string, params map[string]any) (any, bool, error)) (*assistant.Service, *rpc.Peer) {
+func startNarrowDMTestBus(t *testing.T, hub *visitorHub, store assistant.Store, ext assistant.ExtensionTools, onDevice func(method string, params map[string]any) (any, bool, error)) (*assistant.Service, *rpc.Peer) {
 	t.Helper()
 	ready := make(chan *rpc.Peer, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -75,6 +75,9 @@ func startNarrowDMTestBus(t *testing.T, hub *visitorHub, store *platformtest.Mem
 		Modules: []modapi.Module{},
 		Logf:    safeBatchLogf(t),
 	})
+	if ext != nil {
+		svc.SetExtensions(ext)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan struct{})
 	go func() {
@@ -87,6 +90,10 @@ func startNarrowDMTestBus(t *testing.T, hub *visitorHub, store *platformtest.Mem
 		<-served
 		svc.Close()
 	})
+	// The peer is published before the hello response. Direct MCP calls after a restart need the client connected too.
+	up, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	must(t, bh.WaitConnected(up))
 	return svc, <-ready
 }
 
@@ -132,7 +139,7 @@ func TestLarkxDMNarrowGuestAdoptsRuntimeSessionIDAndEnforcesAllowlist(t *testing
 				return nil, false, nil
 			}
 		}
-		_, peer := startNarrowDMTestBus(t, hub, store, onDevice)
+		_, peer := startNarrowDMTestBus(t, hub, store, nil, onDevice)
 		hub.app(assistant.AppChannels, assistant.ChannelsSend, func(params json.RawMessage) (any, error) {
 			var m map[string]any
 			if err := json.Unmarshal(params, &m); err != nil {
@@ -202,7 +209,7 @@ func TestLarkxDMNarrowGuestAdoptsRuntimeSessionIDAndEnforcesAllowlist(t *testing
 
 		// Restart onto a fresh Service with the same durable store BEFORE MCP callbacks arrive, proving
 		// larkxComponent binds lazily on mcp.tools/mcp.call and KnowsSession resolves runtime<-placeholder.
-		svc, peer := startNarrowDMTestBus(t, hub, store, onDevice)
+		svc, peer := startNarrowDMTestBus(t, hub, store, nil, onDevice)
 
 		// MCP tool discovery for both placeholderID (what node guestMCPSessionID sends) and runtimeSID
 		// exposes strictly the GuestTools allowlist — never empty and never owner/write tools.
@@ -354,7 +361,7 @@ func TestLarkxDMNarrowGuestAdoptsRuntimeSessionIDAndEnforcesAllowlist(t *testing
 
 		var mu sync.Mutex
 		placeholderID := ""
-		_, peer := startNarrowDMTestBus(t, hub, store, func(method string, p map[string]any) (any, bool, error) {
+		_, peer := startNarrowDMTestBus(t, hub, store, nil, func(method string, p map[string]any) (any, bool, error) {
 			switch method {
 			case assistant.DeviceAssistantGuestPrepare:
 				return map[string]any{"cwd": "/home/u/.persona/guest"}, true, nil

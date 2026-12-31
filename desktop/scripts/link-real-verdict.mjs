@@ -48,11 +48,14 @@ export const SCENARIOS = Object.freeze([
 /**
  * A fresh environment for Electron and, through link.ts, the real CLI. Nothing of the caller's environment passes
  * except the display the caller chose; PERSONA_* and ELECTRON_* never pass, and PATH puts the systemctl double first.
+ * With a Wayland display, the runtime directory passes too: libwayland resolves a relative socket name against it.
+ * It passes only beside WAYLAND_DISPLAY and only as a normalized absolute path; the other XDG directories stay in the run.
  */
-export function linkRealEnvironment({ run, runID, goDigest, display, xauthority, waylandDisplay } = {}) {
+export function linkRealEnvironment({ run, runID, goDigest, display, xauthority, waylandDisplay, xdgRuntimeDir } = {}) {
   if (typeof run !== "string" || !posix.isAbsolute(run) || posix.normalize(run) !== run) throw new Error("the run root must be a normalized absolute path");
   if (typeof runID !== "string" || !runID) throw new Error("a run ID is required");
   if (typeof goDigest !== "string" || !/^[a-f0-9]{64}$/.test(goDigest)) throw new Error("the Go toolchain digest is required");
+  const runtime = waylandDisplay ? waylandRuntimeDir(waylandDisplay, xdgRuntimeDir) : undefined;
   const home = posix.join(run, "home");
   return {
     HOME: home,
@@ -70,7 +73,17 @@ export function linkRealEnvironment({ run, runID, goDigest, display, xauthority,
     ...(display ? { DISPLAY: display } : {}),
     ...(xauthority ? { XAUTHORITY: xauthority } : {}),
     ...(waylandDisplay ? { WAYLAND_DISPLAY: waylandDisplay } : {}),
+    ...(runtime ? { XDG_RUNTIME_DIR: runtime } : {}),
   };
+}
+
+/** The runtime directory a Wayland display needs: none for an absolute socket path, else a normalized absolute one. */
+export function waylandRuntimeDir(waylandDisplay, xdgRuntimeDir) {
+  if (posix.isAbsolute(waylandDisplay)) return undefined;
+  if (typeof xdgRuntimeDir !== "string" || !posix.isAbsolute(xdgRuntimeDir) || posix.normalize(xdgRuntimeDir) !== xdgRuntimeDir || xdgRuntimeDir === "/") {
+    throw new Error("WAYLAND_DISPLAY names a socket relative to XDG_RUNTIME_DIR, which is unset or not a normalized absolute path; set it or use an X display (xvfb-run -a)");
+  }
+  return xdgRuntimeDir;
 }
 
 /** The build settings `go version -m` reports: toolchain, VCS revision and whether the tree was modified. */

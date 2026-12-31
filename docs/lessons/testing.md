@@ -1934,3 +1934,11 @@ each record once: a second pass reads an earlier `<run>/home/…` as the new pat
 At a load average of about 500 on 96 cores, it was stopped before its first scan, so `git rev-parse` reported "owned
 process group was not observed empty" with no remaining PIDs. Give captured commands a generous `closeGrace`. An empty
 group answers at once, so normal runs are not slowed. A failure with no `remaining` list is the observer, not a leak.
+
+## The real-Link check's expectations come from the host (2026-12-31, #51565)
+
+`persona-link status` asks `systemctl` only where `/run/systemd/system` exists, so a host without systemd sends the
+double no call. Derive expected calls from that fact; never fix a count. To test the branch here,
+`xvfb-run -a bwrap --dev-bind / / --tmpfs /run/systemd -- node desktop/scripts/link-real-smoke.mjs` hides systemd.
+On a loaded computer `git status` of the whole tree outlasted 60 s and was stopped, so give captured commands room.
+A relative `WAYLAND_DISPLAY` names a socket in `XDG_RUNTIME_DIR`: an isolated environment that keeps one must keep both.

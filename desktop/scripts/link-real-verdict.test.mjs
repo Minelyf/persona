@@ -3,7 +3,7 @@ import test from "node:test";
 import { digest } from "./link-real-common.mjs";
 import {
   INVALID_PAIR_INPUT, INVALID_PAIR_STDIN, RECEIPT_EXECUTABLE, RECEIPT_HOME, SCENARIOS, SETUP_BRIDGE,
-  boundaryVerdict, digestKey, linkRealEnvironment, overallVerdict, parseBuildInfo, sandboxVerdict, scenarioVerdicts,
+  boundaryVerdict, digestKey, linkRealEnvironment, overallVerdict, parseBuildInfo, sandboxVerdict, scenarioVerdicts, waylandRuntimeDir,
 } from "./link-real-verdict.mjs";
 
 const RUN = "/tmp/persona-link-real-test";
@@ -74,6 +74,22 @@ test("the isolated environment passes nothing of the caller's environment but th
   assert.throws(() => linkRealEnvironment({ run: "relative", runID: "run", goDigest: GO }), /absolute/);
   assert.throws(() => linkRealEnvironment({ run: `${RUN}/../x`, runID: "run", goDigest: GO }), /normalized/);
   assert.throws(() => linkRealEnvironment({ run: RUN, runID: "run", goDigest: "nope" }), /Go toolchain/);
+});
+
+test("a Wayland display brings its runtime directory, and only then", () => {
+  const base = { run: RUN, runID: "run", goDigest: GO };
+  const wayland = linkRealEnvironment({ ...base, waylandDisplay: "wayland-0", xdgRuntimeDir: "/run/user/1000" });
+  assert.equal(wayland.WAYLAND_DISPLAY, "wayland-0");
+  assert.equal(wayland.XDG_RUNTIME_DIR, "/run/user/1000");
+  for (const name of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) assert.ok(wayland[name].startsWith(`${RUN}/`));
+  // X only: the runtime directory stays out, even when the caller has one.
+  assert.equal("XDG_RUNTIME_DIR" in linkRealEnvironment({ ...base, display: ":99", xdgRuntimeDir: "/run/user/1000" }), false);
+  // An absolute socket path needs no runtime directory.
+  assert.equal("XDG_RUNTIME_DIR" in linkRealEnvironment({ ...base, waylandDisplay: "/run/user/1000/wayland-0" }), false);
+  for (const xdgRuntimeDir of [undefined, "", "relative", "/run/user/1000/../0", "/"]) {
+    assert.throws(() => linkRealEnvironment({ ...base, waylandDisplay: "wayland-0", xdgRuntimeDir }), /XDG_RUNTIME_DIR/, String(xdgRuntimeDir));
+    assert.throws(() => waylandRuntimeDir("wayland-0", xdgRuntimeDir), /xvfb-run/);
+  }
 });
 
 test("a complete real-CLI receipt passes every scenario", () => {

@@ -926,6 +926,9 @@ func New(o Options) *Service {
 	s.schedule().ScheduleGrantRoutes()
 	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
 	defer reg.Seal()       // New returns it sealed: registering later is a defect
+	domainEntries.Register(reg,
+		func(k seam.Kernel, routes func(*Service)) { s.routesThrough(k, func() { routes(s) }) },
+		func(ctx context.Context, loop func(*Service, context.Context)) { loop(s, ctx) })
 	assembly.Register(reg, s.store, s, s.agentNaming(), s.readiness(),
 		func(id string) (string, bool) { m, ok := s.fleetMachineByID(id, false); return m.ID, ok },
 		s.extensionReaderRequest,

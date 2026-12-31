@@ -182,6 +182,15 @@ test("service verdict requires four intercepted reads and no mutation", () => {
   assert.equal(serviceVerdict(calls).mutationAttempts.length, 0);
 });
 
+test("service verdict expects no call on a host without systemd, and refuses any there", () => {
+  const calls = Array(4).fill("--user show-environment");
+  assert.deepEqual([serviceVerdict([], { systemdBooted: false }).ok, serviceVerdict([], { systemdBooted: false }).expectedCalls], [true, 0]);
+  assert.equal(serviceVerdict(calls, { systemdBooted: false }).ok, false);
+  assert.equal(serviceVerdict(["--user restart persona-link.service"], { systemdBooted: false }).ok, false);
+  assert.equal(serviceVerdict([], { systemdBooted: true }).ok, false);
+  assert.equal(serviceVerdict(calls, { systemdBooted: true }).ok, true);
+});
+
 test("spawn failure returns a bounded failed close without an uncaught stdin error", async () => {
   const result = await runCaptured("/tmp/persona-link-real-common-does-not-exist", [], { input: "x".repeat(128 * 1024), timeout: 1000 });
   assert.equal(getSystemErrorName(result.code), "ENOENT");

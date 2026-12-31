@@ -442,7 +442,7 @@ func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispo
 			}
 			for _, id := range append(slices.Clone(d.DropIDs), d.KeepID) {
 				r, err := dispositionNamedRule(ls, id)
-				if err != nil || r.UserEdited {
+				if err != nil || (r.UserEdited && id == d.KeepID) {
 					return fmt.Errorf("merge target %s missing, retired, aliased, or user-edited", id)
 				}
 				if rev, ok := d.ExpectedRevisions[r.ID]; !ok || rev != r.Revision {
@@ -652,12 +652,16 @@ func (a *app) dispositionWriteTool(ctx context.Context, raw json.RawMessage) (st
 				}
 			}
 			if d.Action == "merge" {
-				if err := ls.MergeRules(r.ID, d.DropIDs, d.Text, "", "", nil, day, ledger.MergeOptions{Actor: ledger.ConfirmedBySupervisor, NamedHard: true}); err != nil {
+				var report string
+				if err := ls.MergeRules(r.ID, d.DropIDs, d.Text, "", "", nil, day, ledger.MergeOptions{Actor: ledger.ConfirmedBySupervisor, NamedHard: true, Report: &report}); err != nil {
 					return false, err
 				}
 				for _, did := range d.DropIDs {
 					dr := ls.Rules[did]
 					if dr == nil || dr.Status != ledger.StatusRetired || dr.MergedInto != r.ID {
+						if report != "" {
+							return false, fmt.Errorf("merge did not retire %s into %s: %s", did, r.ID, report)
+						}
 						return false, fmt.Errorf("merge did not retire %s into %s", did, r.ID)
 					}
 				}

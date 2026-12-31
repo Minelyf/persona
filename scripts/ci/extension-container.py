@@ -37,8 +37,9 @@ FIXTURE_SUBNET, FIXTURE_GATEWAY = "192.0.2.0/24", "192.0.2.254"
 # Docker's default protected paths that a fresh procfs would reveal (moby oci defaults).
 REQUIRED_MASKED = ("/proc/kcore", "/proc/keys", "/proc/timer_list")
 REQUIRED_READONLY = ("/proc/sys", "/proc/sysrq-trigger")
-# Compose mounts ./data at both state roots; the image generation decides which one the hub uses.
-STATE_ROOTS = ("/home/persona/.persona", "/home/jarvis/.jarvis")
+# The extension's data directory under the hub's state root. Compose mounts ./data at the state root of every image
+# generation, so only the part below it is fixed.
+DATA_SUFFIX = "/extensions/data/" + EXTENSION_ID
 
 
 def run(args, timeout, **kwargs):
@@ -253,7 +254,7 @@ def protection_problems(inspect, status):
     return problems
 
 
-def probe_problems(probe, state_roots):
+def probe_problems(probe):
     """What the sandboxed program reports that full isolation forbids (TestExtensionSandbox's expectations)."""
     problems = []
     if probe.get("dial") is not False:
@@ -263,11 +264,21 @@ def probe_problems(probe, state_roots):
     if probe.get("proxy") != "http://127.0.0.1:3128":
         problems.append("not pointed at the egress proxy: %r" % probe.get("proxy"))
     home = str(probe.get("home") or "")
-    if not any(home.startswith(root + "/") for root in state_roots) or EXTENSION_ID not in home:
+    if not home.startswith("/home/") or not home.endswith(DATA_SUFFIX):
         problems.append("HOME is not the extension's data directory: %r" % probe.get("home"))
     if probe.get("hub") in (None, "error", "502", "401", "403", "407"):
         problems.append("the hub API through the proxy failed: %r" % probe.get("hub"))
     return problems
+
+
+# A refused /proc mount as bwrap reports it ("Can't mount proc on /proc", "mounting proc: Permission denied",
+# "Can't bind mount /oldroot/proc on /newroot/proc"): the word proc on its own, never inside "process".
+PROC_REFUSAL = re.compile(r"(?<![\w-])proc(?![\w-])")
+
+
+def names_proc(text):
+    """Whether an error names the proc filesystem or a /proc path, not merely a word containing "proc"."""
+    return bool(PROC_REFUSAL.search(text or ""))
 
 
 def fail_closed_problems(detail):
@@ -281,7 +292,7 @@ def fail_closed_problems(detail):
     if detail.get("status") == "running":
         problems.append("the extension runs without its sandbox")
     reason = (sandbox.get("why") or "") + " " + (sandbox.get("detail") or "")
-    if not sandbox.get("why") or "proc" not in reason:
+    if not sandbox.get("why") or not names_proc(reason):
         problems.append("no specific /proc reason: %r" % reason.strip())
     return problems
 
@@ -492,7 +503,7 @@ class Release:
               % ("allowed" if exception_ok else "REFUSED", exception or "ok"), flush=True)
         if denied_ok:
             print("UNVERIFIED: this host does not reproduce the protected-proc refusal", flush=True)
-        elif "proc" not in denied:
+        elif not names_proc(denied):
             raise RuntimeError("fresh procfs refused for another reason: " + denied)
 
         package = self.fixture / "data/ci-extension"
@@ -515,7 +526,7 @@ class Release:
         print("sandbox: " + json.dumps(sandbox, sort_keys=True), flush=True)
         probe = self.probe()
         print("inside the sandbox: " + json.dumps(probe, sort_keys=True), flush=True)
-        problems = probe_problems(probe, STATE_ROOTS)
+        problems = probe_problems(probe)
         if problems:
             raise RuntimeError("sandbox isolation: " + "; ".join(problems))
         print("Release sandbox: PASS (sandbox.active=true, non-root %s:%s, direct dial refused with a reachable control)"

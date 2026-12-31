@@ -182,6 +182,47 @@ func TestDispositionMergeRejectsUnnamedThirdRuleAndSkippedDrop(t *testing.T) {
 	}
 }
 
+func TestDispositionMergeAllSkippedReturnsDetailedReason(t *testing.T) {
+	keep := dispRule("rule-keep", ledger.StatusActive)
+	edited := dispRule("rule-edited", ledger.StatusActive)
+	edited.UserEdited = true
+	a, _ := newDispositionApp(t, nil, keep, edited)
+	_, err := callDecide(a, dispositionDecision{Action: "merge", KeepID: keep.ID, DropIDs: []string{edited.ID},
+		ExpectedRevisions: map[string]uint64{keep.ID: keep.Revision, edited.ID: edited.Revision}})
+	if err == nil || !strings.Contains(err.Error(), "是你改过的（rule-edited）") ||
+		!strings.Contains(err.Error(), "「Synthetic rule rule…」") {
+		t.Fatalf("supervisor no-op merge error = %v", err)
+	}
+	if got := a.ledgerSnapshot().Rules[edited.ID]; got.Status != ledger.StatusActive || got.MergedInto != "" {
+		t.Fatalf("user-edited rule changed: %+v", got)
+	}
+}
+
+func TestDispositionMergePartialSkipReportsReasonAndRollsBack(t *testing.T) {
+	keep := dispRule("rule-keep", ledger.StatusActive)
+	keep.SupervisorDecidedAt = "2026-12-30T00:00:00Z"
+	normal := dispRule("rule-normal", ledger.StatusActive)
+	edited := dispRule("rule-edited", ledger.StatusActive)
+	edited.UserEdited = true
+	a, _ := newDispositionApp(t, nil, keep, normal, edited)
+	_, err := callDecide(a, dispositionDecision{Action: "merge", KeepID: keep.ID, DropIDs: []string{normal.ID, edited.ID},
+		ExpectedRevisions: map[string]uint64{keep.ID: keep.Revision, normal.ID: normal.Revision, edited.ID: edited.Revision}})
+	if err == nil || !strings.Contains(err.Error(), "是你改过的（"+edited.ID+"）") ||
+		!strings.Contains(err.Error(), "已合并：") || !strings.Contains(err.Error(), "未合并：") {
+		t.Fatalf("partial-skip merge error=%v", err)
+	}
+	got := a.ledgerSnapshot().Rules
+	if got[keep.ID].Revision != keep.Revision || got[keep.ID].SupervisorDecidedAt != keep.SupervisorDecidedAt {
+		t.Fatalf("keep changed after rollback: %+v", got[keep.ID])
+	}
+	if got[normal.ID].Status != ledger.StatusActive || got[normal.ID].MergedInto != "" || got[normal.ID].Revision != normal.Revision {
+		t.Fatalf("eligible drop was committed despite rollback: %+v", got[normal.ID])
+	}
+	if got[edited.ID].Status != ledger.StatusActive || got[edited.ID].MergedInto != "" {
+		t.Fatalf("edited drop changed after rollback: %+v", got[edited.ID])
+	}
+}
+
 func TestDispositionCatalogHardAndUserEditedProtection(t *testing.T) {
 	hard := dispRule("rule-hard", ledger.StatusHard)
 	edited := dispRule("rule-edited", ledger.StatusActive)

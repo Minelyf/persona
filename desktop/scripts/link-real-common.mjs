@@ -379,13 +379,18 @@ export async function readServiceCalls(file) {
   return (await readFile(file, "utf8")).split("\n").filter(Boolean);
 }
 
-/** Every expected status must have reached the double; a missing receipt never proves interception. */
-export function serviceVerdict(calls) {
-  const expected = 4;
+/**
+ * Every expected status must have reached the double; a missing receipt never proves interception. `persona-link status`
+ * asks systemctl only when /run/systemd/system exists (systemdMissing in server/cmd/persona-link/service.go), so a
+ * host without systemd expects no call at all, and any call there is a failure too.
+ */
+export function serviceVerdict(calls, { systemdBooted = true } = {}) {
+  const expected = systemdBooted ? 4 : 0;
   const onlyRead = calls.every(call => call === "--user show-environment");
   return {
     ok: calls.length === expected && onlyRead,
     calls,
+    systemdBooted,
     expectedCalls: expected,
     mutationAttempts: calls.filter(call => call !== "--user show-environment"),
     boundary: "PATH-selected read-only systemctl double; not an OS sandbox or proof against direct host reads",

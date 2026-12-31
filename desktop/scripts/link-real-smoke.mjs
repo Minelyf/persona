@@ -9,7 +9,7 @@ import {
 } from "./link-real-common.mjs";
 import {
   DIST_FILES, INVALID_PAIR_STDIN, SCRIPT_FILES, boundaryVerdict, digestKey, linkRealEnvironment, overallVerdict, parseBuildInfo, sandboxVerdict,
-  scenarioVerdicts,
+  scenarioVerdicts, waylandRuntimeDir,
 } from "./link-real-verdict.mjs";
 
 /**
@@ -73,6 +73,9 @@ function scenarioLine(scenario, receipt) {
 async function main() {
   if (process.platform !== "linux") refuse("Linux only: link-real-common observes process groups through /proc and replaces systemctl, the Linux user service manager");
   if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) refuse("a display server is required; on a headless computer run it under `xvfb-run -a`");
+  if (process.env.WAYLAND_DISPLAY) {
+    try { waylandRuntimeDir(process.env.WAYLAND_DISPLAY, process.env.XDG_RUNTIME_DIR); } catch (error) { refuse(error.message); }
+  }
   for (const name of DIST_FILES) if (!await exists(join(dist, name))) refuse("desktop/dist is missing; run `npm --prefix desktop run test:link-real`, which builds it first");
   const go = await findGo();
   if (!go) refuse("Go is required to build persona-link from this checkout");
@@ -95,8 +98,8 @@ async function main() {
     const build = await runCaptured(go, [...BINARY_ARGS, binary, "."], { ...CAPTURE, cwd: join(server, "cmd", "persona-link"), timeout: 600_000 });
     if (build.code !== 0 || !await exists(binary)) throw new Error(`go build failed (exit ${build.code}): ${build.stderr.slice(-4000)}`);
     const buildInfo = await runCaptured(go, ["version", "-m", binary], { ...CAPTURE, cwd: server, timeout: 60_000 });
-    const head = await runCaptured("git", ["-C", repo, "rev-parse", "HEAD"], { ...CAPTURE, timeout: 60_000 });
-    const changes = await runCaptured("git", ["-C", repo, "status", "--porcelain", "--", "server", "desktop"], { ...CAPTURE, timeout: 60_000 });
+    const head = await runCaptured("git", ["-C", repo, "rev-parse", "HEAD"], { ...CAPTURE, timeout: 300_000 });
+    const changes = await runCaptured("git", ["-C", repo, "status", "--porcelain", "--", "server", "desktop"], { ...CAPTURE, timeout: 300_000 });
     const source = {
       head: head.stdout.trim(),
       changedPaths: changes.stdout.split("\n").filter(Boolean).length,
@@ -114,7 +117,13 @@ async function main() {
     };
 
     console.log("link-real: driving the production setup window …");
-    const env = linkRealEnvironment({ run, runID, goDigest, display: process.env.DISPLAY, xauthority: process.env.XAUTHORITY, waylandDisplay: process.env.WAYLAND_DISPLAY });
+    const env = linkRealEnvironment({
+      run, runID, goDigest, display: process.env.DISPLAY, xauthority: process.env.XAUTHORITY,
+      waylandDisplay: process.env.WAYLAND_DISPLAY, xdgRuntimeDir: process.env.XDG_RUNTIME_DIR,
+    });
+    if (env.XDG_RUNTIME_DIR) privatePaths.push(env.XDG_RUNTIME_DIR);
+    // What the CLI's status sees: with no systemd it never asks systemctl (serviceVerdict).
+    const systemdBooted = await exists("/run/systemd/system");
     const electronArgs = [`--user-data-dir=${join(run, "profile")}`, "--disable-gpu", join(import.meta.dirname, "link-real-main.mjs"), "--desktop-link-real"];
     const electronRun = await runCaptured(electron, electronArgs, { ...CAPTURE, cwd: desktop, env, timeout: 180_000 });
     await writeFile(join(run, "electron.log"), sanitize(`${electronRun.stdout}\n--- stderr ---\n${electronRun.stderr}`, run, privatePaths), { mode: 0o600 });
@@ -122,7 +131,7 @@ async function main() {
 
     let entry;
     try { entry = JSON.parse(await readFile(join(run, "electron.json"), "utf8")); artifacts.push("electron.json"); } catch { entry = undefined; }
-    const service = serviceVerdict(await readServiceCalls(serviceLog));
+    const service = serviceVerdict(await readServiceCalls(serviceLog), { systemdBooted });
     artifacts.push("service-calls.log");
     const provenance = entry?.provenance ? { ...entry.provenance, source } : undefined;
     const captured = [build, buildInfo, head, changes, electronRun];
@@ -148,7 +157,7 @@ async function main() {
       sandbox: { ...sandbox, evidence: entry?.sandbox },
       boundary: { ...boundary, evidence: entry?.boundary },
       service: clean(service),
-      timeouts: { cli: "link.ts: 120 s, then SIGTERM and SIGKILL after 2 s (production)", electron: "180 s for the whole Electron run, 150 s inside the entry", build: "600 s" },
+      timeouts: { cli: "link.ts: 120 s, then SIGTERM and SIGKILL after 2 s (production)", electron: "180 s for the whole Electron run, 150 s inside the entry", build: "600 s", git: "300 s each: a status of the whole tree on a loaded computer took over 60 s" },
       scenarios: scenarios.map(scenario => {
         const step = entry?.scenarios?.find(item => item?.name === scenario.name);
         return {
@@ -163,7 +172,7 @@ async function main() {
       artifacts,
     };
     await atomicWriteJSON(receiptFile, result);
-    await assertSensitiveTextAbsent(artifacts.map(name => join(run, name)), [homedir(), repo, run]);
+    await assertSensitiveTextAbsent(artifacts.map(name => join(run, name)), [homedir(), repo, run, env.XDG_RUNTIME_DIR]);
 
     for (const scenario of scenarios) console.log(scenarioLine(scenario, entry));
     for (const failure of verdict.failures.filter(item => !scenarios.some(scenario => item.startsWith(`${scenario.name}: `)))) console.log(`  FAIL ${failure}`);

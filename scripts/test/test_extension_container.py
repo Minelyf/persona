@@ -126,16 +126,15 @@ class ReleaseJudgmentTests(unittest.TestCase):
     def test_probe(self):
         good = {"dial": False, "denied": "403", "proxy": "http://127.0.0.1:3128", "hub": "200",
                 "home": "/home/persona/.persona/extensions/data/boxed"}
-        self.assertEqual(ec.probe_problems(good, ec.STATE_ROOTS), [])
-        self.assertEqual(ec.probe_problems({**good, "home": "/home/jarvis/.jarvis/extensions/data/boxed"}, ec.STATE_ROOTS), [])
+        self.assertEqual(ec.probe_problems(good), [])
         for change, needle in [({"dial": True}, "direct dial"), ({"denied": "200"}, "not refused"),
-                               ({"proxy": ""}, "egress proxy"), ({"home": "/home/persona"}, "HOME"),
+                               ({"proxy": ""}, "egress proxy"), ({"home": "/home/persona"}, "HOME"), ({"home": "/home/persona/.persona/extensions/data/other"}, "HOME"),
                                ({"hub": "error"}, "hub API"), ({"hub": "407"}, "hub API")]:
             with self.subTest(change):
-                problems = ec.probe_problems({**good, **change}, ec.STATE_ROOTS)
+                problems = ec.probe_problems({**good, **change})
                 self.assertTrue(any(needle in p for p in problems), problems)
         # A missing report is never isolation.
-        self.assertTrue(ec.probe_problems({}, ec.STATE_ROOTS))
+        self.assertTrue(ec.probe_problems({}))
 
     def test_fail_closed(self):
         refused = {"status": "error", "sandbox": {"enabled": True, "active": False,
@@ -145,11 +144,23 @@ class ReleaseJudgmentTests(unittest.TestCase):
                                ({"sandbox": {**refused["sandbox"], "active": True}}, "reports active"),
                                ({"sandbox": {**refused["sandbox"], "enabled": False}}, "not required"),
                                ({"sandbox": {**refused["sandbox"], "detail": "no bwrap"}}, "/proc reason"),
-                               ({"sandbox": {**refused["sandbox"], "why": ""}}, "/proc reason")]:
+                               ({"sandbox": {**refused["sandbox"], "why": ""}}, "/proc reason"),
+                               # "process" is not /proc: an unrelated start failure must not pass as the refusal.
+                               ({"sandbox": {**refused["sandbox"], "why": "Extension sandbox unavailable",
+                                             "detail": "manager process exited"}}, "/proc reason"),
+                               ({"sandbox": {**refused["sandbox"], "detail": "processing timed out"}}, "/proc reason")]:
             with self.subTest(change):
                 problems = ec.fail_closed_problems({**refused, **change})
                 self.assertTrue(any(needle in p for p in problems), problems)
         self.assertTrue(ec.fail_closed_problems({}))
+
+    def test_names_proc(self):
+        for text in ("bwrap: Can't mount proc on /proc: Operation not permitted",
+                     "bwrap: mounting proc: Permission denied",
+                     "bwrap: Can't bind mount /oldroot/proc on /newroot/proc: Permission denied"):
+            self.assertTrue(ec.names_proc(text), text)
+        for text in ("manager process exited", "processing timed out", "procfs-helper failed", "", None):
+            self.assertFalse(ec.names_proc(text), text)
 
     def test_boxed_package_matches_the_go_test(self):
         """The release check installs the same package the extmgr sandbox test builds (boxedPackageWith)."""

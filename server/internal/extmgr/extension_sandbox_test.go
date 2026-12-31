@@ -37,30 +37,26 @@ var sandboxProgramBuild struct {
 	err  error
 }
 
-// sandboxProgram is testdata/sandboxprogram built for this machine; PERSONA_TEST_PLUGIN says which of its programs runs.
+// sandboxProgram is testdata/sandboxprogram built for this machine, or PERSONA_TEST_SANDBOX_PROGRAM where there is no Go
+// toolchain (scripts/ci/extension-container.py); PERSONA_TEST_PLUGIN says which of its programs runs.
 func sandboxProgram(t *testing.T) []byte {
 	t.Helper()
 	b := &sandboxProgramBuild
 	b.once.Do(func() {
-		// A compiled test binary run where there is no Go toolchain (scripts/ci/extension-container.py, in the hub's
-		// runtime stage) is given the program built beforehand.
-		if prebuilt := os.Getenv("PERSONA_TEST_SANDBOX_PROGRAM"); prebuilt != "" {
-			b.bin, b.err = os.ReadFile(prebuilt)
-			return
+		out := os.Getenv("PERSONA_TEST_SANDBOX_PROGRAM")
+		if b.dir, b.err = os.MkdirTemp("", "extmgr-sandboxprogram-"); out == "" && b.err == nil {
+			out = filepath.Join(b.dir, "sandboxprogram")
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			build := exec.CommandContext(ctx, "go", "build", "-o", out, "./testdata/sandboxprogram")
+			build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+			if output, err := build.CombinedOutput(); err != nil {
+				b.err = fmt.Errorf("%v: %s", err, output)
+			}
 		}
-		if b.dir, b.err = os.MkdirTemp("", "extmgr-sandboxprogram-"); b.err != nil {
-			return
+		if b.err == nil {
+			b.bin, b.err = os.ReadFile(out)
 		}
-		out := filepath.Join(b.dir, "sandboxprogram")
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		build := exec.CommandContext(ctx, "go", "build", "-o", out, "./testdata/sandboxprogram")
-		build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
-		if output, err := build.CombinedOutput(); err != nil {
-			b.err = fmt.Errorf("%v: %s", err, output)
-			return
-		}
-		b.bin, b.err = os.ReadFile(out)
 	})
 	if b.err != nil {
 		t.Fatalf("building testdata/sandboxprogram: %v", b.err)
@@ -68,12 +64,8 @@ func sandboxProgram(t *testing.T) []byte {
 	return b.bin
 }
 
-// removeSandboxProgram removes what sandboxProgram built (TestMain, once the tests ran).
-func removeSandboxProgram() {
-	if dir := sandboxProgramBuild.dir; dir != "" {
-		_ = os.RemoveAll(dir)
-	}
-}
+// removeSandboxProgram removes what sandboxProgram built (TestMain, once the tests ran; RemoveAll("") is a no-op).
+func removeSandboxProgram() { _ = os.RemoveAll(sandboxProgramBuild.dir) }
 
 // boxedPackage is a package with the boxed program of sandboxProgram in it (a sandbox sees its package only).
 func boxedPackage(t *testing.T) string {

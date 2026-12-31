@@ -326,7 +326,7 @@ func (h *Manager) marketRoutesAt(api *http.ServeMux, base string, allow func(w h
 		upgrade := ""
 		cur := h.extensions.reg.Snapshot(in.Extension)
 		if cur != nil && cur.Record.Source == extension.SourceInstalled {
-			if cur.Record.BuiltinPredecessor && (!cur.Record.VerifiedBuiltinPredecessor() || !h.builtinMarketUpgrade(rec, e)) {
+			if cur.Record.BuiltinPredecessor && !h.builtinMarketUpgrade(rec, e) {
 				fail(w, i18n.Err("extension-identity.invalid"), "identity_conflict")
 				return
 			}

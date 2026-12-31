@@ -206,15 +206,21 @@ sudo grep '^persona-hub ' /sys/kernel/security/apparmor/profiles
 docker compose -f compose.yaml -f compose.apparmor.yaml up -d
 ```
 
+A plain `up -d` leaves `hub-green` as it is. After a blue-green switch (`docker compose ps hub-green` lists it
+running), recreate it too, as `switch.sh` does: `docker compose --profile green -f compose.yaml -f compose.apparmor.yaml up -d`.
+While `hub-blue` serves and `hub-green` is stopped, leave out `--profile green`, or the idle slot starts.
+
 The copy under `/etc/apparmor.d/` is loaded again at boot. Extension details then show the sandbox
 active (`personad extension show <id>`, `sandbox.active`).
 
 To roll back, recreate the services from the base file first, then remove the profile. A loaded profile
-cannot be removed while containers still use it:
+cannot be removed while containers still use it, so include a running `hub-green` with `--profile green`
+(as above) and check that no container is left on the profile before removing it:
 
 ```sh
-docker compose -f compose.yaml up -d
-sudo apparmor_parser -R /etc/apparmor.d/persona-hub
+docker compose -f compose.yaml up -d                  # add --profile green while hub-green runs
+docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.AppArmorProfile}}' | grep -w persona-hub
+sudo apparmor_parser -R /etc/apparmor.d/persona-hub   # only once the grep printed nothing
 sudo rm /etc/apparmor.d/persona-hub
 ```
 
@@ -230,8 +236,9 @@ AppArmor confinement. `systempaths=unconfined` removes Docker's masked and read-
 the outer `/proc` read-only, so Docker's protected paths can stay. A fresh procfs under those paths
 is still refused (`bwrap: Can't mount proc on /proc: Operation not permitted`), and the sandbox no
 longer mounts one. To retire both options, load the matching profile, delete both lines from the
-per-hub override and recreate the services. Then confirm `sandbox.active` for a required extension.
-To roll back, restore the previous override and recreate the services. Never replace them with
+per-hub override and recreate the services, including a running `hub-green` (`--profile green`, as above).
+Then confirm `sandbox.active` for a required extension.
+To roll back, restore the previous override and recreate the same services. Never replace them with
 privileged mode or host `SYS_ADMIN`.
 
 ### What CI covers

@@ -3,12 +3,15 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/assistant/tui"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -367,5 +370,36 @@ func TestAgyConversationRespectsAssistantAndDaemonBoundaries(t *testing.T) {
 	h.mu.Unlock()
 	if daemonClaims != 0 {
 		t.Fatalf("daemon kept %d agy_conversation claims, want 0", daemonClaims)
+	}
+}
+
+func TestColdAgyInputRequiresDirectRecoverableDeviceSend(t *testing.T) {
+	const id = "agy-session"
+	n := &Node{}
+	h := &runtimeConn{sessions: []proto.Session{{SessionID: id, Status: proto.StatusDone}}}
+	received := tui.WithHubTime(t.Context(), time.Now())
+	direct, _ := withOwnerDelivery(received)
+	unmarked, _ := withOwnerDelivery(t.Context())
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		msg    string
+		active *bool
+		want   bool
+	}{
+		{"cold", direct, "msg", proto.Bool(false), true},
+		{"warm", direct, "msg", proto.Bool(true), false},
+		{"unknown", direct, "msg", nil, false},
+		{"no id", direct, "", proto.Bool(false), false},
+		{"kept", received, "msg", proto.Bool(false), false},
+		{"not recoverable", unmarked, "msg", proto.Bool(false), false},
+	} {
+		h.agyACPActive = nil
+		if tc.active != nil {
+			h.agyACPActive = map[string]bool{id: *tc.active}
+		}
+		if got := n.deferColdAgyInput(runtimeextras.WithClientMsgID(tc.ctx, tc.msg), h, id); got != tc.want {
+			t.Errorf("%s: deferred = %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

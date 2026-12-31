@@ -859,6 +859,14 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 		n.prewarmMCPDiscovery(id, true, localext.RuntimePrewarmQuery(id, cwd))
 	}
 	if !startedNew && !originChanged && isAgy {
+		if localAgy && !noOwnerData && !public && !router && origin != originInbox && !roEnforce &&
+			!st.AwaitingFirstMessage() && !sessionassistant.Interjects(ctx) && len(selected) == 0 &&
+			!nodekit.RuntimeCommandOnly(text, len(images)) && n.deferColdAgyInput(ctx, h, id) {
+			if err := n.agyRevokedGuest(id); err != nil {
+				return "", err
+			}
+			return "", refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "assistant-undelivered.not_saved"), nil)
+		}
 		if err := n.agyIdleCompactBeforeInput(ctx, h, id, text, images, true, true); err != nil {
 			return "", err
 		}

@@ -170,7 +170,7 @@ fn find_balanced_context_end(text: &str) -> Option<(usize, usize)> {
     best_close
 }
 
-fn protects_user(text: &str) -> bool {
+pub(crate) fn protects_user(text: &str) -> bool {
     let mut rest = text.trim_start();
     while let Some((_, after_open)) = context_prefix(rest) {
         let Some((attributes, after_attributes)) = after_open.split_once('>') else {
@@ -211,7 +211,7 @@ fn protects_user(text: &str) -> bool {
     false
 }
 
-fn leading_context_stripped(text: &str) -> &str {
+pub(crate) fn leading_context_stripped(text: &str) -> &str {
     let mut rest = text.trim();
     while let Some((_, after_open)) = context_prefix(rest) {
         let Some((attributes, after_attributes)) = after_open.split_once('>') else {
@@ -243,7 +243,10 @@ fn is_supervision(item: &Item) -> bool {
     if item.client_msg_id.is_some() || item.from.is_some() {
         return false;
     }
-    let text = leading_context_stripped(text);
+    supervision_template(leading_context_stripped(text))
+}
+
+pub(crate) fn supervision_template(text: &str) -> bool {
     let Some((head, rest)) = text.split_once('\n') else {
         return false;
     };

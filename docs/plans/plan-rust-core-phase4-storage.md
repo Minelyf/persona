@@ -2,8 +2,15 @@
 
 This is the design for phase 4 of `docs/plans/plan-rust-core.md`: the per-hub caches and the snapshot that launch
 draws from (D6) move into the Rust core, files first (decision 4). Its exit condition is "cold launch draws from the
-snapshot before any sync". Nothing here is implemented yet. The maintainer decided every question at the end on
-2026-11-16 by taking its recommended option; this document records both the recommendation and the decision.
+snapshot before any sync". The maintainer chose all recommended options on 2026-11-16.
+
+**Implementation status (#51760): engine and host bindings only.** `native/app-core` implements the window, scoped
+files and worker actions below. The [core README](../../native/app-core/README.md) describes the opt-in contract,
+replay coverage and release measurements. Existing client caches remain authoritative. The warm-up revision ledger
+(Q8), native shadow comparisons and cutovers (§3.9), and real first-frame and device comparisons (§3.10) are still
+open. The platform survey describes the design baseline, not a claim about today's shipping cache versions.
+The current Apple reference is `apple/Shared/ChatCache.swift`: `tail` still defines the question window; the
+additional text trimming and first-frame sidecar in today's `save` are not part of the approved one-pass policy.
 
 **Who it serves**: everyone who uses the phone apps, indirectly, exactly as the parent plan. The user-visible goal is
 that a cold launch paints the same lists and the same last two turns it painted when the app was last open, without
@@ -129,9 +136,9 @@ One directory per hub scope, handed to the core at creation:
 - `<core-root>` comes from the host: `Caches/persona-core/` on iOS, `cacheDir/persona-core/` on Android, the app
   sandbox cache directory on HarmonyOS. The host picks the root because only the OS knows the sandbox; everything
   below it belongs to the core.
-- File names reuse today's sanitization (`[A-Za-z0-9_-]`, everything else `_`). The separator between machine and
-  session becomes `__` (double underscore) so a machine id containing a single underscore cannot collide with the
-  boundary; today's iOS name `<machine>_<session>.json` has that ambiguity and is not carried over.
+- File names use `[A-Za-z0-9_-]` and separate the machine and session with `__`. The implementation escapes
+  ambiguous components instead of replacing all punctuation with `_`: the latter aliases distinct chats, as do
+  literal double underscores and case-only differences on case-insensitive volumes.
 - `manifest.json` is the only JSON the core writes. It exists so that a future core can tell "my scope, older
   format" from "not my directory" without opening every `.bin`.
 
@@ -142,17 +149,17 @@ Each `.bin` file is:
 ```text
 magic "PCACHE01"        8 bytes
 kind                    1 byte (1 = launch snapshot, 2 = chat tail)
+CRC32                   4 bytes, little-endian CRC-32/ISO-HDLC over the payload (Q4)
 bincode payload         the same wire types the boundary uses
 ```
 
 - The launch snapshot payload is a new wire type `LaunchSnapshot` (see 3.3).
-- The chat-tail payload is exactly `ChatSnapshot` from `persona-core-runtime/src/wire.rs`: `items_json` holds the raw
-  item JSON array **byte for byte as the hub sent it**, which is what makes #8227's first-value-wins restore rule
+- The chat-tail payload is exactly `ChatSnapshot` from `persona-core-runtime/src/wire.rs`: `items_json` holds each
+  retained item's JSON **byte for byte** in a new array, which is what makes #8227's first-value-wins restore rule
   natural: the restore path is the same `items_from` / `list_from_json` / `from_raw` chain the runtime already uses
   for `Action::OpenChat`, fixed by #8922 to accept duplicate keys first-value-wins.
-- No per-file checksum in v1: a torn write is prevented by the atomic rename, and a semantically corrupt file is
-  caught by the bincode decode plus `items_from` validation. Adding a CRC32 of the payload (4 bytes) is cheap
-  insurance against silent disk corruption and is Q4 below.
+- Q4 adds the checksum in v1. Verify it before bincode decode, then check chat items with `items_from`. CRC32
+  detects accidental corruption; it provides no authenticity or encryption.
 - The format version lives in the magic bytes, not in a per-file header field. A version bump is a new magic
   (`PCACHE02`), so an old core refuses a new file by failing the magic check rather than misreading it, and a new
   core can choose to keep a reader for `PCACHE01` (caches: usually not worth it, see 3.4).
@@ -192,7 +199,8 @@ Two independent version axes, matching how the platforms already work:
    `DELETE FROM items` migrations and iOS's folder-name bumps. No migration code for cache payloads.
 2. **Content version** (semantic, like iOS's `chats-v19` history). Several of iOS's bumps were not layout changes
    but "the hub now words this item differently" (v6, v10, v18, v19). The core must reproduce those invalidations:
-   the manifest carries `content_version`, and the launch/chat payloads are dropped when it moves. The parent plan's
+   the manifest carries `content_version`. On upgrade, drop older launch/chat payloads before publishing the new
+   manifest. On downgrade, treat newer contents as a miss without modifying the scope (Q10). The parent plan's
    rule applies: the content version is bumped whenever the item structure or the text the hub gives an item
    changes, and the bump is recorded in the manifest's history the way the `chats-vN` comment records it today.
 
@@ -205,7 +213,7 @@ explicitly out of phase 4; when they later move, they get a real versioned envel
   (on filesystems that need it for rename durability). This is the same guarantee iOS's `.atomic` write gives today.
 - A `.tmp` file found at load time is an interrupted write: delete it. The target file, if present, is the last good
   state by construction.
-- A target file that fails the magic check, the bincode decode, or `items_from` is corrupt: rename it to
+- A target file that fails the magic or CRC32 check, the bincode decode, or `items_from` is corrupt: rename it to
   `<file>.corrupt-<n>` (bounded, at most one kept per file) and start empty. Never overwrite it in place, per D6's
   "preserve the original file" rule; but unlike durable data, a corrupt cache does **not** stop later writes — the
   next save writes a fresh good file, because a cache's correct recovery is a refetch, not a halt. Diagnostics
@@ -238,7 +246,7 @@ The core owns the byte budget the way Android's `SessionItemsCache` does today, 
 
 | Capability | Why | Shape |
 | --- | --- | --- |
-| Scope directories | Only the OS knows the sandbox; decided already (phase 4 row) | `CoreConfig.scopes: Vec<(ScopeId, PathBuf)>` at creation. Adding or removing a hub at runtime (iOS adds and removes groups without recreating `AppModel`) is `Action::AddScope { id, path }` / `Action::RemoveScope { id }`, never core recreation: the core owns per-scope state and open chats, so tearing it down on every pairing change would drop live sessions |
+| Scope directories | Only the OS knows the sandbox; decided already (phase 4 row) | `CoreConfig.scopes: Vec<StorageScope>` (opaque ID and absolute scope directory) at creation, or the original zero-byte `Config` with no scopes. Adding or removing a hub at runtime (iOS adds and removes groups without recreating `AppModel`) is `Action::AddScope { id, path }` / `Action::RemoveScope { id }`, never core recreation: the core owns per-scope state and open chats, so tearing it down on every pairing change would drop live sessions |
 | Clock reads for throttling | The pure core has no clock | `Action::Tick { now_unix: i64 }` from the host; writes compare against the last write's timestamp |
 | Background/quit flush | iOS flushes the snapshot writer on backgrounding | `Action::FlushStorage`; the worker finishes the pending write before acknowledging |
 | File protection level (iOS) | Caches inherit the directory's protection; the core must not accidentally raise it | Host sets attributes on `<core-root>` at creation; the core never changes them (Q6) |
@@ -251,8 +259,7 @@ No new host *effects* are needed for storage itself: decision 4 keeps the actual
 Today a client opens a chat by reading its native cache and dispatching `Action::OpenChat { chat, snapshot }`. After
 phase 4:
 
-1. The host asks the core to open a chat (`Action::OpenChat` gains a `from_storage: bool`, or a new
-   `Action::OpenChatStored { chat }`; Q5).
+1. The host asks the core to open a chat with `Action::OpenChatStored { chat }` (Q5).
 2. The worker reads `chats/<machine>__<session>.bin`, decodes `ChatSnapshot`, and restores the session through the
    same `session.restore` the action uses today. Items go through `items_from` → `list_from_json` → `from_raw`,
    which after #8922 accepts duplicate keys first-value-wins, so any bytes the core itself wrote (raw hub JSON)
@@ -306,7 +313,7 @@ All compared against the current native implementation on the same device, build
 | Snapshot read latency (decode + restore) | iOS-only baseline: Android and HarmonyOS have no launch-snapshot equivalent today (§1.2), so they gain the behavior rather than compare against it. Target on iOS: not slower than today's `StateCache.load` + JSON decode of ~390 KB (a hub with ~230 sessions); report per scope size |
 | Chat tail read latency | Reported; compared with Room `load` on Android and `ChatCache.load` on iOS |
 | Snapshot write cost on the worker | Reported; writes are throttled as today and must not delay patches |
-| File sizes | Chat tails comparable to today's JSON (bincode envelope + raw JSON items adds ~9 bytes per file); snapshot comparable |
+| File sizes | Chat tails comparable to today's JSON (bincode envelope + raw JSON items adds 13 header bytes per file plus snapshot metadata); snapshot comparable |
 | Bytes on disk per scope after a week | Within the 32 MiB budget (Q3 for iOS) |
 | Corruption recovery | Fault-injection tests: truncated file, bad magic, duplicate-key items (the #8227 corpus), interrupted write leaves a usable previous file |
 | Boundary cost | `dispatch`/`drain` p99 budgets unchanged; storage adds no new per-frame work |

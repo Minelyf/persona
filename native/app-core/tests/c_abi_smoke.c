@@ -17,7 +17,9 @@
 // Malformed inputs must return an empty buffer and a deliberately wrong expectation must be detected, per domain.
 //
 // This is Linux host C ABI evidence only, not Swift importer, Apple ABI, NAPI, device or performance evidence.
+#define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2135,6 +2137,86 @@ static void check_sync(const char *fixtures) {
     if (!failures) printf("c-abi: sync driver %zu cases, %zu complete checkpoints; negatives rejected\n", index, steps);
 }
 
+/* The C consumer constructs the fixed-width bincode independently. Compare the entire launch and chat patches,
+ * including the discriminants, unverified restore state and original repeated keys, after replacing the worker. */
+static void wire_string(Buffer *b, const char *s) {
+    sync_bits(b, strlen(s), 8);
+    buf_str(b, s);
+}
+
+static void storage_send(PersonaCore *core, Buffer *action) {
+    if (action->failed || !persona_core_dispatch(core, (const uint8_t *)action->data, action->length))
+        fail("storage", "dispatch", "the worker did not accept the action");
+    buf_free(action);
+    *action = (Buffer){0};
+}
+
+static void storage_expect(PersonaCoreBytes bytes, Buffer *expected, const char *name) {
+    if (expected->failed || !bytes.data || bytes.length != expected->length || memcmp(bytes.data, expected->data, bytes.length))
+        fail("storage", name, "patch bytes differ");
+    persona_core_bytes_free(bytes);
+    buf_free(expected);
+    *expected = (Buffer){0};
+}
+
+static void check_storage(void) {
+    char dir[] = "/tmp/persona-c-cache-XXXXXX";
+    if (!mkdtemp(dir)) { fail("storage", "sandbox", "could not create sandbox"); return; }
+    const char *chat = "g|m/s";
+    const char *raw = "{ \"id\":\"first\", \"id\":1, \"seq\":1 }";
+    Buffer action = {0}, snapshot = {0}, expected = {0}, config = {0};
+    PersonaCoreHost host = {0};
+    PersonaCore *core = persona_core_new(host, NULL, 0); /* The original empty Config. */
+    sync_bits(&action, 7, 4); wire_string(&action, "g"); wire_string(&action, dir); /* AddScope */
+    storage_send(core, &action);
+    sync_bits(&action, 9, 4); wire_string(&action, chat); /* OpenChatStored */
+    storage_send(core, &action);
+    sync_bits(&action, 2, 4); wire_string(&action, chat); sync_bits(&action, 0, 4); /* Chat / Latest */
+    sync_bits(&action, strlen(raw) + 2, 8); buf_char(&action, '['); buf_str(&action, raw); buf_char(&action, ']');
+    sync_bits(&action, 0, 4); /* no history or cursors */
+    sync_bits(&action, 1, 1); sync_bits(&action, 1, 1); sync_bits(&action, 0, 2); /* backlog, Some(false), no more after */
+    storage_send(core, &action);
+    wire_string(&snapshot, "[]"); wire_string(&snapshot, "[ {\"session\":{}} ]"); wire_string(&snapshot, "[]");
+    sync_bits(&snapshot, 0, 5); /* all optional fields absent */
+    sync_bits(&action, 10, 4); wire_string(&action, "g"); buf_put(&action, snapshot.data, snapshot.length); sync_bits(&action, 40, 8);
+    storage_send(core, &action);
+    sync_bits(&action, 12, 4); sync_bits(&action, 41, 8); /* Tick before the deadline */
+    storage_send(core, &action);
+    sync_bits(&action, 13, 4); /* FlushStorage */
+    storage_send(core, &action);
+    if (!persona_core_flush(core, 5000)) fail("storage", "write", "flush timed out");
+    persona_core_free(core);
+
+    sync_bits(&config, 1, 8); wire_string(&config, "g"); wire_string(&config, dir);
+    core = persona_core_new(host, (const uint8_t *)config.data, config.length);
+    buf_free(&config);
+    sync_bits(&action, 11, 4); wire_string(&action, "g"); /* RestoreLaunch */
+    storage_send(core, &action);
+    sync_bits(&action, 9, 4); wire_string(&action, chat);
+    storage_send(core, &action);
+    if (!persona_core_flush(core, 5000)) fail("storage", "read", "flush timed out");
+    sync_bits(&expected, 1, 8); sync_bits(&expected, 1, 1); buf_put(&expected, snapshot.data, snapshot.length); sync_bits(&expected, 41, 8);
+    buf_free(&snapshot);
+    storage_expect(persona_core_drain_launch(core, (const uint8_t *)"g", 1), &expected, "launch");
+    sync_bits(&expected, 0, 8); sync_bits(&expected, 0, 1);
+    storage_expect(persona_core_drain_launch(core, (const uint8_t *)"g", 1), &expected, "consumed");
+    sync_bits(&expected, 2, 8); sync_bits(&expected, 1, 8); /* version, covered */
+    sync_bits(&expected, 0, 1); sync_bits(&expected, 1, 1); sync_bits(&expected, 0, 1); /* no history, Some(false) */
+    sync_bits(&expected, 1, 1); sync_bits(&expected, 0, 2); /* loaded, unverified, no ack */
+    sync_bits(&expected, 1, 8); sync_bits(&expected, 1, 4); sync_bits(&expected, 0, 4); /* one insert at index zero */
+    wire_string(&expected, "first"); wire_string(&expected, raw);
+    storage_expect(persona_core_drain(core, (const uint8_t *)chat, strlen(chat)), &expected, "chat");
+    persona_core_free(core);
+    const char *files[] = {"snapshot.bin", "chats/m__s.bin", "chats", "manifest.json"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char path[128];
+        snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
+        if (remove(path)) fail("storage", files[i], "expected cache entry absent or directory not empty");
+    }
+    if (rmdir(dir)) fail("storage", "cleanup", "unexpected files left in sandbox");
+    if (!failures) puts("c-abi: scoped cache, launch and repeated-key chat restored across workers");
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: c_abi_smoke <spec/fixtures directory>\n");
@@ -2174,6 +2256,7 @@ int main(int argc, char **argv) {
     check_viewed_images(argv[1]);
     check_recents(argv[1]);
     check_sync(argv[1]);
+    check_storage();
     if (failures) {
         fprintf(stderr, "c-abi-smoke: FAIL %d check(s)\n", failures);
         return 1;

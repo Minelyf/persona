@@ -1,7 +1,9 @@
 package sessionops_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -13,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/node"
 	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
@@ -347,10 +349,10 @@ func TestCompactPluginShowsWorking(t *testing.T) {
 	n.untilCompaction(proto.CompactionDone, "")
 }
 
-func (c *compacts) handoff(more map[string]any) node.Handoff {
+func (c *compacts) handoff(more map[string]any) sessionassistant.Handoff {
 	c.t.Helper()
 	have := c.ask(handoffAssistant, c.id, more)
-	var got node.Handoff
+	var got sessionassistant.Handoff
 	if have.result == "" || json.Unmarshal([]byte(have.result), &got) != nil {
 		c.t.Fatalf("assistant.handoff: %+v", have)
 	}
@@ -372,7 +374,7 @@ func TestHandoffFromAPlugin(t *testing.T) {
 		proto.Item{Seq: 3, Kind: proto.KindText, Role: "assistant", Text: "Answer"},
 		proto.Item{Seq: 4, Kind: proto.KindText, Role: "user", Text: "<persona-context>Internal context</persona-context>"},
 	)
-	want := node.Handoff{Recent: []node.HandoffTurn{{Role: "user", Text: "Question"}, {Role: "assistant", Text: "Answer"}}}
+	want := sessionassistant.Handoff{Recent: []sessionassistant.HandoffTurn{{Role: "user", Text: "Question"}, {Role: "assistant", Text: "Answer"}}}
 	if got := n.handoff(nil); !reflect.DeepEqual(got, want) {
 		t.Fatalf("handoff %+v, want %+v", got, want)
 	}
@@ -429,10 +431,10 @@ func TestHandoffTakesTheLatestAgyCheckpoint(t *testing.T) {
 		proto.Item{Seq: 6, Kind: proto.KindText, Role: "user", Text: "Recent question"},
 		proto.Item{Seq: 7, Kind: proto.KindText, Role: "assistant", Text: "Recent answer"},
 	)
-	want := node.Handoff{
+	want := sessionassistant.Handoff{
 		NativeSessionID: compactsNative, TranscriptPath: path,
 		Summary: "# Latest summary\nOpen work: finish PR.",
-		Recent:  []node.HandoffTurn{{Role: "user", Text: "Recent question"}, {Role: "assistant", Text: "Recent answer"}},
+		Recent:  []sessionassistant.HandoffTurn{{Role: "user", Text: "Recent question"}, {Role: "assistant", Text: "Recent answer"}},
 	}
 	if got := n.handoff(map[string]any{"include_reference": true}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("handoff = %+v, want %+v", got, want)
@@ -454,7 +456,7 @@ func TestHandoffRestoresACutAgyCheckpoint(t *testing.T) {
 	}
 }
 
-func handoffOfLog(t *testing.T, lines string, items ...proto.Item) node.Handoff {
+func handoffOfLog(t *testing.T, lines string, items ...proto.Item) sessionassistant.Handoff {
 	t.Helper()
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	n := newCompacts(t)
@@ -463,7 +465,7 @@ func handoffOfLog(t *testing.T, lines string, items ...proto.Item) node.Handoff 
 	return n.handoff(nil)
 }
 
-func withinBounds(t *testing.T, got node.Handoff) {
+func withinBounds(t *testing.T, got sessionassistant.Handoff) {
 	t.Helper()
 	if len(got.Summary) == 0 || len(got.Summary) > handoffSummaryMaxBytes || !utf8.ValidString(got.Summary) {
 		t.Fatalf("handoff summary violated bounds: bytes=%d valid=%v", len(got.Summary), utf8.ValidString(got.Summary))
@@ -565,7 +567,7 @@ func TestHandoffRejectsACutAgyCheckpoint(t *testing.T) {
 		proto.Item{Seq: 1, Kind: proto.KindText, Role: "user", Text: "Recent question"},
 		proto.Item{Seq: 2, Kind: proto.KindText, Role: "assistant", Text: "Recent answer"},
 		proto.Item{Seq: 3, Kind: proto.KindNotice, Role: "system", Text: transcript.CompactedNotice, Compact: &proto.Compact{PreTokens: 2000}})
-	want := []node.HandoffTurn{{Role: "user", Text: "Recent question"}, {Role: "assistant", Text: "Recent answer"}}
+	want := []sessionassistant.HandoffTurn{{Role: "user", Text: "Recent question"}, {Role: "assistant", Text: "Recent answer"}}
 	if got.Summary != "" || !reflect.DeepEqual(got.Recent, want) {
 		t.Fatalf("handoff = %+v, want no summary and recent %+v", got, want)
 	}
@@ -616,4 +618,37 @@ func TestCompactPluginEnvironment(t *testing.T) {
 		compaction["EXAMPLE_TOKEN"] != "fake-credential-handle=with-equals" {
 		t.Fatalf("compacted in %v", compaction)
 	}
+}
+
+func TestAssistantRuntimeCompactionCancelsPendingSend(t *testing.T) {
+	n := newCompacts(t)
+	n.tells("First message")
+	n.shows(proto.StatusWorking, 2, "")
+	n.shows(proto.StatusDone, 3, "")
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	n.answer(func(method string, raw json.RawMessage) (any, error) {
+		if method == send {
+			close(started)
+			<-release
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- n.hub.Call(ctx, compactAssistant, map[string]any{"session_id": n.id}, nil) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("runtime did not receive the command")
+	}
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled send: %v", err)
+	}
+	n.until("the canceled compaction to finish before the runtime replies", func() bool {
+		got := n.row(n.id).Compaction
+		return got != nil && got.State == proto.CompactionFailed && got.FinishedAt != nil
+	})
 }

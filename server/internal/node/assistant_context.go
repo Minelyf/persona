@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compaction"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -43,12 +44,7 @@ func (n *Node) turnContext(id string, c contextAnswer) (block string, commit fun
 	block, next, _ := assistant.DeliveryBlock(seen, openIndex, c.Text)
 	snapshot := block != ""
 	st, _ := n.state.Get(id)
-	if c.RecoveryID == "" || st.RecoveryPending() != c.RecoveryID {
-		c.Recovery, c.RecoveryID = "", ""
-	}
-	if c.Recovery != "" {
-		block = strings.TrimSpace(block + "\n\n" + c.Recovery)
-	}
+	block, c.RecoveryID, c.Recovery = nodeassistant.RecoveryBlock(st, block, c.RecoveryID, c.Recovery)
 	if c.ViewErrors != "" {
 		block = strings.TrimSpace(block + "\n" + c.ViewErrors)
 	}

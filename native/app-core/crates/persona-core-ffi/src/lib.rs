@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use persona_core_runtime::wire::{self, Config};
+use persona_core_runtime::wire;
 use persona_core_runtime::{Host, Runtime};
 
 /// The C client's callbacks (`PersonaCoreHost`).
@@ -161,9 +161,9 @@ pub(crate) fn next_handle() -> u64 {
 }
 
 pub(crate) fn create(config: &[u8], host: Arc<dyn Host>, handle: u64) -> Option<*mut PersonaCore> {
-    let _: Config = wire::decode(config).ok()?;
+    let config = wire::CoreConfig::from_bytes(config).ok()?;
     let runtime = Arc::new_cyclic(|_| {
-        let mut runtime = Runtime::new(host);
+        let mut runtime = Runtime::with_config(host, config);
         runtime.set_explicit_shutdown();
         runtime
     });
@@ -256,6 +256,26 @@ pub unsafe extern "C" fn persona_core_drain(
     }
     catch_unwind(AssertUnwindSafe(|| runtime.drain(chat)))
         .map_or_else(|_| PersonaCoreBytes::empty(), PersonaCoreBytes::from_vec)
+}
+
+/// # Safety
+/// As for `persona_core_drain`; `scope` is valid for `length` bytes. A null/zero pair means the default scope.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn persona_core_drain_launch(
+    core: *mut PersonaCore,
+    scope: *const u8,
+    length: usize,
+) -> PersonaCoreBytes {
+    catch_unwind(AssertUnwindSafe(|| {
+        if scope.is_null() && length != 0 {
+            return None;
+        }
+        let scope = std::str::from_utf8(unsafe { slice(scope, length) }).ok()?;
+        Some(runtime(core)?.drain_launch(scope))
+    }))
+    .ok()
+    .flatten()
+    .map_or_else(PersonaCoreBytes::empty, PersonaCoreBytes::from_vec)
 }
 
 /// Send one SyncCommand to the worker and wait for the matching SyncReply. See `persona_core.h`.

@@ -287,19 +287,9 @@ func (n *Node) compactIdle(p *nodeassistant.Process) {
 		n.recycleTrippedCacheWarm(p)
 		return
 	}
-	// The life lock is already held. Recheck activity before releasing without a compact.
-	if !state.CompactProfile().Known() && !state.IsMain() && !state.IsLeader() && state.TaskID() == "" {
-		n.reapIdleHeld(id, p, true)
-		return
-	}
-	command := n.assistantCompactCommand(id)
-	fresh, _ := n.state.Get(id)
-	if fresh.CompactProfile() == compaction.Discussion() {
-		if !n.captureCompactEvidence(context.Background(), id, fresh) {
-			n.reapIdleHeld(id, p, true)
-			return
-		}
-	} else if !fresh.CompactProfile().Known() && !fresh.IsMain() && !fresh.IsLeader() && fresh.TaskID() == "" {
+	checkpoints := nodeassistant.NewCheckpoints(n.state, n.dir, n.logger)
+	command := checkpoints.IdleSummary(context.Background(), id, state, n, n.checkpointPath)
+	if command == "" {
 		n.reapIdleHeld(id, p, true)
 		return
 	}
@@ -318,18 +308,9 @@ func (n *Node) compactIdle(p *nodeassistant.Process) {
 	if !begun {
 		return
 	}
-	if state.IsMain() || state.IsLeader() {
-		n.beginAutomaticCompact(id)
-	}
-	n.state.StartIdleCompaction(id, startedAt)
-	n.notifySessions()
-	if err := p.WriteCompact(command); err != nil {
-		n.logger.Printf("assistant %s: compact: %v", id[:8], err)
-		n.compactionEnded(id, "\u6ca1\u80fd\u5f00\u59cb\u538b\u7f29\uff1a"+err.Error())
+	if err := n.compactions().SendIdle(p, state, startedAt, command, tokens); err != nil {
 		n.stopAssistant(id)
-		return
 	}
-	n.logger.Printf("assistant %s: idle with %d tokens in context, compacting before letting it go", id[:8], tokens)
 }
 
 // recoversOrHooks: a recovery of id's turn or a hook of its CLI is under way.
@@ -420,9 +401,9 @@ func (n *Node) sweepAssistants() {
 	}
 	n.mu.Unlock()
 	for _, id := range timedOut {
-		n.compactionEnded(id, i18n.T("", "node-assistant-compact.timeout"))
+		n.compactions().EndCompaction(id, i18n.T("", "node-assistant-compact.timeout"))
 	}
-	n.sweepCompactions()
+	n.processes.SweepCompactions(n.compactions(), n.state.CompactingIDs())
 	for _, p := range compact {
 		n.compactIdle(p)
 	}

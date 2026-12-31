@@ -9,6 +9,13 @@ indirect public enum Action: Hashable, Sendable {
     case continueFill(chat: String)
     case hubChanged(chat: String)
     case ack(chat: String, seq: UInt64)
+    case addScope(id: String, path: String)
+    case removeScope(id: String)
+    case openChatStored(chat: String)
+    case saveLaunch(scope: String, snapshot: PersonaCoreWire.LaunchSnapshot)
+    case restoreLaunch(scope: String)
+    case tick(now_unix: Int64)
+    case flushStorage
 
     public func serialize<S: Serializer>(serializer: S) throws {
         try serializer.increase_container_depth()
@@ -38,6 +45,28 @@ indirect public enum Action: Hashable, Sendable {
             try serializer.serialize_variant_index(value: 6)
             try serializer.serialize_str(value: chat)
             try serializer.serialize_u64(value: seq)
+        case .addScope(let id, let path):
+            try serializer.serialize_variant_index(value: 7)
+            try serializer.serialize_str(value: id)
+            try serializer.serialize_str(value: path)
+        case .removeScope(let id):
+            try serializer.serialize_variant_index(value: 8)
+            try serializer.serialize_str(value: id)
+        case .openChatStored(let chat):
+            try serializer.serialize_variant_index(value: 9)
+            try serializer.serialize_str(value: chat)
+        case .saveLaunch(let scope, let snapshot):
+            try serializer.serialize_variant_index(value: 10)
+            try serializer.serialize_str(value: scope)
+            try snapshot.serialize(serializer: serializer)
+        case .restoreLaunch(let scope):
+            try serializer.serialize_variant_index(value: 11)
+            try serializer.serialize_str(value: scope)
+        case .tick(let now_unix):
+            try serializer.serialize_variant_index(value: 12)
+            try serializer.serialize_i64(value: now_unix)
+        case .flushStorage:
+            try serializer.serialize_variant_index(value: 13)
         }
         try serializer.decrease_container_depth()
     }
@@ -84,6 +113,35 @@ indirect public enum Action: Hashable, Sendable {
             let seq = try deserializer.deserialize_u64()
             try deserializer.decrease_container_depth()
             return .ack(chat: chat, seq: seq)
+        case 7:
+            let id = try deserializer.deserialize_str()
+            let path = try deserializer.deserialize_str()
+            try deserializer.decrease_container_depth()
+            return .addScope(id: id, path: path)
+        case 8:
+            let id = try deserializer.deserialize_str()
+            try deserializer.decrease_container_depth()
+            return .removeScope(id: id)
+        case 9:
+            let chat = try deserializer.deserialize_str()
+            try deserializer.decrease_container_depth()
+            return .openChatStored(chat: chat)
+        case 10:
+            let scope = try deserializer.deserialize_str()
+            let snapshot = try PersonaCoreWire.LaunchSnapshot.deserialize(deserializer: deserializer)
+            try deserializer.decrease_container_depth()
+            return .saveLaunch(scope: scope, snapshot: snapshot)
+        case 11:
+            let scope = try deserializer.deserialize_str()
+            try deserializer.decrease_container_depth()
+            return .restoreLaunch(scope: scope)
+        case 12:
+            let now_unix = try deserializer.deserialize_i64()
+            try deserializer.decrease_container_depth()
+            return .tick(now_unix: now_unix)
+        case 13:
+            try deserializer.decrease_container_depth()
+            return .flushStorage
         default: throw DeserializationError.invalidInput(issue: "Unknown variant index for Action: \(index)")
         }
     }
@@ -381,6 +439,42 @@ public struct Config: Hashable, Sendable {
     }
 }
 
+public struct CoreConfig: Hashable, Sendable {
+    @Indirect public var scopes: [PersonaCoreWire.StorageScope]
+
+    public init(scopes: [PersonaCoreWire.StorageScope]) {
+        self.scopes = scopes
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serialize_vector_StorageScope(value: self.scopes, serializer: serializer)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> CoreConfig {
+        try deserializer.increase_container_depth()
+        let scopes = try deserialize_vector_StorageScope(deserializer: deserializer)
+        try deserializer.decrease_container_depth()
+        return CoreConfig.init(scopes: scopes)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> CoreConfig {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
 indirect public enum Effect: Hashable, Sendable {
     case fetch(chat: String, request: PersonaCoreWire.Request)
     case rejected(reason: String)
@@ -423,6 +517,114 @@ indirect public enum Effect: Hashable, Sendable {
     }
 
     public static func bincodeDeserialize(input: [UInt8]) throws -> Effect {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct LaunchPatch: Hashable, Sendable {
+    @Indirect public var version: UInt64
+    @Indirect public var snapshot: PersonaCoreWire.LaunchSnapshot?
+
+    public init(version: UInt64, snapshot: PersonaCoreWire.LaunchSnapshot?) {
+        self.version = version
+        self.snapshot = snapshot
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serializer.serialize_u64(value: self.version)
+        try serialize_option_LaunchSnapshot(value: self.snapshot, serializer: serializer)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> LaunchPatch {
+        try deserializer.increase_container_depth()
+        let version = try deserializer.deserialize_u64()
+        let snapshot = try deserialize_option_LaunchSnapshot(deserializer: deserializer)
+        try deserializer.decrease_container_depth()
+        return LaunchPatch.init(version: version, snapshot: snapshot)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> LaunchPatch {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct LaunchSnapshot: Hashable, Sendable {
+    @Indirect public var machinesJson: String
+    @Indirect public var sessionsJson: String
+    @Indirect public var interactionsJson: String
+    @Indirect public var assistantJson: String?
+    @Indirect public var managersJson: String?
+    @Indirect public var defaultManager: String?
+    @Indirect public var pickedJson: String?
+    @Indirect public var pickedManager: String?
+    @Indirect public var savedAtUnix: Int64
+
+    public init(machinesJson: String, sessionsJson: String, interactionsJson: String, assistantJson: String?, managersJson: String?, defaultManager: String?, pickedJson: String?, pickedManager: String?, savedAtUnix: Int64) {
+        self.machinesJson = machinesJson
+        self.sessionsJson = sessionsJson
+        self.interactionsJson = interactionsJson
+        self.assistantJson = assistantJson
+        self.managersJson = managersJson
+        self.defaultManager = defaultManager
+        self.pickedJson = pickedJson
+        self.pickedManager = pickedManager
+        self.savedAtUnix = savedAtUnix
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serializer.serialize_str(value: self.machinesJson)
+        try serializer.serialize_str(value: self.sessionsJson)
+        try serializer.serialize_str(value: self.interactionsJson)
+        try serialize_option_str(value: self.assistantJson, serializer: serializer)
+        try serialize_option_str(value: self.managersJson, serializer: serializer)
+        try serialize_option_str(value: self.defaultManager, serializer: serializer)
+        try serialize_option_str(value: self.pickedJson, serializer: serializer)
+        try serialize_option_str(value: self.pickedManager, serializer: serializer)
+        try serializer.serialize_i64(value: self.savedAtUnix)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> LaunchSnapshot {
+        try deserializer.increase_container_depth()
+        let machinesJson = try deserializer.deserialize_str()
+        let sessionsJson = try deserializer.deserialize_str()
+        let interactionsJson = try deserializer.deserialize_str()
+        let assistantJson = try deserialize_option_str(deserializer: deserializer)
+        let managersJson = try deserialize_option_str(deserializer: deserializer)
+        let defaultManager = try deserialize_option_str(deserializer: deserializer)
+        let pickedJson = try deserialize_option_str(deserializer: deserializer)
+        let pickedManager = try deserialize_option_str(deserializer: deserializer)
+        let savedAtUnix = try deserializer.deserialize_i64()
+        try deserializer.decrease_container_depth()
+        return LaunchSnapshot.init(machinesJson: machinesJson, sessionsJson: sessionsJson, interactionsJson: interactionsJson, assistantJson: assistantJson, managersJson: managersJson, defaultManager: defaultManager, pickedJson: pickedJson, pickedManager: pickedManager, savedAtUnix: savedAtUnix)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> LaunchSnapshot {
         let deserializer = BincodeDeserializer.init(input: input);
         let obj = try deserialize(deserializer: deserializer)
         if deserializer.get_buffer_offset() < input.count {
@@ -652,6 +854,46 @@ indirect public enum Request: Hashable, Sendable {
     }
 
     public static func bincodeDeserialize(input: [UInt8]) throws -> Request {
+        let deserializer = BincodeDeserializer.init(input: input);
+        let obj = try deserialize(deserializer: deserializer)
+        if deserializer.get_buffer_offset() < input.count {
+            throw DeserializationError.invalidInput(issue: "Some input bytes were not read")
+        }
+        return obj
+    }
+}
+
+public struct StorageScope: Hashable, Sendable {
+    @Indirect public var id: String
+    @Indirect public var path: String
+
+    public init(id: String, path: String) {
+        self.id = id
+        self.path = path
+    }
+
+    public func serialize<S: Serializer>(serializer: S) throws {
+        try serializer.increase_container_depth()
+        try serializer.serialize_str(value: self.id)
+        try serializer.serialize_str(value: self.path)
+        try serializer.decrease_container_depth()
+    }
+
+    public func bincodeSerialize() throws -> [UInt8] {
+        let serializer = BincodeSerializer.init();
+        try self.serialize(serializer: serializer)
+        return serializer.get_bytes()
+    }
+
+    public static func deserialize<D: Deserializer>(deserializer: D) throws -> StorageScope {
+        try deserializer.increase_container_depth()
+        let id = try deserializer.deserialize_str()
+        let path = try deserializer.deserialize_str()
+        try deserializer.decrease_container_depth()
+        return StorageScope.init(id: id, path: path)
+    }
+
+    public static func bincodeDeserialize(input: [UInt8]) throws -> StorageScope {
         let deserializer = BincodeDeserializer.init(input: input);
         let obj = try deserialize(deserializer: deserializer)
         if deserializer.get_buffer_offset() < input.count {
@@ -1664,6 +1906,24 @@ func deserialize_array2_str_array<D: Deserializer>(deserializer: D) throws -> [S
     return obj
 }
 
+func serialize_option_LaunchSnapshot<S: Serializer>(value: PersonaCoreWire.LaunchSnapshot?, serializer: S) throws {
+    if let value = value {
+        try serializer.serialize_option_tag(value: true)
+        try value.serialize(serializer: serializer)
+    } else {
+        try serializer.serialize_option_tag(value: false)
+    }
+}
+
+func deserialize_option_LaunchSnapshot<D: Deserializer>(deserializer: D) throws -> PersonaCoreWire.LaunchSnapshot? {
+    let tag = try deserializer.deserialize_option_tag()
+    if tag {
+        return try PersonaCoreWire.LaunchSnapshot.deserialize(deserializer: deserializer)
+    } else {
+        return nil
+    }
+}
+
 func serialize_option_SyncConfig<S: Serializer>(value: PersonaCoreWire.SyncConfig?, serializer: S) throws {
     if let value = value {
         try serializer.serialize_option_tag(value: true)
@@ -1838,6 +2098,22 @@ func deserialize_vector_ListOp<D: Deserializer>(deserializer: D) throws -> [Pers
     var obj : [PersonaCoreWire.ListOp] = []
     for _ in 0..<length {
         obj.append(try PersonaCoreWire.ListOp.deserialize(deserializer: deserializer))
+    }
+    return obj
+}
+
+func serialize_vector_StorageScope<S: Serializer>(value: [PersonaCoreWire.StorageScope], serializer: S) throws {
+    try serializer.serialize_len(value: value.count)
+    for item in value {
+        try item.serialize(serializer: serializer)
+    }
+}
+
+func deserialize_vector_StorageScope<D: Deserializer>(deserializer: D) throws -> [PersonaCoreWire.StorageScope] {
+    let length = try deserializer.deserialize_len()
+    var obj : [PersonaCoreWire.StorageScope] = []
+    for _ in 0..<length {
+        obj.append(try PersonaCoreWire.StorageScope.deserialize(deserializer: deserializer))
     }
     return obj
 }

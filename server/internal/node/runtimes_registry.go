@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -83,7 +84,7 @@ type runtimeRegistry struct {
 	// it and when. Another runtime that comes to run one (pi's companion starts sessions in pi-web) is told the hub
 	// drove it (runtime.driven), so its cards go to the phone first as the starter's would.
 	started     map[string]startedSession
-	compactions map[string]*runtimeCompaction
+	compactions nodeassistant.RuntimeCompactions[*runtimeConn]
 	// agyWork: per-conversation Antigravity companion driving state, so the non-Linux presence fallback distinguishes
 	// the companion's own turns and settling transcript exports from an external terminal agy (#14561).
 	agyWork map[string]*agy.WorkTurn
@@ -485,9 +486,7 @@ func (b *runtimeRegistry) remember(h *runtimeConn, id string, now time.Time) {
 		sort.Slice(oldest, func(i, j int) bool { return b.known[oldest[i]].at.Before(b.known[oldest[j]].at) })
 		for _, k := range oldest[:len(oldest)-maxKnown*3/4] {
 			delete(b.known, k)
-			if compact := b.compactions[k]; compact != nil && compact.state.State != proto.CompactionRunning {
-				delete(b.compactions, k)
-			}
+			b.compactions.ForgetSettled(k)
 		}
 	}
 }
@@ -2473,24 +2472,7 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 		if runtimereg.StartedHere(s) {
 			b.remember(h, s.SessionID, now)
 		}
-		if compact := b.compactions[s.SessionID]; compact != nil {
-			if compact.runtime == h {
-				compact.observe(s)
-			} else if compact.silent && compact.state != nil &&
-				(compact.state.State == proto.CompactionDone || compact.state.State == proto.CompactionFailed) &&
-				!s.Compaction.Running() && !compact.postCompactWork {
-				if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {
-					compact.postCompactWork = true
-				} else if compact.awaitingFinalRow {
-					// Settlement may precede the final export by several revisions. Capture it
-					// on receipt, even if a later turn arrives before the list is read.
-					compact.awaitingFinalRow = false
-					if finished := compact.state.FinishedAt; finished != nil && !s.UpdatedAt.After(finished.Add(5*time.Second)) {
-						compact.settledRev, compact.settledUpdatedAt = s.Rev, s.UpdatedAt
-					}
-				}
-			}
-		}
+		b.compactions.Observe(h, s)
 		if st, ok := b.started[s.SessionID]; ok && st.runtime != h.hello.Runtime && now.Sub(st.at) < drivenFor &&
 			s.Status != proto.StatusOffline && !h.drivenTold[s.SessionID] {
 			if h.drivenTold == nil {
@@ -2748,33 +2730,7 @@ func (b *runtimeRegistry) appendSessionsWithState(dst []proto.Session) ([]proto.
 			if b.owner[h.sessions[i].SessionID] == h {
 				row := h.sessions[i]
 				row.SetRestartGone(false) // runtimes never attest node restart-interrupted absence
-				if compact := b.compactions[row.SessionID]; compact != nil {
-					// The settlement notification can arrive before the list replaces its working row.
-					// Keep the companion's classification of that row until it reports the next one.
-					if compact.state.Running() || !row.Compaction.Running() {
-						row.Compaction = compact.state
-					}
-					if compact.silent && compact.state != nil && !compact.postCompactWork {
-						if row.Compaction.Running() {
-							if row.Status == proto.StatusWorking && compact.prevStatus != "" {
-								row.Status = compact.prevStatus
-							}
-						} else if row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked {
-							compact.postCompactWork = true
-						} else {
-							withinGrace := compact.state.FinishedAt != nil && !row.UpdatedAt.After(compact.state.FinishedAt.Add(5*time.Second))
-							sameRev := compact.settledRev == 0 || row.Rev <= compact.settledRev
-							sameTime := !compact.settledUpdatedAt.IsZero() && !row.UpdatedAt.After(compact.settledUpdatedAt)
-							compact.postCompactWork = !(sameRev && (sameTime || withinGrace) || withinGrace && row.Rev <= compact.settledRev+1)
-						}
-						if !compact.postCompactWork {
-							row.LastText = compact.prevLastText
-							if !compact.prevUpdatedAt.IsZero() {
-								row.UpdatedAt = compact.prevUpdatedAt
-							}
-						}
-					}
-				}
+				b.compactions.Project(&row)
 				dst = append(dst, row)
 			}
 		}
@@ -3042,9 +2998,7 @@ func (b *runtimeRegistry) markClosedAtGen(h *runtimeConn, id string, expectGen u
 		}
 		h.closed[id] = true
 		h.closeGen[id]++
-		if c := b.compactions[id]; c != nil && c.runtime == h && c.generation != "" {
-			c.settle("the session closed during compaction")
-		}
+		b.compactions.Closed(h, id)
 		return true
 	})
 }

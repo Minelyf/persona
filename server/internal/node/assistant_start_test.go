@@ -11,7 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
@@ -106,7 +105,7 @@ func TestReplacedProcessLeavesItsSuccessorAlone(t *testing.T) {
 	p.Stop() // nothing of it runs
 	p.CompactionAsked("", time.Now())
 	n.exitErrors = map[string]assistantExitError{"conv": {text: "a later failure"}}
-	mustErr(t, n.compactAssistantProc(context.Background(), q, time.Now()))
+	mustErr(t, n.compactions().Start(context.Background(), q, time.Now()))
 	n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success"}`))
 	st, _ := recordtest.Get(n.state, "conv")
 	w63Check(t, st.Compaction.Running() && n.exitErrors["conv"].text != "", "the replaced process's late result ended its successor's compaction or cleared its error")

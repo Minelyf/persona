@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
@@ -481,4 +482,14 @@ func TestCodexAssistantPermissionWhileAwaitingApproval(t *testing.T) {
 
 func TestCodexAssistantPermissionUnproven(t *testing.T) {
 	codexapptest.CheckAssistantPermissionUnproven(t, assistantSettings)
+}
+
+func codexEvent(t *testing.T, c *nodeassistant.CodexConn, method string, params map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owner *Node // the connection's own
+	owner.codexNotified(c, method, b)
 }

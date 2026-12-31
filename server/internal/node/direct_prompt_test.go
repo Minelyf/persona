@@ -13,6 +13,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -103,7 +104,7 @@ func TestDirectPromptKeepsBundledSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, direct := range []bool{false, true} {
-		path, err := n.assistantCompactionSettings("test-id", n.home, settings, assistantCompaction{window: 400_000, capacity: 1_000_000, pin: true, direct: direct})
+		path, err := n.assistantCompactionSettings("test-id", n.home, settings, assistantCompaction{CompactPolicy: sessionassistant.CompactPolicy{Window: 400_000, Capacity: 1_000_000, Pin: true}, direct: direct})
 		if err != nil {
 			t.Fatal(err)
 		}

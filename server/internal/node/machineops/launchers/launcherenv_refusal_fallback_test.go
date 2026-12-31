@@ -3,8 +3,6 @@ package launchers
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,8 +13,8 @@ import (
 )
 
 // The settings files Persona generates carry it: an Agent's start (claude-settings, with Persona's hooks or alone), a
-// start whose hooks are a plugin (the env alone), and a Persona conversation's file, which assistantCompactionSettings
-// builds over the launcher's for the main conversation and every other. A provider that empties it pins it empty, over
+// start whose hooks are a plugin (the env alone), and a Persona conversation's file with the assistant's
+// overrides for both the main conversation and every other. A provider that empties it pins it empty, over
 // the user's settings.json.
 func TestRefusalFallbackInGeneratedSettings(t *testing.T) {
 	n := testConfig(t.TempDir(), t.TempDir())
@@ -76,8 +74,13 @@ func TestRefusalFallbackInGeneratedSettings(t *testing.T) {
 			for k, v := range modelswitch.ProviderEnv(l, "m1", "", main) {
 				entries = append(entries, k+"="+v)
 			}
-			c := nodeassistant.NewCompactionSettings("", entries, false, "", "", "", false, profile, "", true)
-			path, err := nodeassistant.BuildCompactionSettings(conversationFiles{home: n.home}, "11111111-2222-3333-4444-555555555555", cwd, settings, c)
+			doc := read(t, settings)
+			nodeassistant.NewCompactSettings(entries, false, false).Apply(doc, "", "", "")
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, err := WriteSettings(n.dir, "assistant-compact-test.json", data)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,82 +88,6 @@ func TestRefusalFallbackInGeneratedSettings(t *testing.T) {
 		}
 	}
 }
-
-// Scope the assistant builder to a local conversation without extra settings or memory.
-type conversationFiles struct {
-	nodeassistant.CompactionSettingsDeps
-	home string
-}
-
-func (d conversationFiles) LoadSettings(path, cwd string) (nodeassistant.SettingsDoc, error) {
-	settings, err := ReadSettings(path, cwd, d.home)
-	return &conversationDoc{s: settings}, err
-}
-func (conversationFiles) MergeOwnSettings(_ nodeassistant.SettingsDoc, own, _ string) error {
-	if own != "" {
-		return fmt.Errorf("unexpected own settings %q", own)
-	}
-	return nil
-}
-func (conversationFiles) InboxOrigin() string                         { return "inbox" }
-func (conversationFiles) Visitor(string) bool                         { return false }
-func (conversationFiles) LocalMemoryOff(string) bool                  { return false }
-func (conversationFiles) ConversationMemoryDir(string, string) string { return "" }
-func (d conversationFiles) Write(id string, data []byte) (string, error) {
-	path := filepath.Join(d.home, id+".json")
-	return path, os.WriteFile(path, data, 0600)
-}
-
-type conversationDoc struct {
-	nodeassistant.SettingsDoc
-	s map[string]any
-}
-
-func (d *conversationDoc) UserSetup(string, string) {}
-func (d *conversationDoc) EnsureEnv() {
-	env, _ := d.s["env"].(map[string]any)
-	if env == nil {
-		env = map[string]any{}
-		d.s["env"] = env
-	}
-}
-
-func (d *conversationDoc) SetEnv(key, value string) {
-	env, _ := d.s["env"].(map[string]any)
-	if env == nil {
-		env = map[string]any{}
-		d.s["env"] = env
-	}
-	env[key] = value
-}
-
-func (d *conversationDoc) DisablePlugins(names []string) {
-	plugins, _ := d.s["enabledPlugins"].(map[string]any)
-	if plugins == nil {
-		plugins = map[string]any{}
-	}
-	for _, name := range names {
-		plugins[name] = false
-	}
-	d.s["enabledPlugins"] = plugins
-}
-
-func (d *conversationDoc) SetSkillOverrides(names []string) {
-	overrides, _ := d.s["skillOverrides"].(map[string]any)
-	if overrides == nil {
-		overrides = map[string]any{}
-	}
-	for _, name := range names {
-		overrides[name] = "off"
-	}
-	d.s["skillOverrides"] = overrides
-}
-
-func (d *conversationDoc) Delete(key string) { delete(d.s, key) }
-
-func (d *conversationDoc) SetString(key, value string) { d.s[key] = value }
-
-func (d *conversationDoc) Marshal() ([]byte, error) { return json.Marshal(d.s) }
 
 // refusalFallbackOff is the variable that keeps Claude Code from moving a refused reply to a fallback model of its own.
 const refusalFallbackOff = "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"

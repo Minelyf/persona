@@ -778,8 +778,8 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatalf("assistantCompactRuntime(valid guest) mode = %v, want %q", gotCompact["mode"], proto.ModeDefault)
 		}
 		if active := n.runtimes.activeCompaction(sid); active != nil {
-			n.runtimes.settleCompaction(h, sid, "")
-			<-active.done
+			n.runtimes.settleGeneration(h, sid, "", "", false)
+			<-active.Done()
 		}
 
 		// P1-4: sendRuntimeInput refuses orchestrator on guest, closes worker AND revokes guest on escalated send permission_mode.
@@ -2970,19 +2970,12 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		}
 
 		// If a guest was revoked while waiting on an in-flight silent compaction, agyIdleCompactBeforeInput must return an error.
-		done := make(chan struct{})
-		n.runtimes.mu.Lock()
-		if n.runtimes.compactions == nil {
-			n.runtimes.compactions = map[string]*runtimeCompaction{}
+		_, beginErr := n.runtimes.beginCompaction(t.Context(), h, guestID, true, false)
+		if beginErr != nil {
+			t.Fatal(beginErr)
 		}
-		n.runtimes.compactions[guestID] = &runtimeCompaction{
-			state:  &proto.Compaction{State: proto.CompactionRunning},
-			silent: true,
-			done:   done,
-		}
-		n.runtimes.mu.Unlock()
 		n.state.RevokeGuest(guestID, sessionassistant.GuestMeeting, "")
-		close(done)
+		n.runtimes.compactionCheckpoint(h, guestID)
 		err := n.agyIdleCompactBeforeInput(context.Background(), h, guestID, "hello", nil, true, true)
 		if !errors.Is(err, assistantguest.ErrRoomRecord) {
 			t.Fatalf("agyIdleCompactBeforeInput(revoked guest) err = %v, want errRoomRecord", err)

@@ -593,8 +593,8 @@ func TestGuestRuntimeCompactionCarriesGuestPolicyAndAttestation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("guest startRuntimeCompactionLocked failed: %v", err)
 		}
-		compaction.settle("")
-		<-compaction.done
+		n.runtimes.settleGeneration(conn, sid, "", "", false)
+		<-compaction.Done()
 
 		mu.Lock()
 		gotParams := seenParams

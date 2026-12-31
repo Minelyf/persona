@@ -290,8 +290,8 @@ func (h *runtimeConn) deferColdAgyInput(ctx context.Context, id string) bool {
 func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode string, public, strict, modeExplicit bool, origin string, originKnown bool, selected []assistantskills.Entry, previousStopAt int64, modelEffortPolicy ...string) (string, error) {
 	hasInput := strings.TrimSpace(text) != "" || len(images) != 0
 	if id != "" && hasInput {
-		if active := n.runtimes.activeCompaction(id); active != nil && !active.silent {
-			return "", runtimeCompactingRefusal(ctx)
+		if active := n.runtimes.activeCompaction(id); active != nil && !active.Silent() {
+			return "", nodeassistant.RuntimeCompactingRefusal(ctx)
 		}
 	}
 	var pickedModel, pickedEffort, policy, style string

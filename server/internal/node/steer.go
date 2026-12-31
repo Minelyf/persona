@@ -23,7 +23,7 @@ func (n *Node) steerBlocked(id string) bool {
 			return true
 		}
 	}
-	return n.runtimes != nil && n.runtimes.compacting(id)
+	return n.runtimes != nil && n.runtimes.activeCompaction(id) != nil
 }
 
 // One interrupt, then wait for positive evidence of settlement. Only the

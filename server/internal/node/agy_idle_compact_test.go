@@ -92,7 +92,7 @@ func TestAgyIdleAutoCompactSweepTaskAgentAndAssistant(t *testing.T) {
 		proto.Session{SessionID: taskID, Cwd: filepath.Join(n.home, "proj"), Status: proto.StatusIdle, Rev: 3, ContextTokens: 50_000, UpdatedAt: clock.get()},
 	)
 	waitFor(t, "both compactions finished", func() bool {
-		return !n.runtimes.compacting(assistantID) && !n.runtimes.compacting(taskID)
+		return n.runtimes.activeCompaction(assistantID) == nil && n.runtimes.activeCompaction(taskID) == nil
 	})
 	clock.set(clock.get().Add(15 * time.Minute))
 	n.sweepAgyIdleCompactions(t.Context(), clock.get())
@@ -116,7 +116,7 @@ func TestAgyIdleAutoCompactSweepTaskAgentAndAssistant(t *testing.T) {
 		proto.Session{SessionID: taskID, Cwd: filepath.Join(n.home, "proj"), Status: proto.StatusDone, Rev: 5, ContextTokens: 45_000, UpdatedAt: clock.get()},
 	)
 	waitFor(t, "third compaction settled", func() bool {
-		return !n.runtimes.compacting(taskID)
+		return n.runtimes.activeCompaction(taskID) == nil
 	})
 }
 
@@ -243,7 +243,7 @@ func TestAgyIdleAutoCompactWaitsForInFlightSweepBeforeAssistantInput(t *testing.
 	clock.set(base.Add(11 * time.Minute))
 	n.sweepAgyIdleCompactions(t.Context(), clock.get())
 	waitFor(t, "sweep started silent compaction", func() bool {
-		return n.runtimes.compacting(assistantID)
+		return n.runtimes.activeCompaction(assistantID) != nil
 	})
 
 	done := make(chan error, 1)
@@ -312,14 +312,14 @@ func TestAgySilentCompactionCheckpointAllowsInputWithoutSettling(t *testing.T) {
 	}
 	row.Status, row.Rev, row.UpdatedAt, row.LastText = proto.StatusWorking, 6, time.Now().UTC(), "Context compacted"
 	n.runtimes.setSessions(host, []proto.Session{row})
-	if got := listed(t, n)[id]; !n.runtimes.compacting(id) || got.Status != proto.StatusDone || !got.UpdatedAt.Equal(before) || got.LastText != "Business reply" {
+	if got := listed(t, n)[id]; n.runtimes.activeCompaction(id) == nil || got.Status != proto.StatusDone || !got.UpdatedAt.Equal(before) || got.LastText != "Business reply" {
 		t.Fatalf("checkpoint exposed wrap-up work: %+v", got)
 	}
 	if err := companion.peer.Notify("session.compaction.settled", map[string]any{"session_id": id}); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-compact.done:
+	case <-compact.Done():
 	case <-ctx.Done():
 		t.Fatal("prompt completion did not settle compaction")
 	}
@@ -439,7 +439,7 @@ func TestAgyIdleAutoCompactGuardsAndConfiguration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return readyRow(managedID), func() { n.finishRuntimeCompaction(managedID, c, nil) }
+			return readyRow(managedID), func() { n.finishRuntimeCompaction(h, managedID, c, nil) }
 		}},
 		{"external terminal presence lock", func() (proto.Session, func()) {
 			prev := agyPresenceLockProbe
@@ -511,7 +511,7 @@ func TestAgyCanceledInputLeavesItsCompactionToSettle(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- n.agyIdleCompactBeforeInput(ctx, h, id, "next", nil, true, false) }()
-	waitFor(t, "the compaction before the input", func() bool { return n.runtimes.compacting(id) && len(host.got("session.send")) == 1 })
+	waitFor(t, "the compaction before the input", func() bool { return n.runtimes.activeCompaction(id) != nil && len(host.got("session.send")) == 1 })
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) || n.agyIdle.InFlight() != 1 {
 		t.Fatalf("canceled input = %v with %d in flight, want canceled and its compaction still running", err, n.agyIdle.InFlight())
@@ -722,12 +722,12 @@ func TestAgyExplicitCompactGeneration(t *testing.T) {
 				t.Fatalf("compact %s", host.got("session.send"))
 			}
 			h := n.runtimes.ownerOf(id)
-			if n.runtimes.settleGeneration(h, id, "", "stale", true) || n.runtimes.settleCompaction(h, id, "") {
+			if n.runtimes.settleGeneration(h, id, "", "stale", true) || n.runtimes.settleGeneration(h, id, "", "", false) {
 				t.Fatal("accepted stale result")
 			}
 			row.Rev++
 			pushAgyRow(t, n, host, row)
-			if !n.runtimes.compacting(id) {
+			if n.runtimes.activeCompaction(id) == nil {
 				t.Fatal("idle row released the input")
 			}
 			event := map[string]any{"session_id": id, "generation": p.Generation, "checkpoint": result != "missing"}
@@ -845,7 +845,7 @@ func TestAgyIdleAutoCompactMultiCompanionIsolationAndCleanup(t *testing.T) {
 		proto.Session{SessionID: failoverID, Cwd: cwd1, Status: proto.StatusDone, Rev: 2, ContextTokens: 240_000, UpdatedAt: base},
 	)
 	waitFor(t, "host1 compactions settled", func() bool {
-		return !n.runtimes.compacting(latchedID) && !n.runtimes.compacting(failoverID)
+		return n.runtimes.activeCompaction(latchedID) == nil && n.runtimes.activeCompaction(failoverID) == nil
 	})
 
 	// 1. Companion 2 pushes its own list -> MUST NOT wipe companion 1's latch or 5-minute retry cooldown.
@@ -1087,7 +1087,7 @@ func TestAgyIdleSweepCapsAndReleasesSlots(t *testing.T) {
 	clock.set(base.Add(15 * time.Minute))
 	compacting := func() (ids []string) {
 		for _, row := range rows {
-			if n.runtimes.compacting(row.SessionID) {
+			if n.runtimes.activeCompaction(row.SessionID) != nil {
 				ids = append(ids, row.SessionID)
 			}
 		}
@@ -1105,7 +1105,7 @@ func TestAgyIdleSweepCapsAndReleasesSlots(t *testing.T) {
 	n.sweepAgyIdleCompactions(t.Context(), clock.get())
 	waitFor(t, "two compactions", func() bool { return len(host.got("session.send")) == 2 && len(compacting()) == 2 })
 	for _, row := range rows {
-		if n.runtimes.compacting(row.SessionID) {
+		if n.runtimes.activeCompaction(row.SessionID) != nil {
 			continue
 		}
 		if err := n.agyIdleCompactBeforeInput(t.Context(), n.runtimes.ownerOf(row.SessionID), row.SessionID, "next message", nil, false, false); err != nil {
@@ -1120,7 +1120,7 @@ func TestAgyIdleSweepCapsAndReleasesSlots(t *testing.T) {
 	n.sweepAgyIdleCompactions(t.Context(), clock.get())
 	waitFor(t, "the other two compactions", func() bool { return len(host.got("session.send")) == 4 && len(compacting()) == 2 })
 	for _, id := range first {
-		if n.runtimes.compacting(id) {
+		if n.runtimes.activeCompaction(id) != nil {
 			t.Fatalf("%s was compacted again", id)
 		}
 	}
@@ -1249,7 +1249,7 @@ func TestAgyWarmCompactionAtTurnEndAssistantConversationsNotTasks(t *testing.T) 
 	}
 	pushAgyRow(t, n, host, rows...)
 	// The leader's turn ended at its soft window: it compacts on that update, with no sweep and no idle minute (#35565).
-	waitFor(t, "leader compacted at its turn's end", func() bool { return len(host.got("session.send")) == 1 && n.runtimes.compacting(lead) })
+	waitFor(t, "leader compacted at its turn's end", func() bool { return len(host.got("session.send")) == 1 && n.runtimes.activeCompaction(lead) != nil })
 	if ready(rows[0], settled) {
 		t.Fatal("warm compaction started below the context threshold")
 	}
@@ -1298,7 +1298,7 @@ func TestAgyWarmCompactionAtTurnEndAssistantConversationsNotTasks(t *testing.T) 
 			t.Fatalf("unexpected compaction call %s (%v)", raw, err)
 		}
 		delete(want, p.SessionID)
-		if c := n.runtimes.activeCompaction(p.SessionID); c == nil || !c.silent {
+		if c := n.runtimes.activeCompaction(p.SessionID); c == nil || !c.Silent() {
 			t.Fatalf("%s compaction is not silent: %+v", p.SessionID, c)
 		}
 	}
@@ -1493,7 +1493,7 @@ func TestAgyIdleAutoCompactMaxAgeBoundsAndEdgeCases(t *testing.T) {
 	freshRow.UpdatedAt = restartNow
 	pushAgyRow(t, n2, host2, freshRow, dormantRow, weekOldRestartRow)
 	waitFor(t, "fresh compaction settled", func() bool {
-		return !n2.runtimes.compacting(freshID)
+		return n2.runtimes.activeCompaction(freshID) == nil
 	})
 	if sends := host2.got("session.send"); len(sends) != 1 {
 		t.Fatalf("restarted node sent %d compactions, want 1: %s", len(sends), sends)
@@ -1580,7 +1580,7 @@ func TestAgyAssistantCompactionOffTheSendPath(t *testing.T) {
 				return out
 			}
 			if tc.turnEnd {
-				waitFor(t, "compaction at the turn's end", func() bool { return n.runtimes.compacting(id) && len(texts()) == 1 })
+				waitFor(t, "compaction at the turn's end", func() bool { return n.runtimes.activeCompaction(id) != nil && len(texts()) == 1 })
 			}
 			done := make(chan error, 1)
 			go func() {
@@ -1616,7 +1616,7 @@ func TestAgyAssistantCompactionOffTheSendPath(t *testing.T) {
 			if got := texts(); strings.Join(got, "|") != strings.Join(want, "|") {
 				t.Fatalf("sends = %q, want %q", got, want)
 			}
-			if tc.turnEnd && !tc.held && !n.runtimes.compacting(id) {
+			if tc.turnEnd && !tc.held && n.runtimes.activeCompaction(id) == nil {
 				t.Fatal("the input waited for the compaction to settle")
 			}
 			if !tc.watched { // the input's own turn ends at the soft window, and compacts then
@@ -1624,7 +1624,7 @@ func TestAgyAssistantCompactionOffTheSendPath(t *testing.T) {
 				pushAgyRow(t, n, host, row)
 				row.Status, row.Rev = proto.StatusDone, 4
 				pushAgyRow(t, n, host, row)
-				waitFor(t, "compaction at the end of the input's turn", func() bool { return n.runtimes.compacting(id) && len(texts()) == 2 })
+				waitFor(t, "compaction at the end of the input's turn", func() bool { return n.runtimes.activeCompaction(id) != nil && len(texts()) == 2 })
 			}
 		})
 	}
@@ -1675,7 +1675,7 @@ func TestAgyQuotaBlocksPeerDuringCooldownAndProbe(t *testing.T) {
 	clock.set(now.Add(31 * time.Minute))
 	run(first.SessionID, 2)
 	pushAgyRow(t, n, host, first, proto.Session{SessionID: peer.SessionID, Cwd: peer.Cwd, Status: proto.StatusDone, Rev: 2})
-	waitFor(t, "probe to settle", func() bool { return !n.runtimes.compacting(peer.SessionID) })
+	waitFor(t, "probe to settle", func() bool { return n.runtimes.activeCompaction(peer.SessionID) == nil })
 }
 
 func TestAgyQuotaManagerAutoCompactSharesProbe(t *testing.T) {
@@ -1735,7 +1735,7 @@ func TestAgyQuotaManagerAutoCompactSharesProbe(t *testing.T) {
 	compact("auto", "busy", 0)
 	compact("", "", 1)
 	push(proto.StatusDone, "")
-	waitFor(t, "manual compact to finish", func() bool { return !n.runtimes.compacting(id) })
+	waitFor(t, "manual compact to finish", func() bool { return n.runtimes.activeCompaction(id) == nil })
 	compact("auto", "busy", 1)
 	clock.set(now.Add(15 * time.Minute))
 	push(proto.StatusWorking, "")
@@ -1746,7 +1746,7 @@ func TestAgyQuotaManagerAutoCompactSharesProbe(t *testing.T) {
 	if len(saved) != 1 || !(<-saved).LastStart.Equal(clock.get()) {
 		t.Fatal("manager compact sent without a durable reservation")
 	}
-	if c := n.runtimes.activeCompaction(id); c == nil || c.checkpoint == nil {
+	if c := n.runtimes.activeCompaction(id); c == nil || c.Checkpoint() == nil {
 		t.Fatal("a manager recovery probe would settle at the first checkpoint")
 	}
 	n.runtimes.compactionCheckpoint(n.runtimes.ownerOf(id), id)

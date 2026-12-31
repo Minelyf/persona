@@ -11,6 +11,39 @@ final class PersonaCoreContinuityTests: XCTestCase {
         print("PersonaCore C binding: \(result.cases) cases, \(result.steps) steps, \(result.patches) drained patches")
     }
 
+    func testColdStorageThroughTheRealCBinding() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let scope = "group"
+        let chat = "group|machine/session"
+        let callbacks = PersonaCoreCallbacks(run: { _ in XCTFail("A local restore needs no effect") })
+        let first = try PersonaCoreClient(config: Config(), callbacks: callbacks)
+        let raw = #"{ "id":"first", "id":false, "seq":1, "role":"assistant","kind":"text" }"#
+        let snapshot = LaunchSnapshot(machinesJson: "[]", sessionsJson: #"[ { "session": {} } ]"#,
+            interactionsJson: "[]", assistantJson: nil, managersJson: "[]", defaultManager: nil,
+            pickedJson: "{}", pickedManager: nil, savedAtUnix: 102)
+        try first.dispatch(.addScope(id: scope, path: dir.path))
+        try first.dispatch(.openChatStored(chat: chat))
+        try first.dispatch(.chat(chat: chat, event: .latest(batch: WireBatch(itemsJson: "[\(raw)]", history: "h",
+            fromSeq: nil, toSeq: 1, committedToSeq: nil, backlog: true, hasMore: false, moreAfter: false))))
+        try first.dispatch(.tick(now_unix: 100))
+        try first.dispatch(.saveLaunch(scope: scope, snapshot: snapshot))
+        try first.dispatch(.tick(now_unix: 102))
+        try first.dispatch(.flushStorage)
+        try first.flush()
+        first.close()
+
+        let client = try PersonaCoreClient(config: CoreConfig(scopes: [StorageScope(id: scope, path: dir.path)]),
+                                           callbacks: callbacks)
+        defer { client.close() }
+        try client.dispatch(.restoreLaunch(scope: scope))
+        try client.dispatch(.openChatStored(chat: chat))
+        try client.flush()
+        XCTAssertEqual(try client.drainLaunch(scope: scope).snapshot, snapshot)
+        XCTAssertEqual(try client.drainLaunch(scope: scope).version, 0)
+        XCTAssertEqual(try client.drain(chat: chat).ops, [.insert(index: 0, id: "first", json: raw)])
+    }
+
     func testRepeatedItemUsesUpdateAndIndependentChatWakes() throws {
         let changes = Mutex<[String: [UInt64]]>([:])
         let client = try PersonaCoreClient(config: Config(), callbacks: PersonaCoreCallbacks(changed: { version in

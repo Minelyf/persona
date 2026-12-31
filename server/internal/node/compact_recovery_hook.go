@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compaction"
-	"github.com/nwverse/persona/server/internal/compaction/discussion"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 // compactRecoveryHookOutput is consumed only after its socket reply is written. A hook that cannot reach the
@@ -42,33 +40,9 @@ func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in 
 	return &compactRecoveryHookOutput{HookSpecificOutput: map[string]any{"hookEventName": "SessionStart", "additionalContext": answer.Recovery}, session: string(in.SessionID), checkpoint: answer.RecoveryID}
 }
 
-// Publish only to the session that supplied the transcript. The file stripe
-// serializes hook and idle captures, including the state writer notification.
-func (n *Node) captureCompactEvidence(ctx context.Context, id string, st record.View) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
+func (n *Node) checkpointPath(ctx context.Context, id string) string {
 	if n.awaitStateLoaded(ctx) != nil || ctx.Err() != nil {
-		return false
+		return ""
 	}
-	var prior string
-	load := func() string {
-		current, _ := n.state.Get(id)
-		prior = current.DiscussionLedger()
-		return prior
-	}
-	save := func(record string) bool {
-		return n.state.RecordDiscussion(ctx, id, prior, record, st.Incarnation())
-	}
-	return compaction.CaptureSession(ctx, n.dir, id, n.claudeTranscript(id, true), st.CompactProfile(), load, save)
-}
-
-func (n *Node) preCompact(ctx context.Context, id string, st record.View) any {
-	if !compaction.CaptureForHook(ctx, func(scan context.Context) bool { return n.captureCompactEvidence(scan, id, st) }) {
-		n.logger.Printf("pre-compaction checkpoint unavailable")
-	}
-	current, ok := n.state.Get(id)
-	if ok && st.CompactProfile() == compaction.Discussion() && current.CompactProfile() == st.CompactProfile() && current.Guest() == nil && !current.SegmentRetired() && current.Incarnation() == st.Incarnation() {
-		return discussion.HookOutput(id, current.DiscussionLedger())
-	}
-	return nil
+	return n.claudeTranscript(id, true)
 }

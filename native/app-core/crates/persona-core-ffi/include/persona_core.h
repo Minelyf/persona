@@ -39,7 +39,7 @@ typedef struct PersonaCoreBytes {
     size_t capacity;
 } PersonaCoreBytes;
 
-// Starts a core from an encoded Config. NULL when the config does not decode.
+// Starts a core from an encoded Config (empty) or CoreConfig (initial scope directories). NULL on decode failure.
 PersonaCore *persona_core_new(PersonaCoreHost host, const uint8_t *config, size_t length);
 // Optionally register a chat-targeted wake. Until registered, `changed` remains the version-only callback.
 // The callback runs on the worker and must return promptly; it is removed when the core is closed.
@@ -48,6 +48,8 @@ bool persona_core_set_changed_chat(PersonaCore *core, PersonaCoreChatCallback ca
 bool persona_core_dispatch(PersonaCore *core, const uint8_t *action, size_t length);
 // The chat's encoded ChatPatch since the last drain. `chat` is UTF-8.
 PersonaCoreBytes persona_core_drain(PersonaCore *core, const uint8_t *chat, size_t length);
+// Takes this scope's encoded LaunchPatch after RestoreLaunch. Version zero means no pending result.
+PersonaCoreBytes persona_core_drain_launch(PersonaCore *core, const uint8_t *scope, size_t length);
 // One hub group per live core. On a serial background executor (never a callback or UI thread),
 // submit a bincode SyncCommand and wait for its SyncReply. Start once, then Step with nondecreasing host
 // milliseconds. Only Start and inspected steps include state. No callbacks, timers or IO. Free the returned

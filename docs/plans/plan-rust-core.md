@@ -287,6 +287,10 @@ MarkdownUI, and moving a syntax tree across FFI for every streamed chunk is a co
 
 ### Progress
 
+**Phase 4, storage engine (#51760).** The opt-in runtime now owns versioned per-scope files, verified chat tails and
+host-timed launch snapshots. The [storage design](plan-rust-core-phase4-storage.md) records the boundary and pending
+work. This does not move production readers or meet the cold-first-frame exit criterion.
+
 Phase 1 (#6871) lands in several PRs.
 
 - **First PR.**

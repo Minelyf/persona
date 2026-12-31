@@ -18,6 +18,59 @@ iOS. An updated item keeps its stable list identity instead of becoming a remove
 share first-value-wins handling of repeated keys without normalizing those original item bytes; #8227's restoration
 defect is fixed by #8922, with round-trip and parser regressions in `cargo test`.
 
+## Scoped storage and cold restore (#51760)
+
+This is an opt-in engine for the phone clients, **not a production cache switch**. `Config()` still encodes to zero
+bytes, opens no directories and starts no timers. Pass `CoreConfig { scopes: [StorageScope { id, path }] }` instead,
+or dispatch `AddScope { id, path }` before the first open. The trusted host picks a separate absolute sandbox
+cache directory (including the scope) for each opaque ID. The worker never joins an ID onto a filesystem path.
+A missing or unreadable manifest in a populated directory, a different scope, another envelope version or a busy
+directory lease leaves the store unavailable. Remove the scope before deleting its files on unpairing. Removal drops
+pending work, open sessions and undrained patches for that scope only. Do not reuse a retired pairing generation.
+
+- `OpenChatStored { chat }` uses `scope|machine/session` or `machine/session` for the empty scope. The last `|`
+  separates the opaque prefix, so it can include a pairing path. The host must choose keys whose encoded names fit
+  the filesystem (255 bytes including the quarantine suffix); longer names stay memory-only, never truncated.
+  Missing or corrupt entries publish the same empty
+  state as `OpenChat` with a default snapshot. `OpenChat` always takes its caller's bytes, even when a file exists.
+  A restore is not proof of coverage: normal reconnect and gap actions still own sync. Only complete, verified
+  reducer updates are eligible to replace a tail. Closing a chat saves pending changes before unpinning it.
+- `RestoreLaunch { scope }` publishes a global `changed` wake. Pull `drainLaunch(scope)` off the UI thread before
+  starting sync. The worker prepares the encoded `LaunchPatch`; a nonzero version and absent snapshot is a completed
+  miss, version zero means no result is pending. Each scope has one independently consumed slot, separate from chat
+  drains. The host retains responsibility for the embedded JSON schemas and must supply cacheable data only, never
+  credentials. Keep the native session envelopes intact. For safety, no cache file can be read or written above
+  64 MiB. This check refuses the replacement without trimming or overwriting the previous file.
+- Dispatch `Tick { now_unix }` before `SaveLaunch` and at the deadlines. The first pending request fixes the deadline
+  at the later of now + 2 s or the last successful write + 60 s. Further requests only replace the value. The last
+  host tick stamps the actual write. A save queued before the first tick waits two seconds from that tick; an
+  immediate flush with no clock keeps the host's `saved_at_unix`. Dispatch
+  `FlushStorage` on backgrounding, before closing the handle. A queue `flush` alone waits but never advances time or
+  forces a launch write. An explicit storage flush reports failure via a content-free rejection.
+
+`persona_core::cache_window` and `cache_format` do no IO. Each binary file contains `PCACHE01`, kind, little-endian
+payload CRC32 and the existing fixed-width bincode representation. Rebuild only the JSON array delimiters, never an
+item. A verified replacement with no committed items, private tool views or unsafe cards invalidates any previous
+file: serializing a redacted copy would break byte preservation. An encoded chat over 6 MiB drops image items once;
+text is not trimmed again. The worker writes at idle, close or flush and at least every 32 actions during a burst.
+It syncs the temp file and renames it
+before syncing the parent directory. One `.corrupt-1` per target survives until the next successful write. The worker
+indexes chat sizes once, maintains recency on reads and writes, and sorts eviction candidates only over 32 MiB per
+scope. Pins can temporarily exceed budget; unpinning retries eviction. Launch data is not a candidate.
+
+See the [phase 4 decisions](../../docs/plans/plan-rust-core-phase4-storage.md) and the
+[iOS-derived window fixtures](../../spec/fixtures/cache-window/README.md). The Rust runtime tests inject crashes,
+corruption and pairing changes. The Android and ArkTS host tests replay the window across workers. SwiftPM and the
+independent C11 client also exercise the new boundary. For release host costs, run from `native/app-core`:
+
+```sh
+cargo test --locked --offline --release -p persona-core-runtime --test storage storage_cost -- --ignored --nocapture
+```
+
+The measurement uses 100 warm-ups and 1,000 samples per operation, warm filesystem caches and a real queue barrier.
+It times a 230-session launch save plus forced sync, launch restore through patch decode, and a 128-item chat open
+through patch decode. It does not measure native JSON view models, physical devices, process startup or first paint.
+
 ## Current boundary evidence (#9236)
 
 This is an inventory of merged code and reproducible tests, not a migration acceptance table. "Host" means a Linux or
@@ -31,6 +84,7 @@ emulator results never fill the physical-device column.
 
 | Domain | cargo test | Host JNI | C ABI | SwiftPM | ArkTS host | Real NAPI | Production iOS / Android / HarmonyOS | Device |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Scoped storage | [Seven window fixtures](../../spec/fixtures/cache-window/README.md), checksums, timing, recovery, LRU and concurrent writes | Full window and restart | Independent C11 restart | Linux C binding restart | Full window, restart and wire samples | Declaration and compile checks only | No native cache switch | Not measured |
 | `sync` | [11 iOS-derived cases / 124 steps](../../spec/fixtures/sync-driver/README.md): pure driver, worker and Rust C caller (#9783, #40949, #51758) | All 124 steps through generated Kotlin and JNI | All 124 through an independent Linux C11 client | Swift codec and wrapper only; no Swift replay | All 124 through generated ArkTS and the NAPI registry | `coreSync` declared and cross-checked; module not loaded | Native on every client | **blocked: no physical device** |
 | `continuity` | 38 cases / 94 steps, including #8227 duplicate-key snapshot restoration | Full runtime corpus | Generic runtime C ABI is linked and exported; fixture replay is through SwiftPM | Full corpus through the real C XCFramework on macOS (#7160, #8972); native Store replay also exists | Full generated-codec / registry replay | Not measured; OHOS feature compiles, no loaded NAPI module | Native / native + DEBUG shadow (#7448) / native; iOS production shadow is unmerged #8970 | Android x86_64 packaged emulator replay passed; contributor-reported arm64 / 4 KiB benchmark exists, not independently rerun; physical 16 KiB acceptance blocked |
 | `transport` / `wire_envelope` | 17 wire cases plus the 64 source-derived Envelope cases and nested-scalar regressions (#8955, #8995, #9082, #9187) | Full wire runtime plus diagnostic Envelope replay | Partial: `persona_core_transport_frame` covers the shared-scalar gate and Other routing, not the complete wire corpus | No raw-transport Swift binding/replay implemented; generic action codecs are not a full wire replay | Full wire decoder plus selected production Envelope refusals | Generic runtime NAPI unexecuted; separate wire/Envelope NAPI projection not implemented | Native everywhere; no production client sends `WirePayload` | No domain-specific physical run; acceptance blocked |
@@ -403,7 +457,7 @@ values and the open cells for #6871.
 | Apple XCFramework and real-C XCTest | `native/app-core/scripts/build-apple.sh`, then `xcrun swift test --package-path apple/Packages/PersonaCore -Xswiftc -warnings-as-errors` | macOS and Xcode; no physical phone is needed. On Linux with a Linux Apple toolchain the script builds the device and arm64 simulator slices without the macOS one (#16944), so the XCTest run still needs a Mac. `DEVELOPER_DIR=<Xcode 26.0.1>/Contents/Developer scripts/ci/apple.sh packages` checks the minimum compiler when that Xcode is installed. Other Xcode versions must be labelled "26.0 not verified". |
 | Apple launch, stream, scroll and ten-open/close memory | `scripts/app/perf-test.sh` covers only its listed frame/hitch suites. A launch and ten-open/close memory entry is not yet implemented; do not infer those results from it. | Physical-iPhone evidence is **blocked: no physical device** (maintainer decision, 2026-11-14); do not wait for it. An owned simulator and named optimized build may still supply reference data. App Launch / Allocations / Animation Hitches are the procedures for a later device; an XCFramework or archive is not a download-size measurement. |
 | HarmonyOS API 26 library | `OHOS_SDK_NATIVE=<API 26 native SDK> native/app-core/scripts/build-ohos.sh` | An installed API 26 native SDK, the Rust OHOS target and populated offline Cargo cache are still required. The script derives `OHOS_NDK_HOME` (which `napi-build-ohos` reads) from the directory that holds the SDK's `native` directory. With a stub SDK layout the build compiles the release closure and stops at the link step; an actual link has not been run. Host registry tests do not link the device NAPI. |
-| ArkTS codec and wire corpus against the real core, on the host | `scripts/ci/core.sh` builds the helper and runs `harmony/tests/core-host/replay.test.mjs` and `transport.test.mjs`. Locally: `cd native/app-core && cargo build --locked -p persona-core-ohos --example host_replay`, then `PERSONA_CORE_HOST_REPLAY=$PWD/target/debug/examples/host_replay node --test '../harmony/tests/core-host/*.test.mjs'` (Node.js 22.15+). | ArkTS-encoded actions drive the real runtime through `persona-core-ohos`'s registry, and ArkTS decodes the effects and patches: 38 cases / 94 steps, plus 42 values built independently in Rust whose bytes must match in both directions. It caught `u32` fields being written and read as 8 bytes (#7485). The wire corpus is also replayed through the transport decoder with byte-identical items, and representative `WirePayload` actions are compared with hand-built `WireBatch` actions. Host evidence only: no NAPI library, HAP or device; callbacks arrive as records, not thread-safe functions. |
+| ArkTS codec and wire corpus against the real core, on the host | `scripts/ci/core.sh` builds the helper and runs `harmony/tests/core-host/replay.test.mjs` and `transport.test.mjs`. Locally: `cd native/app-core && cargo build --locked -p persona-core-ohos --example host_replay`, then `PERSONA_CORE_HOST_REPLAY=$PWD/target/debug/examples/host_replay node --test '../harmony/tests/core-host/*.test.mjs'` (Node.js 22.15+). | ArkTS-encoded actions drive the real runtime through `persona-core-ohos`'s registry, and ArkTS decodes the effects and patches: 38 cases / 94 steps, plus independent samples of every chat, sync and storage type whose bytes must match in both directions. It caught `u32` fields being written and read as 8 bytes (#7485). The wire corpus is also replayed through the transport decoder with byte-identical items, and representative `WirePayload` actions are compared with hand-built `WireBatch` actions. Host evidence only: no NAPI library, HAP or device; callbacks arrive as records, not thread-safe functions. |
 | HarmonyOS real-NAPI replay | `devecocli build --modules entry@ohosTest`, then install and run `aa test` with `coreReplay 1`; exact arguments are in `harmony/README.md`. | **Blocked: no physical device** (maintainer decision, 2026-11-14); do not wait for it. A future API 26/HDC environment must also have DevEco CLI and the native SDK. HAP linking, real NAPI callbacks, device timing and packaged increment remain unmeasured. |
 
 Physical-device cells are no longer prerequisites for the next milestones. They stay explicitly blocked above rather than

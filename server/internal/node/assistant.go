@@ -1,8 +1,6 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/node/transcriptindex"
-
 	"cmp"
 	"context"
 	"encoding/json"
@@ -42,6 +40,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
+	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/promptcontent"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -574,8 +573,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 	if err := n.validAssistantModes(ctx, launcherOr(launcher, st.Launcher()), mode, effort); err != nil {
 		return "", err
 	}
-	isMain, mainWindow := executionOption(options).IsMain, executionOption(options).MainCompactWindow
-	isLeader := executionOption(options).IsLeader
+	isMain, isLeader, mainWindow := nodeassistant.WindowForStart(st, executionOption(options).Execution, len(options) != 0)
 	policy := executionOption(options).SupervisionInstructions
 	policyResolved := executionOption(options).SupervisionResolved || policy != ""
 	policyRole := executionOption(options).SupervisionRole
@@ -601,10 +599,6 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 		}
 	}
 	interject := executionOption(options).Interject // this message, not the conversation (assistant_interject.go)
-	if len(options) == 0 {
-		isMain, mainWindow = st.IsMain(), st.MainCompactWindow()
-		isLeader = st.IsLeader()
-	}
 	// A guest conversation: a new one asked for, or one that is.
 	guest, guestKind, guestWebRead := st.Guest(), st.GuestKind(), st.GuestWebRead()
 	guestIsRoom := false
@@ -1659,13 +1653,13 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 			return "", err
 		}
 	}
-	// A compaction this request just ran already settled the context; do not start a second one in the idle pass.
-	if compacted, err := n.explicitCompactBeforeInput(ctx, p, text, images); err != nil {
-		return "", err
-	} else if !compacted {
-		if err := n.idleCompactBeforeInput(ctx, p); err != nil {
-			return "", err
+	if _, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
+		// A2A delivery has a short deadline and cannot start compaction.
+		if busy, compacting, _, _ := p.Activity(); busy || compacting {
+			return "", a2aBusy()
 		}
+	} else if err := n.compactions().BeforeInput(ctx, p, text, images, n.idleCompactWait, n.contextUse); err != nil {
+		return "", err
 	}
 	// Idle compaction can trip the proxy while this send is waiting for its result. Only /compact reached the old CLI.
 	if p.CacheWarmTripped() {
@@ -2139,7 +2133,7 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 			n.state.RecordIdleContext(p.ID(), ev.Compact.Post)
 			n.contextCompacted(p.ID())
 			if report && !n.successorCompacts(p) {
-				n.compactionEnded(p.ID(), "")
+				n.compactions().EndCompaction(p.ID(), "")
 			}
 			return
 		}
@@ -2247,7 +2241,7 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 	case "assistant":
 		p.WorkSeen(line)
 		// Claude Code reports local command output here, then sends a successful result with no text.
-		if ev.LocalCommand == claudeCompactionCanceled {
+		if ev.LocalCommand == assistant.CompactCanceledMarker {
 			p.CompactionCanceled()
 		}
 	case "result":
@@ -2304,9 +2298,7 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 			n.logger.Printf("assistant %s: the model's window is %d tokens, idle compaction at %d", p.ID()[:8], done.Window, done.IdleAt)
 		}
 		if done.Compaction && !n.successorCompacts(p) { // /compact ended without a boundary
-			var details []string
-			_ = json.Unmarshal(ev.Errors, &details)
-			n.compactionEnded(p.ID(), compactFailure(i18n.Lang(done.CompactLang), done.CompactCanceled, ev.IsError, ev.Result, details...))
+			n.compactions().NoBoundary(p.ID(), done, ev.IsError, ev.Result, ev.Errors)
 		}
 		if f, err := n.file(p.ID()); err == nil {
 			n.refresh(p.ID(), f)

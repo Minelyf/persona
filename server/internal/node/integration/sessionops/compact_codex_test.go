@@ -7,8 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -311,5 +316,37 @@ func TestCompactGuestOnAnotherAgent(t *testing.T) {
 		if n.compaction(id) != nil || len(codex.all()) != 0 {
 			t.Errorf("%s: compaction %+v, %d processes", id, n.compaction(id), len(codex.all()))
 		}
+	}
+}
+
+// The connection and its owner run on the test node. Seed a completed
+// fallback choice before the loop and observe the same owner after turn end.
+func TestCodexCompactionLoopLeavesTheFallback(t *testing.T) {
+	quietSkills(t)
+	l := newLooping(t, map[string]any{"is_main": true, "origin_known": true})
+	owner := l.node.Assistants()
+	p := owner.Session(l.id)
+	if p == nil {
+		t.Fatal("no running Codex")
+	}
+	const model = "small-131k"
+	p.SwitchedTo(modelswitch.Execution{Model: model})
+	choice := &proto.ModelRecoveryChoice{Launcher: "codex"}
+	r := assistantrecovery.BuildSwitch(nil, "big-1m", "", model, proto.ModelRecoveryReasonRateLimit, nil, []string{"big-1m", model}, choice, "codex", time.Now().UTC())
+	rows := recordtest.New(map[string]recordtest.Row{l.id: {Launcher: "codex", IsMain: true}})
+	records := nodeassistant.NewModelRecords(rows, func() {})
+	owner.PutMark(records, l.id, r)
+	if !assistantrecovery.Switched(owner.MarkOf(records, l.id)) {
+		t.Fatal("no switch recorded")
+	}
+	l.compacts("turn-1", 173247)
+	l.compacts("turn-1", 170533)
+	l.until("interrupting the looping fallback", func() bool { return l.codex.count("turn/interrupt") > 0 })
+	row := l.over("turn-1", "interrupted")
+	if got := owner.MarkOf(records, l.id); assistantrecovery.Switched(got) {
+		t.Fatalf("the looping fallback is kept: %+v", got)
+	}
+	if row.TurnErrorKind != proto.TurnErrorUser || l.codex.count("turn/start") != 1 || len(l.codex.all()) != 1 {
+		t.Fatal("a stopped compaction loop entered model recovery")
 	}
 }

@@ -54,6 +54,11 @@ mod binding {
     }
 
     #[napi(catch_unwind)]
+    pub fn core_drain_launch(handle: i64, scope: String) -> Result<Uint8Array> {
+        registry::drain_launch(handle, &scope).map(Into::into)
+    }
+
+    #[napi(catch_unwind)]
     pub fn core_flush(handle: i64, timeout_millis: u32) -> Result<bool> {
         registry::flush(handle, timeout_millis)
     }

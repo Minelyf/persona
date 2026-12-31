@@ -13,6 +13,7 @@ export interface PersonaCoreNative {
   coreClose(handle: number): void;
   coreConfig(): Uint8Array;
   coreSync(handle: number, command: Uint8Array): Uint8Array;
+  coreDrainLaunch(handle: number, scope: string): Uint8Array;
   coreProjectSort(input: string): string;
   coreProjectAgentViews(input: string): string;
   coreProjectNeedsYou(input: string): string;

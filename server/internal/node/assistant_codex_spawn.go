@@ -108,8 +108,8 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	startup := codexThreadOptions{mode: mode}
 	var writePolicy proto.AssistantWriteBoundary
-	startup.compactLimit = n.assistantCompactionPolicy(launcher, cwd, "", execution).codexLimit()
-	startup.compactPrompt = n.assistantCompactInstructions(id)
+	startup.compactLimit = n.assistantCompactionPolicy(launcher, cwd, "", execution).CodexLimit()
+	startup.compactPrompt = n.CompactInstructions(id)
 	if procOrigin != originInbox && !visitor {
 		writePolicy = n.writes().Launch(context.Background(), id, execution.Execution)
 	}

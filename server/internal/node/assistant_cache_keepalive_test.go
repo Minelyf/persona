@@ -902,9 +902,9 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 					return true
 				})
 				writeFile(t, filepath.Join(f.dir, "hold"), "")
-				input := idleCompactionInput{At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceFollowup}}
+				received := nodeassistant.WithIdleReceipt(ctx, f.n.state, id, &idleCompactPolicy, &proto.MessageSource{Kind: proto.SourceFollowup})
 				go func() {
-					_, err := f.n.admitAssistant(context.WithValue(ctx, idleCompactionInputKey{}, input), assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "continue directly"}, e)
+					_, err := f.n.admitAssistant(received, assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "continue directly"}, e)
 					done <- err
 				}()
 				cliWait(t, "idle compaction", func() bool { return strings.Contains(f.file("stdin.jsonl"), `"/compact"`) })

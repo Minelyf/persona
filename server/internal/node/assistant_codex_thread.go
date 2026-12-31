@@ -380,7 +380,7 @@ func (n *Node) codexCompacted(c *nodeassistant.CodexConn) {
 	manual := c.Process().CodexCompactionEnded()
 	c.CompactedInTurn(manual) // whether it made room, the next request says (assistant_codex_compaction_loop.go)
 	if manual {
-		n.compactionEnded(c.Process().ID(), "")
+		n.compactions().EndCompaction(c.Process().ID(), "")
 	}
 }
 

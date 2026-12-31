@@ -10,6 +10,7 @@ use std::borrow::Cow;
 
 use serde_json::value::RawValue;
 
+pub(crate) use self::head::Raw;
 use self::head::{CacheHead, CacheItemHead, CacheSeen, ItemFold, ItemHead, fold_value};
 use crate::transport::seen::{KeyFault, opens_object};
 
@@ -269,6 +270,15 @@ impl Item {
         (other.seq > self.seq || other.seq == self.seq && other_part >= start_part)
             && (other.seq < range.through_seq
                 || other.seq == range.through_seq && other_part <= part(&range.through_id))
+    }
+
+    /// An opened fold may retain a plan that starts before the displayed item.
+    pub(crate) fn fold_start(&self) -> i64 {
+        self.fold
+            .as_ref()
+            .and_then(|f| f.value.get("retained_from_seq"))
+            .and_then(serde_json::Value::as_i64)
+            .map_or(self.seq, |seq| seq.min(self.seq))
     }
 
     /// The same fold arrived again unchanged.

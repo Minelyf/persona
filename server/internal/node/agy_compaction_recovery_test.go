@@ -166,7 +166,7 @@ func TestAgyExplicitCompactionRecoversOnce(t *testing.T) {
 			}
 			row.Rev++
 			refreshAgyRecoveryRow(t, n, host, row)
-			waitFor(t, "explicit compaction to settle", func() bool { return !n.runtimes.compacting(id) })
+			waitFor(t, "explicit compaction to settle", func() bool { return n.runtimes.activeCompaction(id) == nil })
 			if _, err := nodeCall(t, n, "assistant.send", map[string]any{"session_id": id, "text": "Follow up"}); err != nil {
 				t.Fatal(err)
 			}

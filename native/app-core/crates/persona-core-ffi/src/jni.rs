@@ -196,6 +196,25 @@ pub extern "system" fn Java_persona_core_rustcore_NativeBridge_drain(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_persona_core_rustcore_NativeBridge_drainLaunch(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    scope: JString,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let runtime = core(handle)?;
+        let scope: String = env.get_string(&scope).ok()?.into();
+        env.byte_array_from_slice(&runtime.drain_launch(&scope))
+            .ok()
+            .map(JByteArray::into_raw)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_persona_core_rustcore_NativeBridge_flush(
     _env: JNIEnv,
     _class: JClass,

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -113,7 +114,7 @@ func TestAssistantHandoffReferenceOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var h Handoff
+		var h sessionassistant.Handoff
 		if err := json.Unmarshal(raw, &h); err != nil || h.NativeSessionID != id || h.TranscriptPath != want || h.Summary != "" || len(h.Recent) != 0 {
 			t.Fatalf("reference = %s, err = %v", raw, err)
 		}

@@ -46,7 +46,15 @@ public final class PersonaCoreClient: @unchecked Sendable {
     private var handle: OpaquePointer?
     private let callbackBox: CallbackBox
 
-    public init(config: Config, callbacks: PersonaCoreCallbacks) throws {
+    public convenience init(config: Config, callbacks: PersonaCoreCallbacks) throws {
+        try self.init(bytes: config.bincodeSerialize(), callbacks: callbacks)
+    }
+
+    public convenience init(config: CoreConfig, callbacks: PersonaCoreCallbacks) throws {
+        try self.init(bytes: config.bincodeSerialize(), callbacks: callbacks)
+    }
+
+    private init(bytes: [UInt8], callbacks: PersonaCoreCallbacks) throws {
         let box = CallbackBox(callbacks)
         callbackBox = box
         let context = Unmanaged.passRetained(box).toOpaque()
@@ -68,7 +76,6 @@ public final class PersonaCoreClient: @unchecked Sendable {
             guard let context else { return }
             _ = Unmanaged<CallbackBox>.fromOpaque(context).takeRetainedValue()
         })
-        let bytes = try config.bincodeSerialize()
         handle = bytes.withUnsafeBufferPointer { buffer in
             persona_core_new(host, buffer.baseAddress, buffer.count)
         }
@@ -131,6 +138,18 @@ public final class PersonaCoreClient: @unchecked Sendable {
             defer { persona_core_bytes_free(bytes) }
             guard let data = bytes.data else { throw PersonaCoreError.invalidPatch }
             return try ChatPatch.bincodeDeserialize(input: Array(UnsafeBufferPointer(start: data, count: bytes.length)))
+        }
+    }
+
+    /// Decode on a background thread. Version zero means there is no completed restore to take.
+    public func drainLaunch(scope: String) throws -> LaunchPatch {
+        try withHandle { handle in
+            let bytes = Array(scope.utf8).withUnsafeBufferPointer { buffer in
+                persona_core_drain_launch(handle, buffer.baseAddress, buffer.count)
+            }
+            defer { persona_core_bytes_free(bytes) }
+            guard let data = bytes.data else { throw PersonaCoreError.invalidPatch }
+            return try LaunchPatch.bincodeDeserialize(input: Array(UnsafeBufferPointer(start: data, count: bytes.length)))
         }
     }
 

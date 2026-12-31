@@ -215,6 +215,7 @@ func (n *testNode) run() {
 func (n *testNode) meets() net.Conn {
 	nodeEnd, hubEnd := net.Pipe()
 	n.hub = rpc.New("hub", hubEnd)
+	n.hub.Cancels = map[string]bool{compactAssistant: true}
 	n.hub.OnRequest = func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
 		n.mu.Lock()
 		n.requested[method] = append(n.requested[method], string(params))

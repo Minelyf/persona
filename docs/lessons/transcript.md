@@ -2,6 +2,13 @@
 
 Pitfalls, unusual behavior, and the trade-offs made at the time (originally in "Lessons" in `CLAUDE.md`; see the index in `docs/lessons/README.md`). Add new lessons to the relevant section, or start a section if none fits.
 
+## A pending cache write needs the last verified page (#51760)
+
+A complete page and a gapped push can arrive in one worker batch. Saving the final visible list persists a gap;
+skipping the whole batch loses the complete page. Coalesce against the last verified cursor and freeze the published
+item references before an incomplete update replaces them. A commit watermark can also advance with **no** list
+operation: save it without waking the UI. The runtime tests cover both sequences without sleeps.
+
 ## A history token must not depend on how much of the file was read
 
 A big Claude transcript is opened by its end, and the token names its branches and its latest withdrawn message. With

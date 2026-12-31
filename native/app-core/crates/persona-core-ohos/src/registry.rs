@@ -42,11 +42,11 @@ fn lock() -> MutexGuard<'static, Option<HashMap<i64, Arc<Runtime>>>> {
 }
 
 pub fn create(config: &[u8], host: Arc<dyn Host>) -> Result<i64> {
-    let _: Config = wire::decode(config).map_err(error)?;
+    let config = wire::CoreConfig::from_bytes(config).map_err(error)?;
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
     let handle = i64::try_from(handle).map_err(|_| error("core handle space exhausted"))?;
     let mut map = lock();
-    let mut runtime = Runtime::new(host);
+    let mut runtime = Runtime::with_config(host, config);
     runtime.set_explicit_shutdown();
     map.get_or_insert_with(HashMap::new).insert(handle, Arc::new(runtime));
     Ok(handle)
@@ -72,6 +72,10 @@ pub fn sync(handle: i64, command: &[u8]) -> Result<Vec<u8>> {
 
 pub fn drain(handle: i64, chat: &str) -> Result<Vec<u8>> {
     with_core(handle, |runtime| runtime.drain(chat))
+}
+
+pub fn drain_launch(handle: i64, scope: &str) -> Result<Vec<u8>> {
+    with_core(handle, |runtime| runtime.drain_launch(scope))
 }
 
 pub fn flush(handle: i64, timeout_ms: u32) -> Result<bool> {

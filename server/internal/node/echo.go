@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/echomatch"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
@@ -282,7 +283,7 @@ func (n *Node) echoed(id string, f *transcript.File, items []proto.Item) []proto
 		}
 	}
 	items = n.echoes.Tag(id, transcriptindex.EchoInTranscript, items)
-	items = n.automaticCompactItems(id, f, items)
+	items = nodeassistant.AutomaticCompactItems(n.state, id, f, items)
 	if f != nil && n.isAssistantSession(id) {
 		items = f.FoldBackgroundPlaceholdersWith(items, func(b []proto.Item) []proto.Item { return n.echoes.Tag(id, transcriptindex.EchoInTranscript, b) })
 	}

@@ -111,9 +111,9 @@ class ConcurrencyTests(unittest.TestCase):
         job = jobs['web']
         self.assertIn('strategy', job)
         strategy = job['strategy']
-        self.assertEqual(int(strategy['max-parallel']), 12)
+        self.assertEqual(int(strategy['max-parallel']), 20)
         self.assertEqual(strategy['fail-fast'], 'false')
-        self.assertEqual(strategy['matrix']['shard'], [f'{i}/12' for i in range(1, 13)])
+        self.assertEqual(strategy['matrix']['shard'], [f'{i}/20' for i in range(1, 21)])
         self.assertEqual(job['env']['PERSONA_WEB_TEST_SHARD'], '${{ matrix.shard }}')
         self.assertEqual(job['env']['PERSONA_WEB_SKIP_BUILD_ON_SHARD'], '1')
 

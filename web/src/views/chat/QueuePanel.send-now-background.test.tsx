@@ -88,6 +88,39 @@ describe("Send now behind background work", () => {
     ]);
   });
 
+  it.each(["succeeds", "fails"])("reports nothing_queued after Stop and send when the session refresh %s (#32423)", async (refresh) => {
+    upsertSession(agy);
+    const nothingQueued = new ApiError(409, "Nothing is queued for the agent any more.", {
+      code: "nothing_queued", error: "Nothing is queued for the agent any more.",
+    });
+    const fresh: Session = { ...agy, state: "idle", status: "idle", queued: undefined, background: undefined };
+    vi.mocked(api).mockRejectedValueOnce(refused()).mockRejectedValueOnce(nothingQueued);
+    if (refresh === "succeeds") {
+      vi.mocked(api).mockResolvedValueOnce({ sessions: [fresh], remove: [], total: 1, has_more: false, revision: "r-fresh" });
+    } else {
+      vi.mocked(api).mockRejectedValueOnce(new ApiError(503, "offline", { code: "offline" }));
+    }
+    mocks.ask.mockResolvedValueOnce(true);
+
+    await draw(agy);
+    await sendNow();
+    await settle();
+
+    expect(mocks.ask).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api).mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["POST", "POST", "GET"]);
+    expect(calls()).toEqual([
+      ["/sessions/m/s/queue/send-now", {}],
+      ["/sessions/m/s/queue/send-now", { stop_background: true }],
+      ["/sessions?summary=0&limit=50&machine_id=m&session_id=s", undefined],
+    ]);
+    const expected = refresh === "succeeds" ? fresh : agy;
+    const session = getSession("m", "s");
+    expect(session?.state).toBe(expected.state);
+    expect(session?.queued).toEqual(expected.queued);
+    expect(session?.background).toEqual(expected.background);
+    expect(notify.mock.calls).toEqual([[t("chat-queuepanel.send_now_failed", { error: errorText(nothingQueued) }), "error"]]);
+  });
+
   it("keeps the message queued when the owner declines", async () => {
     vi.mocked(api).mockRejectedValueOnce(refused());
     mocks.ask.mockResolvedValue(false);

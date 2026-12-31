@@ -249,3 +249,49 @@ func TestConfiguredAlertPatterns(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertRecoveryNeedsAffirmativeStatus(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"P1 Database not resolved", "firing"},
+		{"P1 Service has not yet recovered", "firing"},
+		{"P1 服务尚未恢复，等待已恢复通知", "firing"},
+		{"P1 服务未恢复", "firing"},
+		{"告警恢复规则说明", "firing"},
+		{"[已恢复][critical] 服务超时", "recovered"},
+		{"[RESOLVED] database", "recovered"},
+		{"Status: recovered", "recovered"},
+		{"P1 数据库已恢复", "recovered"},
+		{"P1 Database has recovered", "recovered"},
+		{"恢复通知：服务延迟", "recovered"},
+	} {
+		a := parseAlertCard(fmt.Sprintf(`{"incident_id":"evt-a","title":%q}`, tc.title))
+		if a == nil || a.Status != tc.want {
+			t.Errorf("%s: got %+v, want %s", tc.title, a, tc.want)
+		}
+	}
+}
+
+func TestRenderedAlertRequiresUnambiguousInstance(t *testing.T) {
+	for _, raw := range []string{
+		"P1 incident_id: evt-a",
+		"[interactive card]",
+		"<card>\nincident_id: evt-a\n</card>",
+		"<card>\nincident_id: evt-a\n",
+		"<card>\nincident_id: evt-a\n</card>\n<card>\nincident_id: evt-b\n</card>",
+		"<card>\nincident_id: evt-a\n[details](https://example.invalid/alerts/evt-b)\n</card>",
+	} {
+		if a := parseAlertCard(raw); a != nil {
+			t.Errorf("accepted invalid card %q: %+v", raw, a)
+		}
+	}
+	matcher, err := (extConfig{AlertTitlePattern: `"ticket ([0-9]+)"`}).alertMatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := matcher.parse(`<card title="P1 \"ticket 42\"" subtitle="database">
+[details](https://example.invalid/alerts/42)
+</card>`)
+	if a == nil || a.ID != "42" || a.Severity != "P1" || a.Status != "firing" {
+		t.Fatal(a)
+	}
+}

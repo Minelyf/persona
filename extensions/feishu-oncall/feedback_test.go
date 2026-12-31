@@ -220,3 +220,42 @@ func TestFeedbackCallbackScopeReplayAndParallelVotes(t *testing.T) {
 		t.Fatal("legacy card lost run output")
 	}
 }
+
+func TestCLIButtonMatchesRawFeedbackReceipt(t *testing.T) {
+	for _, action := range []string{"feedback_up", "feedback_down", "close_case"} {
+		value := map[string]any{"case_id": "case_demo", "run_id": "run_demo", "action": action}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := parseCardFeedback(map[string]any{
+			"header": map[string]any{"event_id": "evt_demo"},
+			"event": map[string]any{
+				"action":  map[string]any{"value": value},
+				"context": map[string]any{"open_chat_id": "oc_demo", "open_message_id": "om_card"},
+			},
+		})
+		flat := map[string]any{"type": "card.action.trigger", "event_id": "evt_demo", "chat_id": "oc_demo", "message_id": "om_card", "action_tag": "button", "action_value": string(encoded)}
+		got, accepted := parseCardFeedback(flat)
+		if !ok || !accepted || raw != got {
+			t.Fatalf("%s: expected identical card and receipt, got %+v and %+v", action, raw, got)
+		}
+		delete(flat, "event_id")
+		flat["operator_id"] = "ou_one"
+		one, ok := parseCardFeedback(flat)
+		flat["operator_id"] = "ou_two"
+		two, accepted := parseCardFeedback(flat)
+		if !ok || !accepted || one.eventKey == two.eventKey {
+			t.Fatal("different voters shared a receipt")
+		}
+		flat["action_value"] = "{"
+		if _, ok := parseCardFeedback(flat); ok {
+			t.Fatal("accepted malformed value")
+		}
+		flat["action_value"] = string(encoded)
+		flat["context"] = map[string]any{"open_chat_id": "oc_other"}
+		if _, ok := parseCardFeedback(flat); ok {
+			t.Fatal("accepted mixed scopes")
+		}
+	}
+}

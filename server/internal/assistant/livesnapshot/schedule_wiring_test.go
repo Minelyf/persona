@@ -21,8 +21,8 @@ func TestScheduleContextWiringKeepsRealSupervisionFacts(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Supervisor: supervisorOf(t)",
-		"facts.FollowedUpAt, facts.ResumedAt = v.FollowedUpAt, v.ResumedAt",
-		"facts.ProgressAt = &v.Progress.At",
+		"facts.FollowedUpAt, facts.ResumedAt = assistantwire.OptionalTimeFromPtr(v.FollowedUpAt), assistantwire.OptionalTimeFromPtr(v.ResumedAt)",
+		"facts.ProgressAt = assistantwire.OptionalTimeOf(v.Progress.At)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("context wiring missing %q", want)

@@ -23,14 +23,54 @@ type (
 	BackgroundTaskID string
 )
 
+// ConditionKind names a trusted wait adapter; no shell command or arbitrary URL.
+type ConditionKind string
+
 // Condition kinds the hub may register. They name trusted adapters only; no shell command or arbitrary URL.
 const (
-	KindPR         = "pr"
-	KindCI         = "ci"
-	KindDeploy     = "deploy"
-	KindBatch      = "batch"
-	KindBackground = "background_task"
+	KindPR         ConditionKind = "pr"
+	KindCI         ConditionKind = "ci"
+	KindDeploy     ConditionKind = "deploy"
+	KindBatch      ConditionKind = "batch"
+	KindBackground ConditionKind = "background_task"
 )
+
+// Valid reports whether k is one of the trusted condition kinds.
+func (k ConditionKind) Valid() bool {
+	switch k {
+	case KindPR, KindCI, KindDeploy, KindBatch, KindBackground:
+		return true
+	default:
+		return false
+	}
+}
+
+// RegisterState is the outcome state of an atomic registration attempt.
+type RegisterState string
+
+const (
+	RegisterStateWaiting        RegisterState = "waiting"
+	RegisterStateAlreadyWaiting RegisterState = "already_waiting"
+	RegisterStateSatisfied      RegisterState = "satisfied"
+	RegisterStateRejected       RegisterState = "rejected"
+	RegisterStateTimeout        RegisterState = "timeout"
+)
+
+// Valid reports whether s is a known registration result state.
+func (s RegisterState) Valid() bool {
+	switch s {
+	case RegisterStateWaiting, RegisterStateAlreadyWaiting, RegisterStateSatisfied, RegisterStateRejected, RegisterStateTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+// BackgroundCompletionState is the terminal state reported by a background task completion source.
+type BackgroundCompletionState string
+
+// Valid reports whether s is a non-empty background completion state.
+func (s BackgroundCompletionState) Valid() bool { return s != "" }
 
 // Triggers compare an observation with the registration baseline.
 const (
@@ -59,9 +99,9 @@ const (
 
 // Condition is the trusted reference to one external condition.
 type Condition struct {
-	Kind      string `json:"kind"`
-	Reference string `json:"reference"`
-	Trigger   string `json:"trigger"`
+	Kind      ConditionKind `json:"kind"`
+	Reference string        `json:"reference"`
+	Trigger   string        `json:"trigger"`
 	// Target is the literal value match requires; ignored for changed.
 	Target string `json:"target,omitempty"`
 }
@@ -83,13 +123,13 @@ type RegisterRequest struct {
 
 // RegisterResult is the outcome of an atomic registration attempt.
 type RegisterResult struct {
-	WaitID     WaitID  `json:"wait_id"`
-	Key        string  `json:"key"`
-	Generation int     `json:"generation"`
-	State      string  `json:"state"`
-	Code       string  `json:"code"`
-	Wake       *Wake   `json:"wake,omitempty"`
-	Record     *Record `json:"record,omitempty"`
+	WaitID     WaitID        `json:"wait_id"`
+	Key        string        `json:"key"`
+	Generation int           `json:"generation"`
+	State      RegisterState `json:"state"`
+	Code       string        `json:"code"`
+	Wake       *Wake         `json:"wake,omitempty"`
+	Record     *Record       `json:"record,omitempty"`
 }
 
 // Observation is one trusted read of a condition.
@@ -173,6 +213,6 @@ type BackgroundCompletion struct {
 	TodoID        wireids.TodoID
 	Generation    int
 	SourceEventID EventID
-	State         string
+	State         BackgroundCompletionState
 	Cursor        string
 }

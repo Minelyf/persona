@@ -56,7 +56,7 @@ type Card = anchorwire.Card
 // project list; nil allows no project references. Individual field errors are 400s and an oversized whole card is
 // ErrTooLarge (413).
 func Validate(c Card, boundProjects []string) error {
-	if !anchorIDPattern.MatchString(c.ID) {
+	if !anchorIDPattern.MatchString(string(c.ID)) {
 		return invalid("id", "must match ^[a-z0-9][a-z0-9-]{0,63}$")
 	}
 	if strings.TrimSpace(c.Title) == "" {
@@ -87,7 +87,7 @@ func Validate(c Card, boundProjects []string) error {
 		return invalid("relations", "at most eight")
 	}
 	for i, r := range c.Relations {
-		if !validRelationKind(r.Kind) {
+		if !validRelationKind(string(r.Kind)) {
 			return invalid(fmt.Sprintf("relations[%d].kind", i), "unknown kind")
 		}
 		if strings.TrimSpace(r.From) == "" || strings.TrimSpace(r.To) == "" {

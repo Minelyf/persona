@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +119,41 @@ func TestDetailFilters(t *testing.T) {
 	if strings.Contains(text, "beta") {
 		t.Fatalf("the model filter did not apply:\n%s", text)
 	}
+}
+
+func TestDetailKeepsDaysWithRequestsButNoTokens(t *testing.T) {
+	a := newApp(t, false)
+	check := func(requests int, wantRows [][]string, wantCSV string) {
+		t.Helper()
+		b := store.Bucket{Minute: fixedNow().Unix(), Model: "sample", Launcher: "cli", Requests: requests}
+		if _, err := a.st.Merge("m-a", []store.Bucket{b}, loc); err != nil {
+			t.Fatal(err)
+		}
+		v := render(t, a, `{"tab":"detail","days":7,"model":"sample","csv":true}`)
+		code, ok := csvOf(v)
+		_, data, _ := strings.Cut(code.Text, "\n")
+		if !ok || data != wantCSV {
+			t.Fatalf("CSV data = %q, want %q", data, wantCSV)
+		}
+		var rows [][]string
+		var empty bool
+		for _, section := range v.Sections {
+			for _, item := range section.Items {
+				switch item.Type {
+				case wire.ComponentTable:
+					rows = append(rows, item.Rows...)
+				case wire.ComponentEmpty:
+					empty = true
+				}
+			}
+		}
+		if !reflect.DeepEqual(rows, wantRows) || empty != (len(wantRows) == 0) {
+			t.Fatalf("detail rows = %v, empty = %t, want rows %v", rows, empty, wantRows)
+		}
+	}
+	check(3, [][]string{{"2026-11-13", "0", "0", "0", "0", "3"}}, "2026-11-13,m-a,sample,cli,0,0,0,0,3")
+	// Correcting the same minute to zero removes the only matching record.
+	check(0, nil, "")
 }
 
 // csvOf is the CSV text the view shows, or "" when it shows none.

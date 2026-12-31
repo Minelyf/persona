@@ -133,7 +133,7 @@ func (s *Executor) Evaluate(ctx context.Context, x Execution, raw string, ordina
 			return "", ErrRejected
 		}
 		prior, err := s.routing(ctx, q.Todo)
-		if err != nil || prior == nil || !prior.Active || prior.SessionID != x.session || prior.ProfileID != profile.ID || prior.Tier == "" || prior.Tier != Role(q.Kind, "", profile.Tiers) {
+		if err != nil || prior == nil || !prior.Active || prior.SessionID != x.session || prior.ProfileID != profile.ID || prior.Tier == "" || prior.Tier != Role(string(q.Kind), "", profile.Tiers) {
 			return "", ErrRejected
 		}
 		i := slices.Index(q.Routes, q.Current)

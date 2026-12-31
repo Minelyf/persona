@@ -297,7 +297,7 @@ func TestPartialPlanReconcileLinkedAgent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := newPermTestHub()
-			hub.hello.Todos = &w.TodosConfig{AllowMultiAgentReuse: &tc.reuse}
+			hub.hello.Todos = &w.TodosConfig{AllowMultiAgentReuse: proto.BoolOf(tc.reuse)}
 			svc, database := setupPermService(t, hub, &linkedSessions{Devices: devices.New(devices.Options{}), hub: hub})
 			p := partialPlan(t, database)
 			if _, _, err := database.EditStartedPlanTask(t.Context(), p.ID, 1, func(raw json.RawMessage) (json.RawMessage, error) {

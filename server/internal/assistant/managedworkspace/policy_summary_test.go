@@ -46,8 +46,7 @@ func TestPolicyEditAndIncludesMerged(t *testing.T) {
 		t.Fatalf("default policy = (%q, %t, %t), want (24h, false, false)", ret, onPR, onArchive)
 	}
 
-	on := true
-	saved, err := c.PolicyEdit(ctx, st, taskworkspace.PolicyPatch{ReclaimOnPRMerged: &on, ReclaimOnArchive: &on}, now)
+	saved, err := c.PolicyEdit(ctx, st, taskworkspace.PolicyPatch{ReclaimOnPRMerged: proto.BoolTrue, ReclaimOnArchive: proto.BoolTrue}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +132,7 @@ func TestReclaimArchivedSessionWorktreeRespectsPolicyAndOccupancy(t *testing.T) 
 		t.Fatalf("disabled policy: reason=%q removed=%t calls=%d", reason, removed, calls)
 	}
 
-	on := true
-	saved, err := c.PolicyEdit(ctx, st, taskworkspace.PolicyPatch{ReclaimOnArchive: &on}, now)
+	saved, err := c.PolicyEdit(ctx, st, taskworkspace.PolicyPatch{ReclaimOnArchive: proto.BoolTrue}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

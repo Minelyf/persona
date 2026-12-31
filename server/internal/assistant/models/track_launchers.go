@@ -80,7 +80,7 @@ func (c *Component) BuildTrackLaunchers(
 				Name:        u.Name,
 				DisplayName: u.DisplayName,
 				Agent:       u.Agent,
-				AuthStatus:  u.AuthStatus,
+				AuthStatus:  assistantwire.TrackLauncherAuthStatus(u.AuthStatus),
 				Reason:      u.Reason,
 			})
 		}

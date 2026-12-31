@@ -11,6 +11,7 @@ import (
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -91,16 +92,16 @@ func earliestTime(a, b time.Time) time.Time {
 	return b
 }
 
-func pendingWatchesFlag(v bool) *bool {
-	return &v
+func pendingWatchesFlag(v bool) proto.OptionalBool {
+	return proto.BoolOf(v)
 }
 
 func hasPendingWatches(plan *w.ExternalInboxPlan, tier string) bool {
 	if plan == nil {
 		return false
 	}
-	if plan.PendingWatches != nil {
-		return *plan.PendingWatches
+	if plan.PendingWatches != proto.BoolUnset {
+		return plan.PendingWatches == proto.BoolTrue
 	}
 	// Pre-upgrade resumable plans omit pending_watches; treat them as potentially
 	// having deferred watches unless the gate downgraded the event to FYI, so
@@ -109,7 +110,7 @@ func hasPendingWatches(plan *w.ExternalInboxPlan, tier string) bool {
 }
 
 func pendingWatchesPlan(existing *w.ExternalInboxPlan, deferredAt time.Time, force bool) *w.ExternalInboxPlan {
-	needPending := force || !deferredAt.IsZero() || (existing != nil && existing.PendingWatches != nil && *existing.PendingWatches)
+	needPending := force || !deferredAt.IsZero() || (existing != nil && existing.PendingWatches == proto.BoolTrue)
 	if existing == nil {
 		if !needPending {
 			return nil

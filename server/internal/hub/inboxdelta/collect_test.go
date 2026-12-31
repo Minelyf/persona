@@ -37,8 +37,8 @@ func TestCollectReplacesOnlyDeltasAndStopsOnFailure(t *testing.T) {
 }
 
 func TestStampIgnoresInvalidRemovalRecords(t *testing.T) {
-	head := assistantwire.InboxSinceHead{Cursor: "base", Delta: true, Removed: []json.RawMessage{
-		json.RawMessage("null"), json.RawMessage("false"), json.RawMessage(`{"id":"gone"}`),
+	head := assistantwire.InboxSinceHead{Cursor: "base", Delta: true, Removed: []assistantwire.RawPayload{
+		assistantwire.RawPayload("null"), assistantwire.RawPayload("false"), assistantwire.RawPayload(`{"id":"gone"}`),
 	}}
 	top := map[string]json.RawMessage{}
 	Stamp(top, []string{"a"}, []assistantwire.InboxSinceHead{head}, false, true)

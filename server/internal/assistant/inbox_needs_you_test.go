@@ -123,7 +123,7 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 		}
 	}
 	f.mu.Unlock()
-	if counts.HasOpenHandoffs == nil || !*counts.HasOpenHandoffs {
+	if counts.HasOpenHandoffs != assistantwire.LabOn {
 		t.Fatal("missing open FYI handoff")
 	}
 	if counts.Unread == nil || *counts.Unread != want-1 {

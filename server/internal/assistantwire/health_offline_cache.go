@@ -1,7 +1,6 @@
 package assistantwire
 
 import (
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -11,8 +10,16 @@ import (
 // HealthOfflineCacheSettingKey is the Manager settings key storing the opt-in toggle and optimistic revision.
 const HealthOfflineCacheSettingKey = "health.offline_cache"
 
+// HealthOfflineSnapshotKind identifies one persisted offline health snapshot kind.
+type HealthOfflineSnapshotKind string
+
 // HealthOfflineCacheKindSummary is the snapshot kind for 90-day daily health summaries.
-const HealthOfflineCacheKindSummary = "summary"
+const HealthOfflineCacheKindSummary HealthOfflineSnapshotKind = "summary"
+
+// Valid reports whether k is a known offline health snapshot kind.
+func (k HealthOfflineSnapshotKind) Valid() bool {
+	return k == HealthOfflineCacheKindSummary
+}
 
 // HealthOfflineCacheTTLHours is the hard expiration window in hours for cached health summaries.
 const HealthOfflineCacheTTLHours = 48
@@ -64,19 +71,19 @@ type HealthOfflineCacheDeviceMeta struct {
 
 // HealthOfflineSnapshotRecord is one persisted offline health snapshot row keyed by (credential_id, kind).
 type HealthOfflineSnapshotRecord struct {
-	CredentialID  wireids.DeviceID `json:"credential_id"`
-	Kind          string           `json:"kind"`
-	DeviceName    string           `json:"device_name"`
-	ClientHint    string           `json:"client_hint"`
-	AsOf          time.Time        `json:"as_of"`
-	ExpiresAt     time.Time        `json:"expires_at"`
-	TimeZone      string           `json:"time_zone"`
-	WindowDays    int              `json:"window_days"`
-	Metrics       []string         `json:"metrics"`
-	RowsJSON      json.RawMessage  `json:"rows_json"`
-	PayloadBytes  int              `json:"payload_bytes"`
-	ContentSHA256 []byte           `json:"content_sha256,omitempty"`
-	UpdatedAt     time.Time        `json:"updated_at"`
+	CredentialID  wireids.DeviceID          `json:"credential_id"`
+	Kind          HealthOfflineSnapshotKind `json:"kind"`
+	DeviceName    string                    `json:"device_name"`
+	ClientHint    string                    `json:"client_hint"`
+	AsOf          time.Time                 `json:"as_of"`
+	ExpiresAt     time.Time                 `json:"expires_at"`
+	TimeZone      string                    `json:"time_zone"`
+	WindowDays    int                       `json:"window_days"`
+	Metrics       []string                  `json:"metrics"`
+	RowsJSON      RawPayload                `json:"rows_json"`
+	PayloadBytes  int                       `json:"payload_bytes"`
+	ContentSHA256 []byte                    `json:"content_sha256,omitempty"`
+	UpdatedAt     time.Time                 `json:"updated_at"`
 }
 
 // HealthOfflineCaller captures the caller-isolation facts checked fail-closed before serving cached health summaries.
@@ -98,7 +105,7 @@ type HealthOfflineCaller struct {
 // HealthOfflineFallbackRequest passes an offline phone_health_summary failure from core to the Health module.
 type HealthOfflineFallbackRequest struct {
 	Tool     string
-	Args     json.RawMessage
+	Args     RawPayload
 	Fallback *PhoneFallbackMeta
 	Caller   HealthOfflineCaller
 }

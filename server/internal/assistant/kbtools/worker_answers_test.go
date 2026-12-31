@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -60,7 +61,7 @@ func TestWorkerSeesNewAnswerBesideWithdrawnDecision(t *testing.T) {
 		if status != "ok" || len(rows) != len(entries) || !strings.HasSuffix(rows[0].Text, entries[0].Text) || !strings.HasSuffix(rows[1].Text, entries[1].Text) || !strings.HasSuffix(rows[4].Text, entries[4].Text) {
 			t.Fatal(status, rows)
 		}
-		if rows[0].UpdatedAt == nil || rows[1].UpdatedAt == nil || !rows[1].UpdatedAt.Equal(day.Add(48*time.Hour)) || !rows[0].UpdatedAt.Equal(day) {
+		if rows[0].UpdatedAt.IsZero() || rows[1].UpdatedAt.IsZero() || !rows[1].UpdatedAt.Equal(assistantwire.OptionalTimeOf(day.Add(48*time.Hour))) || !rows[0].UpdatedAt.Equal(assistantwire.OptionalTimeOf(day)) {
 			t.Fatal("lost the source times", rows)
 		}
 	}

@@ -72,7 +72,7 @@ func TestDispatchInitialPresetBoundaries(t *testing.T) {
 	}{
 		{"complex_plan", false, "neon_xhigh"}, {"research", false, ""}, {"plan", false, "seed"}, {"architecture", true, ""}, {"unknown", false, ""},
 	} {
-		q := Initial(Snapshot{Kind: tc.kind, Locked: tc.explicit}, Config{}, p, nil)
+		q := Initial(Snapshot{Kind: assistantwire.DispatchTaskKind(tc.kind), Locked: tc.explicit}, Config{}, p, nil)
 		if tc.want == "" {
 			if !q.Locked {
 				t.Fatal(q)

@@ -22,12 +22,12 @@ type AskUserArgs struct {
 	Depth string `json:"depth,omitempty"`
 	// TodoID optionally links an owner-facing acceptance/verification question to its task.
 	// It never grants task access; an unauthorized or unknown id keeps ordinary ask_user behavior.
-	TodoID        wireids.TodoID    `json:"todo_id,omitempty"`
-	Questions     []AskUserQuestion `json:"questions"`
-	Wait          *bool             `json:"wait"` // Unset waits for an answer.
-	DecisionScope string            `json:"decision_scope"`
-	WhyOwner      string            `json:"why_owner"`
-	OwnerAction   string            `json:"owner_action"`
+	TodoID        wireids.TodoID     `json:"todo_id,omitempty"`
+	Questions     []AskUserQuestion  `json:"questions"`
+	Wait          proto.OptionalBool `json:"wait,omitzero"` // Unset waits for an answer.
+	DecisionScope string             `json:"decision_scope"`
+	WhyOwner      string             `json:"why_owner"`
+	OwnerAction   string             `json:"owner_action"`
 	// ScopeOmitted reports that the call named neither decision_scope, why_owner nor owner_action, so DecisionScope is
 	// the default. It is not a JSON field.
 	ScopeOmitted bool                 `json:"-"`

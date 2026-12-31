@@ -10,15 +10,89 @@ import (
 
 const CardMetadataRoute = "GET /api/v1/interactions/metadata"
 
+// CardMetadataKind is the closed interaction kind projected on CardMetadata.
+type CardMetadataKind string
+
+const (
+	CardMetadataKindQuestion    CardMetadataKind = "question"
+	CardMetadataKindPlan        CardMetadataKind = "plan"
+	CardMetadataKindPermission  CardMetadataKind = "permission"
+	CardMetadataKindScreen      CardMetadataKind = "screen"
+	CardMetadataKindElicitation CardMetadataKind = "elicitation"
+	CardMetadataKindUnknown     CardMetadataKind = "unknown"
+)
+
+// Valid reports whether k is a known CardMetadata kind.
+func (k CardMetadataKind) Valid() bool {
+	switch k {
+	case CardMetadataKindQuestion, CardMetadataKindPlan, CardMetadataKindPermission,
+		CardMetadataKindScreen, CardMetadataKindElicitation, CardMetadataKindUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// CardMetadataStatus is the closed lifecycle status projected on CardMetadata.
+type CardMetadataStatus string
+
+const (
+	CardMetadataStatusPending   CardMetadataStatus = "pending"
+	CardMetadataStatusResolved  CardMetadataStatus = "resolved"
+	CardMetadataStatusDismissed CardMetadataStatus = "dismissed"
+	CardMetadataStatusCancelled CardMetadataStatus = "cancelled"
+	CardMetadataStatusExpired   CardMetadataStatus = "expired"
+	CardMetadataStatusFailed    CardMetadataStatus = "failed"
+	CardMetadataStatusUnknown   CardMetadataStatus = "unknown"
+)
+
+// Valid reports whether s is a known CardMetadata status.
+func (s CardMetadataStatus) Valid() bool {
+	switch s {
+	case CardMetadataStatusPending, CardMetadataStatusResolved, CardMetadataStatusDismissed,
+		CardMetadataStatusCancelled, CardMetadataStatusExpired, CardMetadataStatusFailed, CardMetadataStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// CardAttemptStatus is the closed delivery/dispatch status of one CardAttempt.
+type CardAttemptStatus string
+
+const (
+	CardAttemptStatusQueued     CardAttemptStatus = "queued"
+	CardAttemptStatusDispatched CardAttemptStatus = "dispatched"
+	CardAttemptStatusBuffered   CardAttemptStatus = "buffered"
+	CardAttemptStatusHeld       CardAttemptStatus = "held"
+	CardAttemptStatusDropped    CardAttemptStatus = "dropped"
+	CardAttemptStatusAccepted   CardAttemptStatus = "accepted"
+	CardAttemptStatusRefused    CardAttemptStatus = "refused"
+	CardAttemptStatusFailed     CardAttemptStatus = "failed"
+	CardAttemptStatusUnknown    CardAttemptStatus = "unknown"
+)
+
+// Valid reports whether s is a known CardAttempt status.
+func (s CardAttemptStatus) Valid() bool {
+	switch s {
+	case CardAttemptStatusQueued, CardAttemptStatusDispatched, CardAttemptStatusBuffered,
+		CardAttemptStatusHeld, CardAttemptStatusDropped, CardAttemptStatusAccepted,
+		CardAttemptStatusRefused, CardAttemptStatusFailed, CardAttemptStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // CardMetadata deliberately has no embedded interaction, resolution or open-ended payload.
 type CardMetadata struct {
 	ID          wireids.InteractionID  `json:"id"`
-	Kind        string                 `json:"kind"`
-	Status      string                 `json:"status"`
+	Kind        CardMetadataKind       `json:"kind"`
+	Status      CardMetadataStatus     `json:"status"`
 	TodoID      wireids.TodoID         `json:"todo_id,omitempty"`
 	DirectionID wireids.ConversationID `json:"direction_id,omitempty"`
 	CreatedAt   time.Time              `json:"created_at"`
-	ResolvedAt  *time.Time             `json:"resolved_at,omitempty"`
+	ResolvedAt  OptionalTime           `json:"resolved_at,omitzero"`
 	Attempts    []CardAttempt          `json:"attempts"`
 }
 
@@ -33,12 +107,12 @@ func InteractionOccurrence(id string, created time.Time) string {
 }
 
 type CardAttempt struct {
-	At        time.Time `json:"at"`
-	Channel   string    `json:"channel"`
-	Status    string    `json:"status"`
-	ErrorCode string    `json:"error_code,omitempty"`
-	Devices   int       `json:"devices,omitempty"`
-	Kept      int       `json:"kept,omitempty"`
+	At        time.Time         `json:"at"`
+	Channel   string            `json:"channel"`
+	Status    CardAttemptStatus `json:"status"`
+	ErrorCode string            `json:"error_code,omitempty"`
+	Devices   int               `json:"devices,omitempty"`
+	Kept      int               `json:"kept,omitempty"`
 }
 
 type CardMetadataPage struct {

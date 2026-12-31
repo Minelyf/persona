@@ -199,7 +199,7 @@ func TestDeriveRelationsVisibleEndpointsPriorityAndCap(t *testing.T) {
 	}
 	want := []string{kbwire.RelationOwns, kbwire.RelationDecidesFor, kbwire.RelationDependsOn, kbwire.RelationConsumesFrom}
 	for i, kind := range want {
-		if c.Relations[i].Kind != kind {
+		if string(c.Relations[i].Kind) != kind {
 			t.Fatalf("relation %d kind = %q, want %q: %+v", i, c.Relations[i].Kind, kind, c.Relations)
 		}
 	}

@@ -32,7 +32,7 @@ func reportTask(id string) fakeTask {
 }
 
 func reportFeedRow(id, kind, text string, at time.Time, evidence ...string) db.FeedRow {
-	body, _ := json.Marshal(assistantwire.FeedReportBody{Kind: kind, Text: text, Evidence: evidence})
+	body, _ := json.Marshal(assistantwire.FeedReportBody{Kind: assistantwire.WorkerReportKind(kind), Text: text, Evidence: evidence})
 	return db.FeedRow{ID: id, Kind: "report", Ref: "t1", At: at, Body: body}
 }
 

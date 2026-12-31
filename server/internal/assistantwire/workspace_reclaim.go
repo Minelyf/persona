@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -65,8 +66,8 @@ type WorkspaceRetentionSetting struct {
 // WorkspacePolicyPatch is a partial update to the persisted workspace cleanup policy.
 type WorkspacePolicyPatch struct {
 	Retention         *WorkspaceRetention
-	ReclaimOnPRMerged *bool
-	ReclaimOnArchive  *bool
+	ReclaimOnPRMerged proto.OptionalBool
+	ReclaimOnArchive  proto.OptionalBool
 }
 
 type WorkspaceReclaimWindow struct {

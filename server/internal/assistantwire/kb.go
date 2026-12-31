@@ -171,13 +171,32 @@ const (
 	KBAgentRead   = "kb_agent_read"
 )
 
+// KBAgentMatchKind classifies one kb_agent_search match entry.
+type KBAgentMatchKind string
+
+const (
+	KBAgentMatchRule       KBAgentMatchKind = "rule"
+	KBAgentMatchMemory     KBAgentMatchKind = "memory"
+	KBAgentMatchBackground KBAgentMatchKind = "background"
+)
+
+// Valid reports whether k is a known KBAgentMatch kind.
+func (k KBAgentMatchKind) Valid() bool {
+	switch k {
+	case KBAgentMatchRule, KBAgentMatchMemory, KBAgentMatchBackground:
+		return true
+	default:
+		return false
+	}
+}
+
 // KBAgentMatch is one rule, shared fact or summary excerpt from kb_agent_search.
 type KBAgentMatch struct {
 	ID        proto.AssistantEntryID `json:"id,omitempty"`
 	Path      string                 `json:"path,omitempty"`
-	Kind      string                 `json:"kind"`
+	Kind      KBAgentMatchKind       `json:"kind"`
 	Text      string                 `json:"text,omitempty"`
-	UpdatedAt *time.Time             `json:"updated_at,omitempty"`
+	UpdatedAt OptionalTime           `json:"updated_at,omitzero"`
 	Note      string                 `json:"note,omitempty"`
 }
 

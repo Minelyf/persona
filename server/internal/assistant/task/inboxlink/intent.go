@@ -17,10 +17,15 @@ const StatusVisible = "visible"
 
 type ForwardRecord assistantwire.InboxForwardReceipt
 
+// ForwardStatusOf wraps a raw forward status string into the contract status type.
+func ForwardStatusOf(status string) assistantwire.InboxForwardReceiptStatus {
+	return assistantwire.InboxForwardReceiptStatus(status)
+}
+
 func ForwardKey(item, task string) string { return item + "\n" + task }
 
 func (r ForwardRecord) Receipt() (string, string, bool, bool, time.Time) {
-	return ForwardKey(r.InboxItemID.String(), r.TodoID.String()), r.Last, Terminal(r.Status), r.Status == "uncertain", r.ForwardedAt
+	return ForwardKey(r.InboxItemID.String(), r.TodoID.String()), r.Last, Terminal(string(r.Status)), r.Status == assistantwire.InboxForwardStatusUncertain, r.ForwardedAt
 }
 
 func Terminal(status string) bool {

@@ -838,8 +838,7 @@ func (w windowState) snapshot() assistantwire.SpendingCapWindowUsage {
 		OwnerNotified:    w.ownerNotified,
 	}
 	if w.ownerNotifiedAt != nil {
-		ts := *w.ownerNotifiedAt
-		out.OwnerNotifiedAt = &ts
+		out.OwnerNotifiedAt = assistantwire.OptionalTimeOf(*w.ownerNotifiedAt)
 	}
 	return out
 }

@@ -136,7 +136,7 @@ func TestActiveAllowsJSONBWhitespaceExpansion(t *testing.T) {
 	}
 	repo := &contextRepo{active: row}
 	card, ok, err := Active(context.Background(), repo, "space-a", []string{"persona"})
-	if err != nil || !ok || card.ID != row.ID {
+	if err != nil || !ok || string(card.ID) != row.ID {
 		t.Fatalf("Active rejected expanded JSONB: ok=%v err=%v", ok, err)
 	}
 }

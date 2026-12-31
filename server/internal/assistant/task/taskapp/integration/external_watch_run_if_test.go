@@ -797,7 +797,7 @@ func TestExternalWatchDelayedFiresWhenResumingAdmittedHumanPlanWithEmptyGateTier
 		ReceivedAt: time.Now().UTC().Add(-61 * time.Second),
 		Plan: &w.ExternalInboxPlan{
 			Admitted:       true,
-			PendingWatches: &pending,
+			PendingWatches: proto.BoolOf(pending),
 			Owner: &w.ExternalInboxDelivery{
 				Target:    todoTarget,
 				Scope:     todoTarget,
@@ -845,7 +845,7 @@ func TestExternalWatchDelayedFiresWhenResumingAdmittedHumanPlanWithEmptyGateTier
 	if st.feedCalls != 0 {
 		t.Fatalf("already-delivered owner plan re-delivered on resume: feedCalls=%d", st.feedCalls)
 	}
-	if plan := st.events[evKey].Plan; plan == nil || plan.PendingWatches == nil || *plan.PendingWatches {
+	if plan := st.events[evKey].Plan; plan == nil || plan.PendingWatches != proto.BoolFalse {
 		t.Fatalf("PendingWatches not explicitly cleared after completion: %+v", plan)
 	}
 	st.mu.Unlock()
@@ -954,7 +954,7 @@ func TestExternalWatchDelayedRecoversFromPreUpgradeHumanPlanWithEmptyGateTier(t 
 	if st.feedCalls != 0 {
 		t.Fatalf("already-delivered owner re-delivered on pre-upgrade resume: feedCalls=%d", st.feedCalls)
 	}
-	if plan := st.events[evKey].Plan; plan == nil || plan.PendingWatches == nil || *plan.PendingWatches {
+	if plan := st.events[evKey].Plan; plan == nil || plan.PendingWatches != proto.BoolFalse {
 		t.Fatalf("PendingWatches not explicitly false after completion: %+v", plan)
 	}
 	st.mu.Unlock()

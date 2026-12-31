@@ -261,14 +261,14 @@ func (l *Limiter) hydrateLocked(ctx context.Context) error {
 			w.breached, w.breachMetric = true, cmp.Or(w.breachMetric, r.BreachMetric)
 			if w.breachedAt.IsZero() {
 				w.breachedAt = upds[i].UTC()
-				if r.OwnerNotifiedAt != nil {
+				if !r.OwnerNotifiedAt.IsZero() {
 					w.breachedAt = r.OwnerNotifiedAt.UTC()
 				}
 			}
 		}
 		if r.OwnerNotified {
 			w.ownerNotified = true
-			if w.ownerNotifiedAt == nil && r.OwnerNotifiedAt != nil {
+			if w.ownerNotifiedAt == nil && !r.OwnerNotifiedAt.IsZero() {
 				ts := r.OwnerNotifiedAt.UTC()
 				w.ownerNotifiedAt = &ts
 			}

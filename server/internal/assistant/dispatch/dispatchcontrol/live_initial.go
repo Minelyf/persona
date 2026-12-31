@@ -47,7 +47,7 @@ func ResolveInitialRoute(q Snapshot, p Proposal, profile *assistantwire.ModelPro
 	if profile == nil || p.Action != "route" || p.Route == "" || q.Locked {
 		return "", "", "", "", "", ErrRejected
 	}
-	role = Role(q.Kind, "", profile.Tiers)
+	role = Role(string(q.Kind), "", profile.Tiers)
 	if role == "" {
 		return "", "", "", "", "", ErrRejected
 	}

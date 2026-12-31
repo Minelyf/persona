@@ -17,7 +17,7 @@ func NewService(db TxRunner, extraReaders map[string]dispatchwait.Reader, opts .
 		Register(dispatchwait.KindBackground, NewBackgroundTaskReader(db))
 	for kind, reader := range extraReaders {
 		if reader != nil {
-			router.Register(kind, reader)
+			router.Register(dispatchwait.ConditionKind(kind), reader)
 		}
 	}
 	allOpts := append([]dispatchwait.Option{dispatchwait.WithReader(router)}, opts...)

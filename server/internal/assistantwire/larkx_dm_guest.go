@@ -1,7 +1,6 @@
 package assistantwire
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -48,12 +47,31 @@ type LarkxWorkspaceBinding struct {
 	Revision  string               `json:"revision"`
 }
 
+// LarkxReviewErrorPolicy controls what happens when a guest reply review call errors.
+type LarkxReviewErrorPolicy string
+
+const (
+	LarkxReviewErrorConfirm LarkxReviewErrorPolicy = "confirm"
+	LarkxReviewErrorBlock   LarkxReviewErrorPolicy = "block"
+	LarkxReviewErrorAllow   LarkxReviewErrorPolicy = "allow"
+)
+
+// Valid reports whether p is a known guest review-error policy.
+func (p LarkxReviewErrorPolicy) Valid() bool {
+	switch p {
+	case "", LarkxReviewErrorConfirm, LarkxReviewErrorBlock, LarkxReviewErrorAllow:
+		return true
+	default:
+		return false
+	}
+}
+
 type LarkxWorkspaceRequest struct {
 	LarkxWorkspaceBinding
-	Action string          `json:"action"`
-	Tool   string          `json:"tool,omitempty"`
-	Args   json.RawMessage `json:"args,omitempty"`
-	Text   string          `json:"text,omitempty"`
+	Action string     `json:"action"`
+	Tool   string     `json:"tool,omitempty"`
+	Args   RawPayload `json:"args,omitempty"`
+	Text   string     `json:"text,omitempty"`
 }
 
 type LarkxWorkspaceResponse struct {
@@ -100,9 +118,9 @@ type LarkxDMGuestTurn struct {
 	// TopicRoot is the root message id of the existing direct-chat topic the visitor wrote in. Empty means the request
 	// itself is the topic root, so the owner-channel binding uses RequestID. The extension supplies it only for a
 	// verified in-topic request; it names the route key, never authority.
-	TopicRoot     string `json:"topic_root,omitempty"`
-	Review        string `json:"review,omitempty"`
-	OnReviewError string `json:"on_review_error,omitempty"`
+	TopicRoot     string                 `json:"topic_root,omitempty"`
+	Review        string                 `json:"review,omitempty"`
+	OnReviewError LarkxReviewErrorPolicy `json:"on_review_error,omitempty"`
 	// ReviewPrompt is the owner's optional supplementary guidance for the review model. Empty keeps the built-in
 	// prompt; it can refine business boundaries but never removes the hard safety floor.
 	ReviewPrompt string `json:"review_prompt,omitempty"`

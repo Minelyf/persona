@@ -9,19 +9,19 @@ import (
 // PR/CI/deploy/batch/background-task readers here; the package never imports those sources itself. A kind without
 // a registered reader is an observation fault (not a condition failure): Register stays open and Recover retries.
 type RouterReader struct {
-	readers map[string]Reader
+	readers map[ConditionKind]Reader
 }
 
 // NewRouterReader builds an empty router.
 func NewRouterReader() *RouterReader {
-	return &RouterReader{readers: map[string]Reader{}}
+	return &RouterReader{readers: map[ConditionKind]Reader{}}
 }
 
 // Register binds a reader for one whitelisted condition kind. It returns the router for chaining. Registering a
 // second reader for the same kind replaces it only when the hub explicitly rebinds.
-func (r *RouterReader) Register(kind string, reader Reader) *RouterReader {
+func (r *RouterReader) Register(kind ConditionKind, reader Reader) *RouterReader {
 	if r.readers == nil {
-		r.readers = map[string]Reader{}
+		r.readers = map[ConditionKind]Reader{}
 	}
 	r.readers[kind] = reader
 	return r

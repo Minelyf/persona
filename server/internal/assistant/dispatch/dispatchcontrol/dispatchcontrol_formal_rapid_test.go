@@ -714,7 +714,7 @@ func TestRapidLeaseAndControl(t *testing.T) {
 		trigger := rapid.SampledFrom([]string{"event", ""}).Draw(rt, "trigger")
 		failure := rapid.SampledFrom([]string{"failure", ""}).Draw(rt, "failure")
 		rs := Snapshot{Schema: 1, Todo: "todo-1", Revision: "rev", Attempt: "attempt", Requirements: "req",
-			Policy: "v1", Phase: phase, Kind: kind, Signal: signal, Routes: routes, Current: cur,
+			Policy: "v1", Phase: assistantwire.DispatchPhase(phase), Kind: assistantwire.DispatchTaskKind(kind), Signal: signal, Routes: routes, Current: cur,
 			Trigger: trigger, Failure: failure, Failures: failures, Locked: locked}
 		if phase == "initial" && signal == "none" {
 			rs.Routes = []string{"seed", "astra"}
@@ -1175,7 +1175,7 @@ func rapidResolveOracle(q Snapshot, p Proposal, profile *assistantwire.ModelProf
 	if profile == nil || p.Action != "route" || p.Route == "" || q.Locked {
 		return false, "", "", "", ""
 	}
-	role := rapidRoleOracle(q.Kind, "", profile.Tiers)
+	role := rapidRoleOracle(string(q.Kind), "", profile.Tiers)
 	if role == "" {
 		return false, "", "", "", ""
 	}
@@ -1196,7 +1196,7 @@ func rapidResolveOracle(q Snapshot, p Proposal, profile *assistantwire.ModelProf
 
 func rapidInitialCheck(tb rapidTB, hits map[string]int, name string, snap Snapshot, cfg Config, profile *assistantwire.ModelProfile, err error) {
 	q := Initial(snap, cfg, profile, err)
-	wantLocked, wantRoutes := rapidInitialOracle(snap.Kind, snap.Locked, profile, cfg, err)
+	wantLocked, wantRoutes := rapidInitialOracle(string(snap.Kind), snap.Locked, profile, cfg, err)
 	if q.Locked != wantLocked || !slices.Equal(q.Routes, wantRoutes) {
 		tb.Fatalf("%s: Initial locked=%v routes=%v want %v/%v", name, q.Locked, q.Routes, wantLocked, wantRoutes)
 	}
@@ -1489,7 +1489,7 @@ func TestRapidSignalAndInitial(t *testing.T) {
 		if rapid.Bool().Draw(rt, "roleOverride") {
 			cfg.Roles = map[string]string{rapid.SampledFrom([]string{"seed", "astra", "neon_medium"}).Draw(rt, "roleAlias"): rapid.SampledFrom([]string{"dev", "review", "core"}).Draw(rt, "roleValue")}
 		}
-		snap := Snapshot{Kind: kindFor, Locked: rapid.Bool().Draw(rt, "lockedInput")}
+		snap := Snapshot{Kind: assistantwire.DispatchTaskKind(kindFor), Locked: rapid.Bool().Draw(rt, "lockedInput")}
 		var profErr error
 		if rapid.Bool().Draw(rt, "profErr") {
 			profErr = errors.New("profile failed")
@@ -1514,7 +1514,7 @@ func TestRapidSignalAndInitial(t *testing.T) {
 		default:
 			rprof = &assistantwire.ModelProfile{ID: "p", Tiers: map[string]assistantwire.ModelTier{"dev": {Candidates: []assistantwire.TierCandidate{{}}}}}
 		}
-		rq := Snapshot{Kind: rapid.SampledFrom([]string{"development", "unknown"}).Draw(rt, "rkind"), Routes: routes, Locked: rapid.Bool().Draw(rt, "rlocked")}
+		rq := Snapshot{Kind: assistantwire.DispatchTaskKind(rapid.SampledFrom([]string{"development", "unknown"}).Draw(rt, "rkind")), Routes: routes, Locked: rapid.Bool().Draw(rt, "rlocked")}
 		rp := Proposal{Action: rapid.SampledFrom([]string{"route", "retry"}).Draw(rt, "raction"), Route: rapid.SampledFrom([]string{"seed", "astra", "sol_max", "other"}).Draw(rt, "rroute")}
 		rapidResolveCheck(rt, genHits, "", rq, rp, rprof)
 
@@ -1529,7 +1529,7 @@ func TestRapidSignalAndInitial(t *testing.T) {
 		if got := StartObserveGuard(first, retry, reconnect, handoffID, reuseTodo, todoID); got != wantGuard {
 			rt.Fatalf("StartObserveGuard=%v want %v", got, wantGuard)
 		}
-		pq := Snapshot{Kind: rapid.SampledFrom([]string{"development", "unknown", ""}).Draw(rt, "pkind"),
+		pq := Snapshot{Kind: assistantwire.DispatchTaskKind(rapid.SampledFrom([]string{"development", "unknown", ""}).Draw(rt, "pkind")),
 			Locked: rapid.Bool().Draw(rt, "plocked"), Attempt: "attempt"}
 		pg := InitialPermit(context.Background(), pq)
 		wantPermit := !pq.Locked && pq.Kind != "unknown" && pq.Kind != ""

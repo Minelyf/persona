@@ -60,9 +60,9 @@ func Observations(failures []assistantwire.ScheduleRadarFailure, todo func(strin
 		link := ""
 		if f.TodoID != "" && todo != nil {
 			if t, ok := todo(string(f.TodoID)); ok {
-				if t.Done || t.FollowedUpAt != nil && t.FollowedUpAt.After(f.At) ||
-					t.ResumedAt != nil && t.ResumedAt.After(f.At) ||
-					t.ProgressAt != nil && t.ProgressAt.After(f.At) {
+				if t.Done || t.FollowedUpAt.After(f.At) ||
+					t.ResumedAt.After(f.At) ||
+					t.ProgressAt.After(f.At) {
 					continue
 				}
 				if t.Supervisor != "" {

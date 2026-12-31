@@ -143,11 +143,10 @@ func (c *Component) kbReadRecordingAudioRPC(ctx context.Context, p assistantwire
 	if err != nil {
 		return nil, c.kbRecordingEnhancementError(method, err)
 	}
-	var audioComplete *bool
+	var audioComplete *assistantwire.OptionalBool
 	var audioSealedAt, audioUntil string
 	if !staging.Until.IsZero() {
-		complete := staging.UploadComplete
-		audioComplete = &complete
+		audioComplete = assistantwire.OptionalBoolPtr(staging.UploadComplete)
 		audioUntil = staging.Until.UTC().Format(time.RFC3339Nano)
 		if staging.UploadComplete && !staging.SealedAt.IsZero() {
 			audioSealedAt = staging.SealedAt.UTC().Format(time.RFC3339Nano)

@@ -153,9 +153,9 @@ func AcceptDispositionRecord(in assistantwire.AutoReviewViewInput, reviewRound, 
 		return nil
 	}
 	return &assistantwire.AutoReviewDisposition{
-		Kind: d.Kind(), Reason: d.WaiverReason(), OwnerDecisionID: assistantwire.OwnerDecisionID(d.OwnerDecisionID()),
+		Kind: assistantwire.AutoReviewDispositionKind(d.Kind()), Reason: d.WaiverReason(), OwnerDecisionID: assistantwire.OwnerDecisionID(d.OwnerDecisionID()),
 		FollowUpTodoID: wireids.TodoID(d.followUpID), CoveredByTodoID: wireids.TodoID(d.coveredByID),
-		ReviewID: in.ReviewID, ReviewState: string(in.RunState), ReviewOutcome: string(in.Outcome),
+		ReviewID: in.ReviewID, ReviewState: in.RunState, ReviewOutcome: string(in.Outcome),
 		ReviewRound: reviewRound, TaskRound: currentRound,
 	}
 }

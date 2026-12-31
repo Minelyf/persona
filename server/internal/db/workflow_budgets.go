@@ -434,8 +434,7 @@ func (d *DB) LoadSpendCapWindow(ctx context.Context, window string, periodStart 
 	}
 	u.PeriodStart, u.ResetsAt, u.EstimatedCostUSD = u.PeriodStart.UTC(), u.ResetsAt.UTC(), float64(costMicro)/1e6
 	if notifiedAt.Valid {
-		ts := notifiedAt.Time.UTC()
-		u.OwnerNotifiedAt = &ts
+		u.OwnerNotifiedAt = assistantwire.OptionalTimeOf(notifiedAt.Time.UTC())
 	}
 	return u, updatedAt.UTC(), true, nil
 }
@@ -492,7 +491,7 @@ func (d *DB) UpsertSpendCapWindows(ctx context.Context, windows []assistantwire.
 		}
 		for _, u := range windows {
 			var notifiedAt time.Time
-			if u.OwnerNotifiedAt != nil {
+			if !u.OwnerNotifiedAt.IsZero() {
 				notifiedAt = u.OwnerNotifiedAt.UTC()
 			}
 			_, err := tx.Exec(ctx, `INSERT INTO spendcap_windows (window_kind,period_start,resets_at,calls,model_calls,agent_runs,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,total_tokens,cost_microusd,breached,breach_metric,owner_notified,owner_notified_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,clock_timestamp()) ON CONFLICT (window_kind,period_start) DO UPDATE SET resets_at=EXCLUDED.resets_at,calls=EXCLUDED.calls,model_calls=EXCLUDED.model_calls,agent_runs=EXCLUDED.agent_runs,input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,total_tokens=EXCLUDED.total_tokens,cost_microusd=EXCLUDED.cost_microusd,breached=EXCLUDED.breached,breach_metric=EXCLUDED.breach_metric,owner_notified=EXCLUDED.owner_notified,owner_notified_at=EXCLUDED.owner_notified_at,updated_at=clock_timestamp()`,

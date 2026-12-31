@@ -246,7 +246,7 @@ func TestTraceQueryCoverageOnMiss(t *testing.T) {
 		t.Fatalf("miss: %+v %v", res, err)
 	}
 	src := res.Sources[0]
-	if src.EvictedCount != 1 || src.EarliestRetainedAt == nil || !src.EarliestRetainedAt.Equal(now.Add(time.Second)) {
+	if src.EvictedCount != 1 || src.EarliestRetainedAt.IsZero() || !src.EarliestRetainedAt.Equal(assistantwire.OptionalTimeOf(now.Add(time.Second))) {
 		t.Fatalf("coverage: %+v", src)
 	}
 }

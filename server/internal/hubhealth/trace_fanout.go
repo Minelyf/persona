@@ -76,7 +76,7 @@ func ServeTraceQuery(w http.ResponseWriter, r *http.Request, hubID string, ring 
 		return
 	}
 	res := FanoutTraceQuery(r.Context(), hubID, ring, targets, assistantwire.TraceQuery{
-		Status:        status,
+		Status:        assistantwire.TraceQueryStatusFilter(status),
 		MinDurationMS: duration,
 		IncludeHealth: health != "",
 		ID:            assistantwire.TraceQueryID(id),
@@ -114,7 +114,7 @@ func FanoutTraceQuery(ctx context.Context, hubID string, ring *causaltrace.Ring,
 		Process:            assistantwire.TraceProcessHub,
 		Instance:           hubInst,
 		Outcome:            assistantwire.TraceSourceOK,
-		EarliestRetainedAt: earliest,
+		EarliestRetainedAt: assistantwire.OptionalTimeFromPtr(earliest),
 		EvictedCount:       evicted,
 		SpanCount:          len(allSpans),
 	}}

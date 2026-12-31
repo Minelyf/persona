@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var (
@@ -191,10 +192,7 @@ func (s *Service) findExistingRequest(ctx context.Context, req assistantwire.Ass
 	if !ok {
 		return assistantwire.AssistantMigrationReply{}, false, nil
 	}
-	moveTwin := true
-	if req.MoveInboxTwin != nil {
-		moveTwin = *req.MoveInboxTwin
-	}
+	moveTwin := req.MoveInboxTwin != proto.BoolFalse
 	if previous.PlanDigest != req.PlanDigest || previous.TargetMachineID != string(req.TargetMachineID) ||
 		previous.Plan.IncludeFiles != req.IncludeFiles || previous.Plan.MoveInboxTwin != moveTwin {
 		return assistantwire.AssistantMigrationReply{}, true, ErrRequestConflict

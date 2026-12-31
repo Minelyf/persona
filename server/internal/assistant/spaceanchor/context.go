@@ -61,7 +61,7 @@ func Context(ctx context.Context, req ContextRequest) string {
 	}
 	opt.Projects, opt.Title = current.Projects, current.Title
 	FillRelations(ctx, knowledge, opt, &active)
-	others := otherTitles(ctx, repo, req.Slug, active.ID)
+	others := otherTitles(ctx, repo, req.Slug, string(active.ID))
 	if out, fits := Render(active, others); fits {
 		return out
 	}
@@ -157,7 +157,7 @@ func otherTitles(ctx context.Context, repo Repository, spaceSlug, excludeID stri
 	}
 	titles := make([]string, 0, MaxOtherTitles)
 	for _, c := range cards {
-		if c.ID == excludeID || c.Active || c.Title == "" {
+		if string(c.ID) == excludeID || c.Active || c.Title == "" {
 			continue
 		}
 		titles = append(titles, c.Title)

@@ -131,7 +131,7 @@ func (f *fakePorts) InspectTarget(_ context.Context, machine string) (
 	assistantwire.AssistantMigrationTarget, error) {
 	return assistantwire.AssistantMigrationTarget{
 		MachineID: assistantwire.AssistantMigrationMachineID(machine), Online: f.targetOnline,
-		LauncherState: f.launcher, MappingState: f.mapping,
+		LauncherState: assistantwire.AssistantMigrationLauncherState(f.launcher), MappingState: assistantwire.AssistantMigrationMappingState(f.mapping),
 	}, nil
 }
 

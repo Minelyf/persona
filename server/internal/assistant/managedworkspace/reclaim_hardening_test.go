@@ -67,8 +67,7 @@ func TestOwnedWorktreeOccupancyFailsClosedOnErrorOrIncomplete(t *testing.T) {
 		return repositorywire.StorageRemoval{Removed: true}, nil
 	})
 
-	on := true
-	rows, err := New(workspaceTestHost{FakeBase: base}).PolicyRows(ctx, st, taskworkspace.PolicyPatch{ReclaimOnArchive: &on}, now)
+	rows, err := New(workspaceTestHost{FakeBase: base}).PolicyRows(ctx, st, taskworkspace.PolicyPatch{ReclaimOnArchive: proto.BoolTrue}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +218,7 @@ func TestPolicyRollingUpgradePreservesSwitchesAcrossLegacyRetentionWrite(t *test
 	base.SetStore(st)
 	c := New(workspaceTestHost{FakeBase: base})
 
-	on := true
-	rows, err := c.PolicyRows(ctx, st, taskworkspace.PolicyPatch{ReclaimOnPRMerged: &on, ReclaimOnArchive: &on}, now)
+	rows, err := c.PolicyRows(ctx, st, taskworkspace.PolicyPatch{ReclaimOnPRMerged: proto.BoolTrue, ReclaimOnArchive: proto.BoolTrue}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

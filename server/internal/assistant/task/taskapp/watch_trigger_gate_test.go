@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestExternalFilterExcludeBotsAndMatchBodyOnly(t *testing.T) {
@@ -673,21 +674,21 @@ func TestDispatchExternalInboxPreservesPendingWatchesAcrossTriageAndAdmitRetries
 }
 
 func planHasPendingWatches(plan *w.ExternalInboxPlan) bool {
-	return plan != nil && plan.PendingWatches != nil && *plan.PendingWatches
+	return plan != nil && plan.PendingWatches == proto.BoolTrue
 }
 
 func planExplicitNoPendingWatches(plan *w.ExternalInboxPlan) bool {
-	return plan != nil && plan.PendingWatches != nil && !*plan.PendingWatches
+	return plan != nil && plan.PendingWatches == proto.BoolFalse
 }
 
 func TestExternalInboxPlanPendingWatchesJSONTriState(t *testing.T) {
-	// Pre-upgrade JSON omits pending_watches -> unmarshals as nil (unknown/legacy).
+	// Pre-upgrade JSON omits pending_watches -> unmarshals as unset (unknown/legacy).
 	var legacy w.ExternalInboxPlan
 	if err := json.Unmarshal([]byte(`{"admitted":true,"owner":{"target":{"id":"todo_1","kind":"todo"},"scope":{"id":"todo_1","kind":"todo"},"delivered":true}}`), &legacy); err != nil {
 		t.Fatalf("unmarshal legacy plan: %v", err)
 	}
-	if legacy.PendingWatches != nil {
-		t.Fatalf("legacy plan PendingWatches = %v, want nil", *legacy.PendingWatches)
+	if legacy.PendingWatches != proto.BoolUnset {
+		t.Fatalf("legacy plan PendingWatches = %v, want unset", legacy.PendingWatches)
 	}
 
 	// Explicit false marshals `"pending_watches":false` and round-trips as non-nil false.

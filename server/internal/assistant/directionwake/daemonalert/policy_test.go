@@ -55,7 +55,9 @@ func TestCheckRequestValidation(t *testing.T) {
 		{"missing title", func(r *assistantwire.DaemonAlertRequest) { r.Title = "" }, "title_required"},
 		{"long title", func(r *assistantwire.DaemonAlertRequest) { r.Title = strings.Repeat("t", 201) }, "title_too_long"},
 		{"long source", func(r *assistantwire.DaemonAlertRequest) { r.Source = strings.Repeat("s", 65) }, "source_too_long"},
-		{"long state", func(r *assistantwire.DaemonAlertRequest) { r.State = strings.Repeat("x", 65) }, "state_too_long"},
+		{"long state", func(r *assistantwire.DaemonAlertRequest) {
+			r.State = assistantwire.DaemonAlertState(strings.Repeat("x", 65))
+		}, "state_too_long"},
 		{"long body", func(r *assistantwire.DaemonAlertRequest) { r.Body = strings.Repeat("b", 4001) }, "body_too_long"},
 		{"info severity is not offered", func(r *assistantwire.DaemonAlertRequest) { r.Severity = "info" }, "severity_invalid"},
 		{"unknown severity", func(r *assistantwire.DaemonAlertRequest) { r.Severity = "emergency" }, "severity_invalid"},

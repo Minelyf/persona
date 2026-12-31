@@ -175,7 +175,7 @@ func TestKBReadRecordingAudioRPCPaging(t *testing.T) {
 		got.Format != "pcm_s16le" || got.SampleRate != 16000 || got.Channels != 1 || got.NextFromSeconds == nil {
 		t.Fatalf("audio result: %+v", got)
 	}
-	if got.AudioUploadComplete == nil || !*got.AudioUploadComplete || got.AudioSealedAt == "" || got.AudioUntil == "" {
+	if got.AudioUploadComplete == nil || !bool(*got.AudioUploadComplete) || got.AudioSealedAt == "" || got.AudioUntil == "" {
 		t.Fatalf("day staging result: %+v", got)
 	}
 	if f.readFrom != 0.5 {

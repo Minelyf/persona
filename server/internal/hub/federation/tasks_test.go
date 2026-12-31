@@ -195,7 +195,7 @@ func TestCardsFollowTheirTasks(t *testing.T) {
 		answer := assistantwire.WaitingCardList{TaskList: list}
 		for _, task := range list.Tasks {
 			answer.Cards = append(answer.Cards, assistantwire.WaitingCard{ID: task.ID, Manager: "assistant",
-				Version: assistantwire.WaitingCardVersion(id.String() + "-" + task.ID.String()), Task: json.RawMessage(`{}`)})
+				Version: assistantwire.WaitingCardVersion(id.String() + "-" + task.ID.String()), Task: assistantwire.RawPayload(`{}`)})
 		}
 		body, err := json.Marshal(answer)
 		if err != nil {

@@ -88,7 +88,7 @@ func (r Runner) DaemonAlert(ctx context.Context, args []string, stdin io.Reader,
 		Severity:       strings.TrimSpace(*severity),
 		Source:         strings.TrimSpace(*source),
 		Body:           alertBody,
-		State:          strings.TrimSpace(*state),
+		State:          assistantwire.DaemonAlertState(strings.TrimSpace(*state)),
 	}
 	parent := ctx
 	callCtx, cancel := context.WithTimeout(ctx, daemonAlertCallTimeout)

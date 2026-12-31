@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -31,10 +32,7 @@ func (e *inventoryError) Error() string { return e.code }
 
 func (s *Service) buildPlan(ctx context.Context, req assistantwire.AssistantMigrationCreateRequest,
 	snapshots *planSnapshots) (assistantwire.AssistantMigrationPlan, error) {
-	moveTwin := true
-	if req.MoveInboxTwin != nil {
-		moveTwin = *req.MoveInboxTwin
-	}
+	moveTwin := req.MoveInboxTwin != proto.BoolFalse
 	plan := assistantwire.AssistantMigrationPlan{
 		Target: assistantwire.AssistantMigrationTarget{
 			MachineID: req.TargetMachineID, Online: false, LauncherState: "unknown", MappingState: "unknown",

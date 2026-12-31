@@ -137,7 +137,7 @@ func (s *Service) WorkspaceRead(ctx context.Context, key, session, name string, 
 	readCtx, cancel := context.WithDeadline(ctx, expires)
 	defer cancel()
 	var response assistantwire.LarkxWorkspaceResponse
-	req := assistantwire.LarkxWorkspaceRequest{LarkxWorkspaceBinding: binding, Action: "read", Tool: name, Args: args}
+	req := assistantwire.LarkxWorkspaceRequest{LarkxWorkspaceBinding: binding, Action: "read", Tool: name, Args: assistantwire.RawPayload(args)}
 	if err := wh.AppCall(readCtx, assistantwire.AppPlugins, guestworkspace.Method, req, &response); err != nil ||
 		response.Text == "" || len(response.Text) > guestworkspace.MaxResult || guestworkspace.Restricted(response.Text) {
 		return proto.TextResult(unavailable, true)

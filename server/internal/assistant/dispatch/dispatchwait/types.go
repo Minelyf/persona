@@ -14,19 +14,22 @@ import (
 // The wire shapes are the contract package's; aliases keep the component's call site short without declaring a
 // second exported record set.
 type (
-	Condition            = dispatchwaitwire.Condition
-	RegisterRequest      = dispatchwaitwire.RegisterRequest
-	RegisterResult       = dispatchwaitwire.RegisterResult
-	Observation          = dispatchwaitwire.Observation
-	Event                = dispatchwaitwire.Event
-	Wake                 = dispatchwaitwire.Wake
-	ResumeResult         = dispatchwaitwire.ResumeResult
-	Record               = dispatchwaitwire.Record
-	KeyMaterial          = dispatchwaitwire.KeyMaterial
-	BackgroundCompletion = dispatchwaitwire.BackgroundCompletion
-	WaitID               = dispatchwaitwire.WaitID
-	AttemptID            = dispatchwaitwire.AttemptID
-	EventID              = dispatchwaitwire.EventID
+	Condition                 = dispatchwaitwire.Condition
+	RegisterRequest           = dispatchwaitwire.RegisterRequest
+	RegisterResult            = dispatchwaitwire.RegisterResult
+	Observation               = dispatchwaitwire.Observation
+	Event                     = dispatchwaitwire.Event
+	Wake                      = dispatchwaitwire.Wake
+	ResumeResult              = dispatchwaitwire.ResumeResult
+	Record                    = dispatchwaitwire.Record
+	KeyMaterial               = dispatchwaitwire.KeyMaterial
+	BackgroundCompletion      = dispatchwaitwire.BackgroundCompletion
+	WaitID                    = dispatchwaitwire.WaitID
+	AttemptID                 = dispatchwaitwire.AttemptID
+	EventID                   = dispatchwaitwire.EventID
+	ConditionKind             = dispatchwaitwire.ConditionKind
+	RegisterState             = dispatchwaitwire.RegisterState
+	BackgroundCompletionState = dispatchwaitwire.BackgroundCompletionState
 )
 
 // Stable code and outcome aliases.
@@ -74,7 +77,7 @@ func Key(m KeyMaterial) string {
 		Trigger    string `json:"trigger"`
 		Target     string `json:"target"`
 		Baseline   string `json:"baseline"`
-	}{string(m.TodoID), m.Revision, m.ActionKey, m.Generation, m.Condition.Kind, m.Condition.Reference,
+	}{string(m.TodoID), m.Revision, m.ActionKey, m.Generation, string(m.Condition.Kind), m.Condition.Reference,
 		m.Condition.Trigger, m.Condition.Target, m.Baseline})
 	sum := sha256.Sum256(raw)
 	return "dw1_" + hex.EncodeToString(sum[:16])

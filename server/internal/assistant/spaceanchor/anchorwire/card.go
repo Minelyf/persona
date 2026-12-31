@@ -6,15 +6,40 @@ package anchorwire
 
 import "encoding/json"
 
+// CardID identifies one discussion anchor card within a space.
+type CardID string
+
+// RelationKind names one directed knowledge edge kind on an anchor card.
+type RelationKind string
+
+const (
+	RelationOwns         RelationKind = "owns"
+	RelationReportsTo    RelationKind = "reports_to"
+	RelationDependsOn    RelationKind = "depends_on"
+	RelationConsumesFrom RelationKind = "consumes_from"
+	RelationOverlapsWith RelationKind = "overlaps_with"
+	RelationDecidesFor   RelationKind = "decides_for"
+)
+
+// Valid reports whether k is one of the recognized anchor relation kinds.
+func (k RelationKind) Valid() bool {
+	switch k {
+	case RelationOwns, RelationReportsTo, RelationDependsOn, RelationConsumesFrom, RelationOverlapsWith, RelationDecidesFor:
+		return true
+	default:
+		return false
+	}
+}
+
 // Relation is one directed knowledge edge on a card. From and To use the KB's entity references; FromName, ToName
 // and Basis are optional display text and evidence. The fields mirror kbwire.Relation's endpoint vocabulary.
 type Relation struct {
-	From     string `json:"from"`
-	Kind     string `json:"kind"`
-	To       string `json:"to"`
-	FromName string `json:"from_name,omitempty"`
-	ToName   string `json:"to_name,omitempty"`
-	Basis    string `json:"basis,omitempty"`
+	From     string       `json:"from"`
+	Kind     RelationKind `json:"kind"`
+	To       string       `json:"to"`
+	FromName string       `json:"from_name,omitempty"`
+	ToName   string       `json:"to_name,omitempty"`
+	Basis    string       `json:"basis,omitempty"`
 }
 
 // Boundary is a confirmed constraint and its provenance. Source is user, decision/<id>, chats/<id>, todo/<id>, or,
@@ -55,7 +80,7 @@ type Payload struct {
 // "payload" object is also accepted when decoding.
 type Card struct {
 	SpaceSlug string `json:"space_slug,omitempty"`
-	ID        string `json:"id"`
+	ID        CardID `json:"id"`
 	Title     string `json:"title"`
 	Active    bool   `json:"active"`
 	Goal      string `json:"goal"`
@@ -103,7 +128,7 @@ func (c Card) ContentBytes() int {
 		c.Open = []OpenQuestion{}
 	}
 	raw, err := json.Marshal(struct {
-		ID         string         `json:"id"`
+		ID         CardID         `json:"id"`
 		Title      string         `json:"title"`
 		Active     bool           `json:"active"`
 		Goal       string         `json:"goal"`

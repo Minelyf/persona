@@ -59,8 +59,8 @@ type ScheduleRadarTodo struct {
 	ID                        RadarTodoID
 	Title, Origin, Supervisor string
 	Done                      bool
-	FollowedUpAt, ResumedAt   *time.Time
-	ProgressAt                *time.Time
+	FollowedUpAt, ResumedAt   OptionalTime
+	ProgressAt                OptionalTime
 }
 
 // ScheduleRadarLinks builds the same deep links as the assistant.

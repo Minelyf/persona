@@ -84,14 +84,27 @@ type TraceSpan struct {
 	Tags         []TraceTag       `json:"tags,omitempty"`
 }
 
+// TraceQueryStatusFilter filters trace spans by completion status ("", "all", or "error").
+type TraceQueryStatusFilter string
+
+const (
+	TraceQueryStatusAll   TraceQueryStatusFilter = ""
+	TraceQueryStatusError TraceQueryStatusFilter = "error"
+)
+
+// Valid reports whether s is a known trace query status filter.
+func (s TraceQueryStatusFilter) Valid() bool {
+	return s == TraceQueryStatusAll || s == "all" || s == TraceQueryStatusError
+}
+
 // TraceQuery requests matching or recent spans from a manager (and optionally connected nodes).
 type TraceQuery struct {
-	Status        string       `json:"status,omitempty"`
-	MinDurationMS int64        `json:"min_duration_ms,omitempty"`
-	IncludeHealth bool         `json:"include_health,omitempty"`
-	ID            TraceQueryID `json:"id,omitempty"`
-	Limit         int          `json:"limit,omitempty"`
-	IncludeNodes  bool         `json:"include_nodes,omitempty"`
+	Status        TraceQueryStatusFilter `json:"status,omitempty"`
+	MinDurationMS int64                  `json:"min_duration_ms,omitempty"`
+	IncludeHealth bool                   `json:"include_health,omitempty"`
+	ID            TraceQueryID           `json:"id,omitempty"`
+	Limit         int                    `json:"limit,omitempty"`
+	IncludeNodes  bool                   `json:"include_nodes,omitempty"`
 }
 
 // TraceSourceStatus records one process's participation in a causal trace query fanout.
@@ -102,8 +115,8 @@ type TraceSourceStatus struct {
 	SpanCount int                `json:"span_count,omitempty"`
 	Detail    string             `json:"detail,omitempty"`
 	// Process-wide coverage, including exceptional spans retained after wraparound.
-	EarliestRetainedAt *time.Time `json:"earliest_retained_at,omitempty"`
-	EvictedCount       uint64     `json:"evicted_count,omitempty"`
+	EarliestRetainedAt OptionalTime `json:"earliest_retained_at,omitzero"`
+	EvictedCount       uint64       `json:"evicted_count,omitempty"`
 }
 
 // TraceQueryResult is returned by MethodDebugTraceQuery and GET /api/v1/hub/traces[/{id}].

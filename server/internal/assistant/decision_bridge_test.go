@@ -98,8 +98,8 @@ func TestTodosConfigMultiAgentReuseAndSoftBindingIOSCompatible(t *testing.T) {
 
 	e := newThreadEnv(t, nil)
 	e.f.hello.Todos = &assistantwire.TodosConfig{
-		SoftBinding:          boolPtr(true),
-		AllowMultiAgentReuse: boolPtr(true),
+		SoftBinding:          proto.BoolTrue,
+		AllowMultiAgentReuse: proto.BoolTrue,
 	}
 	putTodo(e.s, seedTodo)
 
@@ -164,7 +164,7 @@ func TestTodosConfigMultiAgentReuseAndSoftBindingIOSCompatible(t *testing.T) {
 func TestSoftBindingProtectsFreeExternalSessions(t *testing.T) {
 	t.Run("soft_binding on protects free orca and lead sessions", func(t *testing.T) {
 		e := newTodoEnv(t, nil)
-		e.f.hello.Todos = &assistantwire.TodosConfig{SoftBinding: boolPtr(true)}
+		e.f.hello.Todos = &assistantwire.TodosConfig{SoftBinding: proto.BoolTrue}
 		td := e.create("Project Work")
 		e.f.setSessions("macbook")
 		e.must("PUT", "/api/v1/todos/"+td.ID+"/spaces/macbook/repo", "")
@@ -255,7 +255,7 @@ func TestSoftBindingLeadMarkerUsesWordBoundaries(t *testing.T) {
 
 func TestSoftBindingExplicitSpaceLinkAttachesFreeSessions(t *testing.T) {
 	e := newTodoEnv(t, nil)
-	e.f.hello.Todos = &assistantwire.TodosConfig{SoftBinding: boolPtr(true)}
+	e.f.hello.Todos = &assistantwire.TodosConfig{SoftBinding: proto.BoolTrue}
 	td := e.create("Explicit Workspace")
 	sessions := []proto.Session{
 		{SessionID: "s_orca", Title: "Free Orca", SpaceName: "repo", Host: host.Orca, Status: proto.StatusWorking},
@@ -463,12 +463,12 @@ func installTestBridge(s *Service, rt http.RoundTripper) {
 
 func bridgeConfig(endpoint string, tokenFile string, timeoutMS int, approvals, decisions *bool) *assistantwire.TodosConfig {
 	return &assistantwire.TodosConfig{DecisionBridge: &assistantwire.DecisionBridgeConfig{
-		Enabled:           boolPtr(true),
+		Enabled:           proto.BoolTrue,
 		Endpoint:          endpoint,
 		TokenFile:         tokenFile,
 		TimeoutMS:         timeoutMS,
-		SyncApprovals:     approvals,
-		SyncTodoDecisions: decisions,
+		SyncApprovals:     assistantwire.LabChoiceOf(approvals),
+		SyncTodoDecisions: assistantwire.LabChoiceOf(decisions),
 	}}
 }
 
@@ -490,7 +490,7 @@ func TestDecisionBridgeInsertedDecisions(t *testing.T) {
 			st := newMemDecisionStore(db.TodoRow{ID: "td_direct", Title: "Direct decisions", CreatedAt: now, UpdatedAt: now})
 			e := newTodoEnv(t, st)
 			e.f.hello.Todos = bridgeConfig("https://bridge.test/api", writeTokenFile(t, "fixture-bridge-auth", 0o600), 2000, nil, tc.syncDecisions)
-			e.f.hello.Todos.DecisionBridge.Enabled = tc.enabled
+			e.f.hello.Todos.DecisionBridge.Enabled = assistantwire.LabChoiceOf(tc.enabled)
 			installTestBridge(e.s, rt)
 			wantRows := map[string]db.TodoDecisionRow{}
 

@@ -1,6 +1,10 @@
 package assistantwire
 
-import "time"
+import (
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
 
 // Routes for coordinated assistant-computer migration. The hub relays these patterns; the assistant manager owns
 // preflight, durable progress, retries and rollback.
@@ -81,6 +85,53 @@ type AssistantMigrationOperationID string
 // AssistantMigrationMachineID identifies a source or target computer.
 type AssistantMigrationMachineID string
 
+// AssistantMigrationLauncherState classifies launcher compatibility on the target machine.
+type AssistantMigrationLauncherState string
+
+const (
+	AssistantMigrationLauncherAvailable   AssistantMigrationLauncherState = "available"
+	AssistantMigrationLauncherUnavailable AssistantMigrationLauncherState = "unavailable"
+	AssistantMigrationLauncherUnsupported AssistantMigrationLauncherState = "unsupported"
+	AssistantMigrationLauncherUnknown     AssistantMigrationLauncherState = "unknown"
+)
+
+// Valid reports whether s is a known migration target launcher state.
+func (s AssistantMigrationLauncherState) Valid() bool {
+	switch s {
+	case AssistantMigrationLauncherAvailable, AssistantMigrationLauncherUnavailable,
+		AssistantMigrationLauncherUnsupported, AssistantMigrationLauncherUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// AssistantMigrationMappingState classifies launcher mapping compatibility on the target machine.
+type AssistantMigrationMappingState string
+
+const (
+	AssistantMigrationMappingExact       AssistantMigrationMappingState = "exact"
+	AssistantMigrationMappingMapped      AssistantMigrationMappingState = "mapped"
+	AssistantMigrationMappingNotRequired AssistantMigrationMappingState = "not_required"
+	AssistantMigrationMappingUnsupported AssistantMigrationMappingState = "unsupported"
+	AssistantMigrationMappingUnknown     AssistantMigrationMappingState = "unknown"
+)
+
+// Valid reports whether s is a known migration target mapping state.
+func (s AssistantMigrationMappingState) Valid() bool {
+	switch s {
+	case AssistantMigrationMappingExact, AssistantMigrationMappingMapped,
+		AssistantMigrationMappingNotRequired, AssistantMigrationMappingUnsupported,
+		AssistantMigrationMappingUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// AssistantMigrationErrorText carries operational failure text on a migration step.
+type AssistantMigrationErrorText string
+
 // AssistantMigrationCreateRequest starts a read-only preview or confirms a previously previewed plan.
 // RequestID makes confirmation idempotent. PlanDigest binds confirmation to the exact inspected scope.
 type AssistantMigrationCreateRequest struct {
@@ -91,7 +142,7 @@ type AssistantMigrationCreateRequest struct {
 	IncludeFiles              bool                        `json:"include_files"`
 	IncludeOtherConversations bool                        `json:"include_other_conversations"`
 	ConversationIDs           *[]AssistantMigrationItemID `json:"conversation_ids,omitempty"`
-	MoveInboxTwin             *bool                       `json:"move_inbox_twin,omitempty"`
+	MoveInboxTwin             proto.OptionalBool          `json:"move_inbox_twin,omitzero"`
 }
 
 // AssistantMigrationActionRequest identifies a retry or undo operation for duplicate suppression.
@@ -101,12 +152,12 @@ type AssistantMigrationActionRequest struct {
 
 // AssistantMigrationTarget summarizes connectivity and launcher compatibility without guessing unknown capability.
 type AssistantMigrationTarget struct {
-	MachineID     AssistantMigrationMachineID `json:"machine_id"`
-	Online        bool                        `json:"online"`
-	LauncherState string                      `json:"launcher_state"`
-	LauncherName  string                      `json:"launcher_name,omitempty"`
-	MappingState  string                      `json:"mapping_state"`
-	ReasonCode    string                      `json:"reason_code,omitempty"`
+	MachineID     AssistantMigrationMachineID     `json:"machine_id"`
+	Online        bool                            `json:"online"`
+	LauncherState AssistantMigrationLauncherState `json:"launcher_state"`
+	LauncherName  string                          `json:"launcher_name,omitempty"`
+	MappingState  AssistantMigrationMappingState  `json:"mapping_state"`
+	ReasonCode    string                          `json:"reason_code,omitempty"`
 }
 
 // AssistantMigrationItem is one conversation, task, setting, file, or separate Space. ReasonCode is localized by
@@ -126,7 +177,7 @@ type AssistantMigrationItem struct {
 	Bytes       int64                         `json:"bytes,omitempty"`
 	BatchID     AssistantMigrationBatchID     `json:"batch_id,omitempty"`
 	OperationID AssistantMigrationOperationID `json:"operation_id,omitempty"`
-	Error       string                        `json:"error,omitempty"`
+	Error       AssistantMigrationErrorText   `json:"error,omitempty"`
 }
 
 // AssistantMigrationCount is a server-computed count for one kind and disposition.

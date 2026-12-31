@@ -1,7 +1,5 @@
 package assistantwire
 
-import "encoding/json"
-
 const (
 	// TaskCardsQuery asks GET /api/v1/tasks for the cards beside the summaries (WaitingCard, #39368). A server that does
 	// not know it leaves them out, and the reader then reads those tasks' details one by one, as before.
@@ -21,7 +19,7 @@ type WaitingCard struct {
 	Manager TaskManagerID      `json:"manager"`
 	Version WaitingCardVersion `json:"version"`
 	// Task is the detail's `task` with the long parts cut as GET /api/v1/todos?fields=list cuts them.
-	Task json.RawMessage `json:"task"`
+	Task RawPayload `json:"task"`
 }
 
 // WaitingCardList is a page of the task list with its cards, when the reader asked for them.

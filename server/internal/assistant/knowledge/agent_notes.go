@@ -96,7 +96,7 @@ func (c *Component) AgentKnowledgeCall(ctx context.Context, name string, args js
 				result.Truncated = result.Truncated || limited
 				note := prompts.RenderAgentBackgroundNotice(string(c.host.Lang(ctx)))
 				for _, entry := range background {
-					rows = append(rows, assistantwire.KBAgentMatch{Path: entry.Path, Kind: "background", Text: entry.Text, UpdatedAt: &entry.UpdatedAt, Note: note})
+					rows = append(rows, assistantwire.KBAgentMatch{Path: entry.Path, Kind: "background", Text: entry.Text, UpdatedAt: assistantwire.OptionalTimeOf(entry.UpdatedAt), Note: note})
 				}
 			}
 			result.Results = &rows

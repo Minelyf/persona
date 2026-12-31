@@ -11,7 +11,7 @@ import (
 func (r ForwardRecord) Mark(title, kind string) record.InboxTodoForward {
 	return record.InboxTodoForward{
 		TodoID: r.TodoID.String(), TodoTitle: textfmt.Clip(textfmt.OneLine(title), 120),
-		CanonicalURL: r.CanonicalURL, MatchKind: kind, Status: r.Status,
+		CanonicalURL: r.CanonicalURL, MatchKind: kind, Status: string(r.Status),
 		MachineID: r.MachineID.String(), SessionID: r.SessionID.String(), Reason: r.Reason,
 		ForwardedAt: r.ForwardedAt, Last: r.Last,
 	}
@@ -22,7 +22,7 @@ func (r ForwardRecord) Audit(sender, from string) map[string]string {
 	if r.Reason != "" {
 		summary += " — " + r.Reason
 	}
-	body := map[string]string{"text": summary, "from": from, "inbox_item": r.InboxItemID.String(), "canonical_url": r.CanonicalURL, "todo_forward_status": r.Status}
+	body := map[string]string{"text": summary, "from": from, "inbox_item": r.InboxItemID.String(), "canonical_url": r.CanonicalURL, "todo_forward_status": string(r.Status)}
 	if r.MachineID != "" {
 		body["machine_id"] = r.MachineID.String()
 	}

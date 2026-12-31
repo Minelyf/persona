@@ -60,7 +60,7 @@ func (s *Service) prepareOwnerBuiltin(ctx context.Context, machine, session, too
 		if !found {
 			return ownerBuiltinPreparation{}, fmt.Errorf("%s is not a managed built-in setting; use its ordinary approval path", a.Key)
 		}
-		change, err := s.prepareOwnSettingAction(ctx, setting, a.Action, a.Value)
+		change, err := s.prepareOwnSettingAction(ctx, setting, a.Action, a.Value.Raw())
 		if err != nil {
 			return ownerBuiltinPreparation{}, err
 		}

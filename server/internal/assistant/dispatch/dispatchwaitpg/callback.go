@@ -19,14 +19,14 @@ func HandleBackgroundCompletion(ctx context.Context, svc *dispatchwait.Service, 
 ) (*dispatchwait.ResumeResult, error) {
 	ev := dispatchwait.BackgroundEvent(c, time.Now().UTC())
 	if ev.Key == "" && ev.WaitID == "" && c.TaskID != "" {
-		rec, err := store.FindOpenByCondition(ctx, dispatchwait.KindBackground, string(c.TaskID))
+		rec, err := store.FindOpenByCondition(ctx, string(dispatchwait.KindBackground), string(c.TaskID))
 		if err != nil {
 			if !errors.Is(err, dispatchwait.ErrNotFound) {
 				return nil, err
 			}
 			// A repeated completion after the unique hit must resolve to the terminal record so
 			// Resume reports Duplicate rather than failing the callback lookup.
-			rec, err = store.FindLatestByCondition(ctx, dispatchwait.KindBackground, string(c.TaskID))
+			rec, err = store.FindLatestByCondition(ctx, string(dispatchwait.KindBackground), string(c.TaskID))
 			if err != nil {
 				return nil, err
 			}

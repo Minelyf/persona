@@ -174,12 +174,12 @@ func TestBridgeRealHTTPTimeout(t *testing.T) {
 	}
 
 	cfg := &wire.TodosConfig{DecisionBridge: &wire.DecisionBridgeConfig{
-		Enabled:           boolPtr(true),
+		Enabled:           proto.BoolTrue,
 		Endpoint:          server.URL,
 		TokenFile:         tokenPath,
 		TimeoutMS:         80,
-		SyncApprovals:     boolPtr(true),
-		SyncTodoDecisions: boolPtr(true),
+		SyncApprovals:     proto.BoolTrue,
+		SyncTodoDecisions: proto.BoolTrue,
 	}}
 	b := New(func(context.Context) *wire.TodosConfig { return cfg },
 		func(string, string) (string, string) { return "todo-1", "Title" },
@@ -224,9 +224,9 @@ func TestApprovalWithoutMachineOrSessionUsesCardTodoID(t *testing.T) {
 	defer srv.Close()
 
 	cfg := &wire.TodosConfig{DecisionBridge: &wire.DecisionBridgeConfig{
-		Enabled:       boolPtr(true),
+		Enabled:       proto.BoolTrue,
 		Endpoint:      srv.URL,
-		SyncApprovals: boolPtr(true),
+		SyncApprovals: proto.BoolTrue,
 	}}
 	b := New(func(context.Context) *wire.TodosConfig { return cfg },
 		func(string, string) (string, string) { return "", "" },

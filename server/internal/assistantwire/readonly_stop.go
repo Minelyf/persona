@@ -1,6 +1,10 @@
 package assistantwire
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
 
 // NodeReadonlyStop carries a node-generated read-only stop through the worker report outbox.
 const NodeReadonlyStop = "agent.readonly_stop"
@@ -100,17 +104,17 @@ func NewReadonlyStopDetails(tool, reason string) ReadonlyStopDetails {
 // WorkerReportBase carries the wire fields common to report_to_supervisor calls.
 type WorkerReportBase struct {
 	ReadonlyStopDetails
-	Kind        string         `json:"kind"`
-	Text        string         `json:"text"`
-	Evidence    []string       `json:"evidence"`
-	Step        int            `json:"step"`
-	Steps       int            `json:"steps"`
-	Urgent      *bool          `json:"urgent"`
-	Phase       *TaskPhase     `json:"phase"`
-	Wait        *TaskWaitState `json:"wait_state"`
-	PR          string         `json:"delivery_pr"`
-	QuietUntil  *string        `json:"quiet_until"`
-	Head        string         `json:"head"`
-	ArtifactRef string         `json:"artifact_ref"`
-	Verdict     string         `json:"verdict"`
+	Kind        WorkerReportKind   `json:"kind"`
+	Text        string             `json:"text"`
+	Evidence    []string           `json:"evidence"`
+	Step        int                `json:"step"`
+	Steps       int                `json:"steps"`
+	Urgent      proto.OptionalBool `json:"urgent,omitzero"`
+	Phase       *TaskPhase         `json:"phase"`
+	Wait        *TaskWaitState     `json:"wait_state"`
+	PR          string             `json:"delivery_pr"`
+	QuietUntil  *string            `json:"quiet_until"`
+	Head        string             `json:"head"`
+	ArtifactRef string             `json:"artifact_ref"`
+	Verdict     string             `json:"verdict"`
 }

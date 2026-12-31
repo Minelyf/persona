@@ -49,9 +49,11 @@ func (d *DB) InteractionMetadata(ctx context.Context, id string, limit int) (ass
 	page.Interactions, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (assistantwire.CardMetadata, error) {
 		c := assistantwire.CardMetadata{Attempts: []assistantwire.CardAttempt{}}
 		var created string
-		if err := row.Scan(&c.ID, &created, &c.Kind, &c.Status, &c.ResolvedAt, &c.TodoID, &c.DirectionID); err != nil {
+		var resolvedAt *time.Time
+		if err := row.Scan(&c.ID, &created, &c.Kind, &c.Status, &resolvedAt, &c.TodoID, &c.DirectionID); err != nil {
 			return c, err
 		}
+		c.ResolvedAt = assistantwire.OptionalTimeFromPtr(resolvedAt)
 		at, err := time.Parse(time.RFC3339Nano, created)
 		c.CreatedAt = at.UTC()
 		return c, err

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
@@ -154,11 +155,11 @@ func (c Component) PolicyEdit(ctx context.Context, st platform.Store, patch task
 	if patch.Retention != nil {
 		saved.Override = *patch.Retention
 	}
-	if patch.ReclaimOnPRMerged != nil {
-		saved.ReclaimOnPRMerged = *patch.ReclaimOnPRMerged
+	if patch.ReclaimOnPRMerged != proto.BoolUnset {
+		saved.ReclaimOnPRMerged = patch.ReclaimOnPRMerged == proto.BoolTrue
 	}
-	if patch.ReclaimOnArchive != nil {
-		saved.ReclaimOnArchive = *patch.ReclaimOnArchive
+	if patch.ReclaimOnArchive != proto.BoolUnset {
+		saved.ReclaimOnArchive = patch.ReclaimOnArchive == proto.BoolTrue
 	}
 	return saved, nil
 }
@@ -170,7 +171,7 @@ func (c Component) PolicyRows(ctx context.Context, st platform.Store, patch task
 		return nil, err
 	}
 	rows := map[string]any{}
-	writePolicy := patch.ReclaimOnPRMerged != nil || patch.ReclaimOnArchive != nil
+	writePolicy := patch.ReclaimOnPRMerged != proto.BoolUnset || patch.ReclaimOnArchive != proto.BoolUnset
 	if patch.Retention != nil {
 		rows[taskworkspace.RetentionSettingKey] = taskworkspace.RetentionSetting{
 			Override: saved.Override,

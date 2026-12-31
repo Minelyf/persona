@@ -34,7 +34,7 @@ func TestWiringSampleCompilesAndRuns(t *testing.T) {
 	// Trusted non-background readers are supplied by the hub with authenticated clients. Here a
 	// scripted FuncReader stands in for the PR/CI/deploy/batch reader.
 	readers := map[string]dispatchwait.Reader{
-		dispatchwait.KindPR: FuncReader(func(_ context.Context, c dispatchwait.Condition, _ string) (dispatchwait.Observation, error) {
+		string(dispatchwait.KindPR): FuncReader(func(_ context.Context, c dispatchwait.Condition, _ string) (dispatchwait.Observation, error) {
 			return dispatchwait.Observation{Condition: c, Value: "merged", Cursor: "pr-1", ReadAt: time.Now().UTC()}, nil
 		}),
 	}

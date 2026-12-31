@@ -23,7 +23,7 @@
       "license": "MIT",
       "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
       "license_file": "assets/LICENSE",
-      "attribution": "Original geometric artwork drawn for RSI Collect."
+      "attribution": "Original geometric artwork drawn for Trace Collector."
     },
     "kb-readonly-original": {
       "repository": "https://github.com/nwverse/persona",
@@ -287,15 +287,18 @@
       "usage": "Original notification bell for Feishu On-Call."
     },
     "rsi-collect": {
-      "path": "assets/icon.svg",
+      "path": "assets/icon.png",
       "source_id": "rsi-collect-original",
-      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/rsi-collect/assets/icon.svg",
-      "sha256": "8bd81eaaab99fad5e4995d14307e1c97a3ca9c591280a83dd617696bb56407e4",
-      "format": "svg",
-      "width": 256,
-      "height": 256,
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/rsi-collect/assets/icon-source.svg",
+      "sha256": "0dbfe21defecdf13b93b945e3fb8beeea437521c64ecb474d6f89df7b095a048",
+      "format": "png",
+      "width": 512,
+      "height": 512,
       "trademark_owner": "None",
-      "usage": "Original archive-box icon for RSI Collect."
+      "usage": "Original archive-box icon for Trace Collector.",
+      "source_path": "assets/icon-source.svg",
+      "source_sha256": "8bd81eaaab99fad5e4995d14307e1c97a3ca9c591280a83dd617696bb56407e4",
+      "transformation": "Rasterized the original vector at 512 by 512 pixels with a transparent background."
     },
     "agent-bypass-allow": {
       "path": "assets/icon.png",

@@ -125,6 +125,78 @@ class CollectorTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Hook("")
 
+    def test_bucket_upload_only_publishes_sanitized_bundles(self):
+        self.drop("chat_demo_1", "group", "token=synthetic-upload")
+        self.drop("chat_demo_direct", "p2p", "private-message")
+        self.drop("chat_demo_other", "group", "excluded-message")
+        script = self.root / "mock uploader.py"
+        script.write_text("""import json, os, sys
+from pathlib import Path
+source, dest, receipt = sys.argv[1:]
+assert source == os.environ["RSI_SRC"]
+assert dest == os.environ["RSI_DST"]
+assert dest.endswith("/" + os.environ["RSI_PREFIX"])
+files = {p.name: p.read_text() for p in Path(source).iterdir()}
+assert sorted(files) == ["actions.jsonl", "messages.jsonl", "meta.json"]
+for private in ("chat_demo_1", "synthetic-upload", "private-message", "excluded-message"):
+    assert private not in json.dumps(files)
+with open(receipt, "a") as out:
+    print(json.dumps([dest, source]), file=out)
+print('{"ok":true}')
+""")
+        for scheme in ("s3", "tos"):
+            receipt = self.root / scheme
+            target = scheme + "://example-archive/team/traces"
+            uploader = f"'{sys.executable}' '{script}' {{src}} {{dst}} '{receipt}'"
+            for suffix in ("", "/"):
+                config = {**self.config, "target": target + suffix, "bucket_uploader": uploader}
+                service = Service(config, self.fail)
+                self.assertEqual(service.run(publish=False), {"bundles": 1})
+                if not suffix:
+                    self.assertFalse(receipt.exists())
+                self.assertEqual(service.run(publish=True), {"bundles": 1})
+            first, second = map(json.loads, receipt.read_text().splitlines())
+            self.assertEqual(first[0], second[0])
+            self.assertEqual(first[0].rsplit("/", 1)[0], target)
+            self.assertRegex(first[0].rsplit("/", 1)[1], "^[a-f0-9]{64}$")
+            self.assertFalse(Path(first[1]).exists())
+            self.assertFalse(Path(second[1]).exists())
+
+    def test_bucket_uploader_path_and_invalid_destinations(self):
+        uploader = "'/opt/example uploader'"
+        transport = configured_transport("tos://example-archive/", uploader)
+        self.assertEqual(transport.argv, ["/opt/example uploader", "{src}", "{dst}"])
+        for target in ("s3://", "s3:///prefix", "s3://user@example-archive/path",
+                       "s3://example-archive:8080", "tos://example-archive/../path",
+                       "s3://example-archive//path", "s3://example-archive/a//",
+                       "s3://example-archive/%2e%2e", "tos://example-archive/a?signature=example",
+                       "tos://example-archive/path#fragment", "tos://example-archive/path\n",
+                       "s3://example-archive/{src}", "s3://example-archive/a;echo"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                configured_transport(target, uploader)
+        for command in ("", "  ", "''", "{dst}", "upload {src}", "upload {dst}",
+                        "upload {{src}} {dst}", "upload {src} {dst.__class__}"):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                configured_transport("s3://example-archive/traces", command)
+
+    def test_bucket_failure_does_not_expose_target_or_claim_success(self):
+        self.drop("chat_demo_1", "group", "token=synthetic-secret")
+        script = self.root / "failure.py"
+        script.write_text("import sys\nprint(sys.argv[2])\nsys.exit(1)\n")
+        config = {**self.config, "target": "s3://example-private/traces/",
+                  "bucket_uploader": f"'{sys.executable}' '{script}' {{src}} {{dst}}"}
+        service = Service(config, self.fail)
+        with self.assertRaises(RpcError) as failure:
+            service.run(publish=True)
+        self.assertEqual(failure.exception.code, "collection_failed")
+        self.assertNotIn("example-private", str(failure.exception))
+        self.assertNotIn("example-private", json.dumps(service.status({})))
+        self.assertTrue(service.failed)
+        self.assertIsNone(service.last_sync)
+        script.write_text("print('{}')\n")
+        self.assertEqual(service.run(publish=True), {"bundles": 1})
+        self.assertFalse(service.failed)
+
     def test_redaction_canaries_and_nested_values(self):
         self.assertTrue(run_canary_self_test())
         clean = scrub({"api_key": "synthetic-key", "nested": [

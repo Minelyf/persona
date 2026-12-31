@@ -140,7 +140,8 @@ func TestToolCLIReportLostSubmitReply(t *testing.T) {
 		Error string `json:"error"`
 	}
 	if code != exitUnavailable || out != "" || json.Unmarshal([]byte(stderr), &failure) != nil ||
-		len(ops) != 1 || failure.OpID == "" || failure.OpID != ops[0] || !strings.Contains(failure.Error, "--op-id "+failure.OpID) {
+		len(ops) != 1 || failure.OpID == "" || failure.OpID != ops[0] ||
+		!strings.Contains(failure.Error, "personad tool report_to_supervisor --op-id "+failure.OpID+" ...") {
 		t.Fatalf("missing retry identity after lost reply: exit %d, %q %q", code, out, stderr)
 	}
 	t.Setenv("PERSONA_HOME", host)

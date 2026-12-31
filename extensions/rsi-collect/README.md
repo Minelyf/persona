@@ -1,14 +1,15 @@
-# RSI Collect
+# Trace Collector
 
-RSI Collect helps operators archive local agent troubleshooting logs from selected group chats. It runs on the Persona manager machine with Python 3.10 or later on Linux and macOS. It uses only the Python standard library.
+Trace Collector helps operators archive local agent troubleshooting logs from selected group chats. It runs on the Persona manager machine with Python 3.10 or later on Linux and macOS. It uses only the Python standard library.
 
 ## Configure collection
 
-Install the packaged extension and open **Settings › Extensions › RSI Collect**. Set an archive destination, enter the exact group IDs to include in **Allowed group chats**, and configure at least one source. The initial settings collect nothing. Chat metadata must explicitly identify a group even when its ID is in the allowlist. Direct chats and records with unknown chat types are skipped.
+Install the packaged extension and open **Settings › Extensions › Trace Collector**. Set an archive destination, enter the exact group IDs to include in **Allowed group chats**, and configure at least one source. The initial settings collect nothing. Chat metadata must explicitly identify a group even when its ID is in the allowlist. Direct chats and records with unknown chat types are skipped.
 
 | Setting | Example or default |
 | --- | --- |
-| Archive destination | Empty by default. Use `dir:///var/tmp/rsi-archives`, an absolute path, or a hook command. |
+| Archive destination | Empty by default. Use `dir:///var/tmp/rsi-archives`, an absolute path, a bucket directory, or a hook command. |
+| Bucket uploader (Advanced) | Empty by default. Required only for a bucket directory. |
 | Allowed group chats | `["chat_demo_1"]`. The default empty list selects no groups. |
 | Archive domain | `default`. A label written in bundle metadata. |
 | Archive schedule | `daily` at midnight UTC. `hourly` runs on the hour, `weekly` runs Monday at midnight UTC, and `manual` disables scheduling. |
@@ -25,6 +26,15 @@ Use the connector's `rsicollect_preview` tool to count eligible bundles and its 
 - **larkx chat history**. Enable separately to read up to 500 recent messages per allowed group from the local cache. The default database path is `~/.persona/extensions/data/larkx/larkx.db`.
 
 SQLite connections are read-only. Source files above 8 MiB are rejected. Use sources produced by software you trust to label chat types accurately.
+
+## Send archives to a bucket
+
+1. Set **Archive destination** to a fixed directory such as `s3://example-archive/team/traces/` or `tos://example-archive/team/traces/`. Use a bucket name and optional path. Keep credentials, signed links and query parameters out of settings.
+2. In **Advanced**, set **Bucket uploader** to the trusted program available to the extension on the manager machine. Configure authentication and the endpoint in that program. The uploader must support the selected scheme and copying a directory. A path alone receives the sanitized source directory and destination as two arguments. Quote a path containing spaces.
+3. If your tool needs flags or a subcommand, enter its command with both `{src}` and `{dst}`. For a tool that accepts a recursive copy command, an example is `/opt/tools/uploader copy --recursive {src} {dst}`. The destination ends with the stable bundle key, so each bundle has its own directory. The uploader should allow safe retries at the same key.
+4. Start with a test group and a manual schedule. Preview counts bundles without calling the uploader. After approving an archive, verify the three files in the destination. A successful command is the uploader's acknowledgement. The collector cannot verify remote contents independently.
+
+Bucket uploads use the same argument handling, timeout and acknowledgement rules as hooks below. Existing local directories and hook targets ignore the bucket uploader.
 
 ## Archive bundles
 

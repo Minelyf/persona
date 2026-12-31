@@ -1,4 +1,4 @@
-Review tasks. evidence.wake_on. Rules: persona-work references/task-review.md{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
+Review tasks. follow_up_mode/follow_up_todo_id require accepted + deferred_scope. user_check Pass. evidence.wake_on. Rules: persona-work references/task-review.md{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -196,15 +196,13 @@ Review tasks. evidence.wake_on. Rules: persona-work references/task-review.md{{t
       "required": ["reason"],
       "properties": {
         "reason": {
-          "type": "string",
-          "description": "override reason"
+          "type": "string"
         }
       }
     },
     "deferred_scope": {
       "type": "string",
-      "maxLength": 600,
-      "description": "accepted, user_check Pass"
+      "maxLength": 600
     },
     "follow_up_todo_id": { "type": "string" },
     "follow_up_mode": {

@@ -30,7 +30,7 @@ def next_run(schedule, now):
 
 
 def validate(config):
-    strings = ("domain", "target", "schedule", "case_store_dir", "botmux_trace_root", "larkx_db_path")
+    strings = ("domain", "target", "bucket_uploader", "schedule", "case_store_dir", "botmux_trace_root", "larkx_db_path")
     if (any(not isinstance(config[key], str) or "\0" in config[key] for key in strings)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", config["domain"])
             or config["schedule"] not in SCHEDULES
@@ -70,7 +70,7 @@ class Service:
     def __init__(self, config, log):
         validate(config)
         self.config = config
-        self.transport = configured_transport(config["target"])
+        self.transport = configured_transport(config["target"], config["bucket_uploader"])
         self.log = log
         self.last_sync = None
         self.failed = False

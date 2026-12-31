@@ -1,4 +1,5 @@
 {
+  "name": "Trace收集器",
   "configuration": {
     "domain": {
       "title": "归档域",

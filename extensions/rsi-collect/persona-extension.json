@@ -1,10 +1,10 @@
 {
   "manifest_version": 1,
   "id": "rsi-collect",
-  "name": "RSI Collect",
+  "name": "Trace收集器",
   "version": "0.1.0",
   "description": "Archive troubleshooting logs from selected group chats after redacting credentials.",
-  "icon": "assets/icon.svg",
+  "icon": "assets/icon.png",
   "publisher": "nwverse",
   "tags": [
     "Troubleshooting",
@@ -23,7 +23,7 @@
     "connectors": [
       {
         "id": "rsicollect",
-        "name": "RSI Collect",
+        "name": "Trace收集器",
         "capabilities": [
           "status",
           "tools",

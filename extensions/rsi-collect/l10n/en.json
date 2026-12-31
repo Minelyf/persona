@@ -1,4 +1,5 @@
 {
+  "name": "Trace Collector",
   "configuration": {
     "domain": {
       "title": "Archive domain",

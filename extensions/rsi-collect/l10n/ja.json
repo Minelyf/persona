@@ -1,4 +1,5 @@
 {
+  "name": "トレース収集ツール",
   "configuration": {
     "domain": {
       "title": "アーカイブドメイン",

@@ -1,10 +1,10 @@
-# RSI Collect
+# Trace Collector
 
-RSI Collect helps operators archive local agent troubleshooting logs from selected group chats. It runs on the Persona manager machine with Python 3.10 or later on Linux and macOS. It uses only the Python standard library.
+Trace Collector helps operators archive local agent troubleshooting logs from selected group chats. It runs on the Persona manager machine with Python 3.10 or later on Linux and macOS. It uses only the Python standard library.
 
 ## Configure collection
 
-Install the packaged extension and open **Settings › Extensions › RSI Collect**. Set an archive destination, enter the exact group IDs to include in **Allowed group chats**, and configure at least one source. The initial settings collect nothing. Chat metadata must explicitly identify a group even when its ID is in the allowlist. Direct chats and records with unknown chat types are skipped.
+Install the packaged extension and open **Settings › Extensions › Trace Collector**. Set an archive destination, enter the exact group IDs to include in **Allowed group chats**, and configure at least one source. The initial settings collect nothing. Chat metadata must explicitly identify a group even when its ID is in the allowlist. Direct chats and records with unknown chat types are skipped.
 
 | Setting | Example or default |
 | --- | --- |

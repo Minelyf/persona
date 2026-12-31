@@ -99,6 +99,15 @@ class ConcurrencyTests(unittest.TestCase):
         jobs = workflow('web-test.yml')['jobs']
         self.assertIn('build', jobs)
         self.assertEqual(jobs['build']['env']['PERSONA_WEB_MODE'], 'build-only')
+        self.assertEqual(jobs['build']['env']['PERSONA_TYPECHECK_JOBS'], '8')
+        self.assertEqual(jobs['build']['env']['PERSONA_WEB_LINT_CONCURRENCY'], '6')
+        build_steps = jobs['build']['steps']
+        restore_tsc = next(s for s in build_steps if s.get('name') == 'Restore Web TypeScript incremental cache')
+        self.assertEqual(restore_tsc['with']['path'], 'web/node_modules/.cache/tsc')
+        self.assertIn('web-tsc-v1-', restore_tsc['with']['key'])
+        save_tsc = next(s for s in build_steps if s.get('name') == 'Save Web TypeScript incremental cache')
+        self.assertIn("github.ref == 'refs/heads/main'", save_tsc['if'])
+        self.assertIn("github.event_name == 'push'", save_tsc['if'])
         job = jobs['web']
         self.assertIn('strategy', job)
         strategy = job['strategy']

@@ -34,21 +34,22 @@ func errAnswerRecorded(a *acceptance.Ask) error { return errRecordedChoice(a.Ans
 func errRecordedChoice(choice string) error {
 	return answerRecorded{i18n.Err("assistant-reports.answer_recorded", i18n.Args{"answer": clip(oneLine(choice), 80)})}
 }
-func (s *Service) blockedDecisionAnswer(ctx context.Context, id, asked string) (*acceptance.Ask, error) {
-	a, err := s.storedDecisionAnswer(ctx, id, asked)
-	if err != nil || a == nil || !a.Blocked() {
-		return nil, err
+func taskFactsLoader(ctx context.Context, s *Service, id string) func(*acceptance.Ask) (acceptance.Task, bool, error) {
+	return func(a *acceptance.Ask) (acceptance.Task, bool, error) {
+		if err := s.ensureTodosLoaded(ctx); err != nil {
+			return acceptance.Task{}, false, err
+		}
+		t, ok := s.todoNow(id)
+		return askTaskFacts(ctx, s, t, a), ok, nil
 	}
-	return a, nil
+}
+func (s *Service) blockedDecisionAnswer(ctx context.Context, id, asked string) (*acceptance.Ask, error) {
+	return s.accept.BlockedDecisionAnswer(id, asked, timeKeyLayout, errAnswerRecorded, taskFactsLoader(ctx, s, id))
 }
 func (s *Service) handBlockedAnswer(ctx context.Context, id, asked string) (acceptResult, error) {
 	return agentdelivery.HandBlockedStep(ctx, decisionReceiptHost{s}, &s.decisionSends, id, asked, timeKeyLayout, acceptance.ErrRoundOver,
 		func() (*agentdelivery.DecisionAnswerReceipt, error) {
-			a, err := s.blockedDecisionAnswer(ctx, id, asked)
-			if err != nil || a == nil {
-				return nil, err
-			}
-			return a.Answer, nil
+			return s.accept.BlockedDecisionReceipt(id, asked, timeKeyLayout, errAnswerRecorded, taskFactsLoader(ctx, s, id))
 		},
 		func(at time.Time, r agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
 			return s.recordedDeliveryFailure(ctx, id, at, r, errors.New(r.LastError))
@@ -58,41 +59,19 @@ func decisionReceiptKey(askedAt time.Time) string {
 	return agentdelivery.ReceiptKey(askedAt, timeKeyLayout)
 }
 func decisionAnswerResult(a *acceptance.Ask) acceptResult {
-	if a == nil || a.Answer == nil {
-		return acceptResult{}
-	}
-	delivery, err := a.Answer.Outcome()
-	return acceptResult{taken: true, delivery: delivery, undelivered: err}
+	delivery, err, ok := a.DecisionOutcome()
+	return acceptResult{taken: ok, delivery: delivery, undelivered: err}
 }
-func (s *Service) storedDecisionAnswer(ctx context.Context, id, asked string) (*acceptance.Ask, error) {
-	at, err := time.Parse(timeKeyLayout, asked)
-	if err != nil {
-		return nil, nil
-	}
-	a, readable, ok := s.accept.Read(id)
-	if !readable {
-		return nil, acceptance.ErrStore
-	}
-	if !ok || a.Answer == nil || !a.AskedAt.Equal(at) {
-		return nil, nil
-	}
-	a.Answer, err = agentdelivery.PrepareStoredReceipt(a.Answer, at, a.Chosen, a.Recommend, a.TextDelivery == acceptance.TextAgent, acceptance.ErrRoundOver, errAnswerRecorded(&a))
-	return &a, err
+func (s *Service) storedDecisionAnswer(_ context.Context, id, asked string) (*acceptance.Ask, error) {
+	return s.accept.StoredDecisionAnswer(id, asked, timeKeyLayout, errAnswerRecorded)
 }
 func (s *Service) replayDecisionAnswer(ctx context.Context, id, asked, choice string, rawText ...string) (acceptResult, bool, error) {
-	a, err := s.storedDecisionAnswer(ctx, id, asked)
-	if err != nil || a == nil {
-		return acceptResult{}, a != nil, err
-	}
-	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return acceptResult{}, true, err
+	a, found, err := s.accept.ReplayDecisionAsk(id, asked, timeKeyLayout, errAnswerRecorded, taskFactsLoader(ctx, s, id))
+	if err != nil || !found {
+		return acceptResult{}, found, err
 	}
 	_, _, imgDigest := taskapp.DecisionReplyImagesFromContext(ctx)
-	fullText := ""
-	if len(rawText) > 0 {
-		fullText = rawText[0]
-	}
-	res, err := agentdelivery.ReplayDecision(&s.decisionSends, id, a.AskedAt, a.Answer, a.Recommend, choice, fullText, imgDigest, a.Blocked(), errAnswerRecorded(a), errDecisionOption,
+	res, err := agentdelivery.ReplayDecision(&s.decisionSends, id, a.AskedAt, a.Answer, a.Recommend, choice, agentdelivery.FirstText(rawText...), imgDigest, a.Blocked(), errAnswerRecorded(a), errDecisionOption,
 		func(mode string) error { return permconfirm.CheckReplayExecutionMode(ctx, mode) },
 		func() error {
 			if err := s.userDecided(ctx, id, a.AskedAt); err != nil && !errors.Is(err, db.ErrTodoStateConflict) {
@@ -136,7 +115,13 @@ func (s *Service) takeRecordedDecisionAnswer(ctx context.Context, id string, t T
 	if err := permconfirm.CheckReplayExecutionMode(ctx, row.ExecutionMode); err != nil {
 		return acceptResult{}, "", err
 	}
-	at := decisionNow()
+	s.todos.writing.Lock()
+	cur, ok = s.todos.resident(id)
+	priorAgents, at := acceptance.PriorAgentsOf(taskFacts(cur)), decisionNow()
+	s.todos.writing.Unlock()
+	if !ok {
+		return acceptResult{}, "", db.ErrTodoNotFound
+	}
 	successor, _ := ctx.Value(successorRuntimeKey{}).(string)
 	storedImgs, _, imgDigest := taskapp.DecisionReplyImagesFromContext(ctx)
 	imagesKey := taskapp.DecisionReplyAskKey(a.AskedAt)
@@ -147,16 +132,14 @@ func (s *Service) takeRecordedDecisionAnswer(ctx context.Context, id string, t T
 			return s.attestationForAnswer(ctx, cur, a, answer, rowID)
 		},
 		acceptance.ErrRoundOver, acceptance.ErrStore, errRecordedChoice, s.logf,
-		func(r db.TodoDecisionRow, rec *agentdelivery.DecisionAnswerReceipt) (db.TodoDecisionRow, bool, error) {
+		func(r db.TodoDecisionRow, rec *agentdelivery.DecisionAnswerReceipt) (_ db.TodoDecisionRow, first bool, err error) {
 			commitCtx, images, apart := s.tasks.replyImages.BindDecisionCommit(ctx, s.todoDB(), imagesKey)
-			var first bool
-			var err error
 			recorded, r, first, err = s.accept.RecordAnswer(commitCtx, s.todoDB(), a.AskedAt, r, rec, func() error {
 				if !apart {
 					return nil
 				}
 				return s.tasks.replyImages.Save(ctx, s.store(), id, imagesKey, images)
-			})
+			}, priorAgents...)
 			return r, first, err
 		},
 		func(r db.TodoDecisionRow, first bool) error {
@@ -436,8 +419,11 @@ func (o decisionAskOps) Reason(ctx context.Context, err error) string {
 
 // Restarts and explicit retries use the same receipt and echo policy.
 func (s *Service) reconcileDecisionAnswer(ctx context.Context, id string, a *acceptance.Ask) (acceptResult, error) {
-	r := *a.Answer
 	t, ok := s.todoNow(id)
+	if err := a.BlockedReplayErr(askTaskFacts(ctx, s, t, a), ok, acceptance.ErrRoundOver, agentUnavailable("assistant-tasks.route_agents_stopped")); err != nil {
+		return acceptResult{}, err
+	}
+	r := *a.Answer
 	ops := decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: id, t: t, a: a}
 	return agentdelivery.ReconcileReceipt(ctx, ops, id, a.AskedAt, decisionReceiptKey(a.AskedAt), &r, ok, acceptance.ErrRoundOver,
 		func(rec *agentdelivery.DecisionAnswerReceipt) error {
@@ -511,12 +497,16 @@ func (s *Service) decisionRecipient(ctx context.Context, id string, a *acceptanc
 	owned := !r.NeedsLinkCheck() || s.verifyDecisionEntityOwned(ctx, id, proto.Session{MachineID: r.ProbeMachine, SessionID: r.ProbeSession}, r.OriginalEntity(), r.ProbeLinkedAt, r.TemporaryLinkedAt)
 	return agentdelivery.ResolveDecisionRecipient(r, s.decisionRecipientSessions(ctx, r.ProbeMachine), ok && t.DoneAt == nil, owned, s.decisionWriter(ctx, id, a.AskedAt))
 }
-func (s *Service) decisionRecipientSessions(ctx context.Context, machine string) []proto.Session {
+func completeDecisionSessions(ctx context.Context, s *Service, machine string) ([]proto.Session, bool) {
 	agents, _, complete, err := s.sessionsMutedWithCompleteness(ctx, machine)
 	if err != nil || !complete || s.devs != nil && !s.machineFresh(machine) {
-		return nil
+		return nil, false
 	}
-	return s.deletionRows(ctx, machine, agents, false)
+	return s.deletionRows(ctx, machine, agents, false), true
+}
+func (s *Service) decisionRecipientSessions(ctx context.Context, machine string) []proto.Session {
+	list, _ := completeDecisionSessions(ctx, s, machine)
+	return list
 }
 func (s *Service) submitDecision(ctx context.Context, t Todo, a *acceptance.Ask, r agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
 	ctx = context.WithValue(ctx, successorRuntimeKey{}, r.SuccessorRuntime)
@@ -529,7 +519,7 @@ func (s *Service) submitDecision(ctx context.Context, t Todo, a *acceptance.Ask,
 			return acceptResult{}, acceptance.ErrStore
 		}
 	}
-	guard := func(cur Todo) bool { return cur.DoneAt == nil && !a.Stale(taskFacts(cur)) }
+	guard := func(cur Todo) bool { return a.BlockedGuard(askTaskFacts(ctx, s, cur, a)) }
 	relay := ""
 	if r.Answer != "" {
 		relay = routedRelay
@@ -575,6 +565,11 @@ func (s *Service) submitDecision(ctx context.Context, t Todo, a *acceptance.Ask,
 				func() (bool, error) { return s.preflightUnlistedRefusal(send, t, a, &r) })
 		},
 		func() acceptResult { return decisionAnswerResult(a) })
+	if tNow, ok := s.todoNow(t.ID); a.Blocked() {
+		if berr := a.BlockedSubmitErr(askTaskFacts(ctx, s, tNow, a), ok, err, hasEarly, db.ErrTodoCompleted, acceptance.ErrRoundOver, agentUnavailable("assistant-tasks.route_agents_stopped")); berr != nil {
+			return acceptResult{}, berr
+		}
+	}
 	if hasEarly {
 		return early, err
 	}

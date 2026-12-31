@@ -469,7 +469,7 @@ func firstText(res proto.ToolResult) string {
 }
 
 // byKind is the exit code of each kind of failure the hub, the node and the connectors name (proto.ToolError*).
-var byKind = map[string]int{proto.ToolErrorDeclined: exitDeclined, proto.ToolErrorUnavailable: exitUnavailable,
+var byKind = map[string]int{proto.ToolErrorInvalidArguments: exitFailed, proto.ToolErrorDeclined: exitDeclined, proto.ToolErrorUnavailable: exitUnavailable,
 	proto.ToolErrorRateLimited: exitRateLimited, proto.ToolErrorUnanswered: exitUnanswered}
 
 // waitFor is how the hub and the connectors say how long a rate limit lasts, for those that do not say it in

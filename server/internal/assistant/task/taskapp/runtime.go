@@ -1,8 +1,6 @@
 package taskapp
 
 import (
-	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -103,40 +101,21 @@ func FillReportedWaitTime(w *wire.TaskWaitState) {
 
 // ReadTaskRuntimeReport validates a structured task runtime phase and optional wait state at admission.
 func ReadTaskRuntimeReport(phase *wire.TaskPhase, wait *wire.TaskWaitState) (wire.TaskPhase, error) {
-	const waitExample = `{"waiting_on":"user|external|dependency|date","wait_target":{"ref":"...","kind":"pr|issue|todo|chat|url|time"},"reason":"..."}`
-	var p wire.TaskPhase
-	if phase != nil {
-		p = wire.TaskPhase(strings.ToLower(strings.TrimSpace(string(*phase))))
-		if !p.Valid() {
-			return "", fmt.Errorf(`phase must be preparing, working, waiting, reviewing or done (got %q)`, p)
-		}
+	p, err := wire.ReadTaskRuntimeReport(phase, wait)
+	if err == nil && wait != nil {
+		wait.Target.Summary = textfmt.Clip(textfmt.OneLine(wait.Target.Summary), 200)
 	}
-	if wait == nil {
-		return p, nil
+	return p, err
+}
+
+// AdmitWorkerReport applies the hub's storage limits after shared envelope validation.
+func AdmitWorkerReport(a *wire.WorkerReportArgs) (wire.TaskPhase, string, error) {
+	text, err := wire.AdmitReportEnvelope(a)
+	if err != nil {
+		return "", "", err
 	}
-	wait.WaitingOn = wire.WaitKind(strings.ToLower(strings.TrimSpace(string(wait.WaitingOn))))
-	if !wait.WaitingOn.Valid() {
-		return "", fmt.Errorf(`wait_state.waiting_on must be user, external, dependency or date (got %q); expected wait_state: %s`, wait.WaitingOn, waitExample)
-	}
-	if p != "" && p != wire.TaskPhaseWaiting {
-		return "", errors.New(`wait_state requires phase waiting (set "phase":"waiting", or omit "wait_state" for a non-waiting phase)`)
-	}
-	target := &wait.Target
-	target.Kind = wire.WaitTargetKind(strings.ToLower(strings.TrimSpace(string(target.Kind))))
-	if target.Kind != "" && !target.Kind.Valid() {
-		return "", fmt.Errorf(`wait_target.kind must be todo, pr, issue, chat, url or time (got %q); expected wait_state: %s`, target.Kind, waitExample)
-	}
-	target.Ref = strings.TrimSpace(target.Ref)
-	if target.Ref == "" && !wait.Until.IsZero() {
-		target.Kind, target.Ref = wire.WaitTargetTime, wait.Until.UTC().Format(time.RFC3339Nano)
-	}
-	wait.Reason = strings.TrimSpace(wait.Reason)
-	if target.Ref == "" || len(target.Ref) > 600 || wait.Reason == "" || len(wait.Reason) > 600 {
-		return "", fmt.Errorf(`wait_target.ref and wait_state.reason are required and can hold up to 600 bytes; expected wait_state: %s`, waitExample)
-	}
-	target.Summary = textfmt.Clip(textfmt.OneLine(target.Summary), 200)
-	wait.Until = wait.Until.UTC()
-	return wire.TaskPhaseWaiting, nil
+	phase, err := ReadTaskRuntimeReport(a.Phase, a.Wait)
+	return phase, text, err
 }
 
 // RuntimeStageForPhase maps a structured TaskPhase to its corresponding board stage name.

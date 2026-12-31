@@ -607,7 +607,7 @@ func (s *Service) routeDecisionAnswer(ctx context.Context, conversation, id, ask
 		err = result.answered(&out, ownAsk{todo: id, round: asked})
 	}
 	if errors.Is(err, acceptance.ErrRoundOver) {
-		err = i18n.Err("assistant-feishu_cards.already_handled")
+		err = acceptance.RoundOverAs(i18n.Err("assistant-feishu_cards.already_handled"))
 	}
 	return item, out, err
 }

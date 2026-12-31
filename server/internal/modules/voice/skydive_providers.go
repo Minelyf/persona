@@ -40,14 +40,14 @@ func (realtimeWire) videoFrame(f screenFrame) (any, error) {
 }
 
 func (realtimeWire) functionCall(c typedFunctionCall) (any, error) {
-	if c.callID == "" || c.Name == "" {
+	if c.CallID == "" || c.Name == "" {
 		return nil, errors.New("function call requires call_id and name")
 	}
 	return map[string]any{
 		"type": "conversation.item.create",
 		"item": map[string]any{
 			"type":      "function_call",
-			"call_id":   string(c.callID),
+			"call_id":   string(c.CallID),
 			"name":      c.Name,
 			"arguments": c.Arguments,
 		},
@@ -55,14 +55,14 @@ func (realtimeWire) functionCall(c typedFunctionCall) (any, error) {
 }
 
 func (realtimeWire) toolResult(r typedToolResult) ([]any, error) {
-	if r.callID == "" {
+	if r.CallID == "" {
 		return nil, errors.New("tool result requires call_id")
 	}
 	frames := []any{map[string]any{
 		"type": "conversation.item.create",
 		"item": map[string]any{
 			"type":    "function_call_output",
-			"call_id": string(r.callID),
+			"call_id": string(r.CallID),
 			"output":  clipRunes(r.Output, commentaryRunes),
 		},
 	}}
@@ -133,14 +133,14 @@ func (*volcWire) videoFrame(f screenFrame) (any, error) {
 }
 
 func (*volcWire) functionCall(c typedFunctionCall) (any, error) {
-	if c.callID == "" || c.Name == "" {
+	if c.CallID == "" || c.Name == "" {
 		return nil, errors.New("function call requires call_id and name")
 	}
 	return map[string]any{
 		"type": "conversation.item.create",
 		"items": []any{map[string]any{
 			"type":      "function_call",
-			"call_id":   string(c.callID),
+			"call_id":   string(c.CallID),
 			"name":      c.Name,
 			"arguments": c.Arguments,
 		}},
@@ -148,13 +148,13 @@ func (*volcWire) functionCall(c typedFunctionCall) (any, error) {
 }
 
 func (*volcWire) toolResult(r typedToolResult) ([]any, error) {
-	if r.callID == "" {
+	if r.CallID == "" {
 		return nil, errors.New("tool result requires call_id")
 	}
 	return []any{map[string]any{
 		"type": "conversation.item.create",
 		"items": []any{map[string]any{
-			"call_id": string(r.callID),
+			"call_id": string(r.CallID),
 			"role":    "tool",
 			"content": inputContent(clipRunes(r.Output, commentaryRunes)),
 		}},
@@ -320,7 +320,7 @@ func (geminiLiveWire) videoFrame(f screenFrame) (any, error) {
 }
 
 func (geminiLiveWire) functionCall(c typedFunctionCall) (any, error) {
-	if c.callID == "" || c.Name == "" {
+	if c.CallID == "" || c.Name == "" {
 		return nil, errors.New("function call requires call_id and name")
 	}
 	var args any = map[string]any{}
@@ -328,16 +328,16 @@ func (geminiLiveWire) functionCall(c typedFunctionCall) (any, error) {
 		_ = json.Unmarshal([]byte(c.Arguments), &args)
 	}
 	return map[string]any{"toolCall": map[string]any{"functionCalls": []any{map[string]any{
-		"id": string(c.callID), "name": c.Name, "args": args,
+		"id": string(c.CallID), "name": c.Name, "args": args,
 	}}}}, nil
 }
 
 func (geminiLiveWire) toolResult(r typedToolResult) ([]any, error) {
-	if r.callID == "" {
+	if r.CallID == "" {
 		return nil, errors.New("tool result requires call_id")
 	}
 	return []any{map[string]any{"toolResponse": map[string]any{"functionResponses": []any{map[string]any{
-		"id":       string(r.callID),
+		"id":       string(r.CallID),
 		"response": map[string]any{"output": clipRunes(r.Output, commentaryRunes)},
 	}}}}}, nil
 }
@@ -384,11 +384,11 @@ func (fakeWire) videoFrame(f screenFrame) (any, error) {
 }
 
 func (fakeWire) functionCall(c typedFunctionCall) (any, error) {
-	return map[string]any{"type": "fake.function_call", "call_id": string(c.callID), "name": c.Name, "arguments": c.Arguments}, nil
+	return map[string]any{"type": "fake.function_call", "call_id": string(c.CallID), "name": c.Name, "arguments": c.Arguments}, nil
 }
 
 func (fakeWire) toolResult(r typedToolResult) ([]any, error) {
-	return []any{map[string]any{"type": "fake.tool_result", "call_id": string(r.callID), "name": r.Name,
+	return []any{map[string]any{"type": "fake.tool_result", "call_id": string(r.CallID), "name": r.Name,
 		"output": r.Output, "final": r.Final}}, nil
 }
 

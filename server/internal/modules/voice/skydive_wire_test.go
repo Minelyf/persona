@@ -66,7 +66,7 @@ func TestRealtimeGASkydiveWireCodec(t *testing.T) {
 		t.Fatal("empty video frame must fail")
 	}
 
-	callFrame, err := w.functionCall(typedFunctionCall{callID: "call-1", Name: "skydive_control", Arguments: `{"a":1}`})
+	callFrame, err := w.functionCall(typedFunctionCall{CallID: "call-1", Name: "skydive_control", Arguments: `{"a":1}`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestRealtimeGASkydiveWireCodec(t *testing.T) {
 		t.Fatalf("realtime function call frame = %s", raw)
 	}
 
-	results, err := w.toolResult(typedToolResult{callID: "call-1", Output: `{"ok":true}`, Final: true})
+	results, err := w.toolResult(typedToolResult{CallID: "call-1", Output: `{"ok":true}`, Final: true})
 	if err != nil || len(results) != 2 {
 		t.Fatalf("toolResult = %v, %v", results, err)
 	}
@@ -110,7 +110,7 @@ func TestRealtimeGASkydiveWireCodec(t *testing.T) {
 	}
 
 	evs := w.decode([]byte(`{"type":"response.function_call_arguments.done","call_id":"call-9","name":"skydive_mode","arguments":"{\"mode\":\"copilot\"}"}`))
-	if len(evs) != 2 || evs[1].kind != evToolCall || evs[1].call == nil || evs[1].call.callID != "call-9" || evs[1].call.Name != "skydive_mode" {
+	if len(evs) != 2 || evs[1].kind != evToolCall || evs[1].call == nil || evs[1].call.CallID != "call-9" || evs[1].call.Name != "skydive_mode" {
 		t.Fatalf("realtime typed function call decode = %+v", evs)
 	}
 	evs = w.decode([]byte(`{"type":"response.cancelled","response_id":"r1"}`))
@@ -156,7 +156,7 @@ func TestVolcSkydiveExplicitNegotiationPreservesAudio(t *testing.T) {
 	if !strings.Contains(string(raw), `"input_image"`) {
 		t.Fatalf("volc video frame = %s", raw)
 	}
-	results, err := w.toolResult(typedToolResult{callID: "c1", Output: "done", Final: true})
+	results, err := w.toolResult(typedToolResult{CallID: "c1", Output: "done", Final: true})
 	if err != nil || len(results) != 1 {
 		t.Fatalf("volc tool result = %v, %v", results, err)
 	}
@@ -191,7 +191,7 @@ func TestGeminiLiveAdapterHooks(t *testing.T) {
 	if !strings.Contains(string(raw), `"realtimeInput"`) || !strings.Contains(string(raw), `"mediaChunks"`) {
 		t.Fatalf("gemini video frame = %s", raw)
 	}
-	results, err := w.toolResult(typedToolResult{callID: "c1", Output: "ok", Final: true})
+	results, err := w.toolResult(typedToolResult{CallID: "c1", Output: "ok", Final: true})
 	if err != nil || len(results) != 1 {
 		t.Fatalf("gemini tool result = %v, %v", results, err)
 	}
@@ -220,7 +220,7 @@ func TestGeminiLiveAdapterHooks(t *testing.T) {
 		t.Fatalf("gemini setup decode = %+v", evs)
 	}
 	evs = w.decode([]byte(`{"toolCall":{"functionCalls":[{"id":"c2","name":"skydive_mode","args":{"mode":"copilot"}}]}}`))
-	if len(evs) != 2 || evs[1].kind != evToolCall || evs[1].call == nil || evs[1].call.callID != "c2" {
+	if len(evs) != 2 || evs[1].kind != evToolCall || evs[1].call == nil || evs[1].call.CallID != "c2" {
 		t.Fatalf("gemini tool call decode = %+v", evs)
 	}
 	evs = w.decode([]byte(`{"serverContent":{"interrupted":true,"turnComplete":true}}`))
@@ -236,7 +236,7 @@ func TestFakeWireSkydiveFrames(t *testing.T) {
 	} else if raw, _ := json.Marshal(frame); !strings.Contains(string(raw), `"type":"fake.video"`) || !strings.Contains(string(raw), `"seq":4`) {
 		t.Fatalf("fake video frame = %s", raw)
 	}
-	if frames, err := w.toolResult(typedToolResult{callID: "c1", Output: "ok", Final: true}); err != nil || len(frames) != 1 {
+	if frames, err := w.toolResult(typedToolResult{CallID: "c1", Output: "ok", Final: true}); err != nil || len(frames) != 1 {
 		t.Fatalf("fake tool result = %v, %v", frames, err)
 	} else if raw, _ := json.Marshal(frames[0]); !strings.Contains(string(raw), `"type":"fake.tool_result"`) {
 		t.Fatalf("fake tool result frame = %s", raw)
@@ -258,6 +258,40 @@ func TestFakeWireSkydiveFrames(t *testing.T) {
 	evs = w.decode([]byte(`{"type":"fake.tool_call","id":"c3","name":"skydive_mode","arguments":"{}"}`))
 	if len(evs) != 2 || evs[1].kind != evToolCall || evs[1].call == nil || evs[1].call.Name != "skydive_mode" {
 		t.Fatalf("fake tool call decode = %+v", evs)
+	}
+}
+
+func TestSkydiveTypedCallJSONRoundTrip(t *testing.T) {
+	call := typedFunctionCall{CallID: "call-1", Name: "skydive_control", Arguments: `{"mode":"copilot"}`}
+	raw, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"call_id":"call-1"`) {
+		t.Fatalf("function call json missing call_id: %s", raw)
+	}
+	var decoded typedFunctionCall
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded != call {
+		t.Fatalf("function call round trip = %+v, want %+v", decoded, call)
+	}
+
+	result := typedToolResult{CallID: "call-1", Name: "skydive_control", Output: `{"ok":true}`, Final: true}
+	raw, err = json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"call_id":"call-1"`) {
+		t.Fatalf("tool result json missing call_id: %s", raw)
+	}
+	var decodedResult typedToolResult
+	if err := json.Unmarshal(raw, &decodedResult); err != nil {
+		t.Fatal(err)
+	}
+	if decodedResult != result {
+		t.Fatalf("tool result round trip = %+v, want %+v", decodedResult, result)
 	}
 }
 

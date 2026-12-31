@@ -392,6 +392,7 @@ func (a *Ask) clone() Ask {
 	cp.OutsideAnswer = clonePtr(a.OutsideAnswer)
 	cp.AgentReply = clonePtr(a.AgentReply)
 	cp.Answer = clonePtr(a.Answer)
+	cp.PriorAgents = slices.Clone(a.PriorAgents)
 	cp.Feedback = clonePtr(a.Feedback)
 	cp.ResumeTerminal = clonePtr(a.ResumeTerminal)
 	cp.Unsettled = slices.Clone(a.Unsettled)

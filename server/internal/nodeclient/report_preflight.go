@@ -20,15 +20,18 @@ func preflightWorkerReportArgs(args json.RawMessage) error {
 		// JSON null: keep the historical direct-send path.
 		return nil
 	}
-	if _, err := assistantwire.DecodeWorkerReport(args); err != nil {
+	a, err := assistantwire.DecodeWorkerReport(args)
+	if err != nil {
 		return assistantwire.FormatWorkerReportArgsError(err)
 	}
-	return nil
+	return assistantwire.PreflightWorkerReport(a)
 }
 
-// preflightReportResult is a plain tool failure: nothing was stored in the outbox or sent,
-// so the worker can correct the arguments and retry with a new report ID.
+func invalidReportResult(err error) proto.ToolResult {
+	return proto.ErrorResult(proto.ToolErrorInvalidArguments, "report_to_supervisor was not queued or sent: "+err.Error()+"\nCorrect the arguments and call report_to_supervisor again without --op-id.", 0)
+}
+
 func preflightReportResult(err error) []byte {
-	line, _ := json.Marshal(proto.TextResult("report_to_supervisor was not queued or sent: "+err.Error(), true))
+	line, _ := json.Marshal(invalidReportResult(err))
 	return line
 }

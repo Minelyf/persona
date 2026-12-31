@@ -71,3 +71,26 @@ func BeginReport(ctx context.Context, store reportStore, todo, machine, session,
 	}
 	return key, "", finish, nil
 }
+
+// NotifyReportRejection runs under BeginReport's lock. Mark the notice only after
+// delivery so a failed write can be retried without acknowledging the report.
+func NotifyReportRejection(ctx context.Context, store reportStore, key string, notify func() error) error {
+	if key == "" || store == nil {
+		return notify()
+	}
+	var notified bool
+	found, err := store.Setting(ctx, key, &notified)
+	if err != nil {
+		return errors.Join(ErrReportPending, err)
+	}
+	if found && notified {
+		return nil
+	}
+	if err := notify(); err != nil {
+		return err
+	}
+	if err := store.PutSetting(ctx, key, true); err != nil {
+		return errors.Join(ErrReportPending, err)
+	}
+	return nil
+}

@@ -1070,10 +1070,6 @@ func TestTodoDeliveredUserCheckAdvisory(t *testing.T) {
 	t.Run("persistent blocker store stays strict while the advisory fires across restarts", func(t *testing.T) {
 		st := newMemBlockerStore()
 		s, _, root, pre, dep := setup(t, st, false)
-		mustUpsertTodoBlocker(t, ctx, st, db.TodoBlockerRow{
-			ID: "blk_test_delivered", TodoID: dep.ID, Kind: topology.TodoDone, TargetRef: pre.ID,
-			State: db.TodoBlockerStateActive, LegacyAfter: true, CreatedAt: time.Now().UTC(),
-		})
 		key := deliveredKey(pre)
 		delivery := wakeDeliveryKey(superviseSignal{Todo: dep.ID, Kind: sigTodoReady, Key: key})
 		box, _ := s.todoOutbox()
@@ -1109,7 +1105,8 @@ func TestTodoDeliveredUserCheckAdvisory(t *testing.T) {
 			}
 			requireIdle(t, s, f, dep)
 			rows, err := st.ListTodoBlockersByTodo(ctx, dep.ID)
-			if err != nil || len(rows) != 1 || rows[0].Kind != topology.TodoDone || rows[0].State != db.TodoBlockerStateActive {
+			if err != nil || len(rows) != 1 || rows[0].Kind != topology.TodoDone || rows[0].TargetRef != pre.ID ||
+				!rows[0].LegacyAfter || rows[0].State != db.TodoBlockerStateActive {
 				t.Fatalf("expected an active todo_done blocker: %+v err=%v", rows, err)
 			}
 		}

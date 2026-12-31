@@ -693,7 +693,7 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 
 // migrateLegacySystemdHub smoothly renames a legacy hub systemd installation (the former service and socket units)
 // to the canonical personad.service + personad.socket, migrating user drop-ins, releasing listening ports cleanly,
-// rolling back on activation failure, and leaving compatibility alias symlinks for external unit ordering.
+// rolling back on activation failure, and updating sibling user units that referenced the former unit/socket names.
 func (s *setupService) migrateLegacySystemdHub(ctx context.Context, dir string, legacy compatibleHubUnits, bin string) error {
 	socketChoice, explicitSocket := identity.LookupEnv("PERSONA_HUB_SOCKET")
 	useSocket := socketChoice != "0"
@@ -713,10 +713,11 @@ func (s *setupService) migrateLegacySystemdHub(ctx context.Context, dir string, 
 	newDropinDir := newServicePath + ".d"
 
 	rewrite := func(text string) string {
-		return strings.NewReplacer(
-			legacy.socket, "personad.socket",
-			legacy.service+".service", "personad.service",
-		).Replace(text)
+		text = replaceUnitToken(text, legacy.socket, "personad.socket")
+		return replaceUnitToken(text, legacy.service+".service", "personad.service")
+	}
+	scrub := func(text string) string {
+		return scrubLegacySystemdText(text, legacy.service, legacy.socket)
 	}
 
 	sdVer := 0
@@ -735,18 +736,19 @@ func (s *setupService) migrateLegacySystemdHub(ctx context.Context, dir string, 
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") || entry.Name() == CompatDropin {
 				continue
 			}
-			data, rerr := os.ReadFile(filepath.Join(oldDropinDir, entry.Name()))
+			srcDropin := filepath.Join(oldDropinDir, entry.Name())
+			data, rerr := os.ReadFile(srcDropin)
 			if rerr != nil {
 				return s.Fail("service", s.WriteFailed(filepath.Join(newDropinDir, entry.Name()), rerr), i18n.T(s.Lang, "hub-setup.check_permissions"))
 			}
-			if werr := os.WriteFile(filepath.Join(newDropinDir, entry.Name()), []byte(rewrite(string(data))), 0o644); werr != nil {
+			if werr := os.WriteFile(filepath.Join(newDropinDir, entry.Name()), []byte(scrub(string(data))), fileModeOrDefault(srcDropin, 0o644)); werr != nil {
 				return s.Fail("service", s.WriteFailed(filepath.Join(newDropinDir, entry.Name()), werr), i18n.T(s.Lang, "hub-setup.check_permissions"))
 			}
 		}
 	}
 
 	if oldServiceErr == nil && len(oldServiceBytes) > 0 {
-		if err := os.WriteFile(newServicePath, []byte(rewrite(string(oldServiceBytes))), 0o644); err != nil {
+		if err := os.WriteFile(newServicePath, []byte(scrub(string(oldServiceBytes))), fileModeOrDefault(oldServicePath, 0o644)); err != nil {
 			return s.Fail("service", s.WriteFailed(newServicePath, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
 		}
 		if err := os.MkdirAll(newDropinDir, 0o755); err != nil {
@@ -815,10 +817,7 @@ func (s *setupService) migrateLegacySystemdHub(ctx context.Context, dir string, 
 	_ = os.Remove(oldServicePath)
 	_ = os.Remove(oldSocketPath)
 	_ = os.RemoveAll(oldDropinDir)
-	_ = os.Symlink("personad.service", oldServicePath)
-	if useSocket {
-		_ = os.Symlink("personad.socket", oldSocketPath)
-	}
+	rewriteSiblingUnits(dir, []string{legacy.service + ".service", "personad.service"}, rewrite)
 	_ = runRaw("daemon-reload")
 
 	sum, _ := BinaryChanged(bin)
@@ -1142,7 +1141,7 @@ func (s *setupService) migrateLegacyLaunchdHub(ctx context.Context, domain, lega
 	if err := os.MkdirAll(filepath.Dir(newFile), 0o755); err != nil {
 		return s.Fail("service", i18n.T(s.Lang, "hub-setup.mkdir_failed", i18n.Args{"path": filepath.Dir(newFile), "error": err.Error()}), i18n.T(s.Lang, "hub-setup.check_permissions"))
 	}
-	if err := os.WriteFile(newFile, []byte(migrated), 0o644); err != nil {
+	if err := os.WriteFile(newFile, []byte(migrated), fileModeOrDefault(oldFile, 0o644)); err != nil {
 		return s.Fail("service", s.WriteFailed(newFile, err), i18n.T(s.Lang, "hub-setup.check_permissions"))
 	}
 	_, _ = s.Run(ctx, nil, "launchctl", "bootout", domain+"/"+legacyLabel)
@@ -1163,19 +1162,6 @@ func (s *setupService) migrateLegacyLaunchdHub(ctx context.Context, domain, lega
 		s.Sep() + fmt.Sprintf("migrated %s -> %s", legacyLabel, hubLaunchdLabel)
 	s.Report("service", true, detail, "")
 	return nil
-}
-
-func rewriteLegacyHubPlist(text, oldLabel, newLabel, root string) string {
-	text = strings.Replace(text, "<string>"+oldLabel+"</string>", "<string>"+newLabel+"</string>", 1)
-	_, legacyHome := compat.EnvNames("PERSONA_HOME")
-	if !strings.Contains(text, "<key>PERSONA_HOME</key>") {
-		if strings.Contains(text, "<key>"+legacyHome+"</key>") {
-			text = strings.Replace(text, "<key>"+legacyHome+"</key>", "<key>PERSONA_HOME</key>", 1)
-		} else if strings.Contains(text, "<key>EnvironmentVariables</key>") {
-			text = strings.Replace(text, "<key>EnvironmentVariables</key>\n  <dict>", "<key>EnvironmentVariables</key>\n  <dict>\n    <key>PERSONA_HOME</key><string>"+html.EscapeString(root)+"</string>", 1)
-		}
-	}
-	return text
 }
 
 // --- legacy unit and binary names ---------------------------------------------------------------------------------

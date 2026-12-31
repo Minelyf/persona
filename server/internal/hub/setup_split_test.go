@@ -188,7 +188,7 @@ func TestSetupServiceDropins(t *testing.T) {
 	}
 }
 
-// A unit under the former name keeps its program: no persona-hub, not even asked for its build.
+// A unit under the former name migrates to personad.service while keeping its program (personad): no persona-hub, not even asked for its build.
 func TestSetupServiceFormerNameKeepsPersonad(t *testing.T) {
 	e, cmds, _ := splitSetup(t, "persona 1.0 abc\n")
 	if err := os.MkdirAll(e.unitDir(), 0o755); err != nil {
@@ -205,8 +205,8 @@ func TestSetupServiceFormerNameKeepsPersonad(t *testing.T) {
 	}
 	t.Setenv("PERSONA_HUB_SOCKET", "0")
 	serviceReport(t, e, &Config{Listen: ":18662"}, bin)
-	if b, _ := os.ReadFile(unit); string(b) != service {
-		t.Fatalf("unit:\n%s", b)
+	if b, _ := os.ReadFile(filepath.Join(e.unitDir(), "personad.service")); string(b) != service {
+		t.Fatalf("migrated unit:\n%s", b)
 	}
 	for _, c := range cmds.calls {
 		if strings.Contains(c, "persona-hub") {

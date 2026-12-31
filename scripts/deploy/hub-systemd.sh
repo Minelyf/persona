@@ -204,16 +204,22 @@ PY
       exit 1
     fi
     DOMAIN="gui/$(id -u)"
-    python3 - "$plist_path" "$CANONICAL_PLIST" "$CANONICAL_LABEL" "$ROOT" "${_PERSONA_LEGACY_HOME_KEY:-}" <<'PY'
+    python3 - "$plist_path" "$CANONICAL_PLIST" "$CANONICAL_LABEL" "$ROOT" "${_PERSONA_LEGACY_PREFIX:-}" <<'PY'
 import os, plistlib, sys
-src, dst, canonical_label, root, legacy_home = sys.argv[1:6]
+src, dst, canonical_label, root, legacy_prefix = sys.argv[1:6]
 with open(src, 'rb') as f:
     job = plistlib.load(f)
 job['Label'] = canonical_label
 env = dict(job.get('EnvironmentVariables') or {})
+if legacy_prefix:
+    for suffix in ('HOME', 'HUB_EDGE', 'HUB_SOCKET', 'SPLIT_PROGRAMS', 'LOCAL_NODE'):
+        old_key = legacy_prefix + suffix
+        new_key = 'PERSONA_' + suffix
+        if old_key in env:
+            if new_key not in env:
+                env[new_key] = env[old_key]
+            del env[old_key]
 env['PERSONA_HOME'] = root
-if legacy_home and legacy_home in env:
-    del env[legacy_home]
 job['EnvironmentVariables'] = env
 tmp = dst + '.migrate-new'
 with open(tmp, 'wb') as f:
@@ -265,8 +271,12 @@ binary = os.environ['_PERSONA_HUB_RUNS']
 split = os.path.basename(binary) == 'persona-hub'
 command = ' run' if split else ' hub'
 description = 'Persona hub (persona-hub)' if split else 'Persona hub (personad)'
+legacy_prefix = os.environ.get('_PERSONA_LEGACY_PREFIX', '')
 legacy_home = os.environ.get('_PERSONA_LEGACY_HOME_KEY', '')
 legacy_edge = os.environ.get('_PERSONA_LEGACY_EDGE_KEY', '')
+legacy_daemon_bin = os.environ.get('_PERSONA_LEGACY_DAEMON_BIN', '')
+legacy_link_bin = os.environ.get('_PERSONA_LEGACY_LINK_BIN', '')
+known_env_suffixes = ('HOME', 'HUB_EDGE', 'HUB_SOCKET', 'SPLIT_PROGRAMS', 'LOCAL_NODE', 'NODE_PREVENT_IDLE_SLEEP')
 def systemd_major():
     try:
         out = subprocess.check_output(['systemctl', '--version'], text=True, stderr=subprocess.DEVNULL, timeout=2)
@@ -286,12 +296,66 @@ def quote(value):
 def stream(addr):
     # hub.json's Go address as a ListenStream: ":18660" (every address) is just the port for systemd.
     return addr[1:] if addr.startswith(':') else addr
+def replace_unit_token(text, old_token, new_token):
+    return re.sub(r'(?<![A-Za-z0-9_.@-])' + re.escape(old_token) + r'(?![A-Za-z0-9_.@-])', new_token, text)
 def rewrite_unit_refs(text, old_base, new_base):
     if not old_base or old_base == new_base:
         return text
-    text = text.replace(old_base + '.socket', new_base + '.socket')
-    text = text.replace(old_base + '.service', new_base + '.service')
+    text = replace_unit_token(text, old_base + '.socket', new_base + '.socket')
+    text = replace_unit_token(text, old_base + '.service', new_base + '.service')
     return text
+def scrub_legacy_service_text(text, old_base, new_base):
+    text = rewrite_unit_refs(text, old_base, new_base)
+    env_pairs = [(legacy_prefix + s, 'PERSONA_' + s) for s in known_env_suffixes] if legacy_prefix else []
+    bin_pairs = []
+    if legacy_daemon_bin:
+        bin_pairs.append((legacy_daemon_bin, 'personad'))
+    if legacy_link_bin:
+        bin_pairs.append((legacy_link_bin, 'persona-link'))
+    present_canonical = set()
+    lines = text.splitlines(keepends=True)
+    for raw in lines:
+        stripped = raw.strip()
+        key, sep, val = stripped.partition('=')
+        if sep and key.strip() == 'Environment':
+            for _, new_k in env_pairs:
+                if re.search(r'(?:^|[\s"\'])' + re.escape(new_k) + r'=', val):
+                    present_canonical.add(new_k)
+    out = []
+    section = ''
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith('['):
+            section = stripped
+            out.append(raw)
+            continue
+        if section == '[Service]' and '=' in stripped and not stripped.startswith(('#', ';')):
+            nl = '\r\n' if raw.endswith('\r\n') else ('\n' if raw.endswith('\n') else '')
+            body = raw[:-len(nl)] if nl else raw
+            kpart, _, vpart = body.partition('=')
+            kname = kpart.strip()
+            if kname == 'Environment' and env_pairs:
+                drop_line = False
+                for old_k, new_k in env_pairs:
+                    if re.search(r'(?:^|[\s"\'])' + re.escape(old_k) + r'=', vpart):
+                        try:
+                            entries = shlex.split(vpart)
+                        except ValueError:
+                            entries = []
+                        if len(entries) == 1 and entries[0].startswith(old_k + '=') and new_k in present_canonical:
+                            drop_line = True
+                            break
+                        vpart = re.sub(r'(^|[\s"\'])' + re.escape(old_k) + r'(?==)', lambda m, nk=new_k: m.group(1) + nk, vpart)
+                        present_canonical.add(new_k)
+                if drop_line:
+                    continue
+                raw = kpart + '=' + vpart + nl
+            elif kname == 'ExecStart' and bin_pairs:
+                for old_b, new_b in bin_pairs:
+                    vpart = re.sub(r'(/bin/)' + re.escape(old_b) + r'(?=[\s"\']|$)', r'\1' + new_b, vpart)
+                raw = kpart + '=' + vpart + nl
+        out.append(raw)
+    return ''.join(out)
 try:
     cfg = json.loads((Path(root) / 'hub.json').read_text())
 except (OSError, ValueError):
@@ -382,12 +446,15 @@ if legacy_unit:
             if conf.name == '90-persona-compat.conf':
                 continue
             if not target_conf.exists():
-                target_conf.write_text(rewrite_unit_refs(conf.read_text(), legacy_unit, unit_name))
+                target_conf.write_text(scrub_legacy_service_text(conf.read_text(), legacy_unit, unit_name))
+                os.chmod(target_conf, conf.stat().st_mode & 0o777)
     if old_service.exists():
         # Preserve operator custom lines (EnvironmentFile, credentials, extra settings) from the legacy unit while
-        # rewriting legacy unit references and applying canonical ExecStart/Environment via 90-persona-compat.conf.
-        old_text = rewrite_unit_refs(old_service.read_text(), legacy_unit, unit_name)
+        # scrubbing legacy unit references, known service env names and daemon binary paths, then applying canonical
+        # ExecStart/Environment via 90-persona-compat.conf.
+        old_text = scrub_legacy_service_text(old_service.read_text(), legacy_unit, unit_name)
         service.write_text(old_text)
+        os.chmod(service, old_service.stat().st_mode & 0o777)
         dropin = new_dropin_dir / '90-persona-compat.conf'
         dropin.parent.mkdir(parents=True, exist_ok=True)
         dropin.write_text('\n'.join([
@@ -462,11 +529,40 @@ if [ -n "$LEGACY_UNIT" ]; then
   systemctl --user is-active "$UNIT.service" || rollback_legacy_hub
   rm -f "$UNIT_DIR/$LEGACY_UNIT.service" "$UNIT_DIR/$LEGACY_UNIT.socket"
   rm -rf "$UNIT_DIR/$LEGACY_UNIT.service.d"
-  # Keep a compatibility alias symlink so third-party user units with After=<legacy>.service keep ordering cleanly.
-  ln -s "$UNIT.service" "$UNIT_DIR/$LEGACY_UNIT.service"
-  if [ -n "$socket_after" ]; then
-    ln -s "$UNIT.socket" "$UNIT_DIR/$LEGACY_UNIT.socket"
-  fi
+  # After canonical activation succeeds, update any sibling user units in UNIT_DIR that reference the legacy unit/socket
+  # in systemd dependency directives (e.g. After=/Wants=/Requires=) without leaving conflicting alias symlinks behind.
+  _REWRITE_DIR="$UNIT_DIR" _REWRITE_OLD="$LEGACY_UNIT" _REWRITE_NEW="$UNIT" python3 - <<'PY'
+import os, re
+from pathlib import Path
+unit_dir = Path(os.environ['_REWRITE_DIR'])
+old_base, new_base = os.environ['_REWRITE_OLD'], os.environ['_REWRITE_NEW']
+skip = {old_base + '.service', new_base + '.service'}
+dep_key = re.compile(r'^(\s*(?:After|Before|Wants|Requires|BindsTo|PartOf|Requisite|Upholds|Conflicts|Service)\s*=)(.*)$')
+def replace_unit_token(val, old_token, new_token):
+    return re.sub(r'(?<![A-Za-z0-9_.@-])' + re.escape(old_token) + r'(?![A-Za-z0-9_.@-])', new_token, val)
+def rewrite_deps(text):
+    out = []
+    for line in text.splitlines(keepends=True):
+        m = dep_key.match(line)
+        if m:
+            val = replace_unit_token(m.group(2), old_base + '.socket', new_base + '.socket')
+            val = replace_unit_token(val, old_base + '.service', new_base + '.service')
+            line = m.group(1) + val + (line[len(m.group(0)):])
+        out.append(line)
+    return ''.join(out)
+for other in sorted(unit_dir.glob('*.service')):
+    if other.name in skip or other.is_symlink():
+        continue
+    try:
+        mode = other.lstat().st_mode & 0o777
+        text = other.read_text()
+    except OSError:
+        continue
+    updated = rewrite_deps(text)
+    if updated != text:
+        other.write_text(updated)
+        os.chmod(other, mode)
+PY
   systemctl --user daemon-reload >/dev/null 2>&1 || true
   echo "hub: migrated systemd service $LEGACY_UNIT.service -> $UNIT.service"
   exit 0

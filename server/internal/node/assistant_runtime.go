@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
@@ -34,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
+	"github.com/nwverse/persona/server/internal/node/assistant/tui"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -269,6 +269,14 @@ func (r *runtimeDelivery) DropAutoMode(ctx context.Context) (nodeassistant.Route
 	}
 	r.goesBypass()
 	return r.route(), true, nil
+}
+
+func (h *runtimeConn) deferColdAgyInput(ctx context.Context, id string) bool {
+	_, recoverable := tui.HubTime(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	row, listed := h.rowLocked(id)
+	return listed && nodeassistant.DeferColdAgyInput(ctx, ownerDeliveryOf(ctx) != nil, recoverable, row, h.agyACPActive)
 }
 
 // sendRuntimeInput is admitAssistant on a runtime (h, nil when it is not connected): a new conversation is started
@@ -857,10 +865,12 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 		// so session/resume's 5s preload timer hits the local cache or joins the in-flight RPC.
 		n.prewarmMCPDiscovery(id, true, localext.RuntimePrewarmQuery(id, cwd))
 	}
+	isInbox := origin == originInbox || (!originKnown && st.Origin() == originInbox)
 	if !startedNew && !originChanged && isAgy {
-		if localAgy && !noOwnerData && !public && !router && origin != originInbox && !roEnforce &&
+		if localAgy && !noOwnerData && !public && !router && !isInbox && !roEnforce &&
 			!st.AwaitingFirstMessage() && !sessionassistant.Interjects(ctx) && len(selected) == 0 &&
-			!nodekit.RuntimeCommandOnly(text, len(images)) && n.deferColdAgyInput(ctx, h, id) {
+			!nodekit.RuntimeCommandOnly(text, len(images)) && n.ownsAgyIdle(h, id) &&
+			!n.runtimes.agyTurnActive(h, id) && h.deferColdAgyInput(ctx, id) {
 			if err := n.agyRevokedGuest(id); err != nil {
 				return "", err
 			}
@@ -870,12 +880,9 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 			return "", err
 		}
 	}
-	if id != "" && n.state != nil {
-		if rk, revoked := n.state.RevokedGuestKind(id); revoked {
-			if rk == sessionassistant.GuestMeeting {
-				return "", assistantguest.ErrRoomRecord
-			}
-			return "", assistantguest.ErrAgent
+	if id != "" {
+		if err := n.agyRevokedGuest(id); err != nil {
+			return "", err
 		}
 	}
 	var agyCompaction *agyCompactionCursor
@@ -883,25 +890,7 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 		agyCompaction = n.observeAgyCompactionsLocked(h, id, startedNew)
 		defer n.observeAgyCompactionsLocked(h, id, false)
 	}
-	// A message that is only a slash command goes on its own: with the context block in front, an agent that runs its own
-	// commands (Antigravity's /compact) takes the line for plain text, records it as `/compact/compact` and runs nothing.
-	// The snapshot is not marked as sent, so the next message carries it. A conversation's first message keeps its block:
-	// it holds the instructions the runtime needs. Antigravity's own workflow commands are different: agy still needs
-	// them at byte 0, but they run with Persona context, which its runtime puts after the command body.
-	workflow := false
-	isInbox := origin == originInbox || (!originKnown && st.Origin() == originInbox)
-	if h.agent() == agentprompt.Antigravity {
-		if ordered, ok := agentprompt.WorkflowCommand(text); ok {
-			// Keep workflow commands out of bare control-command handling (so Persona context, beforeSend, and
-			// ttft/working tracking remain intact even on restricted conversations), and promote to byte 0 only
-			// for trusted non-inbox, non-guest sessions.
-			workflow = true
-			if !isInbox && !isGuest {
-				text = ordered
-			}
-		}
-	}
-	command := nodekit.RuntimeCommandOnly(text, len(images)) && !st.AwaitingFirstMessage() && !workflow
+	text, command := nodeassistant.RuntimeInputText(h.agent(), text, len(images), st.AwaitingFirstMessage(), isInbox || isGuest)
 	if rotates {
 		// The new native session has none of the conversation: this input carries the full context and the
 		// compaction recovery, as the first input after a compaction does.

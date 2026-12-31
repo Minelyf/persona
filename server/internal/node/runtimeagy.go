@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
-	"github.com/nwverse/persona/server/internal/node/assistant/tui"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -170,23 +169,6 @@ func reparentClaimedAgy(sessions []proto.Session, claims map[string]agyClaim, ag
 		}
 	}
 	agysubagent.ReparentSessions(sessions, mapped, agyRuntimeIDs)
-}
-
-// A direct device submission can yield to the manager's durable queue before
-// ACP starts. A kept delivery has the original hub time and id but no device
-// submission (owner_input), so it proceeds even while ACP is still cold.
-func (n *Node) deferColdAgyInput(ctx context.Context, h *runtimeConn, id string) bool {
-	if _, recoverable := tui.HubTime(ctx); !recoverable || ownerDeliveryOf(ctx) == nil ||
-		runtimeextras.ClientMsgIDFrom(ctx) == "" || runtimeextras.HasAgyMigrateAuthMode(ctx) ||
-		ctx.Err() != nil || !n.ownsAgyIdle(h, id) || n.runtimes.agyTurnActive(h, id) {
-		return false
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	active, reported := h.agyACPActive[id]
-	row, listed := h.rowLocked(id)
-	return reported && !active && listed && agy.RowSafeIdle(row) && !row.AwaitingFirstMessage &&
-		!row.BlocksSteer() && (row.Capabilities == nil || row.Capabilities.Send)
 }
 
 // agyRuntimeColdCallTimeout bounds node → Antigravity companion calls (session.send, /compact, session.modes) that may cold-start an agy acp worker through agy_cold_start_gate, initialize, origin attestation and loadSession.

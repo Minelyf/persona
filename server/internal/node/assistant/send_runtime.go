@@ -6,14 +6,43 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/telemetry"
 )
+
+// DeferColdAgyInput allows the manager to keep a direct device submission before
+// ACP starts. A kept delivery retains the hub time and ID but lacks owner_input,
+// so it can proceed even if the companion still reports an unloaded session.
+func DeferColdAgyInput(ctx context.Context, direct, recoverable bool, row proto.Session, acpActive map[string]bool) bool {
+	active, reported := acpActive[row.SessionID]
+	return direct && recoverable && ctx.Err() == nil && runtimeextras.ClientMsgIDFrom(ctx) != "" &&
+		!runtimeextras.HasAgyMigrateAuthMode(ctx) && reported && !active && agy.RowSafeIdle(row) &&
+		!row.AwaitingFirstMessage && !row.BlocksSteer() && (row.Capabilities == nil || row.Capabilities.Send)
+}
+
+// RuntimeInputText returns the text and whether to send it without the context
+// block. Bare commands need byte zero, except the first input needs instructions.
+// Antigravity workflows always keep context and can move to byte zero only on
+// trusted conversations outside the inbox.
+func RuntimeInputText(agent, text string, images int, first, restricted bool) (string, bool) {
+	if agent == agentprompt.Antigravity {
+		if ordered, ok := agentprompt.WorkflowCommand(text); ok {
+			if !restricted {
+				text = ordered
+			}
+			return text, false
+		}
+	}
+	return text, !first && nodekit.RuntimeCommandOnly(text, images)
+}
 
 // Route is the way to a runtime as its connection has it now, and how long one message may take on it.
 type Route struct {

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -208,5 +209,38 @@ func TestAnUnconfirmedStartGetsNothing(t *testing.T) {
 	}
 	if len(pipe.lines) != 2 || !strings.Contains(pipe.lines[0], `"uuid":"held-1"`) || strings.Contains(pipe.lines[1], "held-1") {
 		t.Fatalf("wrote %q", pipe.lines)
+	}
+}
+
+func TestColdAgyInputRequiresDirectRecoverableDeviceSend(t *testing.T) {
+	const id = "agy-session"
+	row := proto.Session{SessionID: id, Status: proto.StatusDone}
+	ctx := runtimeextras.WithClientMsgID(t.Context(), "msg")
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	migration := runtimeextras.WithAgyMigrateAuthMode(ctx, json.RawMessage(`{"migrate_auth_mode":"invalid"}`))
+	for _, tc := range []struct {
+		name                string
+		ctx                 context.Context
+		direct, recoverable bool
+		active              *bool
+		want                bool
+	}{
+		{"cold", ctx, true, true, proto.Bool(false), true},
+		{"warm", ctx, true, true, proto.Bool(true), false},
+		{"unknown", ctx, true, true, nil, false},
+		{"no id", t.Context(), true, true, proto.Bool(false), false},
+		{"kept", ctx, false, true, proto.Bool(false), false},
+		{"not recoverable", ctx, true, false, proto.Bool(false), false},
+		{"canceled", canceled, true, true, proto.Bool(false), false},
+		{"auth migration", migration, true, true, proto.Bool(false), false},
+	} {
+		var active map[string]bool
+		if tc.active != nil {
+			active = map[string]bool{id: *tc.active}
+		}
+		if got := DeferColdAgyInput(tc.ctx, tc.direct, tc.recoverable, row, active); got != tc.want {
+			t.Errorf("%s: deferred = %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

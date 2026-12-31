@@ -1943,7 +1943,7 @@ func (t *remoteThread) markLiveItemCompleted(id string) {
 }
 
 func (c *codexRemote) maybeSampleThread(t remoteThread, turnID string, turnOK bool) {
-	if !turnOK || t.id == "" || t.publicID == "" || turnID == "" || t.parent != "" || t.archived || t.provisional || !t.joined || t.plan != nil || c.n.codices.exits.IsExited(t.publicID) {
+	if !turnOK || t.id == "" || t.publicID == "" || turnID == "" || t.parent != "" || t.archived || t.provisional || !t.joined || t.plan != nil || c.n.CodexExits().IsExited(t.publicID) {
 		return
 	}
 	c.mu.Lock()

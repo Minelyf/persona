@@ -542,26 +542,29 @@ func (d *usageDevs) UsageAccounts(context.Context) []proto.UsageAccount {
 // The snapshot reads the accounts once per read and fills the line in at the message's own time, one Antigravity
 // allowance in one row (#44062); a slow usage refresh never holds the read up: the last accounts stay, folded as well.
 func TestSnapshotQuotaFromDevices(t *testing.T) {
-	f := newFakeHub()
-	f.settings = &Settings{Zone: timezone.Named("UTC")}
-	s := newStorelessService(t, f)
-	resets := time.Now().Add(3 * time.Hour)
-	devs := &usageDevs{fakeDevices: &fakeDevices{}, accounts: append(snapshottest.AntigravityUsage(time.Now(), resets), proto.UsageAccount{
-		ID: "c", Name: "Claude", SampledAt: time.Now(), Windows: []proto.UsageWindow{{Label: "5h", UsedPercent: 50, ResetsAt: &resets}}})}
-	s.devs = devs
-	check := func(read string) {
-		start, done := time.Now(), make(chan struct{})
-		s.takeSnapshot(done)
-		if d := time.Since(start); d > snapshotQuotaWait+500*time.Millisecond {
-			t.Fatalf("%s: waited %v for the usage accounts", read, d)
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub()
+		f.ownModels = true // The fake model server's accept loop would keep the clock from advancing.
+		f.settings = &Settings{Zone: timezone.Named("UTC")}
+		s := newStorelessService(t, f)
+		resets := time.Now().Add(3 * time.Hour)
+		devs := &usageDevs{fakeDevices: &fakeDevices{}, accounts: append(snapshottest.AntigravityUsage(time.Now(), resets), proto.UsageAccount{
+			ID: "c", Name: "Claude", SampledAt: time.Now(), Windows: []proto.UsageWindow{{Label: "5h", UsedPercent: 50, ResetsAt: &resets}}})}
+		s.devs = devs
+		check := func(read string, wantWait time.Duration) {
+			start, done := time.Now(), make(chan struct{})
+			s.takeSnapshot(done)
+			if d := time.Since(start); d != wantWait {
+				t.Fatalf("%s: waited %v for the usage accounts, want %v", read, d, wantWait)
+			}
+			got := s.contextSnapshot(context.Background(), "", false, nil)
+			if !strings.Contains(got, "Claude 5h 50%, resets ") || strings.Count(got, "Antigravity") != 1 {
+				t.Fatalf("%s: want Claude and one Antigravity row:\n%s", read, got)
+			}
 		}
-		got := s.contextSnapshot(context.Background(), "", false, nil)
-		if !strings.Contains(got, "Claude 5h 50%, resets ") || strings.Count(got, "Antigravity") != 1 {
-			t.Fatalf("%s: want Claude and one Antigravity row:\n%s", read, got)
-		}
-	}
-	check("live")
-	devs.wait = make(chan struct{})
-	t.Cleanup(func() { close(devs.wait) })
-	check("cached")
+		check("live", 0)
+		devs.wait = make(chan struct{})
+		defer close(devs.wait)
+		check("cached", snapshotQuotaWait)
+	})
 }

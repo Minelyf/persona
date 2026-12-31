@@ -6,7 +6,7 @@
 // while the page scrolls, and does not wait for Cua Driver, which the screen does not use. The screen is the screen-share
 // module's page of its own (core/module-host.ts `standalonePages`): while that module is off there is no button.
 import { MoveToManager } from "../ManagerParts";
-import { bindingOf, useCloudStore } from "../../lib/cloud-hosts";
+import { ensureCloud, readBinding } from "../../lib/cloud-hosts";
 import { offlineManagerOf, useRoster } from "../../lib/managers";
 import { hostedManagersForMachine } from "../../lib/managers-admin";
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -176,8 +176,13 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   const m = machines.find((x) => x.id === mid);
   const online = m?.online ?? false;
   const timedOut = m && connectionTimedOut(m);
-  const cloudBound = !!bindingOf(useCloudStore(), mid);
-  const [cloudShown, setCloudShown] = useState(0); // counts the presses that lead to its cloud panel
+  useEffect(() => void ensureCloud(), []); // read ahead, so that Reconnect knows at once whether it is rented
+  const [cloudShown, setCloudShown] = useState(0); // counts the presses that lead to its cloud panel, while Management is open
+  const managing = useRef(management);
+  managing.current = management;
+  useEffect(() => {
+    if (!management) setCloudShown(0); // left: opening Management again is no press
+  }, [management]);
   const deployment = m ? machineDeployment(m) : null;
   const expectedDisconnect = deployment?.expectedDisconnect ?? false;
 
@@ -200,7 +205,10 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   const [channelHealth, setChannelHealth] = useState<LauncherHealthRecord[]>([]);
   const [reconnecting, setReconnecting] = useState(false);
   const alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
+  useEffect(() => {
+    alive.current = true; // React's StrictMode unmounts and mounts once more
+    return () => void (alive.current = false);
+  }, []);
 
   const setRange = (r: MetricRange) => {
     navigate({ name: "machine", mid, subview: "monitoring", range: r === "1h" ? undefined : r }, true);
@@ -261,12 +269,14 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   // Asks the hub to reconnect, then watches the machine list (up to 15 s) for it to come online.
   // A rented computer may be powered off, where that does nothing: its cloud panel has what brings it back.
   const reconnect = async () => {
-    if (cloudBound) {
-      if (!management) navigate({ name: "machine", mid, subview: "management" });
+    setReconnecting(true);
+    if (await readBinding(mid)) {
+      if (!alive.current) return;
+      setReconnecting(false);
+      if (!managing.current) navigate({ name: "machine", mid, subview: "management" });
       setCloudShown((n) => n + 1);
       return;
     }
-    setReconnecting(true);
     try {
       await api(`/machines/${enc(mid)}/reconnect`, { method: "POST" });
     } catch (e) {

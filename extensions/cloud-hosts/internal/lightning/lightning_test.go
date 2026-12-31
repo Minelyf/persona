@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/cloud-hosts/internal/core"
@@ -256,6 +257,59 @@ func TestDetail(t *testing.T) {
 	}
 }
 
+// roundTrip is the fake answering without a network, so that a test can hold a request back on synctest's clock.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (rt roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }
+
+// The credits are optional: a second request that is slow or never answered must not hold back the Studio's state.
+func TestCreditsDoNotHoldBackTheStudio(t *testing.T) {
+	const memberships, studio = "/v1/memberships", "/v1/projects/ts1/cloudspaces/st-1"
+	const never = time.Hour
+	f := newFake(t)
+	for _, c := range []struct {
+		name    string
+		delay   map[string]time.Duration
+		takes   time.Duration
+		credits bool
+	}{
+		{"both at once", nil, 0, true},
+		{"credits a little later", map[string]time.Duration{memberships: creditsGrace / 2}, creditsGrace / 2, true},
+		{"credits never", map[string]time.Duration{memberships: never}, creditsGrace, false},
+		{"credits while the Studio is slow", map[string]time.Duration{memberships: 5 * time.Second, studio: 10 * time.Second}, 10 * time.Second, true},
+		{"slow Studio, credits never", map[string]time.Duration{memberships: never, studio: 10 * time.Second}, 10*time.Second + creditsGrace, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, err := New(Config{Tokens: testKey, BaseURL: "https://lightning.test", HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					select {
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					case <-time.After(c.delay[r.URL.Path]):
+					}
+					if r.Body == nil {
+						r.Body = http.NoBody
+					}
+					w := httptest.NewRecorder()
+					f.serve(w, r)
+					return w.Result(), nil
+				})}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				began := time.Now()
+				in := read(t, coretest.Provider(a, nil), "en")
+				if took := time.Since(began); took != c.takes {
+					t.Errorf("took %s, want %s", took, c.takes)
+				}
+				if in.State != wire.CloudInstanceStateStopped || strings.Contains(in.StateDetail, "Balance") != c.credits {
+					t.Errorf("credits %v expected: %+v", c.credits, in)
+				}
+			})
+		})
+	}
+}
+
 func TestJoinDropsWholeNotes(t *testing.T) {
 	long := strings.Repeat("字", 200)
 	if got := join([]string{long, "", strings.Repeat("a", 120), "short"}); got != long+" · short" {
@@ -478,7 +532,11 @@ func TestStartRefused(t *testing.T) {
 		{429, "slow down", wire.CloudErrorCodeRateLimited, true},
 		{429, "no capacity for lit-t4-1", wire.CloudErrorCodeCapacity, false},
 		{503, "no machines of this type are free", wire.CloudErrorCodeCapacity, false},
+		{400, "insufficient quota", wire.CloudErrorCodeCapacity, false},
+		{403, "GPU quota exceeded for this teamspace", wire.CloudErrorCodeCapacity, false},
 		{400, "insufficient credits", wire.CloudErrorCodeRefused, false},
+		{400, "free credit quota used up", wire.CloudErrorCodeRefused, false}, // money, whatever else it is called
+		{400, "insufficient funds", wire.CloudErrorCodeRefused, false},
 		{402, "", wire.CloudErrorCodeRefused, false},
 		{403, "role may not start Studios", wire.CloudErrorCodeRefused, false},
 		{412, "the Studio is being deleted", wire.CloudErrorCodeInvalidState, false},
@@ -516,6 +574,7 @@ func TestStartFailsAfterItWasAccepted(t *testing.T) {
 		says  string
 	}{
 		{`{"severity":"SERVER_ALERT_SEVERITY_ERROR","message":"No machines of this type are free"}`, wire.CloudErrorCodeCapacity, "No machines of this type are free"},
+		{`{"message":"Insufficient quota"}`, wire.CloudErrorCodeCapacity, "Insufficient quota"},
 		{`{"message":"Insufficient credits"}`, wire.CloudErrorCodeRefused, "Insufficient credits"},
 		{`{"type":"IMAGE_PULL"}`, wire.CloudErrorCodeRefused, "IMAGE_PULL"},
 	} {

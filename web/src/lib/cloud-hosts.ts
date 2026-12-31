@@ -234,6 +234,13 @@ export function bindingOf(s: CloudStore, mid: string): CloudBinding | undefined 
   return s.bindings?.find((b) => b.machine_id === mid);
 }
 
+/** The computer's binding once the first read of them is in: before that nobody knows whether it has one. A read that
+ *  failed is no binding, as everywhere. */
+export async function readBinding(mid: string): Promise<CloudBinding | undefined> {
+  while (store.bindings === null) await ensureCloud(); // again when a newer read took this one's place
+  return bindingOf(store, mid);
+}
+
 /** Whether the cloud part of a page has anything to draw for this computer: a binding, or a provider to link one. */
 export function cloudRelevant(s: CloudStore, mid: string): boolean {
   return !!bindingOf(s, mid) || (s.providers?.length ?? 0) > 0;

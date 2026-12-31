@@ -504,3 +504,78 @@ func TestEvaluateEquivalentWritableRoots(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateWritableRootsVerification(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX writable-root test")
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "work")
+	for _, dir := range []string{filepath.Join(root, "pkg"), filepath.Join(home, "outside")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../outside", filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	bc := &proto.BoundaryConstraints{WritableRoots: []string{root}}
+	check := func(b *proto.BoundaryConstraints, tool, cmd, want string) {
+		t.Helper()
+		raw := mustJSON(t, map[string]string{"command": cmd})
+		got := taskboundary.Evaluate(b, home, root, root, tool, "", raw, nil, nil)
+		if got.Denied() != (want != "") || got.Code() != want {
+			t.Errorf("%s(%q) got %q (%s), want %q", tool, cmd, got.Code(), got.Reason(), want)
+		}
+	}
+
+	t.Run("inspection and scoped builds", func(t *testing.T) {
+		for _, cmd := range []string{
+			"env", "env | grep '^GO'", "go env -json GOCACHE GOTMPDIR",
+			"grep -rn needle . 2>/dev/null && gofmt -l .",
+			"rg -l needle . > matches", "find . -name '*.go' 2>/dev/null | head && go vet ./...",
+			"go vet ./pkg && ls *.go", "cd pkg && go build .",
+			"GOWORK=off go build ./...", "go build -mod=readonly -o bin ./pkg", "go build -o /dev/null ./pkg",
+			"env GOWORK=off go build -o=bin ./pkg",
+			"GOCACHE='" + root + "/cache' GOTMPDIR='" + root + "/tmp' go build -race ./pkg 2>&1 | head",
+		} {
+			check(bc, "Bash", cmd, "")
+		}
+	})
+
+	t.Run("test execution lacks confinement proof", func(t *testing.T) {
+		for _, cmd := range []string{
+			"go test", "go test -run=^$", "go test -run=^$ ./pkg", "go test -run TestOne ./pkg && ls *.go",
+			"cd pkg && go test -count=1 -run '^TestOne$' .", "env GOWORK=off go test ./pkg",
+			"GOCACHE='" + root + "/cache' GOTMPDIR='" + root + "/tmp' go test -race -run TestOne ./pkg 2>&1 | head",
+			"go test -c -o /dev/null ./pkg",
+		} {
+			check(bc, "Bash", cmd, "writable_roots")
+		}
+	})
+
+	t.Run("unproven or outside writes", func(t *testing.T) {
+		for _, cmd := range []string{
+			"go build -o=../outside/bin ./pkg", "go vet ./escape", "GOCACHE=/outside go build .",
+			"cd ../outside; go vet .", "go build && rm ../outside/file",
+			"go build -o /outside/bin .", "go test -o=../outside/test ./pkg",
+			"go build -o escape/bin .", "go build -o $OUT .", "go build -o {bin,../outside/bin} .",
+			"go test -coverprofile=../outside/cover", "go test -exec sh .", "go test -args -out ../outside/file",
+			"go vet -vettool=./tool ./pkg", "go -C ../outside build", "go test ./escape",
+			"cd ../outside && go build", "cd ../outside; go test -run TestOne",
+			"GOCACHE=/outside go test .", "env GOTMPDIR=/outside go vet .",
+			"GOFLAGS='-o=/outside/bin' go build", "GOFLAGS='-o=/outside/bin'; go build",
+			"printf -v GOFLAGS %s -o=/outside/bin && go build",
+			"go env -w GOWORK=off", "gofmt -w ../outside/x.go", "gofmt -cpuprofile /outside/cpu .",
+			"env sh -c 'touch ../outside/x'", "rg --pre ./tool needle .", "find . -delete",
+			"find . -fprint ../outside/list", "find . -exec touch ../outside/x ';'",
+			"env > ../outside/log", "go build >&../outside/log", "go vet ./pkg 2>escape/log",
+			"grep -rn needle . | head >> ../outside/log", "go test && rm ../outside/file",
+			"mv file ../outside/file", "cp file ../outside/file", "sed -i s/a/b/ ../outside/file",
+		} {
+			check(bc, "Bash", cmd, "writable_roots")
+		}
+		check(bc, "PowerShell", "go build", "writable_roots")
+		check(&proto.BoundaryConstraints{NoFileWrites: true}, "Bash", "go test -run TestOne .", "no_file_writes")
+	})
+}

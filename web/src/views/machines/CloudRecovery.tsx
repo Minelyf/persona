@@ -323,7 +323,7 @@ export function CloudNext({ machine, cm, recovery, more }: { machine: Machine; c
   const { attempt, watched, checking, press, connect } = recovery;
   const online = machine.online;
   const next = nextAction(cm, online, attempt, watched);
-  const key = nextKey(cm, online, attempt, watched);
+  const key = nextKey(cm, online, attempt, watched, machine.kind);
   const progress = recoveryProgress(cm, online, attempt, watched);
   const failed = progress.outcome === "failed";
   // a Reconnect tried while nobody can say whether the server runs must not tick off a start nobody saw

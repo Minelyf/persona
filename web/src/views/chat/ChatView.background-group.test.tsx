@@ -176,6 +176,10 @@ beforeEach(() => {
     const url = new URL(input, "http://localhost");
     if (url.pathname.endsWith("/api/v1/managers")) return Response.json(roster);
     if (url.pathname.endsWith("/api/v1/assistant")) return Response.json(assistant);
+    if (url.pathname.endsWith("/api/v1/todos") || url.pathname.endsWith("/api/v1/tasks")) {
+      // Preserve seeded store todos when feed arrival triggers todosPushed() -> refreshTodos().
+      return Response.json({ todos: getState().todos });
+    }
     if (url.pathname.endsWith("/feed")) {
       feedRequests.push(url.search);
       // The hub's incremental read only returns rows newer than `since` (the Today card is dated at midnight);

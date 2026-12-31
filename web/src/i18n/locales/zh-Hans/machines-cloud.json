@@ -97,6 +97,7 @@
   "next_start": "把云服务器开起来。Persona 会等它运行，再重新连上 {machine}。开机可能消耗服务商的额度。",
   "next_reconnect": "云服务器正在运行，只差连接。重新连接 {machine} 即可。",
   "next_link": "云服务器在运行，但 {machine} 上的 Persona Link 没连上。先确认它会随系统启动，再重试。",
+  "next_connect": "云服务器在运行，但 Persona 没能连上 {machine}。先确认系统已启动完成、连接设置仍然正确，再重试。",
   "next_wait": "无需操作，正在恢复 {machine}。",
   "next_stopping": "云服务器正在关机，关好后才能重新开机。",
   "next_check": "云服务器的电源状态未知。重新检查，或到服务商控制台查看。",

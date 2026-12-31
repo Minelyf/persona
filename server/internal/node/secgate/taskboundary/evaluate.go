@@ -361,7 +361,8 @@ func checkWritableRoots(
 	if verdict := readonlycmd.EvaluateForDispatch(marshalBashCommand(cmd), execCwd, external, stateDirs...); verdict.Allowed {
 		return Decision{}
 	}
-	if subject, ok := checkShellWritableRoots(cmd, execCwd, wb); !ok {
+	scope := shellWriteScope{Boundary: wb, roots: resolvedRoots, stateDirs: stateDirs}
+	if subject, ok := checkShellWritableRoots(cmd, execCwd, scope); !ok {
 		return deny("writable_roots", cmp.Or(subject, toolName), fmt.Sprintf("shell write target %q is outside or unproven for writable_roots", cmp.Or(subject, toolName)))
 	}
 	return Decision{}

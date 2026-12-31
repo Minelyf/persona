@@ -102,7 +102,9 @@ describe("the steps", () => {
   it("put a failure on the step that failed, with its reason", () => {
     expect(recoveryProgress(cm("stopped", { phase: "failed", error: " Too slow. " }), false)).toEqual({ step: 1, outcome: "failed", reason: "Too slow." });
     expect(recoveryProgress(cm("running", { phase: "failed", error: "Offline." }), false)).toEqual({ step: 2, outcome: "failed", reason: "Offline." });
-    expect(nextKey(cm("running", { phase: "failed" }), false)).toBe("link");
+    expect(nextKey(cm("running", { phase: "failed" }), false), "however Persona reaches it").toBe("connect");
+    expect(nextKey(cm("running", { phase: "failed" }), false, null, {}, "ssh")).toBe("connect");
+    expect(nextKey(cm("running", { phase: "failed" }), false, null, {}, "link")).toBe("link");
     const refused: Attempt = { kind: "start", state: "refused", failure: { ...cloudFailure(new Error("x")), error: "No capacity.", detail: "later" } };
     expect(recoveryProgress(cm("stopped"), false, refused)).toEqual({ step: 0, outcome: "failed", reason: "No capacity.", detail: "later" });
   });

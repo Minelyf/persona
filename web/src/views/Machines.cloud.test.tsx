@@ -34,7 +34,7 @@ const { Machines } = await import("./Machines");
 
 type Call = { method: string; path: string; body?: unknown };
 let calls: Call[] = [];
-let routes: Record<string, (body: unknown) => Response> = {};
+let routes: Record<string, (body: unknown) => Response | Promise<Response>> = {};
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input), "http://x");
@@ -113,6 +113,167 @@ describe("Machines with cloud hosts", () => {
     expect(badges[0]?.dataset.cloudState).toBe("preempted");
     expect(badges[0]?.textContent).toBe(`examplecloud${t("machines-cloud.state_preempted")}`);
     expect(calls.some((c) => c.path.endsWith("/cloud/instances")), "no provider: no instances").toBe(false);
+  });
+
+  it("waits for the first read of the bindings before a card's Reconnect chooses its way", async () => {
+    const reconnects = () => calls.filter((c) => c.path.endsWith("/reconnect")).length;
+    const button = () => [...document.querySelectorAll<HTMLButtonElement>("[data-machine-card] button")].find((b) => b.textContent === t("machines.reconnect"));
+    for (const bindings of [[binding], []]) {
+      calls = [];
+      resetCloudStore();
+      let answer = (_: Response) => {};
+      routes["GET /api/v1/extensions/-/cloud"] = () => json({ providers: [] });
+      routes["GET /api/v1/extensions/-/cloud/bindings"] = () => new Promise<Response>((r) => { answer = r; });
+      routes["POST /api/v1/machines/build/reconnect"] = () => json({ ok: true });
+      act(() => root.render(<Machines key={bindings.length} onToggleSidebar={() => {}} />));
+      await flush();
+      await click(button());
+      expect(reconnects(), "nobody knows yet whether it is rented").toBe(0);
+      expect(button()?.disabled, "the press shows").toBe(true);
+      await act(async () => answer(json({ bindings })));
+      await flush();
+      expect(reconnects()).toBe(bindings.length ? 0 : 1);
+      if (bindings.length) await until(() => !!$("[data-testid=cloud-offline]"));
+      else expect($("[data-testid=cloud-offline]")).toBeNull();
+      expect(button()?.disabled).toBe(false);
+    }
+  });
+
+  // Every answer is held until the test gives it, so what a card shows follows from which answers are in, not from time.
+  describe("Reconnect pressed on A, B and A again while the bindings are read", () => {
+    const linked = (mid: string): CloudBinding => ({ ...binding, machine_id: cloudMachineID(mid), instance: cloudInstanceID(`i-${mid}`) });
+    const button = (name: string) => {
+      const card = [...document.querySelectorAll("[data-machine-card]")].find((c) => c.querySelector("h2")?.textContent?.includes(name));
+      return [...card!.querySelectorAll("button")].find((b) => b.textContent === t("machines.reconnect"))!;
+    };
+    const press = (...names: string[]) => act(async () => { for (const n of names) button(n).click(); });
+    const busy = () => ({ a: button("Computer A").disabled, b: button("Computer B").disabled });
+    const posts = (mid: string) => calls.filter((c) => c.method === "POST" && c.path === `/api/v1/machines/${mid}/reconnect`).length;
+    let release: (bindings: CloudBinding[]) => Promise<void>;
+    let answers: Record<string, ((r: Response) => void)[]>; // the held reconnects of each computer, oldest first
+    const answer = (mid: string, r: Response) => act(async () => answers[mid]!.shift()!(r));
+
+    beforeEach(async () => {
+      fake.machines = [{ id: "a", name: "Computer A", online: false }, { id: "b", name: "Computer B", online: false }];
+      answers = { a: [], b: [] };
+      routes["GET /api/v1/extensions/-/cloud"] = () => json({ providers: [] });
+      routes["GET /api/v1/extensions/-/cloud/bindings"] = () => new Promise<Response>((r) => { release = (bindings) => act(async () => r(json({ bindings }))); });
+      for (const mid of ["a", "b"]) routes[`POST /api/v1/machines/${mid}/reconnect`] = () => new Promise<Response>((r) => { answers[mid]!.push(r); });
+      act(() => root.render(<Machines onToggleSidebar={() => {}} />));
+      await until(() => calls.some((c) => c.path.endsWith("/cloud/bindings")));
+      await press("Computer A");
+      await press("Computer B");
+      expect.soft(busy(), "B's press leaves A busy").toEqual({ a: true, b: true });
+      await press("Computer A");
+      expect(posts("a") + posts("b"), "nothing is asked before the bindings are read").toBe(0);
+    });
+
+    // A pointer or a key leaves the focus on the button it presses, and a browser takes it off one that is disabled.
+    // jsdom does neither, so the test does both.
+    const pressFocused = async (name: string) => {
+      button(name).focus();
+      await press(name);
+      expect(button(name).disabled).toBe(true);
+      const other = document.body.appendChild(document.createElement("input"));
+      other.focus();
+      other.remove();
+      expect(document.activeElement).toBe(document.body);
+    };
+    // the bindings are read and nobody is asked; neither button was pressed with the focus on it
+    const idle = async () => {
+      await release([]);
+      await until(() => posts("a") > 0 && posts("b") > 0);
+      for (const mid of ["a", "b"]) for (const r of answers[mid]!.splice(0)) await act(async () => r(json({ ok: true })));
+      await until(() => !busy().a && !busy().b);
+      expect(document.activeElement).toBe(document.body);
+    };
+
+    it("gives the focus back to the button that lost it by being busy, after a failure too", async () => {
+      await idle();
+      for (const r of [json({ error: "no route" }, 502), json({ ok: true })]) {
+        const before = posts("a");
+        await pressFocused("Computer A");
+        await until(() => answers.a!.length > 0);
+        await answer("a", r);
+        await until(() => !busy().a);
+        expect(document.activeElement).toBe(button("Computer A"));
+        expect(posts("a"), "one press, one request").toBe(before + 1);
+      }
+    });
+
+    it("gives it to the last one pressed, whichever is free first", async () => {
+      await idle();
+      await pressFocused("Computer A");
+      await pressFocused("Computer B");
+      await until(() => answers.a!.length > 0 && answers.b!.length > 0);
+      await answer("a", json({ error: "no route" }, 502));
+      await until(() => !busy().a);
+      expect(document.activeElement, "B was pressed after A").toBe(document.body);
+      await answer("b", json({ error: "no route" }, 502));
+      await until(() => !busy().b);
+      expect(document.activeElement).toBe(button("Computer B"));
+    });
+
+    it("leaves the focus where it was moved while the button was busy", async () => {
+      await idle();
+      await pressFocused("Computer A");
+      button("Computer B").focus();
+      await until(() => answers.a!.length > 0);
+      await answer("a", json({ error: "no route" }, 502));
+      await until(() => !busy().a);
+      expect(document.activeElement).toBe(button("Computer B"));
+    });
+
+    it("moves it into the sheet of a linked computer, and back to its button when the sheet closes", async () => {
+      act(() => root.unmount());
+      resetCloudStore();
+      root = createRoot(host);
+      act(() => root.render(<Machines onToggleSidebar={() => {}} />));
+      await flush();
+      await pressFocused("Computer A");
+      await release([linked("a")]);
+      await until(() => !!$("[data-testid=alert-sheet]"));
+      expect($("[role=dialog]")!.contains(document.activeElement)).toBe(true);
+      await click($("[role=dialog] button")); // its Close
+      await until(() => !$("[data-testid=alert-sheet]"));
+      expect(document.activeElement).toBe(button("Computer A"));
+      expect(posts("a"), "a linked computer is never asked directly").toBe(0);
+    });
+
+    it("asks once for each computer that is not linked, and each is freed by its own answer", async () => {
+      await release([]);
+      await until(() => posts("a") > 0 && posts("b") > 0);
+      expect.soft([posts("a"), posts("b")]).toEqual([1, 1]);
+      expect.soft(busy()).toEqual({ a: true, b: true });
+      await answer("b", json({ ok: true }));
+      await until(() => !busy().b);
+      expect.soft(busy().a, "B's answer does not free A").toBe(true);
+      for (const n of answers.a!.splice(0)) await act(async () => n(json({ error: "no route" }, 502)));
+      await until(() => !busy().a);
+
+      const before = posts("a");
+      await press("Computer A", "Computer A"); // both before the card is drawn again
+      await until(() => posts("a") > before);
+      expect.soft(busy(), "A failed and is tried again on its own").toEqual({ a: true, b: false });
+      for (const n of answers.a!.splice(0)) await act(async () => n(json({ ok: true })));
+      await until(() => !busy().a);
+      expect.soft([posts("a"), posts("b")]).toEqual([2, 1]);
+    });
+
+    it("asks neither when both are linked", async () => {
+      await release([linked("a"), linked("b")]);
+      await until(() => !!$("[data-testid=cloud-offline]") && !busy().a && !busy().b);
+      expect([posts("a"), posts("b")]).toEqual([0, 0]);
+    });
+
+    it("asks only the one that is not linked, which stays busy when the other is done", async () => {
+      await release([linked("a")]);
+      await until(() => posts("b") > 0 && !busy().a);
+      expect.soft(busy().b, "A's end does not free B").toBe(true);
+      await answer("b", json({ ok: true }));
+      await until(() => !busy().b);
+      expect([posts("a"), posts("b")]).toEqual([0, 1]);
+    });
   });
 
   it("asks for the instances only when the line is opened, and links one to the computer chosen", async () => {

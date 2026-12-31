@@ -1831,10 +1831,15 @@ func mergeCwds(sets ...[]trackedCwd) []trackedCwd {
 	return out
 }
 
-// checkShellWritableRoots verifies a non-readonly shell command strictly confines every write
-// target (redirections and simple file-mutating builtins) to wb. Anything dynamic, wrapped,
-// unparseable, or unknown fails closed.
-func checkShellWritableRoots(cmd, cwd string, wb writeboundary.Boundary) (string, bool) {
+type shellWriteScope struct {
+	writeboundary.Boundary
+	roots, stateDirs []string
+	persistentEnv    bool
+}
+
+// checkShellWritableRoots checks redirections, file operations and Go outputs
+// against every possible working directory. Unproven targets fail closed.
+func checkShellWritableRoots(cmd, cwd string, wb shellWriteScope) (string, bool) {
 	if !filepath.IsAbs(cwd) {
 		return cwd, false
 	}
@@ -1843,11 +1848,11 @@ func checkShellWritableRoots(cmd, cwd string, wb writeboundary.Boundary) (string
 	if err != nil {
 		return "unparseable shell", false
 	}
-	_, subj, ok := verifyStmtsWritableRoots(file.Stmts, []trackedCwd{initialTrackedCwd(cwd)}, wb)
+	_, subj, ok := verifyStmtsWritableRoots(file.Stmts, []trackedCwd{initialTrackedCwd(cwd)}, &wb)
 	return subj, ok
 }
 
-func verifyStmtsWritableRoots(stmts []*syntax.Stmt, inCwds []trackedCwd, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
+func verifyStmtsWritableRoots(stmts []*syntax.Stmt, inCwds []trackedCwd, wb *shellWriteScope) (cwdOutcome, string, bool) {
 	cur := inCwds
 	last := cwdOutcome{onZero: inCwds, onNonZero: inCwds}
 	hasStmt := false
@@ -1872,7 +1877,7 @@ func verifyStmtsWritableRoots(stmts []*syntax.Stmt, inCwds []trackedCwd, wb writ
 	return last, "", true
 }
 
-func verifyStmtWritableRoots(stmt *syntax.Stmt, inCwds []trackedCwd, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
+func verifyStmtWritableRoots(stmt *syntax.Stmt, inCwds []trackedCwd, wb *shellWriteScope) (cwdOutcome, string, bool) {
 	if stmt == nil {
 		return cwdOutcome{onZero: inCwds, onNonZero: inCwds}, "", true
 	}
@@ -1890,17 +1895,18 @@ func verifyStmtWritableRoots(stmt *syntax.Stmt, inCwds []trackedCwd, wb writebou
 			return cwdOutcome{}, "dynamic redirection", false
 		}
 		if isWriteRedir(redir.Op) {
-			if redir.Word == nil {
-				return cwdOutcome{}, "redirection", false
-			}
-			target, ok := staticLiteralWord(redir.Word)
-			if !ok || strings.TrimSpace(target) == "" {
+			target, ok := readonlycmd.LiteralWord(redir.Word)
+			if !ok || strings.TrimSpace(target) == "" || strings.HasPrefix(target, "~") {
 				return cwdOutcome{}, "dynamic redirection", false
+			}
+			// Bash >&file writes a file, whereas 2>&1 duplicates a descriptor.
+			if redir.Op == syntax.DplOut && (target == "-" || strings.Trim(target, "0123456789") == "") {
+				continue
 			}
 			if target == "/dev/null" {
 				continue
 			}
-			if subj, ok := checkWriteTargetsInCwds(inCwds, []string{target}, wb); !ok {
+			if subj, ok := checkWriteTargetsInCwds(inCwds, []string{target}, wb.Boundary); !ok {
 				return cwdOutcome{}, subj, false
 			}
 		}
@@ -1974,20 +1980,38 @@ func verifyStmtWritableRoots(stmt *syntax.Stmt, inCwds []trackedCwd, wb writebou
 			return cwdOutcome{}, "cd environment assignment", false
 		}
 		if len(x.Args) == 0 {
+			// A standalone assignment can affect later tools even across branches.
+			wb.persistentEnv = wb.persistentEnv || len(x.Assigns) > 0
 			out = cwdOutcome{onZero: inCwds, onNonZero: inCwds}
 			break
 		}
-		args := make([]string, 0, len(x.Args))
-		for _, w := range x.Args {
-			s, ok := staticLiteralWord(w)
-			if !ok {
-				return cwdOutcome{}, "dynamic argument", false
-			}
-			args = append(args, s)
+		name, ok := readonlycmd.LiteralWord(x.Args[0])
+		if !ok {
+			return cwdOutcome{}, "dynamic command", false
 		}
 		var subj string
-		var ok bool
-		out, subj, ok = verifySimpleCommandWritableRoots(args, len(x.Assigns) > 0, inCwds, wb)
+		switch name {
+		case "env", "grep", "rg", "find", "gofmt", "go":
+			subj, ok = wb.checkVerificationCommand(x, inCwds)
+			out = cwdOutcome{onZero: inCwds, onNonZero: inCwds}
+		default:
+			decode := staticLiteralWord
+			if name == "cd" {
+				decode = readonlycmd.LiteralWord
+			}
+			args := []string{name}
+			for _, w := range x.Args[1:] {
+				s, ok := decode(w)
+				if !ok {
+					return cwdOutcome{}, "dynamic argument", false
+				}
+				args = append(args, s)
+			}
+			if name == "printf" && len(args) > 1 && strings.HasPrefix(args[1], "-v") {
+				wb.persistentEnv = true
+			}
+			out, subj, ok = verifySimpleCommandWritableRoots(args, len(x.Assigns) > 0, inCwds, wb.Boundary)
+		}
 		if !ok {
 			return cwdOutcome{}, subj, false
 		}
@@ -2083,7 +2107,7 @@ func resolveExistingCdDir(cur trackedCwd, target string) (trackedCwd, bool) {
 
 func isWriteRedir(op syntax.RedirOperator) bool {
 	switch op {
-	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll:
+	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll, syntax.DplOut:
 		return true
 	default:
 		return false
@@ -2225,6 +2249,160 @@ func verifySimpleCommandWritableRoots(args []string, hasAssigns bool, inCwds []t
 	default:
 		return cwdOutcome{}, base, false
 	}
+}
+
+// checkVerificationCommand checks one literal stage after its redirections have
+// been verified. A writable task may run Go without making it a read-only tool.
+func (wb shellWriteScope) checkVerificationCommand(call *syntax.CallExpr, cwds []trackedCwd) (string, bool) {
+	if wb.persistentEnv {
+		return "unverified environment", false
+	}
+	args, ok := readonlycmd.LiteralWords(call.Args)
+	if !ok {
+		return "dynamic argument", false
+	}
+	for _, a := range call.Assigns {
+		if !readonlycmd.StaticAssignSafe(a) {
+			return "dynamic assignment", false
+		}
+		value, _ := readonlycmd.LiteralWord(a.Value)
+		if !wb.verificationEnv(a.Name.Value, value, cwds) {
+			return a.Name.Value, false
+		}
+	}
+	if args[0] == "env" {
+		args = args[1:]
+		for len(args) > 0 {
+			name, value, found := strings.Cut(args[0], "=")
+			if !found {
+				break
+			}
+			if !wb.verificationEnv(name, value, cwds) {
+				return name, false
+			}
+			args = args[1:]
+		}
+		if len(args) == 0 {
+			return "", true
+		}
+	}
+	switch args[0] {
+	case "grep", "rg", "find":
+		// Reuse the search grammars on the original words, without adjacent
+		// commands, checked assignments or redirections.
+		var line strings.Builder
+		stage := &syntax.CallExpr{Args: call.Args[len(call.Args)-len(args):]}
+		if err := syntax.NewPrinter().Print(&line, stage); err != nil {
+			return args[0], false
+		}
+		raw := marshalBashCommand(line.String())
+		for _, cwd := range cwds {
+			if !readonlycmd.SafeForDispatch(raw, cwd.physical, wb.stateDirs...) {
+				return args[0], false
+			}
+		}
+		return "", true
+	case "gofmt":
+		for _, arg := range args[1:] {
+			if strings.HasPrefix(arg, "-") && arg != "-l" && arg != "-d" && arg != "-s" {
+				return arg, false
+			}
+		}
+		return "", true
+	case "go":
+		return wb.checkGoCommand(args[1:], cwds)
+	default:
+		return args[0], false
+	}
+}
+
+func (wb shellWriteScope) verificationEnv(name, value string, cwds []trackedCwd) bool {
+	switch name {
+	case "GOWORK":
+		return value == "off"
+	case "GOCACHE", "GOTMPDIR", "TMPDIR":
+		if !filepath.IsAbs(value) || slices.Contains(strings.Split(value, "/"), "..") {
+			return false
+		}
+		_, ok := checkWriteTargetsInCwds(cwds, []string{value}, wb.Boundary)
+		return ok
+	default:
+		return readonlycmd.ReadonlyEnvName(name) && readonlycmd.SafeEnvLiteral(value)
+	}
+}
+
+// checkGoCommand confines the working directory, local package operands and
+// explicit outputs. Unknown flags can select other tools or write profiles.
+func (wb shellWriteScope) checkGoCommand(args []string, cwds []trackedCwd) (string, bool) {
+	if len(args) == 0 {
+		return "go", false
+	}
+	sub := args[0]
+	switch sub {
+	case "env":
+		for _, arg := range args[1:] {
+			if strings.HasPrefix(arg, "-") && arg != "-json" && arg != "-changed" {
+				return arg, false
+			}
+		}
+		return "", true
+	case "build", "vet":
+	default:
+		// Even go test -run=^$ can run package initialization and TestMain.
+		// This hook has no proof that the test process is confined to the roots.
+		return sub, false
+	}
+	for _, cwd := range cwds {
+		// CheckPaths excludes a root itself as a file write target, but it
+		// is a valid working directory.
+		if !slices.Contains(wb.roots, cwd.physical) && wb.CheckPaths(cwd.physical, []string{"."}).Action() != writeboundary.Allow {
+			return cwd.physical, false
+		}
+	}
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		flag, value, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "-v", "-race", "-json", "-cover", "-trimpath", "-buildvcs":
+			if inline && value != "true" && value != "false" {
+				return arg, false
+			}
+		case "-mod":
+			if value != "readonly" && value != "vendor" {
+				return arg, false
+			}
+		case "-p", "-tags", "-o":
+			if !inline {
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return arg, false
+				}
+				value = args[i]
+			}
+			if flag != "-o" {
+				continue
+			}
+			if sub == "vet" || value == "" || strings.HasPrefix(value, "~") || slices.Contains(strings.Split(value, "/"), "..") {
+				return value, false
+			}
+			if value != "/dev/null" {
+				if subj, ok := checkWriteTargetsInCwds(cwds, []string{value}, wb.Boundary); !ok {
+					return subj, false
+				}
+			}
+		default:
+			if arg == "." || arg == "./..." {
+				continue
+			}
+			if !strings.HasPrefix(arg, "./") || slices.Contains(strings.Split(arg, "/"), "..") {
+				return arg, false
+			}
+			if subj, ok := checkWriteTargetsInCwds(cwds, []string{strings.TrimSuffix(arg, "/...")}, wb.Boundary); !ok {
+				return subj, false
+			}
+		}
+	}
+	return "", true
 }
 
 func simpleWriteTargets(base string, args []string) ([]string, bool) {

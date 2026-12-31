@@ -677,7 +677,12 @@ pathlib.Path({str(resumed)!r}).touch()
                             if phase == "resume":
                                 time.sleep(.05)
                                 process.send_signal(signal.SIGTERM)
-                            self.assertNotEqual(process.wait(timeout=10), 0)
+                            exit_timeout = 10
+                            if phase == "stubborn-dump":
+                                # webdev.run allows 2s each for SIGINT, SIGTERM and SIGKILL.
+                                # Reserve the usual 10s for scheduling, writer resume and cleanup.
+                                exit_timeout += 3 * 2
+                            self.assertNotEqual(process.wait(timeout=exit_timeout), 0)
                         finally:
                             if process.poll() is None:
                                 process.kill()

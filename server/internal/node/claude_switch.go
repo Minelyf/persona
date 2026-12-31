@@ -123,7 +123,7 @@ func (n *Node) launcherClaudeDir(ctx context.Context, launcher string) (string, 
 	in := modelswitch.ClaudeDirInput{Home: n.home, IsPlainClaude: launcher == "claude",
 		LoginShell: func() (string, bool) { return loginShellConfigDir(ctx) },
 		Probe: func() (modelswitch.ProbeView, bool) {
-			p, err := n.launcherProbe(ctx, launcher)
+			p, err := n.launcherConfig().Probe(ctx, launcher)
 			return modelswitch.ProbeView{Agent: p.Agent, Args: p.Args, Env: p.Env, Shell: p.Shell, Unset: p.Unset}, err == nil && p.Shell != nil
 		}}
 	if n.sessionScope != nil {
@@ -131,7 +131,7 @@ func (n *Node) launcherClaudeDir(ctx context.Context, launcher string) (string, 
 	}
 	if l, managed := n.managed.Launcher(launcher); managed {
 		in.Managed, in.Local = true, l.Local
-		if d, set := providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"]; set {
+		if d, set := modelswitch.ProviderEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"]; set {
 			in.ManagedConfigDir, in.ManagedConfigSet = d, true
 		}
 	}
@@ -149,7 +149,7 @@ func (n *Node) launcherClaudeDir(ctx context.Context, launcher string) (string, 
 // model, a launcher the probe cannot follow.
 func (n *Node) switchModel(launcher, cwd, dir string, dirKnown bool) (string, bool) {
 	if l, managed := n.managed.Launcher(launcher); managed {
-		env := providerEnv(l, "", "", false)
+		env := modelswitch.ProviderEnv(l, "", "", false)
 		for _, k := range nodeassistant.ClaudeModelVars() {
 			if env[k] != "" {
 				return "", true

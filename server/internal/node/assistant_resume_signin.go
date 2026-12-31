@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -43,7 +44,7 @@ func (n *Node) signedInResume(ctx context.Context, id, launcher, selected string
 	if n.sessionScope != nil || selected == "default" {
 		return selected
 	}
-	if n.gatewayManaged(launcher) {
+	if n.launcherConfig().GatewayManaged(launcher) {
 		return selected
 	}
 	profile := n.profiles().ConfigPath(selected)
@@ -92,7 +93,7 @@ func (n *Node) isManagedCustomProfile(profile string) bool {
 		entries = append(entries, l)
 	}
 	return nodekit.IsManagedCustomClaudeProfile(profile, entries, func(l proto.ManagedLauncher) string {
-		return shellcmd.LiteralPath(providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], n.home)
+		return shellcmd.LiteralPath(modelswitch.ProviderEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], n.home)
 	}, nodeassistant.SameScopePath)
 }
 
@@ -112,7 +113,7 @@ func (n *Node) isOtherShellLauncherProfile(ctx context.Context, id, launcher, se
 		func(name string) bool { l, ok := n.managed.Catalog(name); return ok && !l.Local },
 		isDesktopLauncher, n.isManagedCustomProfile,
 		func(name string) (string, error) { return n.profiles().Launcher(ctx, name) },
-		func() ([]proto.Launcher, error) { return n.shellLaunchers(ctx) },
+		func() ([]proto.Launcher, error) { return localShell.List(ctx) },
 		probeFunctions,
 	)
 }

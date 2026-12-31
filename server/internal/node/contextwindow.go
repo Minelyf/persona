@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -65,10 +66,10 @@ func setRuntimeContext(s *proto.Session, m quickMeta) {
 		return
 	}
 	run := strings.ToLower(strings.TrimSpace(s.Model))
-	if !strings.HasSuffix(run, oneMillionSuffix) {
+	if !strings.HasSuffix(run, modelswitch.OneMillionSuffix) {
 		return
 	}
-	run = strings.TrimSuffix(run, oneMillionSuffix)
+	run = strings.TrimSuffix(run, modelswitch.OneMillionSuffix)
 	said := strings.ToLower(strings.TrimSpace(m.model))
 	// Two Claude ids that are not one model (neither begins the other: a transcript may add the model's date).
 	if strings.HasPrefix(run, "claude-") && strings.HasPrefix(said, "claude-") && !strings.HasPrefix(said, run) && !strings.HasPrefix(run, said) {

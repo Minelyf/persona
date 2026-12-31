@@ -1317,7 +1317,7 @@ refused replies to a fallback model the gateway does not serve, but only in the 
 days, 71 such stops there ended without a switch, while all 4 switches in Persona conversations ended in 404. Those run
 in a private config directory (`<PERSONA_HOME>/profiles/<launcher>`, #4310), and Claude Code reads the user settings of
 the config directory it runs in, never `~/.claude`'s. Something that must hold wherever Persona runs claude goes into the
-managed launcher's environment (`providerEnv`, `node/launcherenv.go`): that reaches `personad launch` and the
+managed launcher's environment (`providerEnv`, `node/machineops/launchers/launcherenv.go`): that reaches `personad launch` and the
 generated `--settings` env, whatever profile the process uses. A rule Persona applies to every provider
 of a kind is code there (as #7319 is for gateways whose model list lacks a fallback model); a user's own choice is the
 provider's `env` field, where a value, an empty one too, overrides a Persona default. Check such a setting in the
@@ -2519,7 +2519,7 @@ With `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` on, Claude Code caches the gat
 while that is the running gateway. Several providers on one computer overwrite each other's list, so a headless
 `initialize` answer is not a stable source for a provider's gateway models. Turning discovery off to hide entries is
 wrong too: it removes the gateway's list from every `/model` the user opens. Read the gateway itself
-(`node/launcher_gateway_models.go`) and compare lists from several computers before concluding a list is clean.
+(`node/machineops/launchers/launcher_gateway_models.go`) and compare lists from several computers before concluding a list is clean.
 
 ## A Claude session without Persona's hooks still asks with AskUserQuestion (#8515)
 

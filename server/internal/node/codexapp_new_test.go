@@ -392,7 +392,7 @@ func TestTheCodexAppLauncherIsOfferedWhereTheAppRuns(t *testing.T) {
 	if !n.knownLauncher(context.Background(), "codex-app") {
 		t.Fatal("not known")
 	}
-	if c := n.launcherCheck(context.Background(), "codex-app"); c.Error != codexAppCheckMsg {
+	if c := n.launcherCheckWith(context.Background(), "codex-app", launcherCheckOpts{}); c.Error != codexAppCheckMsg {
 		t.Fatalf("check %+v", c)
 	}
 	if _, err := n.runAgentInPane(context.Background(), "w1:p1", "codex-app"); !errors.Is(err, errCodexAppLauncherInTerminal) {

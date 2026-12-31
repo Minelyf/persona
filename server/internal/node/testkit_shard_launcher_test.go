@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
 // Universal launcher helpers for every node compile shard. Mechanically split from the former
@@ -31,19 +33,6 @@ func probedLaunchers(t *testing.T, agents map[string]string) {
 			mprobe.DefaultLauncherCache.ForTestSet(name, time.Time{}, nil)
 		}
 	})
-}
-
-func checkRun(t *testing.T, n *Node, params map[string]any) proto.LauncherCheck {
-	t.Helper()
-	res, err := nodeCall(t, n, "launchers.check", params)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var check proto.LauncherCheck
-	if err := json.Unmarshal(res, &check); err != nil {
-		t.Fatalf("%s: %v", res, err)
-	}
-	return check
 }
 
 // withLauncherSettings is the launcher list's --settings for the test, put back after it.
@@ -67,25 +56,7 @@ func byName(list []proto.Launcher) map[string]proto.Launcher {
 // runner's leaks into the output, nor what is installed on this machine.
 func asNode(t *testing.T, defs, script string) string {
 	t.Helper()
-	return asNodeIn(t, t.TempDir(), defs, script)
-}
-
-// withoutInstalledWorkAgents drops pi, cursor and agy. The launcher script lists them whenever the program is
-// installed, and this machine may have one; the assertions here are about the rc file, not those programs.
-func withoutInstalledWorkAgents(list []proto.Launcher) []proto.Launcher {
-	out := make([]proto.Launcher, 0, len(list))
-	for _, l := range list {
-		if l.Name == "pi" || l.Name == "cursor" || l.Name == "agy" || l.Name == agyRemoteCLILauncher {
-			continue
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
-// asNodeIn is asNode with dir as the HOME, for a test that puts something in it first.
-func asNodeIn(t *testing.T, dir, defs, script string) string {
-	t.Helper()
+	dir := t.TempDir()
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("no zsh")
@@ -103,31 +74,18 @@ func asNodeIn(t *testing.T, dir, defs, script string) string {
 	return string(out)
 }
 
-// listFrom is the node's launcher list for a ~/.zshrc made of defs.
-func listFrom(t *testing.T, defs string) []proto.Launcher {
-	t.Helper()
-	list, _, _, _ := mergeLaunchers(asNode(t, defs, launcherScript))
-	return withoutInstalledWorkAgents(list)
-}
-
 func saveAndRestoreNodeLauncherState(t *testing.T) {
 	t.Helper()
 	origPath := os.Getenv("PATH")
 	workspace.NodePath.Reset(origPath)
 
 	useTestDiscovery(t)
-	lastPathScan.Lock()
-	oldScan := lastPathScan.got
-	lastPathScan.Unlock()
-	oldScanFn := scanLaunchersFunc
-
+	oldShell := localShell
+	localShell = launchers.NewShell(launcherShellOutput, launchers.ProbeTimeout)
 	t.Cleanup(func() {
-		scanLaunchersFunc = oldScanFn
+		localShell = oldShell
 		_ = os.Setenv("PATH", origPath)
 		workspace.NodePath = &workspace.ToolPath{}
-		lastPathScan.Lock()
-		lastPathScan.got = oldScan
-		lastPathScan.Unlock()
 	})
 }
 
@@ -170,4 +128,42 @@ func withLoginShellConfigDir(t *testing.T, dir string, ok bool) {
 	old := loginShellConfigDir
 	loginShellConfigDir = func(context.Context) (string, bool) { return dir, ok }
 	t.Cleanup(func() { loginShellConfigDir = old })
+}
+
+func writeScript(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeexe.WriteMode(t, path, body, mode)
+}
+
+// withScripts is the launcher list's wrapper scripts for the test, put back after it.
+func withScripts(t *testing.T, scripts map[string]string) {
+	t.Helper()
+	useTestDiscovery(t)
+	tkSetDiscoveryScripts(scripts)
+	tkSetDiscoveryLoaded(true)
+}
+
+// setManagedEntries replaces the managed catalog from a map keyed by launcher name.
+func setManagedEntries(n *Node, e map[string]proto.ManagedLauncher) {
+	list := make([]proto.ManagedLauncher, 0, len(e))
+	for _, v := range e {
+		list = append(list, v)
+	}
+	n.setManaged(list)
+}
+
+// hideMachineAgents isolates system, NVM and fnm directories so only the fixture CLIs are found.
+func hideMachineAgents(t *testing.T) {
+	t.Helper()
+	t.Setenv("NVM_DIR", "")
+	t.Setenv("FNM_DIR", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	oldPrograms := agentPrograms
+	systemDirs, distroDir := agentSystemDirs, distroNodeDir
+	agentSystemDirs, distroNodeDir = []string{t.TempDir()}, t.TempDir()
+	agentPrograms = launchers.NewPrograms(agentSystemDirs, distroNodeDir)
+	t.Cleanup(func() { agentPrograms = oldPrograms; agentSystemDirs, distroNodeDir = systemDirs, distroDir })
 }

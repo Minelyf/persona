@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -128,7 +129,7 @@ func (n *Node) probeStaleCodexTurnWith(p *nodeassistant.Process, turn agentexec.
 	case decision.Recycle():
 		n.recycleQuietCodexTurnWith(p, turn, timing)
 	case decision.LogError():
-		n.logf("assistant codex %s: thread/read failed during stale-turn probe: %s", short(p.ID()), redactCheck(err.Error()))
+		n.logf("assistant codex %s: thread/read failed during stale-turn probe: %s", short(p.ID()), launchers.RedactCheck(err.Error()))
 	}
 }
 

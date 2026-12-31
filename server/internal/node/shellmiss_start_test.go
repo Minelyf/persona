@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -71,7 +72,7 @@ func TestHerdrStartWhoseLauncherTheTabLacksFailsAtOnce(t *testing.T) {
 	}
 	var data map[string]string
 	_ = json.Unmarshal(re.Data, &data)
-	lshell, rc := launcherShell()
+	lshell, rc := launchers.ShellInfo(loginShellProgram(), shellFlag("bash"))
 	if data["launcher"] != "cc_gone" || data["missing"] != "cc_gone" || data["where"] != startMissWhere || data["pane_shell"] != "bash" ||
 		data["launcher_shell"] != lshell || data["rc_file"] != rc || data["line"] != "bash: cc_gone: command not found" || data["delivered"] != deliveredNone {
 		t.Errorf("data %v", data)

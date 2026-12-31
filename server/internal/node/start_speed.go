@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodels"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -129,40 +130,40 @@ func (n *Node) claudeFastModeSettings(ctx context.Context, launcher, settings, c
 	fastBytes, _ := json.MarshalIndent(map[string]any{"fastMode": true}, "", "  ")
 	if settings == "" {
 		if managed, ok := n.managed.Launcher(launcher); ok && !managed.Local {
-			ours, err := writeSettings(n.dir, "fast-mode-settings.json", fastBytes)
+			ours, err := launchers.WriteSettings(n.dir, "fast-mode-settings.json", fastBytes)
 			if err != nil {
 				return "", err
 			}
-			return n.mergeManagedSettings(launcher, managed, ours)
+			return n.launcherConfig().MergeManagedSettings(launcher, managed, ours)
 		}
-		if own := n.launcherOwnSettings(ctx, launcher); own != "" {
-			ours, err := writeSettings(n.dir, "fast-mode-settings.json", fastBytes)
+		if own := n.launcherConfig(ctx).LauncherOwnSettings(ctx, launcher); own != "" {
+			ours, err := launchers.WriteSettings(n.dir, "fast-mode-settings.json", fastBytes)
 			if err != nil {
 				return "", err
 			}
-			return n.mergeLauncherSettings(launcher, own, ours, cwd)
+			return n.launcherConfig().MergeLauncherSettings(launcher, own, ours, cwd)
 		}
-		if launcher != "claude" && !n.localLauncher(launcher) {
+		if launcher != "claude" && !n.launcherConfig().LocalLauncher(launcher) {
 			// A function can append --settings after Persona's. Without seeing it, adding ours would discard the
 			// launcher's own settings because Claude Code keeps only the last one.
-			probe, err := n.launcherProbe(ctx, launcher)
+			probe, err := n.launcherConfig().Probe(ctx, launcher)
 			if err != nil {
 				return "", fmt.Errorf("inspect launcher settings for fast mode: %w", err)
 			}
-			if settingsArg(probe.Args) != "" {
+			if launchers.SettingsArg(probe.Args) != "" {
 				return "", fmt.Errorf("launcher %q has --settings that cannot be merged for fast mode", launcher)
 			}
 		}
-		return writeSettings(n.dir, "fast-mode-settings.json", fastBytes)
+		return launchers.WriteSettings(n.dir, "fast-mode-settings.json", fastBytes)
 	}
-	base, err := readLauncherSettings(settings, cwd, n.home)
+	base, err := launchers.ReadSettings(settings, cwd, n.home)
 	if err != nil {
 		return "", err
 	}
-	out, err := json.MarshalIndent(mergeClaudeSettings(base, map[string]any{"fastMode": true}), "", "  ")
+	out, err := json.MarshalIndent(launchers.MergeClaudeSettings(base, map[string]any{"fastMode": true}), "", "  ")
 	if err != nil {
 		return "", err
 	}
 	name := cmp.Or(launcher, "claude") + "-fast-" + filepath.Base(settings)
-	return writeSettings(n.dir, name, out)
+	return launchers.WriteSettings(n.dir, name, out)
 }

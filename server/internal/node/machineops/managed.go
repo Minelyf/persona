@@ -240,3 +240,29 @@ func buildManagedInferLaunchers(byID map[string]proto.ManagedLauncher) []proto.L
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
+
+// Ready returns the current settings, pulling a withheld entry before it can be used.
+func (m *ManagedLaunchers) Ready(ctx context.Context, name string, conn PullConn) (proto.ManagedLauncher, error) {
+	l, _ := m.Launcher(name)
+	if !l.Withheld {
+		return l, nil
+	}
+	if err := m.Ensure(ctx, name, conn); err != nil {
+		return proto.ManagedLauncher{}, err
+	}
+	l, ok := m.Launcher(name)
+	if !ok || l.Withheld {
+		return proto.ManagedLauncher{}, ManagerAwayError(name)
+	}
+	return l, nil
+}
+
+// ReadyLocal pulls the settings of name when it is a local launcher held without them (on demand, after a
+// restart): its config directory is in them, and a switch that does not know it would resume in the wrong place.
+func (m *ManagedLaunchers) ReadyLocal(ctx context.Context, name string, conn PullConn) error {
+	if l, ok := m.Launcher(name); ok && l.Local && l.Withheld {
+		_, err := m.Ready(ctx, name, conn)
+		return err
+	}
+	return nil
+}

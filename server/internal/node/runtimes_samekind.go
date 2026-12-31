@@ -6,7 +6,8 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/agentdesc"
-	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
+
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,7 +46,7 @@ func (n *Node) runtimeOfIn(ctx context.Context, name string) *runtimeConn {
 	if strings.HasPrefix(name, agyProfilePrefix) {
 		return n.runtimeOf(name)
 	}
-	if assistantLauncherPurpose(ctx) {
+	if launchers.AssistantPurpose(ctx) {
 		return n.assistantRuntime(name)
 	}
 	if name == n.startKind(ctx) && companionAgent(name) {
@@ -127,8 +128,8 @@ func (n *Node) usesAgyPane(ctx context.Context, name, agentType string) bool {
 	if strings.HasPrefix(name, agyProfilePrefix) {
 		return false
 	}
-	kind, agent := n.startKind(ctx), n.agentKindOf(name, agentType)
-	if assistantLauncherPurpose(ctx) || (kind != proto.EngineHerdr && kind != proto.EngineHerdrCore) || !companionAgent(agent) {
+	kind, agent := n.startKind(ctx), n.launcherConfig().AgentKind(name, agentType)
+	if launchers.AssistantPurpose(ctx) || (kind != proto.EngineHerdr && kind != proto.EngineHerdrCore) || !companionAgent(agent) {
 		return false
 	}
 	if host, _ := ctx.Value(startHostKey{}).(string); host != "" {
@@ -176,25 +177,6 @@ func (n *Node) engineHostLaunchers(h *runtimeConn) []proto.Launcher {
 		}
 	}
 	return out
-}
-
-// agentKindOf is the kind of agent launcher name starts, as a runtime that does not have it is told (agent_type):
-// what the caller said (the hub's word, from the form or a task), else a launcher kept in Persona's agent, else the
-// login shell's word for it, else what its name says (launcherAgentType).
-func (n *Node) agentKindOf(name, given string) string {
-	if strings.HasPrefix(name, agyProfilePrefix) {
-		return agyAgent
-	}
-	if given != "" {
-		return given
-	}
-	if m, ok := n.managed.Launcher(name); ok {
-		return m.AgentType()
-	}
-	if agent, ok := mprobe.DefaultDiscovery.AgentType(name); ok {
-		return agent
-	}
-	return launcherAgentType(name)
 }
 
 // withInstead adds to session.start's answer what the runtime did not start as asked (instead), for the hub and the

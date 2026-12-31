@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
@@ -195,7 +196,7 @@ func TestGuestSettingsIgnoreThePrivateProfileAdditions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := readLauncherSettings(path, cwd, home)
+	got, err := launchers.ReadSettings(path, cwd, home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func TestAssistantStartInAPrivateProfileExcludesTheHomeInstructions(t *testing.T
 		line := startedArgs(t, "["+id+"]")
 		_, after, _ := strings.Cut(line, "[--settings] [")
 		path, _, _ := strings.Cut(after, "]")
-		s, err := readLauncherSettings(path, cwd, n.home)
+		s, err := launchers.ReadSettings(path, cwd, n.home)
 		if err != nil {
 			t.Fatalf("config_dir %q: %v (%s)", tt.configDir, err, line)
 		}
@@ -450,7 +451,7 @@ func TestSessionSkillCatalogBindsSelectedProfile(t *testing.T) {
 	if err != nil || len(catalog.Skills) != 1 {
 		t.Fatalf("pane catalog = %+v, %v", catalog, err)
 	}
-	scope, _ := json.Marshal([]string{owner, n.skillMachineID(), cwd, "claude", "", profile, n.catalogFingerprint("claude"), sidA})
+	scope, _ := json.Marshal([]string{owner, n.skillMachineID(), cwd, "claude", "", profile, n.launcherConfig().CatalogFingerprint("claude"), sidA})
 	want := assistantskills.Bind(string(scope), catalog.Skills)[0].ID
 	if got := catalog.Skills[0].ID; got != want {
 		t.Errorf("pane skill id = %s, want %s for the normalized profile", got, want)

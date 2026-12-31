@@ -118,7 +118,7 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 	if err := n.validAssistantModes(context.Background(), launcher, "", execution.Effort); err != nil {
 		return err
 	}
-	if err := n.ensureManaged(context.Background(), launcher); err != nil {
+	if err := n.managed.Ensure(context.Background(), launcher, n); err != nil {
 		return err
 	}
 	// The main chat's spare starts with its window as the main conversation's start carries it (admitAssistant, #7314).

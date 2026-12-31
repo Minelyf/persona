@@ -21,7 +21,9 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -224,7 +226,7 @@ func TestPowerShell7ModelRunClaudePreservesPromptAndIsolation(t *testing.T) {
 	if i := slices.Index(got.Args, "--model"); i < 0 || got.Args[i+1] != "model ' $[]" {
 		t.Fatalf("model argument changed: %v", got.Args)
 	}
-	settings := readSettings(t, settingsArg(got.Args))
+	settings := readSettings(t, launchers.SettingsArg(got.Args))
 	if settings["disableAllHooks"] != true || settings["env"].(map[string]any)[claude.PowerShellToolEnv] != "1" {
 		t.Fatal("the actual child argv did not receive the model-run and PowerShell policies together")
 	}
@@ -261,7 +263,7 @@ func TestPowerShell7NativeArgumentsCwdAndStdin(t *testing.T) {
 	cmd := shellCLICommand(t.Context(), ps, command, want)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader("exact\r\n中文\n")
 	// No Bash or other CLI on PATH participates in this native round trip.
-	cmd.Env = append(withoutEnv(os.Environ(), []string{"PATH"}), "PATH=")
+	cmd.Env = append(modelswitch.WithoutEnv(os.Environ(), []string{"PATH"}), "PATH=")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)

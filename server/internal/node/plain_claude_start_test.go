@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +33,7 @@ func TestPlainClaudeStartWhenOmittedFromLaunchersList(t *testing.T) {
 		"",                      // pathVar
 		"/usr/local/bin/claude", // claudePath
 	}
-	listed, _, _, _ := mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
+	listed, _, _, _ := localShell.Merge(launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd)
 	if !slices.ContainsFunc(listed, func(l proto.Launcher) bool { return l.Name == "work-claude" }) {
 		t.Fatalf("mergeLaunchers omitted alias work-claude: %+v", listed)
 	}
@@ -52,7 +53,7 @@ func TestPlainClaudeStartWhenOmittedFromLaunchersList(t *testing.T) {
 	if !n.launcherListed(ctx, "claude") {
 		t.Fatal("launcherListed(claude) = false when launchers.list omits plain claude")
 	}
-	if cmd := n.launcherCommand("claude"); cmd != "claude" {
+	if cmd := n.launcherConfig().LauncherCommand("claude"); cmd != "claude" {
 		t.Fatalf("launcherCommand(claude) = %q, want claude", cmd)
 	}
 
@@ -84,14 +85,14 @@ func TestClaudeOwnerStableAcrossMidStartLauncherRefresh(t *testing.T) {
 	// A custom alias named "claude" that only the discovery parser classifies as agy.
 	parts := []string{"", "", "", "", "", "", "", "/opt/agent/bin/agy", "", ""}
 	parts[1] = "claude\x1f/opt/agent/bin/agy\x1f\x1e"
-	frame := launcherBegin + strings.Join(parts, "\x1d") + launcherEnd
-	listed, _, _, _ := mergeLaunchers(frame)
+	frame := launchers.ListBegin + strings.Join(parts, "\x1d") + launchers.ListEnd
+	listed, _, _, _ := localShell.Merge(frame)
 	if !slices.ContainsFunc(listed, func(l proto.Launcher) bool { return l.Name == "claude" && l.Agent == agyAgent }) {
 		t.Fatalf("discovery frame must list claude as agy: %+v", listed)
 	}
-	oldScan := scanLaunchersFunc
-	scanLaunchersFunc = func(context.Context) ([]byte, error) { return []byte(frame), nil }
-	t.Cleanup(func() { scanLaunchersFunc = oldScan })
+	oldScan := localShell
+	localShell = launchers.NewShell(func(context.Context, string, ...string) ([]byte, error) { return []byte(frame), nil }, launchers.ProbeTimeout)
+	t.Cleanup(func() { localShell = oldScan })
 
 	n, herdr, cwd := herdrNode(t)
 	startHerdr(herdr, "w1:p2", proto.StatusUnknown)

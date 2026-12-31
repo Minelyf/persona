@@ -1663,7 +1663,7 @@ and the keychain item's dates for the same account, and stamping those replaced 
 companion reads the item's dates without its secret, and reads the secret (`-w`) only after the dates changed; it keeps
 only the hash. A secret that cannot be read falls back to `cdat` initially and recovers once `-w` succeeds; while `cdat`
 is unchanged, transient `-w` read failures preserve an already-resolved identity without advancing the cached dates and retry `-w` after a bounded cooldown (60 seconds). The warm model.run worker's key uses the same
-identity (`server/internal/node/agentexec/agy/account.go`; the node-only GOOS/keychain composition `agyEffectiveSignInStamp` lives in `server/internal/node/launchercheck.go`). The
+identity (`server/internal/node/agentexec/agy/account.go`; the node-only GOOS/keychain composition `agyEffectiveSignInStamp` lives in `server/internal/node/machineops/launchers/launchercheck.go`). The
 companion compares the stamp every 15 seconds while a process runs and before each call; a change makes the processes
 that started under the old stamp stale. A sign-in error such as "please sign in" marks the affected channel's
 processes stale at most once every five minutes. "Verification Required" only marks the reporting process.

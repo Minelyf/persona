@@ -6,7 +6,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // Managed Antigravity profile registry constants and the thin node-side adapter.
@@ -34,12 +33,6 @@ func init() {
 func validAgyProfileID(id string) bool { return profile.ValidID(id) }
 
 func validAgyProfileName(name string) bool { return profile.ValidName(name) }
-
-func validNodeLauncherName(name string) bool {
-	return shellcmd.NameRe.MatchString(name) || proto.ValidAgyProfileLauncher(name)
-}
-
-func agyProfileScope(id string) string { return profile.Scope(id) }
 
 func openAgyProfileRegistry(home string, create bool) (*os.Root, error) {
 	return profile.OpenRegistry(home, create)

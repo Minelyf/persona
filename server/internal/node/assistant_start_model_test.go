@@ -145,7 +145,7 @@ func TestAssistantGatewayModelResolutionFailsClosedOnUnresolvableTier(t *testing
 	t.Run("follow launcher default on gateway succeeds without --model", func(t *testing.T) {
 		n, _ := setupNode(t, unmapped)
 		for _, def := range []string{"", "default", "inherit"} {
-			got, err := n.resolveClaudeModelArg(context.Background(), unmapped.Name, def)
+			got, err := n.launcherConfig().ResolveClaudeModelArg(context.Background(), unmapped.Name, def)
 			if err != nil || got != "" {
 				t.Fatalf("resolveClaudeModelArg(%q) = (%q, %v), want (\"\", nil)", def, got, err)
 			}
@@ -164,7 +164,7 @@ func TestAssistantGatewayModelResolutionFailsClosedOnUnresolvableTier(t *testing
 	t.Run("managed gateway tier default accepts matching tier and refuses other unmapped tiers", func(t *testing.T) {
 		n, _ := setupNode(t, tierDefault)
 		for _, match := range []string{"opus", "Opus", "opus[1m]"} {
-			got, err := n.resolveClaudeModelArg(context.Background(), tierDefault.Name, match)
+			got, err := n.launcherConfig().ResolveClaudeModelArg(context.Background(), tierDefault.Name, match)
 			if err != nil || got != "" {
 				t.Fatalf("resolveClaudeModelArg(%q) = (%q, %v), want (\"\", nil)", match, got, err)
 			}

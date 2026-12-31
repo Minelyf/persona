@@ -55,7 +55,7 @@ func TestHerdrAgentOnlyInHerdrPanes(t *testing.T) {
 	n, _ := testNode(t)
 	d := "~/.claude-work"
 	n.claudeStartDir.Store(&d)
-	if got := n.launcherCommand("claude"); got != `CLAUDE_CONFIG_DIR="$HOME"/.claude-work claude` {
+	if got := n.launcherConfig().LauncherCommand("claude"); got != `CLAUDE_CONFIG_DIR="$HOME"/.claude-work claude` {
 		t.Errorf("headless launcher command %q", got)
 	}
 }

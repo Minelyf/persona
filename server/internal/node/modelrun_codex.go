@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
@@ -40,29 +41,29 @@ func (n *Node) codexResolvePorts(ctx context.Context) modelpool.CodexResolvePort
 func (n *Node) codexRunDeps() modelpool.CodexRunDeps {
 	return modelpool.NewCodexRunDeps(
 		n.dir,
-		modelpool.NewCodexExecDeps(codexstart.StartProgram, agentExecutableOnDisk, killGroupOnCancel),
+		modelpool.NewCodexExecDeps(codexstart.StartProgram, func(name string) string { return agentPrograms.OnDisk(name) }, killGroupOnCancel),
 		n.modelRunCodexCommand,
-		checkOutput,
-		func(s string) string { return textfmt.ClipText(redactCheck(s), 400) },
+		launchers.CheckOutput,
+		func(s string) string { return textfmt.ClipText(launchers.RedactCheck(s), 400) },
 	)
 }
 
 // modelRunCodexCommand returns the command and whether it came from a managed launcher.
 func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args []string, dir string, input *os.File) (*exec.Cmd, bool, error) {
 	if provider, ok := n.managed.Launcher(launcher); ok && provider.AgentType() == "codex" {
-		provider, err := n.readyManagedLauncher(ctx, launcher)
+		provider, err := n.managed.Ready(ctx, launcher, n)
 		if err != nil {
 			return nil, false, err
 		}
-		bin, err := agentExecutable("codex")
+		bin, err := agentPrograms.Lookup("codex", localShell, bundledCodexCLI)
 		if err != nil {
 			return nil, false, err
 		}
 		if codexReadonlyConflict(provider.Args) {
 			return nil, false, errors.New("model.run: cannot isolate Codex launcher")
 		}
-		managed := managedEnv(provider)
-		env := append(withoutEnv(os.Environ(), envNames(managed)), managed...)
+		managed := launchers.ManagedEnv(provider)
+		env := append(modelswitch.WithoutEnv(os.Environ(), launchers.EnvNames(managed)), managed...)
 		respArgs := provider.Args
 		if runtime.GOOS == "windows" {
 			if !codexwrapper.IsWindowsNativeCodexBin(bin) {
@@ -75,13 +76,13 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 			if err != nil {
 				return nil, false, err
 			}
-			env = append(withoutEnv(envList(envMap), envNames(managed)), managed...)
+			env = append(modelswitch.WithoutEnv(modelswitch.EnvList(envMap), launchers.EnvNames(managed)), managed...)
 			if provider.Model != "" {
 				launchArgs = agentexec.WithoutModelArgs(launchArgs)
 			}
 			respArgs = append(append([]string(nil), launchArgs...), provider.Args...)
 		}
-		argv := managedLaunchArgv("codex", args, respArgs, provider.CodexProvider, provider.Model, managed, "")
+		argv := launchers.ManagedLaunchArgv("codex", args, respArgs, provider.CodexProvider, provider.Model, managed, "")
 		argv[0] = bin
 		cmd, err := n.resolvedCodexCommand(ctx, bin, argv, secgate.WithOpGuardEnv(env, n.dir), dir, input)
 		return cmd, true, err
@@ -131,7 +132,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 			bin = launch.Program
 		}
 		if bin == "" {
-			bin = agentExecutableOnDisk("codex")
+			bin = agentPrograms.OnDisk("codex")
 		}
 		if !codexwrapper.IsWindowsNativeCodexBin(bin) {
 			return nil, false, errors.New("model.run: cannot isolate Codex launcher")
@@ -144,7 +145,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		}
 	}
 	argv := append([]string{bin}, launchArgs...)
-	cmd, err := n.resolvedCodexCommand(ctx, bin, append(argv, args...), envList(env), dir, input)
+	cmd, err := n.resolvedCodexCommand(ctx, bin, append(argv, args...), modelswitch.EnvList(env), dir, input)
 	return cmd, false, err
 }
 
@@ -162,8 +163,8 @@ func (n *Node) resolveAuditedCodexRun(launch mprobe.Probe, bin, dir string) (str
 		if codexdiscovery.IsCLIExecutable(launch.File) {
 			bin, launch.Agent = launch.File, "codex"
 		} else {
-			sp, err := scriptProbeIn(launch.File, n.home, nil)
-			if err != nil || sp.Agent != "codex" || sp.EnvUnknown || codexOnRemote(sp.Args) || codexScriptHasRemote(launch.File, n.home) || codexReadonlyConflict(sp.Args) {
+			sp, err := launchers.ScriptProbeIn(launch.File, n.home, nil)
+			if err != nil || sp.Agent != "codex" || sp.EnvUnknown || codexOnRemote(sp.Args) || launchers.CodexScriptHasRemote(launch.File, n.home) || codexReadonlyConflict(sp.Args) {
 				return "", nil, nil, refuse
 			}
 			sp.Shell = launch.Shell
@@ -202,7 +203,7 @@ func (n *Node) resolveAuditedCodexRun(launch mprobe.Probe, bin, dir string) (str
 
 func (n *Node) codexRunProbe(ctx context.Context, launcher string) (mprobe.Probe, error) {
 	if launcher != "codex" || runtime.GOOS == "windows" {
-		return n.launcherProbe(ctx, launcher)
+		return n.launcherConfig().Probe(ctx, launcher)
 	}
 	script := codexwrapper.CodexRunProbeFilePrelude(mprobe.LauncherProbeEnv, mprobe.LauncherProbeShellEnv, mprobe.LauncherProbeMarker) + `function __persona_run { codex "$@"; }
 if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then

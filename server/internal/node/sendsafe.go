@@ -260,7 +260,7 @@ func (n *Node) resumeLauncher(st record.View, id string, opts sendOpts) (string,
 	if l := n.inferLauncher(id); l != "" {
 		return l, ran
 	}
-	if l := n.profileLauncher(id); l != "" {
+	if l := n.launcherConfig().ProfileLauncher(claude.TranscriptProfile(n.claudeTranscript(id, true)), n.cachedLaunchers); l != "" {
 		return l, ran
 	}
 	if opts.Launcher != "" {

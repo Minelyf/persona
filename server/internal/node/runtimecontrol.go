@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -58,10 +59,6 @@ const (
 	maxLauncherDisplayName = 64
 )
 
-func cleanLauncherModels(in []proto.AgentModel) []proto.AgentModel {
-	return runtimeextras.CleanLauncherModels(in, maxLauncherModels, maxLauncherText, runtimeextras.ClipText, validModes)
-}
-
 // cleanLaunchers keeps unique runtime launchers with shell or runtime-id names, valid agents, clipped text and bounded
 // lists. Permission modes are Persona's once read (proto.PermissionModeSet).
 func cleanLaunchers(list []runtimeLauncher) []runtimeLauncher {
@@ -73,7 +70,7 @@ func cleanLaunchers(list []runtimeLauncher) []runtimeLauncher {
 			if !shellcmd.NameRe.MatchString(l.AssistantFor) { // a launcher's name, or none
 				l.AssistantFor = ""
 			}
-			l.Models = cleanLauncherModels(l.Models)
+			l.Models = runtimeextras.CleanLauncherModels(l.Models, maxLauncherModels, maxLauncherText, runtimeextras.ClipText, validModes)
 		})
 }
 
@@ -276,11 +273,11 @@ func (n *Node) startOnEngineRuntime(ctx context.Context, p runtimeStartParams) (
 			return nil, nil, refusal("launcher_missing", i18n.T(i18n.From(ctx), "hub-context_handoff.launcher_missing"), nil)
 		}
 		if sameKind(h) {
-			p.AgentType = n.agentKindOf(p.Launcher, p.AgentType)
+			p.AgentType = n.launcherConfig().AgentKind(p.Launcher, p.AgentType)
 		} else {
 			p.Shell = true
 			if h.id() == t3code.RuntimeID { // T3 Code's bridge picks its provider of that kind (t3codebridge_models.go)
-				p.AgentType = n.agentKindOf(p.Launcher, p.AgentType)
+				p.AgentType = n.launcherConfig().AgentKind(p.Launcher, p.AgentType)
 			}
 		}
 	}
@@ -443,7 +440,7 @@ func (n *Node) liveRuntimeModels(ctx context.Context, h *runtimeConn, name, requ
 		return proto.LauncherModels{}, err
 	}
 	// Apply the same bounds as runtime.launchers before exposing a native response.
-	out.Agent, out.Models = fallback.Agent, cleanLauncherModels(out.Models)
+	out.Agent, out.Models = fallback.Agent, runtimeextras.CleanLauncherModels(out.Models, maxLauncherModels, maxLauncherText, runtimeextras.ClipText, validModes)
 	out.SupportsStartModel = false // only the node's native omp start can advertise this.
 	if out.Models == nil {
 		out.Models = []proto.AgentModel{}
@@ -464,7 +461,7 @@ func (n *Node) runtimeLauncherCheck(ctx context.Context, h *runtimeConn, name, c
 	if !supported {
 		return proto.LauncherCheck{}, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, launcherCheckTimeout)
+	ctx, cancel := context.WithTimeout(ctx, launchers.CheckTimeout)
 	defer cancel()
 	start := time.Now()
 	var result proto.LauncherCheck

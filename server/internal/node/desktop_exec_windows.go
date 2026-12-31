@@ -27,7 +27,7 @@ var desktopClaudeCLI = func() (string, error) {
 			return path, nil
 		}
 	}
-	path, err = claudeExecutable()
+	path, err = agentPrograms.Lookup("claude", localShell, bundledCodexCLI)
 	if err != nil {
 		return "", err
 	}

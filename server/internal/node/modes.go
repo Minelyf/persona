@@ -20,6 +20,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -93,7 +94,7 @@ func (n *Node) claudeGatewayDefaultMode(ctx context.Context, launcher, cwd, conf
 		if !agentexec.IsClaudeAgentType(managed.AgentType()) {
 			return ""
 		}
-		args, configDir = managed.Args, cmp.Or(configDir, managedSettingsEnv(managed)["CLAUDE_CONFIG_DIR"])
+		args, configDir = managed.Args, cmp.Or(configDir, launchers.ManagedSettingsEnv(managed)["CLAUDE_CONFIG_DIR"])
 	} else {
 		if launcher != "" && !agentexec.IsClaudeAgentType(launcher) {
 			if agent := launcherAgentType(launcher); agent != "" && !agentexec.IsClaudeAgentType(agent) {
@@ -111,17 +112,17 @@ func (n *Node) claudeGatewayDefaultMode(ctx context.Context, launcher, cwd, conf
 	if configDir == "" && n.home != "" {
 		configDir = filepath.Join(n.home, ".claude")
 	}
-	own := settingsArg(args)
-	endpoint := managedBaseURL(managed)
+	own := launchers.SettingsArg(args)
+	endpoint := modelswitch.ManagedBaseURL(managed)
 	if !managedHere {
 		endpoint, _ = claudeEndpoint(probe, own, configDir, cwd, n.home)
 	}
-	anthropic := anthropicEndpoint(endpoint)
+	anthropic := modelswitch.AnthropicEndpoint(endpoint)
 	classifier, mode := "", ""
 	if !anthropic {
 		set := false
 		if managedHere {
-			for _, kv := range launcherEnvVars(managed.Env) {
+			for _, kv := range modelswitch.LauncherEnvVars(managed.Env) {
 				if kv[0] == modelpool.AutoModeServerEnv {
 					classifier, set = kv[1], true
 				}
@@ -976,13 +977,13 @@ func (n *Node) stoppedModel(ctx context.Context, launcher, model string) (string
 	if model == "" {
 		return "", nil
 	}
-	if _, err := modelswitch.ModelCommand(model); err != nil || isDefaultAlias(model) {
+	if _, err := modelswitch.ModelCommand(model); err != nil || modelswitch.IsDefaultAlias(model) {
 		return "", err
 	}
 	if launcher == "" {
 		return model, nil
 	}
-	resolved, err := n.resolveClaudeModelArg(ctx, launcher, model)
+	resolved, err := n.launcherConfig().ResolveClaudeModelArg(ctx, launcher, model)
 	if err != nil || resolved == "" {
 		return "", err
 	}

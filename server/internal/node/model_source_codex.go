@@ -26,7 +26,7 @@ func ModelSourceLaunch(args []string) error {
 	if len(args) == 0 || args[0] != "codex" {
 		return errors.New("model-source: expected codex arguments")
 	}
-	exe, err := agentExecutable("codex")
+	exe, err := agentPrograms.Lookup("codex", localShell, bundledCodexCLI)
 	if err != nil {
 		return err
 	}

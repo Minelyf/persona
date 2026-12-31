@@ -90,11 +90,7 @@ func (n *Node) agyCandidateDataRoots() []string {
 	for _, env := range mprobe.DefaultDiscovery.AgyEnvs() {
 		raw = append(raw, agyswarm.DataDirFromEnvMap(env))
 	}
-	for _, l := range n.managed.CatalogEntries() {
-		if l.AgentType() == agyAgent {
-			raw = append(raw, agyswarm.DataDirFromEnvSlice(managedEnv(l)))
-		}
-	}
+	raw = append(raw, n.launcherConfig().AgyCatalogDirs()...)
 	if profiles, err := loadAgyProfiles(n.home); err == nil {
 		for _, p := range profiles {
 			if p.Enabled {

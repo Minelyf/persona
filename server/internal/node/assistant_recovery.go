@@ -6,8 +6,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -199,7 +201,7 @@ func (n *Node) reserveRecovery(p *nodeassistant.Process, expected *nodeassistant
 
 // assistantRecoveryModels is launchers.models, replaced by deterministic tests without a CLI or model call.
 var assistantRecoveryModels = func(ctx context.Context, n *Node, launcher string) (proto.LauncherModels, error) {
-	return n.launcherModels(withLauncherPurpose(ctx, "assistant"), launcher, "", false)
+	return n.launcherModels(launchers.WithPurpose(ctx, "assistant"), launcher, "", false)
 }
 
 // assistantRecoveryGapGate is a test seam once recoveries are closed: as a hand-over goes on, and before a result takes the adoption lock (#33387 W5-5b).
@@ -261,7 +263,7 @@ func (n *Node) switchRecovery(ctx context.Context, p *nodeassistant.Process, att
 		n.logger.Printf("assistant %s: list fallback models: %v", id[:8], err)
 		return false
 	}
-	list = assistantrecovery.ResolveListModels(list, func(model string) string { return n.claudeModelArg(launcher, model) })
+	list = assistantrecovery.ResolveListModels(list, func(model string) string { return n.launcherConfig().ClaudeModelArg(launcher, model) })
 	fit := n.assistantFallbackFit(ctx, id, launcher, list, attempt)
 	moved, ok := attempt.Switch(&n.processes, list, fit)
 	if !ok {
@@ -358,26 +360,24 @@ func (n *Node) sanitizePersistedModel(ctx context.Context, id, launcher string, 
 // lookups.
 func (n *Node) persistedModelAvailableOnLauncher(ctx context.Context, launcher, model string, requireKnown bool) bool {
 	return assistantrecovery.PersistedModelAvailable(ctx, launcher, model, requireKnown,
-		n.managed.Launcher, n.resolveClaudeModelArg, n.cachedLauncherModels, func(l proto.ManagedLauncher) map[string]bool {
-			return assistantrecovery.ManagedConfiguredModels(l, providerEnv)
+		n.managed.Launcher, n.launcherConfig().ResolveClaudeModelArg, n.cachedLauncherModels, func(l proto.ManagedLauncher) map[string]bool {
+			return assistantrecovery.ManagedConfiguredModels(l, modelswitch.ProviderEnv)
 		})
 }
 
 func (n *Node) cachedLauncherModels(name, agent string) (proto.LauncherModels, bool) {
-	fp := n.catalogFingerprint(name)
+	fp := n.launcherConfig().CatalogFingerprint(name)
 	candidates := []string{agent}
 	if agent == "" {
 		candidates = []string{"claude", "codex"}
 	}
-	launcherModelsCache.Lock()
-	defer launcherModelsCache.Unlock()
 	for _, a := range candidates {
 		if a == "" {
 			continue
 		}
 		key := n.home + "\x00" + name + "\x00" + a + "\x00" + fp
-		if at, ok := launcherModelsCache.at[key]; ok && time.Since(at) < launcherModelsStale {
-			return launcherModelsCache.got[key], true
+		if models, at, ok := launchers.CachedModels(key); ok && time.Since(at) < launchers.ModelsStale {
+			return models, true
 		}
 	}
 	return proto.LauncherModels{}, false
@@ -393,16 +393,16 @@ func (d w122RecoveryDeps) W122Logf(format string, args ...any) {
 }
 
 func (d w122RecoveryDeps) W122ModelUnavailable(launcher, model string) bool {
-	return d.n.processes.Unavailable(launcher, model, oneMillionSuffix)
+	return d.n.processes.Unavailable(launcher, model, modelswitch.OneMillionSuffix)
 }
 func (d w122RecoveryDeps) W122ClaudeArg(launcher, model string) string {
-	return d.n.claudeModelArg(launcher, model)
+	return d.n.launcherConfig().ClaudeModelArg(launcher, model)
 }
 func (d w122RecoveryDeps) W122AssistantAgent(ctx context.Context, launcher string) (string, error) {
 	return d.n.assistantAgent(ctx, launcher)
 }
 func (d w122RecoveryDeps) W122ResolveClaudeArg(ctx context.Context, launcher, model string) (string, error) {
-	return d.n.resolveClaudeModelArg(ctx, launcher, model)
+	return d.n.launcherConfig().ResolveClaudeModelArg(ctx, launcher, model)
 }
 func (d w122RecoveryDeps) W122PersistedAvailable(ctx context.Context, launcher, model string, requireKnown bool) bool {
 	return d.n.persistedModelAvailableOnLauncher(ctx, launcher, model, requireKnown)

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -142,7 +143,7 @@ func (n *Node) codexTerminalSettingsOf(id string, t codexTerminal, m quickMeta) 
 			}
 		}
 	}
-	settings.model = cmp.Or(st.Model(), modelArg(argv), launcherModel)
+	settings.model = cmp.Or(st.Model(), modelswitch.ModelArg(argv), launcherModel)
 	settings.effort = cmp.Or(settings.effort, st.ModelEffort())
 	if t.home == "" {
 		return settings

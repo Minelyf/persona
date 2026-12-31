@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -190,8 +191,8 @@ func TestRunCodexInAShellPaneKeepsItWhenTheStartFails(t *testing.T) {
 
 // Codex launchers say the node starts them in a pane the user picked; Claude Code's need no word for it.
 func TestCodexLaunchersRunHere(t *testing.T) {
-	list, _, _, _ := mergeLaunchers(launcherBegin + "\x1d\x1d/usr/local/bin/codex\n" + launcherEnd) // plain codex on the PATH
-	aliases, _ := parseCodexAliases("cx\x1fcodex\x1f-m\x1fgpt-6\x1f")                               // a ~/.zshrc alias running codex
+	list, _, _, _ := localShell.Merge(launchers.ListBegin + "\x1d\x1d/usr/local/bin/codex\n" + launchers.ListEnd) // plain codex on the PATH
+	aliases, _ := launchers.ParseCodexAliases("cx\x1fcodex\x1f-m\x1fgpt-6\x1f")                                   // a ~/.zshrc alias running codex
 	list = append(list, aliases...)
 	var codex int
 	for _, l := range list {

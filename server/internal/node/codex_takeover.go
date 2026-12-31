@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codextakeover"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -654,7 +655,7 @@ func (n *Node) sharedTakeoverCodex(ctx context.Context, src codexSource) ([]stri
 		defer cancel()
 		cmd := exec.CommandContext(start, "codex", "app-server", "daemon", "start")
 		cmd.Dir = dir
-		cmd.Env = append(withoutEnv(os.Environ(), []string{"CODEX_HOME"}), "CODEX_HOME="+src.home)
+		cmd.Env = append(modelswitch.WithoutEnv(os.Environ(), []string{"CODEX_HOME"}), "CODEX_HOME="+src.home)
 		// Output may contain local account/configuration details; it must not reach the API.
 		if err := cmd.Run(); err != nil {
 			return nil, takeoverRefusal("shared_unavailable")

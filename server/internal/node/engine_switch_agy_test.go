@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
@@ -287,7 +288,7 @@ func TestEngineSwitchToRemoteAgyDoesNotResumeLocalConversation(t *testing.T) {
 	recordtest.Put(n.state, parkedID, recordtest.Row{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
 	n.state.TransferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
 
-	mustNoErr(t, pick(t, n, map[string]any{"launcher": agyRemoteCLILauncher, "model": "gemini-4-neon-high"}))
+	mustNoErr(t, pick(t, n, map[string]any{"launcher": launchers.AgyRemoteCLILauncher, "model": "gemini-4-neon-high"}))
 	quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
 	cmds := agyComesUp(t, f, cwd, "", true)
 	agyTakesIt(f, cwd, "")

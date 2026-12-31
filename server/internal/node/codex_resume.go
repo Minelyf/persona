@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexresume"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -168,11 +169,11 @@ func (n *Node) codexOpenNow(path string, cliOnly bool) (open, complete bool) {
 }
 
 func codexWrapperProbeFn(path, home string) (string, string, map[string]string, []string, bool, bool, bool) {
-	sp, err := scriptProbeIn(path, home, nil)
+	sp, err := launchers.ScriptProbeIn(path, home, nil)
 	if err != nil {
 		return "", "", nil, nil, false, false, false
 	}
-	return sp.Agent, sp.Program, sp.Env, sp.Args, sp.EnvUnknown, codexOnRemote(sp.Args) || codexScriptHasRemote(path, home), true
+	return sp.Agent, sp.Program, sp.Env, sp.Args, sp.EnvUnknown, codexOnRemote(sp.Args) || launchers.CodexScriptHasRemote(path, home), true
 }
 
 func (n *Node) codexCanonicalBin() string {
@@ -214,7 +215,7 @@ func (n *Node) codexCanonicalResumeTarget() (unsafe bool, nativeBin string) {
 // codexResumeSafeArgv rewrites bare "codex" in argv to a verified native Codex binary when
 // canonical PATH codex is an unsafe wrapper, preserving leading assignments and trailing args.
 func (n *Node) codexResumeSafeArgv(argv []string) ([]string, error) {
-	return codexwrapper.CodexResumeSafeArgv(argv, n.codexCanonicalResumeTarget, scriptShown(n.codexCanonicalBin(), n.home))
+	return codexwrapper.CodexResumeSafeArgv(argv, n.codexCanonicalResumeTarget, codexwrapper.ScriptShown(n.codexCanonicalBin(), n.home))
 }
 
 // codexResumeLauncher is the launcher a thread started outside Persona is resumed with: the caller's when it runs
@@ -246,8 +247,8 @@ func (n *Node) codexResumeLauncher(ctx context.Context, launcher string) string 
 			}
 		}
 		if path != "" && path != n.bin && !codexdiscovery.IsCLIExecutable(path) {
-			p, err := scriptProbeIn(path, n.home, nil)
-			if err != nil || p.Agent != "codex" || p.EnvUnknown || p.Env["CODEX_HOME"] != "" || codexOnRemote(p.Args) || codexScriptHasRemote(path, n.home) ||
+			p, err := launchers.ScriptProbeIn(path, n.home, nil)
+			if err != nil || p.Agent != "codex" || p.EnvUnknown || p.Env["CODEX_HOME"] != "" || codexOnRemote(p.Args) || launchers.CodexScriptHasRemote(path, n.home) ||
 				!codexwrapper.CodexWrapperChainSafeForDefaultHome(path, p.Program, n.codexLookupPATH(), n.home, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn) {
 				return fallback()
 			}
@@ -315,7 +316,7 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 		}
 		st.launcher = n.codexResumeLauncher(ctx, launcher)
 		if st.launcher == "" {
-			return codexwrapper.CodexWrapperError(codexResumeRefused, codexwrapper.CodexWrapperResume, scriptShown(n.codexCanonicalBin(), n.home), "")
+			return codexwrapper.CodexWrapperError(codexResumeRefused, codexwrapper.CodexWrapperResume, codexwrapper.ScriptShown(n.codexCanonicalBin(), n.home), "")
 		}
 		st.cwd = metaOf(src.home, path).cwd
 	}

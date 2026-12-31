@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,15 +31,9 @@ func TestNormalizeSessionRowModel(t *testing.T) {
 			"gw": {Name: "gw", Model: carbonModel, OpusModel: "opus-5", Models: []proto.ProviderModel{{ID: carbonModel}}},
 		})
 		key := n.home + "\x00gw\x00claude\x00fp"
-		launcherModelsCache.Lock()
-		launcherModelsCache.at[key], launcherModelsCache.got[key] = time.Now(), proto.LauncherModels{Models: []proto.AgentModel{{ID: carbonModel}}}
-		launcherModelsCache.Unlock()
-		t.Cleanup(func() {
-			launcherModelsCache.Lock()
-			delete(launcherModelsCache.at, key)
-			delete(launcherModelsCache.got, key)
-			launcherModelsCache.Unlock()
-		})
+		observedAt := time.Now()
+		launchers.StoreModels(key, observedAt, proto.LauncherModels{Models: []proto.AgentModel{{ID: carbonModel}}})
+		t.Cleanup(func() { launchers.DiscardModels(key, observedAt) })
 
 		for _, echoed := range []string{
 			"passthrough/route-gemini-4-carbon/" + carbonModel,

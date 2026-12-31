@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -53,11 +54,11 @@ func TestMatchLauncher(t *testing.T) {
 		{"unknown endpoint", "https://none.example.com", "model-a", ""},
 		{"default endpoint", "", "model-a", ""},
 	} {
-		if got := matchLauncher(list, c.url, c.model); got != c.want {
+		if got := launchers.MatchLauncher(list, c.url, c.model); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
-	if got := matchLauncher(nil, "https://gw.example.com", "model-a"); got != "" {
+	if got := launchers.MatchLauncher(nil, "https://gw.example.com", "model-a"); got != "" {
 		t.Errorf("no launcher list yet: got %q", got)
 	}
 }
@@ -77,7 +78,7 @@ func TestInferLauncherByConfigDir(t *testing.T) {
 			body := "#!/bin/sh\nexport CLAUDE_CONFIG_DIR=" + wrapper.setting + "\nexec claude \"$@\"\n"
 			writeScript(t, filepath.Join(bin, wrapper.name), body, 0o755)
 		}
-		list, _, _ := scanPath(bin, nil).result(nil)
+		list, _, _ := launchers.ScanPath(bin, nil)
 		dirs := make(map[string]string, len(list))
 		for _, l := range list {
 			dirs[l.Name] = l.ConfigDir
@@ -114,7 +115,7 @@ func TestInferLauncherByConfigDir(t *testing.T) {
 			{"no dir", "", "", list},
 			{"shared dir", work, "", twins},
 		} {
-			if got := matchLauncher(tc.list, "", "", tc.dir); got != tc.want {
+			if got := launchers.MatchLauncher(tc.list, "", "", tc.dir); got != tc.want {
 				t.Errorf("%s: launcher = %q, want %q", tc.name, got, tc.want)
 			}
 		}
@@ -137,7 +138,7 @@ func TestInferLauncherByConfigDir(t *testing.T) {
 			{"unique dir with unknown model", "", dirC, "gw-c"},
 			{"model tie with no dir", "model-a", "", ""},
 		} {
-			if got := matchLauncher(list, gateway, tc.model, tc.dir); got != tc.want {
+			if got := launchers.MatchLauncher(list, gateway, tc.model, tc.dir); got != tc.want {
 				t.Errorf("%s: launcher = %q, want %q", tc.name, got, tc.want)
 			}
 		}
@@ -255,7 +256,7 @@ func TestSettingsWrittenToEveryDir(t *testing.T) {
 		}
 	}
 	// The page shows the directory the running claudes use.
-	if p := n.claudeSettingsPath(); p != filepath.Join(profile, "settings.json") {
+	if p := claude.ResolveSettingsFile(n.claudeDirsOwner().PrimaryDir()); p != filepath.Join(profile, "settings.json") {
 		real, _ := filepath.EvalSymlinks(filepath.Join(profile, "settings.json"))
 		if p != real {
 			t.Fatalf("settings shown from %q", p)

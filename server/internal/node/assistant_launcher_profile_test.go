@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -191,16 +192,16 @@ func TestCrossManagedProfileEnvSkipsAPIKeyApproval(t *testing.T) {
 	otherProfile := filepath.Join(nodeDir, "profiles", "gw-a")
 	ownProfile := filepath.Join(nodeDir, "profiles", "gw-b")
 	externalProfile := t.TempDir()
-	if !crossManagedProfileEnv([]string{"CLAUDE_CONFIG_DIR=" + otherProfile}, "gw-b", nodeDir) {
+	if !launchers.CrossManagedProfileEnv([]string{"CLAUDE_CONFIG_DIR=" + otherProfile}, "gw-b", nodeDir) {
 		t.Fatal("other managed launcher profile must be detected as cross-profile")
 	}
-	if crossManagedProfileEnv([]string{"CLAUDE_CONFIG_DIR=" + ownProfile}, "gw-b", nodeDir) {
+	if launchers.CrossManagedProfileEnv([]string{"CLAUDE_CONFIG_DIR=" + ownProfile}, "gw-b", nodeDir) {
 		t.Fatal("own managed profile must not be flagged as cross-profile")
 	}
-	if crossManagedProfileEnv([]string{"CLAUDE_CONFIG_DIR=" + externalProfile}, "gw-b", nodeDir) {
+	if launchers.CrossManagedProfileEnv([]string{"CLAUDE_CONFIG_DIR=" + externalProfile}, "gw-b", nodeDir) {
 		t.Fatal("non-Persona config dir must not be flagged as cross-profile")
 	}
-	if crossManagedProfileEnv(nil, "gw-b", nodeDir) {
+	if launchers.CrossManagedProfileEnv(nil, "gw-b", nodeDir) {
 		t.Fatal("unset CLAUDE_CONFIG_DIR must not be flagged as cross-profile")
 	}
 }

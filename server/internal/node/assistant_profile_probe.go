@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
@@ -36,12 +38,12 @@ func (n *Node) takeProbeValue(ctx context.Context, launcher string, args []strin
 	if launcher == "" {
 		p, err = mprobe.ShellEnvProbe(ctx, runLoginShellOutput)
 	} else {
-		p, err = n.launcherProbe(ctx, launcher, args...)
+		p, err = n.launcherConfig().Probe(ctx, launcher, args...)
 	}
 	if err != nil {
 		return p, false, err
 	}
-	accept := p.File == "" || (p.FileFP != "" && scriptProbeFingerprint(p.File, n.home) == p.FileFP)
+	accept := p.File == "" || (p.FileFP != "" && launchers.ScriptProbeFingerprint(p.File, n.home) == p.FileFP)
 	return p, accept, nil
 }
 
@@ -74,11 +76,11 @@ func (n *Node) profileProbe(ctx context.Context, name string) (mprobe.Probe, err
 	if name == "" {
 		return n.keptProbe(ctx, "")
 	}
-	if err := n.readyLocalLauncher(ctx, name); err != nil {
+	if err := n.managed.ReadyLocal(ctx, name, n); err != nil {
 		return mprobe.Probe{}, err
 	}
 	if l, managed := n.managed.Launcher(name); managed {
-		return mprobe.Probe{Env: providerEnv(l, "", "", true)}, nil
+		return mprobe.Probe{Env: modelswitch.ProviderEnv(l, "", "", true)}, nil
 	}
 	p, err := n.keptProbe(ctx, name)
 	if err != nil {
@@ -97,7 +99,7 @@ func (n *Node) profileSession(ctx context.Context, id string, resume bool) (node
 	if n.state != nil {
 		st, _ := n.state.Get(id)
 		if resume {
-			if err := n.readyLocalLauncher(ctx, st.Launcher()); err != nil {
+			if err := n.managed.ReadyLocal(ctx, st.Launcher(), n); err != nil {
 				return nodeassistant.ProfileSession{}, err
 			}
 			st, _ = n.state.Get(id)
@@ -138,6 +140,6 @@ func shellStamp(home, launcher string) (stamp string, settled bool) {
 	var extraScripts []string
 	extraScripts = mprobe.DefaultDiscovery.StampScriptPaths(launcher)
 	return nodeassistant.ShellStamp(home, launcher, extraScripts, func(p string) string {
-		return scriptProbeFingerprint(p, home)
+		return launchers.ScriptProbeFingerprint(p, home)
 	})
 }

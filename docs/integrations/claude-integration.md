@@ -40,7 +40,7 @@ Node's `session.start`:
    This marker exists only in node memory; after node restart, herdr state is shown.
    The first message was not made a `claude` argument: launchers may be zsh functions / aliases / `personad launch`, with inconsistent argument forwarding. Variable-length options such as `--allowedTools` can swallow later positional arguments, and long messages would enter the shell command line. Transcript verification works for every launcher.
 
-For Persona-started sessions, node state records the launcher. Manually started Claude sessions using launcher functions have no such record; inference uses `matchLauncher` in `server/internal/node/launchers.go`. Every 30 seconds, node scans running Claude processes' environment variables (also `CLAUDE_CONFIG_DIR` in the same scan, see `claudedirs.go`; only processes owned by node's user; Linux shares one `/proc` traversal with Codex discovery, see `userprocs.go`), records `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL`, and maps to sessions through `sessions/<pid>.json`. Match the launcher list (`_claude_launchers` functions and aliases calling claude):
+For Persona-started sessions, node state records the launcher. Manually started Claude sessions using launcher functions have no such record; inference uses `matchLauncher` in `server/internal/node/machineops/launchers/launchers.go`. Every 30 seconds, node scans running Claude processes' environment variables (also `CLAUDE_CONFIG_DIR` in the same scan, see `claudedirs.go`; only processes owned by node's user; Linux shares one `/proc` traversal with Codex discovery, see `userprocs.go`), records `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL`, and maps to sessions through `sessions/<pid>.json`. Match the launcher list (`_claude_launchers` functions and aliases calling claude):
 if exactly one launcher matches both base URL and model, use it; otherwise, if exactly one launcher has that base URL (runtime-selected model, displayed as `(claude-choose)`), use it too.
 Leave other cases blank (multiple launchers share a base URL with no model match, or no base URL), without guessing between candidates. Listing sessions does not wait for the launcher list, which requires a login shell: use cache, refresh expired cache in background. The first list after node startup may therefore lack inferred launchers.
 
@@ -107,7 +107,7 @@ A mode picked when starting an Agent, and the assistant's default permission mod
 
 A Persona-managed provider names its models through `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_` /
 `_HAIKU_` / `_FABLE_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` (`providerEnv` in
-`node/launcherenv.go`). A model Claude Code does not know itself (a gateway's own ID) gets the 1M context window only
+`node/machineops/launchers/launcherenv.go`). A model Claude Code does not know itself (a gateway's own ID) gets the 1M context window only
 when its name ends in `[1m]`, in each of these variables alike: Claude Code strips the marker before calling the
 gateway, adds the `context-1m-2025-08-07` beta, and counts the window as 1,000,000 (the result's
 `modelUsage[…].contextWindow`); without the marker the same model counts 200,000 (Claude's current IDs, such as
@@ -306,7 +306,7 @@ So `providerEnv` sets `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` by default for an
 Base URL (`managedBaseURL`) is not Anthropic's own API (`proto.AnthropicAPI`), regardless of whether its declared model
 list is empty, partial, or includes all of Claude Code's fallback IDs. A refused turn then stops immediately instead of
 silently replaying the declined prompt against another model through the gateway. The three observed IDs remain pinned
-in one constant (`refusalFallbackModels` in `node/launcherenv.go`) with the version they were seen in; a later Claude
+in one constant (`refusalFallbackModels` in `node/machineops/launchers/launcherenv.go`) with the version they were seen in; a later Claude
 Code that falls back elsewhere is a one-line change there.
 
 The value goes wherever the provider's other variables go, in the process environment and the settings env alike:
@@ -1684,7 +1684,7 @@ default, and the options below are still open for those:
 Variable injection when disabled:
 
 - Herdr pane: prepend `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1 ` to pane run command and herdr `resume_argv` (`claudeCommandLine` in `node/herdrresume.go`). Most launchers are shell functions; env cannot run functions. Assignment + function forwards the variable to launched Claude in zsh / bash; fish differs, as in report-only hooks above. Verify each.
-- Managed launchers: `managedEnv` in `node/managed.go`, like `CLAUDE_CODE_DISABLE_ARTIFACT`; personad launch carries it. Done for gateway-shaped providers not on Anthropic's own API whose model list lacks a fallback model, in both the environment and the settings env ([Refusal fallback behind a gateway](#refusal-fallback-behind-a-gateway-7319)).
+- Managed launchers: `managedEnv` in `node/machineops/launchers/managed.go`, like `CLAUDE_CODE_DISABLE_ARTIFACT`; personad launch carries it. Done for gateway-shaped providers not on Anthropic's own API whose model list lacks a fallback model, in both the environment and the settings env ([Refusal fallback behind a gateway](#refusal-fallback-behind-a-gateway-7319)).
 - Headless assistant: `cmd.Env` in node/assistant_start.go.
 - User-started computer sessions are untouched, display only. Setting changes affect only subsequently started / resumed processes; explain in UI.
 

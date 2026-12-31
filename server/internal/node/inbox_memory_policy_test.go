@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -51,7 +52,7 @@ func TestInboxClaudeDisablesAutoMemoryAndOrdinaryKeepsIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		settings, err := readLauncherSettings(path, n.cwd, n.home)
+		settings, err := launchers.ReadSettings(path, n.cwd, n.home)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +168,7 @@ printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$CLI_FAKE_DIR/last-disable-
 	if envVal := f.file("last-disable-auto-mem"); envVal != "1" {
 		t.Errorf("OriginInbox Claude process env CLAUDE_CODE_DISABLE_AUTO_MEMORY = %q, want \"1\"", envVal)
 	}
-	inboxSettings, err := readLauncherSettings(extractSettingsPath(t, f.file("last-argv")), cwd, f.n.home)
+	inboxSettings, err := launchers.ReadSettings(extractSettingsPath(t, f.file("last-argv")), cwd, f.n.home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$CLI_FAKE_DIR/last-disable-
 	if ordEnvVal := f.file("last-disable-auto-mem"); ordEnvVal == "1" {
 		t.Errorf("ordinary Claude process unexpectedly got CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	}
-	ordSettings, err := readLauncherSettings(extractSettingsPath(t, f.file("last-argv")), cwd, f.n.home)
+	ordSettings, err := launchers.ReadSettings(extractSettingsPath(t, f.file("last-argv")), cwd, f.n.home)
 	if err != nil {
 		t.Fatal(err)
 	}

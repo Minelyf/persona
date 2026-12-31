@@ -63,7 +63,7 @@ func (n *Node) claudeCommandLine(spec claudeLaunch, args string, q func(string) 
 	case spec.ConfigDir != "":
 		launcher = n.profiles().LauncherCommand(spec.Launcher, spec.ConfigDir, q)
 	default:
-		launcher = n.launcherCommandQ(spec.Launcher, q)
+		launcher = n.launcherConfig().LauncherCommandQ(spec.Launcher, q)
 	}
 	skills, readonlyHooks := "", ""
 	if spec.Plugins && !spec.Visitor {
@@ -143,11 +143,11 @@ func herdrCodexRestore(args []string) (codexStartFile, error) {
 	argv, token, err := readonlyreport.RestoreCodexArgs(args, func(name string) ([]string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		out, err := scanLaunchers(ctx, append(codexPaneEnv(&herdrHost{}), codexStartMarker)...)
+		out, err := localShell.Scan(ctx, append(codexPaneEnv(&herdrHost{}), codexStartMarker)...)
 		if err != nil {
 			return nil, err
 		}
-		_, launchers, _, _ := mergeLaunchers(string(out))
+		_, launchers, _, _ := localShell.Merge(string(out))
 		words := codexstart.RestoredLauncher(name, launchers)
 		if words == nil {
 			return nil, fmt.Errorf("%s Codex launcher %q not found", codexStartError, name)
@@ -183,7 +183,7 @@ func (n *Node) agentResumeArgv(spec agentLaunch, id string) (argv []string, ok b
 			return nil, false
 		}
 		return n.resumeArgv("", func(q func(string) string) string {
-			return n.launcherCommandQ(spec.Launcher, q) + " --resume " + q(file)
+			return n.launcherConfig().LauncherCommandQ(spec.Launcher, q) + " --resume " + q(file)
 		})
 	}
 	if !validID(id) && !runtimeIDRe.MatchString(id) {
@@ -198,7 +198,7 @@ func (n *Node) agentResumeArgv(spec agentLaunch, id string) (argv []string, ok b
 		if _, program, ok := workAgent(spec.Agent); ok {
 			command = n.workAgentRestore(spec, restore, program, id, q)
 		} else {
-			command = n.launcherCommandQ(spec.Launcher, q) + codexTaskFlags(spec.TaskInstructions, q) + " resume " + id
+			command = n.launcherConfig().LauncherCommandQ(spec.Launcher, q) + codexTaskFlags(spec.TaskInstructions, q) + " resume " + id
 		}
 		return withHerdrAgent(resumeHerdrAgent(spec.Agent), command)
 	})
@@ -208,7 +208,7 @@ func (n *Node) agentResumeArgv(spec agentLaunch, id string) (argv []string, ok b
 func (n *Node) workAgentRestore(spec agentLaunch, restore herdr.Restore, program, id string, q func(string) string) string {
 	launcher, model, effort, resumeID := spec.Launcher, spec.Model, spec.Effort, id
 	if restore.ByConversation() {
-		launcher, resumeID = n.agyPaneLauncherQ(launcher, q), spec.AgyConversation
+		launcher, resumeID = n.launcherConfig().AgyPaneCommand(launcher, q), spec.AgyConversation
 		model, _ = n.agyRuntimeModelEffort(spec.Launcher, model, effort)
 		if proto.IsOrchestratorModelID(model) { // orchestrator model ids run without an explicit effort
 			effort = ""
@@ -486,7 +486,7 @@ func (n *Node) resolveClaudeResume(ctx context.Context, u herdr.Unreported, spec
 	if !st.SkipLiveReplies {
 		spec.Display = n.liveRepliesPlugin(spec.Hooks)
 	}
-	spec.Model, spec.Plugins = n.claudeModelArg(st.Launcher, st.Model), n.claudeLoadsPlugins(ctx) && !st.Visitor
+	spec.Model, spec.Plugins = n.launcherConfig().ClaudeModelArg(st.Launcher, st.Model), n.claudeLoadsPlugins(ctx) && !st.Visitor
 	if spec.Visitor {
 		spec.Mode, spec.PlanThen, spec.MCPPolicy = proto.ModeDefault, "", mcpcatalog.VisitorPolicy()
 		if spec.Settings, err = n.isolatedSettingsFile(spec.ID, st.Cwd, spec.ConfigDir, spec.Settings, spec.Hooks == "", true); err != nil {

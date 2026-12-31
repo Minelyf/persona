@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -43,7 +44,7 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 	if err != nil {
 		return nil, errors.New("model.run: bad params") // the decoder's error is not repeated: it may quote them
 	}
-	if !validNodeLauncherName(p.Launcher) && n.runtimeOf(p.Launcher) == nil {
+	if !launchers.ValidName(p.Launcher) && n.runtimeOf(p.Launcher) == nil {
 		return nil, fmt.Errorf("model.run: invalid launcher %q", p.Launcher)
 	}
 	if err := n.runnableLauncher(ctx, p.Launcher, p.Configured); err != nil {
@@ -68,7 +69,7 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 	// Resolve the read-only agent decision through the unified Rules engine at
 	// the model-invocation purpose; the resulting family drives the strict
 	// closed-set parse and the registered headless invoker.
-	plan, err := n.resolveLauncherPlan(ctx, proto.Launcher{Name: p.Launcher}, agentexec.ModelInvocation)
+	plan, err := n.launcherResolver(p.Launcher).Plan(ctx, proto.Launcher{Name: p.Launcher}, agentexec.ModelInvocation)
 	if err != nil {
 		return nil, fmt.Errorf("model.run: %s: %w", p.Launcher, err)
 	}

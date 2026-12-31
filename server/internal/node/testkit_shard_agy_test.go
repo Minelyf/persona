@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -307,7 +308,7 @@ func dialAgyCompanionForStoppedTest(t *testing.T, n *Node, convRow string, updat
 }
 
 func builtinAgyRemoteRow() proto.Launcher {
-	return proto.Launcher{Name: agyRemoteCLILauncher, Agent: agyAgent, Source: "zshrc", DisplayName: agyRemoteCLIDisplayName, RemoteAgent: true}
+	return proto.Launcher{Name: launchers.AgyRemoteCLILauncher, Agent: agyAgent, Source: "zshrc", DisplayName: launchers.AgyRemoteCLIDisplayName, RemoteAgent: true}
 }
 
 // agyNoticeScreen is agy's input box under its start notice, which swallows typed input until Esc (#11437).

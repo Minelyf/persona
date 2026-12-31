@@ -11,6 +11,8 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/machineops/launchers"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // openai/codex#65357 and #67348 freeze explicit -c keys, including fields inside
@@ -35,7 +37,7 @@ func TestCodexLegacyOverrides(t *testing.T) {
 			hooks.PreToolUse.matcher hooks.PreToolUse.hooks.type hooks.PreToolUse.hooks.command
 			hooks.PreToolUse.hooks.onFailure hooks.PreToolUse.hooks.timeout`},
 		{"reports", readonlyReportArgs(n.bin), reportsWant},
-		{"managed", launchArgv("codex", nil, nil, "", "", managed, "https://models.example/v1/models"), `
+		{"managed", launchers.ManagedLaunchArgv("codex", nil, nil, proto.CodexProviderOptions{}, "", managed, "https://models.example/v1/models"), `
 			model_provider model_providers.persona-launcher.name model_providers.persona-launcher.base_url
 			model_providers.persona-launcher.wire_api model_providers.persona-launcher.env_key
 			model_providers.persona-launcher.model_catalog_url model_providers.persona-launcher.env_http_headers`},

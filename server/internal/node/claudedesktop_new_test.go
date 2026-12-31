@@ -213,7 +213,7 @@ func TestTheDesktopLauncherIsOfferedWhereTheAppKeepsSessions(t *testing.T) {
 	if err != nil || models.Agent != "claude" || len(models.Models) != 0 || models.Locked != "" {
 		t.Fatalf("models %+v, %v", models, err)
 	}
-	if c := n.launcherCheck(context.Background(), "claude-desktop"); c.Error != desktop.DesktopCheckMsg {
+	if c := n.launcherCheckWith(context.Background(), "claude-desktop", launcherCheckOpts{}); c.Error != desktop.DesktopCheckMsg {
 		t.Fatalf("check: %+v", c)
 	}
 

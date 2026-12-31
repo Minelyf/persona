@@ -170,7 +170,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		}
 		var agentKind string
 		if !proto.IsExternalLauncher(launcher) {
-			if err := n.ensureManaged(ctx, launcher); err != nil {
+			if err := n.managed.Ensure(ctx, launcher, n); err != nil {
 				return err
 			}
 			var err error

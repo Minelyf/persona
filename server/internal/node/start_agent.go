@@ -72,7 +72,7 @@ func (n *Node) startAgentType(launcher, declared string) string {
 	if l, ok := n.managed.Launcher(launcher); ok && l.AgentType() == traexAgent {
 		return traexAgent
 	}
-	if kind := n.agentKindOf(launcher, ""); kind == agyAgent || kind == traexAgent || kind == "codex" {
+	if kind := n.launcherConfig().AgentKind(launcher, ""); kind == agyAgent || kind == traexAgent || kind == "codex" {
 		return kind
 	}
 	return launcherAgentType(launcher)
@@ -139,7 +139,7 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 	if !n.typesStartFile(launch, shells...) {
 		argShells = nil
 	}
-	command := n.launcherCommand(launcher)
+	command := n.launcherConfig().LauncherCommand(launcher)
 	var model, effort string
 	execution := executionOption(options)
 	if kind == ompAgent && resume == "" && execution.Model != "" {

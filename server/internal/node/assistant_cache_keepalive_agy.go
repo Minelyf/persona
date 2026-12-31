@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 )
@@ -77,7 +78,7 @@ func (n *Node) agyCacheWarmEnvironment(h *runtimeConn, id, launcher string, ch *
 		result = map[string]string{}
 	}
 	result["CLOUD_CODE_URL"] = p.BaseURL()
-	upper, lower := addNoProxy(nodeassistant.CacheProxyLoopbackNoProxy, func(k string) string {
+	upper, lower := modelswitch.AddNoProxy(nodeassistant.CacheProxyLoopbackNoProxy, func(k string) string {
 		if v := result[k]; v != "" {
 			return v
 		}

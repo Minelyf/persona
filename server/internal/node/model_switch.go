@@ -99,7 +99,7 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *recordwir
 	if err := n.awaitStateLoaded(ctx); err != nil {
 		return err
 	}
-	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+	if isGuest, _, _, _, _ := n.guests(nil).Resolve(id, ""); isGuest {
 		return fmt.Errorf("guest sessions cannot switch models")
 	}
 	rawModel := strings.TrimSpace(model)
@@ -205,11 +205,11 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 	if err := n.awaitStateLoaded(ctx); err != nil {
 		return false, false, "", err
 	}
-	isGuest, _, _, _, _ := n.guestSessionInfo(id, "")
+	isGuest, _, _, _, _ := n.guests(nil).Resolve(id, "")
 	if isGuest && strings.TrimSpace(model) != "" {
 		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
 	}
-	if err := modelpool.ModeChangeRefusal(ctx, id, mode, isGuest, n.isVisitorSession, n.isRouterSession, n.isDispatchReadonly); err != nil {
+	if err := modelpool.ModeChangeRefusal(ctx, id, mode, isGuest, n.sessionFlags().Visitor, n.sessionFlags().Router, n.isDispatchReadonly); err != nil {
 		return false, false, "", err
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {
@@ -317,7 +317,7 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *lis
 	if !ok || st.Launcher() == "" || m.claudeModelSetAt.IsZero() || s.Assistant || n.isAssistantSessionIn(id, pass) || n.runtimeAssistantIn(id, pass) {
 		return
 	}
-	if guest, _, _, _, _ := n.guestSessionInfo(id, ""); guest {
+	if guest, _, _, _, _ := n.guests(nil).Resolve(id, ""); guest {
 		return
 	}
 	model := "" // "default": the launcher's

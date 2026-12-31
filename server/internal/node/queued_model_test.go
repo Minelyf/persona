@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
@@ -412,7 +413,7 @@ func TestQueuedModelDoesNotApplyWhileDriving(t *testing.T) {
 
 func TestQueuedModelRefusesGuestSessions(t *testing.T) {
 	n, f, _ := modelQueueFixture(t, proto.StatusWorking, true)
-	n.state.RevokeGuest(sidA, guestMeeting, "")
+	n.state.RevokeGuest(sidA, sessionassistant.GuestMeeting, "")
 	if _, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "model": "opus", "effort": "high", "queue": true}); err == nil {
 		t.Fatal("queued a model change for a guest session")
 	}

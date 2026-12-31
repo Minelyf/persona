@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -925,7 +926,7 @@ func (n *Node) claudePinsOtherProfile(launcher, profile string) bool {
 	if hasManaged {
 		managedDir, hasDir = providerEnv(m, "", "", false)["CLAUDE_CONFIG_DIR"]
 	}
-	return claude.LauncherPinsOtherProfile(launcher, profile, n.home, managedDir, hasManaged, hasDir, n.cachedLaunchers(), sameScopePath)
+	return claude.LauncherPinsOtherProfile(launcher, profile, n.home, managedDir, hasManaged, hasDir, n.cachedLaunchers(), nodeassistant.SameScopePath)
 }
 
 // resumeWith is how a Claude session that is not running comes back, by a message (send) or by a start that resumes
@@ -941,7 +942,7 @@ func (n *Node) resumeWith(id string, opts sendOpts) resumed {
 	if filepath.IsAbs(st.ConfigDir()) && !n.isAssistantSession(id) {
 		r.execution.ConfigDir = st.ConfigDir()
 	}
-	r.cwd, r.execution.ConfigDir = claude.ResolveResume(n.claudeTranscript(id, true), n.transcriptPath(id), n.home, r.launcher, r.cwd, r.execution.ConfigDir, n.isAssistantSession(id), n.transcriptMeta, n.claudePinsOtherProfile, nodeassistant.W122GuestClaudeProjectName, sameScopePath)
+	r.cwd, r.execution.ConfigDir = claude.ResolveResume(n.claudeTranscript(id, true), n.transcriptPath(id), n.home, r.launcher, r.cwd, r.execution.ConfigDir, n.isAssistantSession(id), n.transcriptMeta, n.claudePinsOtherProfile, sessionassistant.ClaudeProjectName, nodeassistant.SameScopePath)
 	r.mode, r.effort = n.modesOf(id)
 	return r
 }

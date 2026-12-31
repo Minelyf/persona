@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestCodexAssistantWindowsExtendedLengthRolloutPath(t *testing.T) {
 	n := codexTestNode(t)
 	n.codices = newCodexRegistry()
-	home := sessionScopePathIn(t.TempDir(), nil)
+	home := nodeassistant.ScopePath(t.TempDir())
 	n.configureCodex(proto.CodexConfig{Homes: []string{home}, LegacyHome: home})
 
 	asstDir := identity.AssistantDir(n.home)

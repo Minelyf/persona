@@ -60,7 +60,7 @@ func (n *Node) readReason(id, missing string) string {
 	}
 	session, _, _ := strings.Cut(id, subagentSep)
 	_, _, runtimeOwned := n.runtimes.belongs(session)
-	if id != missing || runtimeOwned || n.runtimeAssistant(session) || n.runtimes.transcriptOf(id) != "" {
+	if id != missing || runtimeOwned || n.runtimeAssistant(session) || n.runtimes.TranscriptOf(id) != "" {
 		return ""
 	}
 	if n.knownSession(id) || n.startingSession(id) {
@@ -124,7 +124,7 @@ func (n *Node) stopBaseClear(ctx context.Context, id string, allowStartWindow bo
 		n.switching().UnderWay(id) || n.uncertainResumes.Settling(id, time.Now()) || n.startingSessionHoldAfter(id, 0) ||
 		n.codexLoaded(id) || !allowStartWindow && n.withinStartWindowAfter(id, 0) ||
 		n.freshFork(id) || n.resolveAlias(id) != id || n.codexBlocked(id) ||
-		n.runtimes.transcriptOf(id) != "" || n.runtimes.unlistedTranscripts()[id] || n.resumePending(id) {
+		n.runtimes.TranscriptOf(id) != "" || n.runtimes.unlistedTranscripts()[id] || n.resumePending(id) {
 		return false
 	}
 	_, _, known := n.runtimes.belongs(id)
@@ -260,7 +260,7 @@ func (n *Node) ownTranscriptPath(id string) string {
 
 func (n *Node) findTranscriptPath(id string, pass *listRound) string {
 	// A runtime's session whose conversation is a Claude transcript (runtimetranscript.go): that one's file.
-	if t := n.runtimes.transcriptOf(id); t != "" {
+	if t := n.runtimes.TranscriptOf(id); t != "" {
 		id = t
 	}
 	return n.findOwnTranscriptPath(id, pass)
@@ -439,10 +439,10 @@ func (n *Node) transcriptFile(id string) (*transcript.File, error) {
 		if f, err = n.subagentFile(id); err != nil {
 			return nil, err
 		}
-	} else if parent, agent, ok := strings.Cut(id, subagentSep); ok && n.runtimes.transcriptOf(parent) != "" {
+	} else if parent, agent, ok := strings.Cut(id, subagentSep); ok && n.runtimes.TranscriptOf(parent) != "" {
 		// A subagent of a runtime's session whose conversation is a Claude transcript: that transcript's subagent.
 		var err error
-		if f, err = n.subagentFile(n.runtimes.transcriptOf(parent) + subagentSep + agent); err != nil {
+		if f, err = n.subagentFile(n.runtimes.TranscriptOf(parent) + subagentSep + agent); err != nil {
 			return nil, err
 		}
 	} else {

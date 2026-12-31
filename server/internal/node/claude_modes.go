@@ -110,8 +110,8 @@ func (n *Node) modeHeld(id, mode string) bool {
 	if runtimeextras.ClearWritableMode(mode) == mode {
 		return false
 	}
-	guest, _, _, _, _ := n.guestSessionInfo(id, "")
-	return guest || n.isReadonlyProtected(nil, id) || n.isVisitorSession(id) || n.isRouterSession(id)
+	guest, _, _, _, _ := n.guests(nil).Resolve(id, "")
+	return guest || n.isReadonlyProtected(nil, id) || n.sessionFlags().Visitor(id) || n.sessionFlags().Router(id)
 }
 
 // drivePermission presses session id's Claude in pane over to mode; the caller holds its modesInput. After a failure

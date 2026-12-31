@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -236,17 +237,24 @@ type sessionStartParams struct {
 	MessageSource           *proto.MessageSource       `json:"message_source"`
 	ClientMsgID             string                     `json:"client_msg_id"`
 	Configured              bool                       `json:"configured"` // launchers.models, .probe, .http, .model.check: hub.json names this launcher
-	Guest                   *guestParams               `json:"guest"`      // assistant.send: a new guest conversation (assistant_guest.go)
-	ModelSource             modelhttp.Source           `json:"model_source"`
-	VisitorBind             string                     `json:"visitor_bind"`
-	VisitorRuntime          string                     `json:"visitor_runtime"`  // the runtime a visitor's start is for, under the id given
-	Visitor                 bool                       `json:"visitor"`          // manager-vouched visitor-tree session
-	NewSessionID            string                     `json:"new_session_id"`   // assistant.send: start the new conversation under this id
-	ConfiguredAgent         string                     `json:"configured_agent"` // strict work-session options: hub.json specifies the harness
-	IsSubagent              bool                       `json:"is_subagent"`
-	ParentSessionID         string                     `json:"parent_session_id"`
-	ParentMachineID         string                     `json:"parent_machine_id"`
-	SubagentOrigin          string                     `json:"subagent_origin"`
+
+	// Optional guest fields of the assistant.send wire request.
+	Guest *struct {
+		Tools   []string `json:"tools"`
+		Kind    string   `json:"kind,omitempty"`
+		WebRead *bool    `json:"web_read,omitempty"`
+	} `json:"guest"`
+
+	ModelSource     modelhttp.Source `json:"model_source"`
+	VisitorBind     string           `json:"visitor_bind"`
+	VisitorRuntime  string           `json:"visitor_runtime"`  // the runtime a visitor's start is for, under the id given
+	Visitor         bool             `json:"visitor"`          // manager-vouched visitor-tree session
+	NewSessionID    string           `json:"new_session_id"`   // assistant.send: start the new conversation under this id
+	ConfiguredAgent string           `json:"configured_agent"` // strict work-session options: hub.json specifies the harness
+	IsSubagent      bool             `json:"is_subagent"`
+	ParentSessionID string           `json:"parent_session_id"`
+	ParentMachineID string           `json:"parent_machine_id"`
+	SubagentOrigin  string           `json:"subagent_origin"`
 }
 
 // prepareSessionStart takes a start from its request to startSession: the visitor, the reserved sessions and the route's
@@ -587,7 +595,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 	// A launcher may append rules to the first message. Machine rules alone must never start a turn.
 	hasInput := strings.TrimSpace(p.Prompt) != "" || strings.TrimSpace(p.TaskInstructions) != "" ||
 		strings.TrimSpace(p.TaskAttachments) != "" || len(p.Images) > 0
-	if p.ResumeSessionID == "" && hasInput && !p.Visitor && !n.isVisitorSession(p.SessionID) {
+	if p.ResumeSessionID == "" && hasInput && !p.Visitor && !n.sessionFlags().Visitor(p.SessionID) {
 		p.TaskInstructions = n.agentStartRules(p.TaskInstructions)
 	}
 	speed, err := n.prepareSessionStartSpeed(ctx, p.Speed, p.Launcher, p.AgentType, p.Host, p.ResumeSessionID)
@@ -772,7 +780,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 	if !p.Orchestrator.Empty() && (isDesktopLauncher(p.Launcher) || isCodexAppLauncher(p.Launcher)) {
 		return nil, refusal("orchestrator_unsupported", "Orchestrator settings require an Antigravity launcher", nil)
 	}
-	visitor, err := n.checkAgentVisitor(ctx, p.ResumeSessionID, p.SessionID, p.Cwd, p.Visitor)
+	visitor, err := n.sessionFlags().CheckAgentVisitor(ctx, n.guests(nil), p.ResumeSessionID, p.SessionID, p.Cwd, p.Visitor, n.awaitStateLoaded)
 	if err != nil {
 		return nil, err
 	}
@@ -883,11 +891,11 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		// Serialize Resume with launcher switches and other resumes.
 		defer n.resumeTurn(ctx, p.ResumeSessionID)() // and a switch to the other engine does not resume it beside this
 		r = n.fillResume(p.ResumeSessionID, r)       // what it ran with, for what the start leaves out (retire.go)
-		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.ResumeSessionID, r.cwd); isGuest {
+		if isGuest, isRoom, _, _, _ := n.guests(nil).Resolve(p.ResumeSessionID, r.cwd); isGuest {
 			if isRoom {
-				return nil, errRoomRecord
+				return nil, assistantguest.ErrRoomRecord
 			}
-			return nil, errGuestAgent
+			return nil, assistantguest.ErrAgent
 		}
 		if n.startAgentType(r.launcher, p.AgentType) == ompAgent {
 			// omp restores the model from its session file. Only an explicit override should reach the refusal.

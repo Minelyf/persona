@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -323,7 +324,7 @@ func (n *Node) registerCodexPath(home, thread, path string, assistant bool, stat
 		return ""
 	}
 	home, path = stripWinExtendedPath(home), stripWinExtendedPath(path)
-	if home == "" || n.sessionScope != nil && !sameScopePath(home, n.sessionScope.codex) {
+	if home == "" || n.sessionScope != nil && !nodeassistant.SameScopePath(home, n.sessionScope.codex) {
 		return ""
 	}
 	if path != "" && !n.scopedTranscript(path) {

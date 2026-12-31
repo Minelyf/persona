@@ -24,10 +24,12 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
@@ -250,7 +252,7 @@ func workAgentResume(kind, cmd, id string) string {
 	if kind == piAgent && id != "" {
 		return cmd + " --session " + dquote(id)
 	}
-	if kind == agyAgent && uuidRe.MatchString(id) {
+	if kind == agyAgent && sessionassistant.UUIDPattern.MatchString(id) {
 		return cmd + " --conversation " + id
 	}
 	if kind == cursorAgent {
@@ -435,7 +437,7 @@ func (n *Node) finishPiStart(ctx context.Context, launch host.Launcher, created 
 		if !live || owner.agent() != piAgent || owner.remoteAgent() || owner.isDaemon() {
 			return nil, nodekit.ErrVisitorMismatch
 		}
-		if err := n.claimVisitor(id, before, recordwire.VisitorStart{}); err != nil {
+		if err := assistantguest.ClaimVisitor(n.state, id, before, recordwire.VisitorStart{}, runtimeIDRe.MatchString(id)); err != nil {
 			return nil, err
 		}
 	}
@@ -685,8 +687,8 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
 		if host.ParsePane(a.PaneID).Kind == host.Botmux { // it takes this as its owner's: the checks of the common send (node.go) first
-			guest, room, _, _, _ := n.guestSessionInfo(id, "")
-			if err := nodekit.OwnerSendOnly(params, n.isVisitorSession(id), guest, room, errGuestAgent, errRoomRecord); err != nil {
+			guest, room, _, _, _ := n.guests(nil).Resolve(id, "")
+			if err := nodekit.OwnerSendOnly(params, n.sessionFlags().Visitor(id), guest, room, assistantguest.ErrAgent, assistantguest.ErrRoomRecord); err != nil {
 				return nil, err, true
 			}
 		}
@@ -1091,7 +1093,7 @@ func (o agyWorkAgentStartOwner) baseCommand(launcher string) string {
 	return o.n.agyPaneLauncherQ(launcher, localShellQuote)
 }
 func (o agyWorkAgentStartOwner) resumeCommand(pane, resumeConv, rawCmd string) string {
-	if !uuidRe.MatchString(resumeConv) {
+	if !sessionassistant.UUIDPattern.MatchString(resumeConv) {
 		return rawCmd
 	}
 	o.n.panes.UnclearAgy(pane, resumeConv)

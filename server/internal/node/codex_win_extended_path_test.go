@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 func TestCodexResolveRolloutPathStripsWinExtended(t *testing.T) {
@@ -69,8 +71,8 @@ func TestCodexSessionScopeAndRealPathStripWinExtended(t *testing.T) {
 		return "", os.ErrNotExist
 	}
 
-	if got := sessionScopePathIn(verbatim, pass.files()); got != plain {
-		t.Fatalf("sessionScopePathIn(%q) = %q, want %q", verbatim, got, plain)
+	if got := nodeassistant.ScopePathIn(verbatim, pass.files().evalSymlinks); got != plain {
+		t.Fatalf("ScopePathIn(%q) = %q, want %q", verbatim, got, plain)
 	}
 	if got := realPathIn(verbatim, pass.files()); got != plain {
 		t.Fatalf("realPathIn(%q) = %q, want %q", verbatim, got, plain)

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -218,11 +219,11 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	if err := n.awaitStateLoaded(ctx); err != nil {
 		return err
 	}
-	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+	if isGuest, isRoom, _, _, _ := n.guests(nil).Resolve(id, ""); isGuest {
 		if isRoom {
-			return errRoomRecord
+			return assistantguest.ErrRoomRecord
 		}
-		return errGuestAgent
+		return assistantguest.ErrAgent
 	}
 	if err := n.a2aSendReady(ctx, id); err != nil {
 		return err

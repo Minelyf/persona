@@ -62,10 +62,10 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 	if !ok {
 		return sideResult{}, refusal("side_unsupported", "This session is not on this computer's list", nil)
 	}
-	if isGuest, _, _, _, _ := n.guestSessionInfo(parent.SessionID, parent.Cwd); isGuest {
+	if isGuest, _, _, _, _ := n.guests(nil).Resolve(parent.SessionID, parent.Cwd); isGuest {
 		return sideResult{}, refusal("side_unsupported", "A guest conversation cannot have a side chat", nil)
 	}
-	if n.isVisitorSession(parent.SessionID) {
+	if n.sessionFlags().Visitor(parent.SessionID) {
 		return sideResult{}, refusal("side_unsupported", "A visitor session cannot have a side chat", nil)
 	}
 	if reason := nodekit.SideRefusal(parent, n.isAssistantSession(parent.SessionID), subagentSep); reason != "" {

@@ -27,6 +27,7 @@ import (
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -140,10 +141,10 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			return nil, err
 		}
 	}
-	if execution.Visitor && resume != "" && !n.isVisitorSession(resume) {
+	if execution.Visitor && resume != "" && !n.sessionFlags().Visitor(resume) {
 		return nil, nodekit.ErrVisitorMismatch
 	}
-	visitor := (resume == "" && execution.Visitor) || n.isVisitorSession(resume) || n.isVisitorSession(newID)
+	visitor := (resume == "" && execution.Visitor) || n.sessionFlags().Visitor(resume) || n.sessionFlags().Visitor(newID)
 	before := n.sessionsBefore(visitor)
 	if visitor {
 		if execution.SecretTicket != "" {
@@ -157,18 +158,18 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			mode = proto.ModeDefault
 		}
 	}
-	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(resume, cwd); isGuest {
+	if isGuest, isRoom, _, _, _ := n.guests(nil).Resolve(resume, cwd); isGuest {
 		if isRoom {
-			return nil, errRoomRecord
+			return nil, assistantguest.ErrRoomRecord
 		}
-		return nil, errGuestAgent
+		return nil, assistantguest.ErrAgent
 	}
 	if newID != "" {
-		if isGuest, isRoom, _, _, _ := n.guestSessionInfo(newID, cwd); isGuest {
+		if isGuest, isRoom, _, _, _ := n.guests(nil).Resolve(newID, cwd); isGuest {
 			if isRoom {
-				return nil, errRoomRecord
+				return nil, assistantguest.ErrRoomRecord
 			}
-			return nil, errGuestAgent
+			return nil, assistantguest.ErrAgent
 		}
 	}
 	if resume != "" && validID(resume) && n.codexPath(resume) != "" && !n.isAssistantSession(resume) {
@@ -472,7 +473,7 @@ func (o *claudeStart) windowsStartDirectory(ctx context.Context, cwd string) (st
 	if err != nil {
 		return "", err
 	}
-	selected := claudeHomeStartDirectory(runtime.GOOS, "claude", cwd, home, o.n.assistantDirOf(".persona/assistant"))
+	selected := claudeHomeStartDirectory(runtime.GOOS, "claude", cwd, home, assistantguest.AssistantDirOf(o.n.dir, o.n.home, ".persona/assistant"))
 	if selected != cwd {
 		if err := os.MkdirAll(selected, 0o700); err != nil {
 			return "", err
@@ -488,7 +489,7 @@ func (o *claudeStart) checkResume(ctx context.Context, resume string, execution 
 	}
 	if execution.ConfigDir == "" {
 		o.n.healClaudeRefusalTranscript(resume)
-	} else if profile := claude.TranscriptProfile(o.n.claudeTranscript(resume, true)); profile == "" || !sameScopePath(profile, execution.ConfigDir) {
+	} else if profile := claude.TranscriptProfile(o.n.claudeTranscript(resume, true)); profile == "" || !nodeassistant.SameScopePath(profile, execution.ConfigDir) {
 		return claudeTakeoverRefusal("changed")
 	}
 	return nil
@@ -585,7 +586,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	}
 	execution.Source = sourceSession(execution.Source, id)
 	if visitor {
-		settings, err = n.visitorSettingsFile(id, cwd, execution.ConfigDir, settings, hooks == "")
+		settings, err = n.isolatedSettingsFile(id, cwd, execution.ConfigDir, settings, hooks == "", true)
 		if err != nil {
 			return nil, err
 		}

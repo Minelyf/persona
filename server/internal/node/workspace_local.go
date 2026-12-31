@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -68,7 +69,7 @@ func (h localWorkspaceHost) GuardAgentDirectory(ctx context.Context, path string
 func (h localWorkspaceHost) HomeSpelling(path string) string { return homeSpelling(path, h.n.home) }
 func (h localWorkspaceHost) ResolvePath(path string) string  { return h.n.resolvePath(path, "") }
 func (h localWorkspaceHost) FolderKey(path string) string {
-	return codexdesktop.FolderKey(sessionScopePathIn(path, nil))
+	return codexdesktop.FolderKey(nodeassistant.ScopePath(path))
 }
 func (h localWorkspaceHost) GuardRepoPath(root, path string) error {
 	return gitopsDeps{n: h.n}.GuardRepoPath(root, path)
@@ -273,7 +274,7 @@ func (e launchInventory) terminalLaunchStopped(ctx context.Context, id string, c
 		func(ctx context.Context) []proto.Session { return n.sessionList(ctx, false) },
 		func(ctx context.Context, inWin bool) bool { return n.codexStopProof(ctx, id, false, 0, inWin) },
 		func() bool {
-			return confirmedStarted && n.recordsLoaded() && !n.startingSession(id) && n.runtimes.transcriptOf(id) == "" && !n.desktopSession(id)
+			return confirmedStarted && n.recordsLoaded() && !n.startingSession(id) && n.runtimes.TranscriptOf(id) == "" && !n.desktopSession(id)
 		},
 		func() (string, error) {
 			f, err := n.file(id)

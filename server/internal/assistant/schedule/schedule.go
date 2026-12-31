@@ -1634,12 +1634,22 @@ func (c *Component) ScheduleTaskAccess(ctx context.Context, machine, self, calle
 
 // DeleteTask removes a task (the app, or the hub undoing one it just made); false when there is none.
 func (c *Component) DeleteTask(ctx context.Context, id string) (bool, error) {
-	return c.DeleteTaskFrom(ctx, id, "")
+	return c.deleteTaskFrom(ctx, id, "", true)
 }
 
 // DeleteTaskFrom is deleteTask by conversation sessionID's cancel_followup / delete_routine ("": not a
 // conversation's), noting which conversation deleted it (deletedBy).
 func (c *Component) DeleteTaskFrom(ctx context.Context, id, sessionID string) (bool, error) {
+	return c.deleteTaskFrom(ctx, id, sessionID, true)
+}
+
+// DiscardTask removes a task that was never accepted, without storing the deletion receipt used to keep
+// an already accepted workout from being recreated.
+func (c *Component) DiscardTask(ctx context.Context, id string) (bool, error) {
+	return c.deleteTaskFrom(ctx, id, "", false)
+}
+
+func (c *Component) deleteTaskFrom(ctx context.Context, id, sessionID string, keepReceipt bool) (bool, error) {
 	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
 		return false, err
@@ -1653,9 +1663,11 @@ func (c *Component) DeleteTaskFrom(ctx context.Context, id, sessionID string) (b
 			return false, nil
 		}
 		deletedPageID = sc.Tasks[i].PageID
-		if err := c.host.KeepWorkoutReceipt(ctx, sc.Tasks[i]); err != nil {
-			sc.Mu.Unlock()
-			return false, err
+		if keepReceipt {
+			if err := c.host.KeepWorkoutReceipt(ctx, sc.Tasks[i]); err != nil {
+				sc.Mu.Unlock()
+				return false, err
+			}
 		}
 		tasks := slices.Delete(slices.Clone(sc.Tasks), i, i+1)
 		if err := c.SaveLocked(sc, tasks); err != nil {

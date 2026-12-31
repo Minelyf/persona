@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/switchflow"
@@ -44,7 +45,7 @@ func (n *Node) ownLauncher(id string) (string, bool) {
 }
 
 // switchCwd is the directory session id's conversation belongs to, which `claude --resume` must run in: Claude Code
-// finds a conversation by the project folder named after the directory it started in (nodeassistant.W122GuestClaudeProjectName). The first of
+// finds a conversation by the project folder named after the directory it started in (sessionassistant.ClaudeProjectName). The first of
 // the record's directory, the agent's, and the one its transcript names whose name (or its real path's) is the
 // transcript's project folder; "" when none is. With no transcript yet (it starts under its id), the record's or the
 // agent's.
@@ -399,8 +400,8 @@ func (c claudeCLI) Gone(ctx context.Context, id string, t switchflow.RestartTick
 }
 
 func (c claudeCLI) Allowed(id string) error {
-	if guest, _, _, _, _ := c.n.guestSessionInfo(id, ""); guest || c.n.isDispatchReadonly(id) {
-		return modelpool.RestartRefusal(guest, errGuestAgent)
+	if guest, _, _, _, _ := c.n.guests(nil).Resolve(id, ""); guest || c.n.isDispatchReadonly(id) {
+		return modelpool.RestartRefusal(guest, assistantguest.ErrAgent)
 	}
 	return nil
 }

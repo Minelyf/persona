@@ -901,7 +901,7 @@ func (n *Node) startedByPersona(row *proto.Session) bool {
 	if row.StartedByPersona {
 		return true
 	}
-	transcript := n.runtimes.transcriptOf(row.SessionID)
+	transcript := n.runtimes.TranscriptOf(row.SessionID)
 	return transcript != "" && n.state.OwnsLaunch(transcript)
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agyswarm"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -178,7 +179,7 @@ func (n *Node) paneFSMDeps() agy.PaneFSMDeps {
 			})
 		},
 		ExtractParentSubagents: extractAgyParentSubagents,
-		ValidUUID:              uuidRe.MatchString,
+		ValidUUID:              sessionassistant.UUIDPattern.MatchString,
 		SameFile:               sameAgyFile,
 	}
 }

@@ -1354,7 +1354,7 @@ func TestVisitorCodexAgentBindsBeforeFirstInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := decodeSessions(t, []any{res["session"]})[0]
-	if s.SessionID != startThread || !n.isVisitorSession(startThread) {
+	if s.SessionID != startThread || !n.sessionFlags().Visitor(startThread) {
 		t.Fatalf("unmarked thread: %q", s.SessionID)
 	}
 	args := strings.Join(ran, " ")

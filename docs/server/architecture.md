@@ -2451,7 +2451,8 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
 - **The workout uploads** are `assistant/workouts` (#7891): the host side of the phone's report of a finished workout.
   `POST /api/v1/assistant/health/workouts` checks who sends and how much, and hands the report to the claimed Health
   extension without the schedule's lock. The extension checks the report, asks for its one-off task through
-  `host.health.workout.task` (`EnsureClaimedTask`) and keeps its receipt. Before the schedule deletes or prunes such a
+  `host.health.workout.task` (`EnsureClaimedTask`) and keeps its receipt; for an extension before 0.1.22
+  `healthhost/compat_workouts.go` makes the task and names it in the upload. Before the schedule deletes or prunes such a
   task, `KeepReceipt` records the workout in the manager's send ledger (`sent_messages`); when that write fails the
   task stays, and a recorded workout never gets a second task, whatever became of the extension's receipt. The component
   also assembles the strength report's prompt again when the task runs. It holds no state: `s.workouts()` in `health.go`

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -316,6 +317,6 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 	if _, err := request(t, n, "session.send", map[string]any{"session_id": testThread, "text": "continue in the built-in directory"}); err != nil {
 		t.Fatal(err)
 	}
-	requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": testThread, "cwd": sessionScopePathIn(owned, nil)})
+	requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": testThread, "cwd": nodeassistant.ScopePath(owned)})
 	requireOfflineCodexFrame(t, trace, "turn-start", map[string]string{"threadId": testThread})
 }

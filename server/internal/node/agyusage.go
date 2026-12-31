@@ -13,6 +13,7 @@ import (
 	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/agyswarm"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -213,14 +214,14 @@ func (p *agyRound) rememberAgyMeta(conversation string, meta agySessionMeta, rea
 }
 
 func (n *Node) agyTranscriptMetaAt(conversation string, now time.Time) (agySessionMeta, bool) {
-	if n == nil || conversation == "" || !uuidRe.MatchString(conversation) {
+	if n == nil || conversation == "" || !sessionassistant.UUIDPattern.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
 	return n.agyTranscriptMetaIn(n.agyRootKnownFor(conversation), conversation, now, agyTranscriptPath)
 }
 
 func (n *Node) agyDesktopTranscriptMeta(conversation string) (agySessionMeta, bool) {
-	if n == nil || conversation == "" || !uuidRe.MatchString(conversation) {
+	if n == nil || conversation == "" || !sessionassistant.UUIDPattern.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
 	now := time.Now().UTC()
@@ -233,7 +234,7 @@ func (n *Node) agyDesktopTranscriptMeta(conversation string) (agySessionMeta, bo
 }
 
 func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time, rel string) (agySessionMeta, bool) {
-	if n == nil || dir == "" || conversation == "" || !uuidRe.MatchString(conversation) {
+	if n == nil || dir == "" || conversation == "" || !sessionassistant.UUIDPattern.MatchString(conversation) {
 		return agySessionMeta{}, false
 	}
 	key := transcriptindex.AgyMetaKey(dir, conversation, rel, agyFullTranscriptPath)

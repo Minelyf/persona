@@ -204,7 +204,7 @@ func (p terminalEditPort) ReportModeRestart(id, mode, outcome, reason string) {
 	p.n.reportModeRestart(id, mode, outcome, reason)
 }
 func (p terminalEditPort) IsGuest(id string) bool {
-	guest, _, _, _, _ := p.n.guestSessionInfo(id, "")
+	guest, _, _, _, _ := p.n.guests(nil).Resolve(id, "")
 	return guest
 }
 func (p terminalEditPort) IsDispatchReadonly(id string) bool { return p.n.isReadonlyProtected(nil, id) }

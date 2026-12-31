@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -372,9 +373,9 @@ func (c conversationEditor) WantedModes(id string, p *nodeassistant.Process) (mo
 }
 
 func (c conversationEditor) CheckGuest(p *nodeassistant.Process, mode string) (bool, error) {
-	guest, _, _, _, _ := ownerOf(p, c.n).guestSessionInfo(p.ID(), p.StartedWith().Cwd)
+	guest, _, _, _, _ := ownerOf(p, c.n).guests(nil).Resolve(p.ID(), p.StartedWith().Cwd)
 	if guest && mode != "" && mode != proto.ModeDefault {
-		return true, errGuestAgent
+		return true, assistantguest.ErrAgent
 	}
 	return guest, nil
 }
@@ -463,21 +464,22 @@ func (n *Node) updateModesWithInput(ctx context.Context, id, mode, effort string
 		return err
 	}
 	e := &modesEdit{id, mode, effort, pending, changed, appliedKind, queued}
-	guest, room, kind, tools, cwd := n.guestSessionInfo(id, "")
+	guest, room, kind, tools, cwd := n.guests(nil).Resolve(id, "")
 	if guest {
 		if strings.Contains(id, subagentSep) {
 			return fmt.Errorf("guest subagent sessions do not support mode changes")
 		}
 		if sessionassistant.CheckGuestToolsForKind(kind, tools) != nil {
 			if room {
-				return errRoomRecord
+				return assistantguest.ErrRoomRecord
 			}
-			return errGuestAgent
+			return assistantguest.ErrAgent
 		}
 		if mode != "" && mode != "default" {
 			return fmt.Errorf("guest sessions only support default permission mode")
 		}
-		return n.updateAssistantModes(ctx, e, &guestRuntimePolicy{Kind: kind, Tools: tools, Cwd: cwd, StripBuiltinTools: true, IsolateOwnerSetup: true}, room)
+		policy := assistantguest.Policy(kind, tools, cwd)
+		return n.updateAssistantModes(ctx, e, &policy, room)
 	}
 	if n.isAssistantSession(id) {
 		return n.updateAssistantModes(ctx, e, nil, false)
@@ -515,7 +517,7 @@ func (agyCLI) refuseInboxMode(mode string) error {
 }
 
 // updateAssistantModes changes the settings of an assistant conversation, or of a guest's (guest is its policy).
-func (n *Node) updateAssistantModes(ctx context.Context, e *modesEdit, guest *guestRuntimePolicy, room bool) error {
+func (n *Node) updateAssistantModes(ctx context.Context, e *modesEdit, guest *agentexec.GuestPolicy, room bool) error {
 	id, mode, effort := e.id, e.mode, e.effort
 	if err := n.validAssistantSessionModes(ctx, id, mode, effort); err != nil {
 		return err
@@ -587,7 +589,7 @@ func (n *Node) modeBeforePlan(id, mode string) (prev string) {
 // updateRuntimeModes asks the runtime that hosts session id for the change. It returns the mode to record, "" for
 // none, and whether the runtime took Full access in place of auto. A runtime that is away or did not answer changes
 // nothing about an ordinary conversation's pick: its next message carries it.
-func (n *Node) updateRuntimeModes(ctx context.Context, id, mode, effort string, guest *guestRuntimePolicy, room, inbox bool) (applied string, degraded bool, err error) {
+func (n *Node) updateRuntimeModes(ctx context.Context, id, mode, effort string, guest *agentexec.GuestPolicy, room, inbox bool) (applied string, degraded bool, err error) {
 	readonly := func() bool { return guest == nil && n.isReadonlyProtected(nil, id) }
 	requested := mode
 	h, label, _ := n.runtimes.belongs(id)
@@ -612,9 +614,9 @@ func (n *Node) updateRuntimeModes(ctx context.Context, id, mode, effort string, 
 	return mode, degraded, nil
 }
 
-func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.View, id, mode, effort string, guest *guestRuntimePolicy, room, inbox bool) (applied string, degraded bool, err error) {
+func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.View, id, mode, effort string, guest *agentexec.GuestPolicy, room, inbox bool) (applied string, degraded bool, err error) {
 	if guest != nil && !n.runtimeSupportsGuest(h) {
-		return "", false, errGuestAgent
+		return "", false, assistantguest.ErrAgent
 	}
 	if inbox && !n.runtimeSupportsInbox(h) {
 		return "", false, refusal("launcher_incompatible", i18n.T(i18n.From(ctx), "rpc-errors.inbox_launcher_unsupported"),
@@ -623,7 +625,7 @@ func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.Vi
 	params := map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "assistant": true}
 	var cwd string
 	if guest != nil {
-		if err := n.validateGuestRuntimePolicy(room, guest.Kind, guest.Tools, guest.Cwd); err != nil {
+		if err := n.guestPaths(nil).ValidateRuntimePolicy(room, guest.Kind, guest.Tools, guest.Cwd); err != nil {
 			return "", false, err
 		}
 		guest.Kind, cwd = sessionassistant.GuestRuntimeKind(guest.Kind), guest.Cwd
@@ -667,7 +669,7 @@ func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.Vi
 		}
 	}
 	if guest != nil && err != nil {
-		if attested, ok := n.runtimes.abortGuestStartIfUnattested(started); ok && attested != "" {
+		if attested, ok := n.runtimes.AbortGuestStartIfUnattested(started); ok && attested != "" {
 			n.closeUnattestedRuntimeSession(ctx, h, attested)
 		}
 		return "", false, err
@@ -907,7 +909,7 @@ func (n *Node) stoppedClaudeLauncherOK(launcher string) bool {
 func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, effort string) (saved, changed bool, err error) {
 	model = strings.TrimSpace(model)
 	notOrdinary := func() bool {
-		guest, _, _, _, _ := n.guestSessionInfo(id, "")
+		guest, _, _, _, _ := n.guests(nil).Resolve(id, "")
 		return guest || n.isAssistantSession(id) || n.runtimeAssistant(id)
 	}
 	if !validID(id) || model == "" && mode == "" && effort == "" || notOrdinary() {

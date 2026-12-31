@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -121,7 +122,7 @@ func (n *Node) agyHandoffConversation(id string) string {
 
 // agyTranscriptFilePath returns the on-disk transcript file path for an Antigravity conversation UUID, or "" when none exists.
 func (n *Node) agyTranscriptFilePath(conv string) string {
-	if !uuidRe.MatchString(conv) {
+	if !sessionassistant.UUIDPattern.MatchString(conv) {
 		return ""
 	}
 	dir := n.agyRootFor(conv)

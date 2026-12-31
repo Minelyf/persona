@@ -102,7 +102,7 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 	if err := n.state.Loaded(ctx); err != nil {
 		return result, err
 	}
-	if n.isVisitorSession(id) {
+	if n.sessionFlags().Visitor(id) {
 		return result, clearUnsupported("visitor sessions cannot be cleared")
 	}
 	if n.switching().UnderWay(id) {

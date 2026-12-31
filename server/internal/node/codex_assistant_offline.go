@@ -69,7 +69,7 @@ func (n *Node) assistantDirScope() codexhome.AssistantDirScope {
 }
 
 func assistantDirResolver(pass *listFS) func(string) string {
-	return func(p string) string { return sessionScopePathIn(p, pass) }
+	return func(p string) string { return nodeassistant.ScopePathIn(p, pass.evalSymlinks) }
 }
 
 func (n *Node) checkAssistantDir(cwd string, manager *string) error {

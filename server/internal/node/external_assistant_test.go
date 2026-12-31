@@ -195,7 +195,7 @@ func TestExternalAdapterRefusesCodingProbeAndSDKFallback(t *testing.T) {
 	requireExternalCode(t, err, "adapter_purpose_unsupported")
 	_, err = f.n.launcherProbe(context.Background(), launcher)
 	requireExternalCode(t, err, "adapter_probe_unsupported")
-	if f.n.launcherCommand(launcher) != "false" || f.n.launcherCommandIn(launcher, "", shellQuote) != "false" {
+	if f.n.launcherCommand(launcher) != "false" || f.n.profiles().LauncherCommand(launcher, "", shellQuote) != "false" {
 		t.Fatal("an external identity became a shell command")
 	}
 	if f.n.recoverAssistantResult(testProc(agentexec.ProcessStart{Launcher: launcher}), true, "API Error: overloaded") {

@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/assistant/tui"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit/tuisubmittest"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -469,7 +470,7 @@ func TestCompactingAStoppedConversationKeepsInteractive(t *testing.T) {
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
 	st, _ := recordtest.Get(n.state, id)
-	transcript := filepath.Join(n.assistantConfigPath(st.ConfigDir), "projects", nodeassistant.W122GuestClaudeProjectName(cwd), id+".jsonl")
+	transcript := filepath.Join(n.profiles().ConfigPath(st.ConfigDir), "projects", sessionassistant.ClaudeProjectName(cwd), id+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
 		t.Fatal(err)
 	}

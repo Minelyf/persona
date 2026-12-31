@@ -318,13 +318,13 @@ func (n *Node) launcherModes(ctx context.Context, id, launcher, from, model, mod
 // Held says what has session id here.
 func (s switchSessions) Held(id string) switchflow.Held {
 	n, held := s.n, 0
-	guest, _, _, _, _ := n.guestSessionInfo(id, "")
+	guest, _, _, _, _ := n.guests(nil).Resolve(id, "")
 	h, _, known := n.runtimes.belongs(id)
 	_, unread := n.terminalOnly(id)
 	for fact, is := range map[int]bool{
 		switchflow.HeldByAssistant: n.isAssistantSession(id) || n.runtimeAssistant(id),
 		switchflow.HeldByGuest:     guest,
-		switchflow.HeldByVisitor:   n.isVisitorSession(id),
+		switchflow.HeldByVisitor:   n.sessionFlags().Visitor(id),
 		switchflow.HeldByAppServer: n.externalCodex(id),
 		switchflow.HeldAsCodex:     n.codexPath(id) != "",
 		switchflow.HeldAsTraex:     n.traexPath(id) != "",

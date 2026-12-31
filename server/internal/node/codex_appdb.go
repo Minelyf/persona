@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sqlitecli"
 )
@@ -215,7 +216,7 @@ func (n *Node) registerCodexAppThreads(home string, pass *listFS) {
 		return
 	}
 	canonical := canonicalCodexHome(home, n.home)
-	if canonical == "" || (n.sessionScope != nil && !sameScopePath(canonical, n.sessionScope.codex)) {
+	if canonical == "" || (n.sessionScope != nil && !nodeassistant.SameScopePath(canonical, n.sessionScope.codex)) {
 		return
 	}
 	r := n.codices

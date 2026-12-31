@@ -3,6 +3,7 @@ package assistant
 import (
 	"testing"
 
+	assistantguest "github.com/nwverse/persona/server/internal/node/assistant/guest"
 	execassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 )
 
@@ -21,7 +22,7 @@ func TestGuestStartProfile(t *testing.T) {
 		{"", "", false, false, ""},
 		{"", room, false, true, ""},
 	} {
-		if got := W122GuestStartProfile(c.asked, c.kind, c.resume, c.scoped); got != c.want {
+		if got := assistantguest.StartProfile(c.asked, c.kind, c.resume, c.scoped); got != c.want {
 			t.Errorf("%+v: %q", c, got)
 		}
 	}

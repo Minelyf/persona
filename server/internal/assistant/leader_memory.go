@@ -189,15 +189,23 @@ func entryDirectionID(e proto.AssistantEntry) string {
 // and decisions sourced from or relayed via session are kept. Results are returned newest first within maxBytes and
 // leaderDecisionsMaxCount.
 func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, session string, main bool, projectSlug string, maxBytes int) []prompts.RecoveryEntry {
-	if maxBytes <= 0 || machine == "" || machine != s.settings(ctx).MachineID {
+	if maxBytes <= 0 {
 		return nil
 	}
+	return formatLedgerDecisions(s.visibleLedgerUserDecisions(ctx, machine, session, main, projectSlug).Entries, maxBytes)
+}
+
+// Keep the original scope and source until the consumer has narrowed the selection.
+func (s *Service) visibleLedgerUserDecisions(ctx context.Context, machine, session string, main bool, projectSlug string) assembled {
+	if machine == "" || machine != s.settings(ctx).MachineID {
+		return assembled{}
+	}
 	if s.isGuest(ctx, machine, session) {
-		return nil
+		return assembled{}
 	}
 	raw, err := s.memoryEntriesFor(ctx, proto.AssistantEntriesParams{Type: "decision", By: "user"}, true)
 	if err != nil || len(raw) == 0 {
-		return nil
+		return assembled{}
 	}
 	now := time.Now().UTC()
 	todosLoaded := false
@@ -251,9 +259,12 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 		}
 	}
 	if len(scoped) == 0 {
-		return nil
+		return assembled{}
 	}
-	visible := s.recallMemory(ctx, session, scoped).Entries
+	return s.recallMemory(ctx, session, scoped)
+}
+
+func formatLedgerDecisions(visible []proto.AssistantEntry, maxBytes int) []prompts.RecoveryEntry {
 	if len(visible) == 0 {
 		return nil
 	}

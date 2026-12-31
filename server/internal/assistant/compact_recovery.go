@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -12,11 +13,14 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
+	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const compactRecoveryBytes = 6 * 1024
@@ -133,7 +137,11 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 		if leader {
 			projectSlug, _ = s.leaderBoundProject(ctx, p.SessionID)
 		}
-		for _, entry := range s.scopedLedgerUserDecisions(ctx, p.MachineID, p.SessionID, main, projectSlug, leaderDecisionsMax) {
+		ledger := s.visibleLedgerUserDecisions(ctx, p.MachineID, p.SessionID, main, projectSlug)
+		if main && loadErr == nil && s.mainStateAllowed(ctx, p.MachineID, p.SessionID) {
+			out.MainState = s.mainState(ctx, p.MachineID, p.SessionID, todos, decisions, ledger)
+		}
+		for _, entry := range formatLedgerDecisions(ledger.Entries, leaderDecisionsMax) {
 			if norm := normalizeMemoryLine(entry.Text); norm != "" && !seenDecisions[norm] {
 				seenDecisions[norm] = true
 				out.Decisions = append(out.Decisions, entry)
@@ -222,6 +230,8 @@ func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) C
 	}
 	if !cached {
 		data = s.compactRecoverySource(ctx, p)
+	} else if data.MainState != "" && !s.mainStateAllowed(ctx, p.MachineID, p.SessionID) {
+		data.MainState = ""
 	}
 	if p.RecoveryOnly {
 		if entry, ok := s.topics().RecoveryEntry(ctx, p); ok {
@@ -372,4 +382,132 @@ func (s *Service) recoveryTodos(ctx context.Context, sid string, main bool, work
 		return hidden[t.Origin] || hidden[t.DirectionID] || hidden[t.ConversationID] || t.Supervision != nil && hidden[t.Supervision.Supervisor]
 	})
 	return todos, hidden
+}
+
+// RollingState reads the old main conversation while it is still selected.
+// Unlike the owner's general recovery view, this crosses a conversation boundary.
+func (h mainChatHost) RollingState(ctx context.Context, machine, sid string) string {
+	s := h.s
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if !s.mainStateAllowed(ctx, machine, sid) || s.ensureTodosLoaded(ctx) != nil {
+		return ""
+	}
+	hidden := s.privateSeats(ctx, sid)
+	if hidden == nil {
+		return ""
+	}
+	todos := s.todos.segmentTasks(sid, hidden)
+	var ids []string
+	for _, t := range todos {
+		if mainStateTodo(t, sid) {
+			ids = append(ids, t.ID)
+		}
+	}
+	rows, err := lifecycleapi.BatchListDecisions(ctx, s.todoDB(), ids)
+	var decisions []db.TodoDecisionRow
+	if err == nil {
+		for _, id := range ids {
+			decisions = append(decisions, rows[id]...)
+		}
+	}
+	ledger := s.visibleLedgerUserDecisions(ctx, machine, sid, true, "")
+	return s.mainState(ctx, machine, sid, todos, decisions, ledger)
+}
+
+func (s *Service) mainStateAllowed(ctx context.Context, machine, sid string) bool {
+	cfg, ok := s.savedSettings(ctx)
+	if !ok || sid == "" || sid != cfg.Main || machine != s.effective(ctx, cfg).mainRouteMachine() || !s.canReadPersonalMemory(ctx, machine, sid) {
+		return false
+	}
+	if other, known := s.notOwnerSession(ctx, machine, sid); !known || other {
+		return false
+	}
+	space, known := s.conversationSpace(ctx, sid)
+	return known && space == "" && !s.supervisionRoleOf(ctx, sid).IsLeader()
+}
+
+// Supervision alone is not proof that Main owns a task. A conflicting
+// conversation, bound thread or space link excludes the whole record.
+func mainStateTodo(t Todo, sid string) bool {
+	return t.Origin == sid && t.ID != "" && !isAskTodo(t.ID) && !t.Cancelled() &&
+		(t.ConversationID == "" || t.ConversationID == sid) && (t.LedBy() == "" || t.LedBy() == sid) &&
+		t.DirectionID == "" && len(t.Spaces) == 0 && t.Thread == nil && t.Source == nil
+}
+
+func (s *Service) mainState(ctx context.Context, machine, sid string, todos []Todo, decisions []db.TodoDecisionRow, ledger assembled) string {
+	now := time.Now().In(s.location(ctx))
+	since := now.AddDate(0, 0, -7)
+	var state truth.MainState
+	if row, ok := s.session(ctx, machine, sid); ok && row.Assistant && runSpace(row) == "" {
+		for _, w := range row.Workflows {
+			if w.Running && w.Name != "" {
+				state.Today(now, w.StartedAt, w.RunID.String(), cmp.Or(w.Phase.String(), "running")+" - "+w.Name)
+			}
+		}
+	}
+	owned := map[string]bool{}
+	for _, t := range todos {
+		if !mainStateTodo(t, sid) {
+			continue
+		}
+		owned[t.ID] = true
+		if t.DoneAt != nil {
+			continue
+		}
+		if t.IsConcern() {
+			state.Concern(t.UpdatedAt, t.ID, t.Title)
+		} else {
+			phase := cmp.Or(string(t.Phase), t.Stage)
+			if phase == "" && t.Supervision != nil {
+				phase = t.Supervision.State
+			}
+			if phase != "" {
+				state.Today(now, t.UpdatedAt, t.ID, phase+" - "+t.Title)
+			}
+		}
+	}
+	for _, r := range decisions {
+		if !owned[r.TodoID] || r.SupersededBy != "" || r.CreatedAt.Before(since) || r.CreatedAt.After(now) ||
+			(r.Source != db.DecisionCard && r.Source != db.DecisionManual) ||
+			(r.SourceSession != "" && r.SourceSession != sid) || (r.SourceMachine != "" && r.SourceMachine != machine) {
+			continue
+		}
+		state.Decision(r.CreatedAt, r.ID, r.Choice)
+	}
+	for _, e := range ledger.Entries {
+		if e.Source.Session != sid || e.Source.Machine != machine || e.OriginSpace != "" || e.Scope.Personal ||
+			e.Scope.Executor != "assistant" && e.Scope.Executor != "any" ||
+			slices.Contains(ledger.Sensitive, string(e.ID)) || len(e.Category) != 0 || len(e.Scope.Project) != 0 ||
+			len(e.Scope.Machine) > 0 && !slices.Contains(e.Scope.Machine, machine) || entryDirectionID(e) != "" || len(e.RelayedVia) != 0 ||
+			e.At.Before(since) || e.At.After(now) {
+			continue
+		}
+		if id := entryTodoID(e); id != "" && !owned[id] {
+			continue
+		}
+		state.Decision(e.At, string(e.ID), formatLedgerUserDecision(e))
+	}
+	if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
+		for _, task := range sc.Tasks {
+			if task.MachineID != machine || task.SessionID != sid || !task.ContinuesSource() || task.Space != "" ||
+				task.Visitor || task.DMVisitor != "" || task.Internal || task.Owner != nil || task.Delivery != nil ||
+				task.WorkoutID != "" || task.Cwd != "" || task.ExecutionMachineID != "" && task.ExecutionMachineID != machine ||
+				task.Mode != "" && task.Mode != proto.TaskModeAgent ||
+				task.TodoID != "" && !owned[task.TodoID] || !task.NextRunActive(now, now.Location(), false) {
+				continue
+			}
+			if task.Repeat == schedule.RepeatOnce || task.Repeat == schedule.RepeatInterval {
+				state.Followup(task.At.In(now.Location()), task.ID, task.Title)
+			}
+			if note := task.StateNote; note != nil {
+				state.Today(now, note.UpdatedAt, task.ID, note.Text)
+			}
+		}
+		sc.Mu.Unlock()
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	return segmentrotate.SanitizeText(state.Summary())
 }

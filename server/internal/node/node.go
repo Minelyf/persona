@@ -968,7 +968,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	go n.sampleMetrics(ctx)
 	go nodeerrors.Run(ctx, n.peer) // its own error reports, to the manager (nodeerrors.Report)
 	go machineops.WatchPorts(ctx, &n.ports, portSources{n}, n.logger.Printf, n.notifySessions)
-	go n.processes.WatchMarks(ctx, markRecords{n})
+	go n.processes.WatchMarks(ctx, n.recoveryRecords(), n.probeRecoveryModel)
 	go n.closeFinishedLoop(ctx) // finished Agents' terminals after their grace period (finished_close.go)
 	go n.localWorkspace().RunWorktreeCacheSweepLoop(ctx)
 	go n.keepProbesFresh(ctx) // a message after a quiet spell finds its launcher's probe fresh (#9097)

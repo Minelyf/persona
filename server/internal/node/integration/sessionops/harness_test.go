@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 		if program := os.Getenv(managedRuns); program != "" && len(os.Args) > 2 {
 			os.Exit(becomes(program, os.Args[3:]))
 		}
+		if len(os.Args) > 2 && os.Getenv("CLI_FAKE_DIR") != "" {
+			os.Exit(runRecoveryLauncher(os.Args[3:]))
+		}
 		// Managed launcher auth probes invoke `<self> launch <name> ... auth status` through loginShell.
 		// Without handling "launch", the test binary would re-run the entire Go test suite recursively.
 		os.Exit(1)

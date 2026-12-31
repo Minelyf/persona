@@ -1030,21 +1030,13 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 	execution.IsMain = isMain && guest == nil
 	isSupervision := resume && assistant.IsSupervision(ctx)
 	execution.Supervision = isSupervision
-	protected := strictProtectedExecution(execution) || n.recoveryProtected(id)
-	if recovery == nil && id != "" && protected {
-		// Discard a pre-upgrade fallback hold/marker. The manager's current model choice is authoritative,
-		// even while that model is still quota-limited; do not probe or substitute another execution.
-		if n.processes.Holding(id) || n.modelRecovery(id) != nil {
-			n.releaseModelRecovery(id, execution.Model)
-		}
-	}
-	if recovery == nil && id != "" && !protected && !execution.Strict && !proto.IsExternalLauncher(launcher) {
-		askedModel := execution.Model
-		// The fallback that answered (#3788). holdExpired is declared apart: ":=" would shadow execution in this block.
-		var holdExpired bool
-		execution, holdExpired = n.heldFallbackWithExpiry(id, launcher, execution)
-		if n.processes.ReturnFor(ctx, markRecords{n}, id, askedModel, &execution.Execution, holdExpired) {
-			n.releaseModelRecovery(id, execution.Model)
+	if recovery == nil && id != "" {
+		choice := n.processes.ModelForInput(ctx, n.recoveryRecords(), id, launcher, execution.Execution, n.probeRecoveryModel)
+		model, opening, switched := choice.Execution()
+		if switched {
+			execution = modelExecution{Execution: model, opening: opening}
+		} else {
+			execution.Execution = model
 		}
 	}
 	execution.IsMain = isMain && guest == nil && !visitor
@@ -1778,7 +1770,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 		}
 		timing.Mark("codex_input_accepted", true)
 		n.state.AcceptInput(id, previousStopAt, false, assistant.HeldID(ctx))
-		n.commitModelChoice(id, execution)
+		n.processes.CommitModelChoice(n.recoveryRecords(), id, execution.Execution)
 		commit()
 		timing.Mark("codex_list_wait", true)
 		released := nodeassistant.AwaitList(n.notifySessionsSoon(), listPushWait)
@@ -2006,7 +1998,7 @@ func (e assistantClaudeSend) Reordered(p *nodeassistant.Process) {
 }
 
 func (e assistantClaudeSend) Written(ctx context.Context, p *nodeassistant.Process, at time.Time, joined bool) {
-	if e.n.commitModelChoice(p.ID(), e.execution); !joined {
+	if e.n.processes.CommitModelChoice(e.n.recoveryRecords(), p.ID(), e.execution.Execution); !joined {
 		e.n.ttft.arm(p.ID(), at, "")
 	} else {
 		markSendQueued(ctx) // written into a running turn: it joins that turn or waits for its end (assistant_queue.go)
@@ -2264,7 +2256,7 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 				// A turn that ended well is newer evidence than an exhausted chain: the failure card's cause and reset
 				// time must not survive onto a later error, so drop the marker on any successful result (#7824).
 				if r := n.modelRecovery(p.ID()); r != nil && r.ChainExhausted {
-					n.processes.ClearMark(markRecords{n}, p.ID())
+					n.processes.ClearMark(n.recoveryRecords(), p.ID())
 				}
 			}
 		}

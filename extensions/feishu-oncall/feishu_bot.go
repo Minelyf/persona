@@ -358,10 +358,12 @@ func (b *feishuBot) Start(ctx context.Context) {
 			if verified {
 				break
 			}
+			timer := time.NewTimer(30 * time.Second)
 			select {
 			case <-runCtx.Done():
+				timer.Stop()
 				return
-			case <-time.After(30 * time.Second):
+			case <-timer.C:
 			}
 		}
 		if runCtx.Err() != nil {

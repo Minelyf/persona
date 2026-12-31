@@ -223,7 +223,7 @@ func TestInstallWritesTheUnitStartsItAndWaitsForTheLink(t *testing.T) {
 	}
 	out := f.out.String()
 	for _, want := range []string{"装好了 " + f.binPath(), "装好了 systemd 用户服务", "sudo loginctl enable-linger pi",
-		"连上了：「家里」，没和别的 hub 互联，内网 192.0.2.10:18662；本机 node 在线。"} {
+		"连上了：「家里」，没和其他服务器互联，内网 192.0.2.10:18662；这台电脑上的 Persona 在线。"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -463,11 +463,11 @@ func TestStatus(t *testing.T) {
 	if err := status(f.env, nil); err != nil {
 		t.Fatalf("connected: %v", err)
 	}
-	want := `模式：我去连 hub（主动）
+	want := `模式：这台电脑连接 Persona 服务器（主动）
 链路：已连接 · 内网 192.0.2.10:18662 · 已连 2 小时 3 分钟
-hub：「家里」，互联组共 3 台 hub
-本机 node：在线
-这台电脑：hub 上的「pi」
+Persona 服务器：「家里」，互联组共 3 台服务器
+这台电脑上的 Persona：在线
+这台电脑：Persona 服务器上的「pi」
 候选地址（按尝试顺序）：
   · 内网 https://192.0.2.10:18662（在用）
   · 域名 https://hub.example.com:18662（手动加的）
@@ -501,8 +501,8 @@ hub：「家里」，互联组共 3 台 hub
 	if codeOf(status(f.env, nil)) != 1 {
 		t.Fatal("waiting is not connected")
 	}
-	if out := strings.TrimPrefix(f.out.String(), "模式：我去连 hub（主动）\n"); !strings.HasPrefix(out, "链路：未连接 · 12 秒后重试\n  · 内网 192.0.2.10:18662：超时\n  · 域名 hub.example.com:18662：域名解析不了\nhub：「家里」\n") ||
-		strings.Contains(out, "本机 node") || strings.Contains(out, "进程：pid") == false {
+	if out := strings.TrimPrefix(f.out.String(), "模式：这台电脑连接 Persona 服务器（主动）\n"); !strings.HasPrefix(out, "链路：未连接 · 12 秒后重试\n  · 内网 192.0.2.10:18662：超时\n  · 域名 hub.example.com:18662：域名解析不了\nPersona 服务器：「家里」\n") ||
+		strings.Contains(out, "这台电脑上的 Persona") || strings.Contains(out, "进程：pid") == false {
 		t.Fatalf("output:\n%s", out)
 	}
 
@@ -758,10 +758,10 @@ func TestHubText(t *testing.T) {
 		connected bool
 		want      string
 	}{
-		{"家里", 3, "h1", true, "「家里」，互联组共 3 台 hub"},
-		{"家里", 1, "h1", true, "「家里」，没和别的 hub 互联"},
+		{"家里", 3, "h1", true, "「家里」，互联组共 3 台服务器"},
+		{"家里", 1, "h1", true, "「家里」，没和其他服务器互联"},
 		{"家里", 0, "h1", false, "「家里」"},
-		{"", 0, "h1", true, "h1（旧版 hub 不报名字）"},
+		{"", 0, "h1", true, "h1（旧版 Persona 服务器未提供名称）"},
 		{"", 0, "h1", false, "h1"}, // not connected yet: nothing known about its version
 	} {
 		if got := hubText(tc.name, tc.mesh, tc.id, tc.connected); got != tc.want {
@@ -777,7 +777,7 @@ func TestStatusWithoutTheUserInstance(t *testing.T) {
 	out := r.text(time.Now(), "pi")
 	want := "后台服务：装了 persona-link.service，但连不上你的 systemd 用户实例（Failed to connect to bus: No medium found）；" +
 		"没开 linger 时没人登录它就不在：sudo loginctl enable-linger pi\n"
-	if !strings.Contains(out, want) || !strings.HasPrefix(out, "模式：我去连 hub（主动）\n链路：没在运行\n") {
+	if !strings.Contains(out, want) || !strings.HasPrefix(out, "模式：这台电脑连接 Persona 服务器（主动）\n链路：没在运行\n") {
 		t.Fatalf("output:\n%s", out)
 	}
 }
@@ -803,7 +803,7 @@ func TestStatusBehindAReverseProxy(t *testing.T) {
 		Node: "online", Trust: link.TrustSystem}, 4321)
 	_ = status(f.env, nil)
 	for _, want := range []string{"链路：已连接 · 域名 hub.example.com:443/prefix · 已连 5 分钟\n",
-		"校验：经反向代理 · 系统证书（按系统信任的 CA 和域名，没有钉住 hub 的公钥）\n", "  · 域名 https://hub.example.com:443/prefix（在用）\n"} {
+		"校验：经反向代理 · 系统证书（按系统信任的 CA 和域名，没有钉住 Persona 服务器的公钥）\n", "  · 域名 https://hub.example.com:443/prefix（在用）\n"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Fatalf("no %q in:\n%s", want, f.out)
 		}

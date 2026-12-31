@@ -46,7 +46,7 @@ func TestExplainARejectedPairingLink(t *testing.T) {
 		}
 		got := explain(err)
 		lines := strings.Split(got, "\n")
-		if len(lines) != 2 || !strings.HasPrefix(lines[0], "hub 不认这条配对链接（") || !strings.Contains(lines[0], "personad hub pair --machine <这台的 id> --add 拿") ||
+		if len(lines) != 2 || !strings.HasPrefix(lines[0], "Persona 服务器拒绝了这条配对链接（") || !strings.Contains(lines[0], "personad hub pair --machine <这台电脑的 id> --add 拿") ||
 			lines[1] != "（原始错误："+err.Error()+"）" {
 			t.Fatalf("%s: explain:\n%s", tc.name, got)
 		}
@@ -62,14 +62,14 @@ func TestExplainPrefix(t *testing.T) {
 		// One address refused the connection, the other was the hub saying no: the token is what to fix.
 		{"rejected when one candidate answered",
 			errors.Join(refused("https://192.0.2.10:18662"), errors.New("https://hub.example.com:18662: hub 拒绝了：invalid token")),
-			"hub 不认这条配对链接"},
+			"Persona 服务器拒绝了这条配对链接"},
 		{"a name that does not resolve",
 			fmt.Errorf("配对失败：%w", &url.Error{Op: "Post", URL: "https://hub.example.invalid:443/api/v1/auth/tokens",
 				Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "hub.example.invalid", IsNotFound: true}}}),
-			"连不上 hub（hub.example.invalid:443）："},
+			"连不上 Persona 服务器（hub.example.invalid:443）："},
 		{"a hub that times out",
 			fmt.Errorf("配对失败：%w", &url.Error{Op: "Post", URL: "https://192.0.2.10:18662/api/v1/auth/tokens", Err: context.DeadlineExceeded}),
-			"连不上 hub（192.0.2.10:18662）："},
+			"连不上 Persona 服务器（192.0.2.10:18662）："},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := explain(tc.err); !strings.HasPrefix(got, tc.prefix) {
@@ -98,7 +98,7 @@ func TestExplainAHubThatIsNotThere(t *testing.T) {
 	// The explanation drops the raw error's closing full stop before its "）" (i18n.fill, #6822): Windows' connectex
 	// text ends with one, Linux's "connection refused" does not.
 	raw := strings.TrimSuffix(err.Error(), ".")
-	want := "连不上 hub（" + addr + "）：检查 hub 在不在跑、地址对不对、这台电脑的网络通不通，再试一次\n（原始错误：" + raw + "）"
+	want := "连不上 Persona 服务器（" + addr + "）：检查服务器是否在运行、地址对不对、这台电脑的网络通不通，再试一次\n（原始错误：" + raw + "）"
 	if got != want {
 		t.Fatalf("explain:\n%s\nwant:\n%s", got, want)
 	}
@@ -157,7 +157,7 @@ func TestStatusSaysHowToCheckAnOfflineNode(t *testing.T) {
 		f.saveStatus(t, link.Status{State: "connected", Kind: "lan", Address: "https://192.0.2.10:18662", Node: "offline", NodeError: tc.nodeErr}, 4321)
 		f.out.Reset()
 		_ = status(f.env, nil)
-		if got := strings.Count(f.out.String(), "persona-link node status 看常驻 node"); got != map[bool]int{true: 1, false: 0}[tc.hint] {
+		if got := strings.Count(f.out.String(), "persona-link node status 检查 Persona 后台服务"); got != map[bool]int{true: 1, false: 0}[tc.hint] {
 			t.Errorf("%q: hint %d times:\n%s", tc.nodeErr, got, f.out)
 		}
 	}

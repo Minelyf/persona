@@ -73,7 +73,7 @@ func TestPluginRunsTheNodesCommand(t *testing.T) {
 	}
 	// A node from before the plugin answers with its usage, not a status.
 	f.output = func(string, ...string) (string, string, error) { return "usage: …", "", nil }
-	if err := pluginCmd(f.env, []string{"status"}); err == nil || !strings.Contains(explainLanguage("en", err), "update the node") {
+	if err := pluginCmd(f.env, []string{"status"}); err == nil || !strings.Contains(explainLanguage("en", err), "update Persona on this computer") {
 		t.Fatalf("old node: %v", err)
 	}
 }

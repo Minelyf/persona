@@ -1,17 +1,18 @@
 {
   "manifest_version": 1,
   "id": "rsi-collect",
-  "name": "RSI Collect",
-  "version": "0.1.0",
-  "description": "Archive troubleshooting logs from selected group chats after redacting credentials.",
-  "icon": "assets/icon.svg",
+  "name": "Trace收集器",
+  "version": "0.2.0",
+  "description": "收集指定群聊的排障轨迹（Trace），包括对话和工具调用。对识别出的密钥等凭据脱敏后，可手动或定时归档，方便复盘。",
+  "icon": "assets/icon.png",
   "publisher": "nwverse",
   "tags": [
     "Troubleshooting",
     "Archives"
   ],
   "engines": {
-    "plugin_protocol": 1
+    "plugin_protocol": 1,
+    "persona": ">=202611250000"
   },
   "runtime": {
     "command": "bin/rsi-collect"
@@ -23,7 +24,7 @@
     "connectors": [
       {
         "id": "rsicollect",
-        "name": "RSI Collect",
+        "name": "Trace收集器",
         "capabilities": [
           "status",
           "tools",
@@ -46,7 +47,7 @@
         "type": "string",
         "default": "",
         "title": "Archive destination",
-        "description": "Set a local directory or a trusted upload command."
+        "description": "Set a local directory, hook:// command or s3:// or tos:// bucket directory. For a bucket, configure the uploader in Advanced."
       },
       "chat_ids": {
         "type": "array",
@@ -103,6 +104,13 @@
         "default": "~/.persona/extensions/data/larkx/larkx.db",
         "title": "larkx cache path",
         "description": "Local path to the larkx cache database."
+      },
+      "bucket_uploader": {
+        "type": "string",
+        "default": "",
+        "section": "advanced",
+        "title": "Bucket uploader",
+        "description": "Enter a trusted executable path or a command with {src} for the sanitized folder and {dst} for the bucket directory and bundle key. Keep credentials in the uploader."
       }
     }
   }

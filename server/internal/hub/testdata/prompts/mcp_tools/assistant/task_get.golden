@@ -1,6 +1,6 @@
 {
   "name": "task_get",
-  "description": "按 ID 读任务；默认 summary，full 完整。ids: up to 20 compact rows.",
+  "description": "id=\"a\", view=\"full\" (default summary)\nids=[\"a\",\"b\"] compact, no view",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,

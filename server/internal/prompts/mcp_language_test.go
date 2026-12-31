@@ -142,6 +142,17 @@ func TestMCPTaskKernelGoldens(t *testing.T) {
 	checkMCPLanguageGolden(t, "testdata/mcp_task_kernel.json", taskKernelTools...)
 }
 
+func TestTaskGetCompactReadExamples(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans", "ja"} {
+		desc := SOTATool("task_get", lang).Description
+		single, batch, ok := strings.Cut(desc, "\nids=")
+		if !ok || !strings.Contains(single, "id=") || !strings.Contains(single, "view=") ||
+			!strings.Contains(batch, "no view") || strings.Contains(batch, "view=") {
+			t.Errorf("task_get/%s lost the single and batch examples: %q", lang, desc)
+		}
+	}
+}
+
 var workspaceConfigTools = []string{"workspace_directions", "workspace_profiles", "workspace_attention_prefs"}
 
 func TestMCPWorkspaceConfigGoldens(t *testing.T) {

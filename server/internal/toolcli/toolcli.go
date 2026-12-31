@@ -439,7 +439,7 @@ func (f failer) fail(code int, msg string, retry int) int {
 	out := map[string]any{"error": msg, "kind": kind}
 	if f.reportOp != "" && (code == exitUnavailable || code == exitRateLimited || code == exitInterrupted) {
 		out["op_id"] = f.reportOp
-		out["error"] = msg + " Retry the same report with --op-id " + f.reportOp + " before the original arguments."
+		out["error"] = msg + " Retry with the same arguments: personad tool report_to_supervisor --op-id " + f.reportOp + " ..."
 	}
 	if retry > 0 {
 		out["retry_after"] = retry

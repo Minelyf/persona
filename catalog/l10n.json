@@ -21,16 +21,16 @@
   },
   "rsi-collect": {
     "en": {
-      "name": "RSI Collect",
-      "description": "Archive troubleshooting logs from selected group chats after redacting credentials.",
+      "name": "Trace Collector",
+      "description": "Collect troubleshooting traces from selected group chats, including messages and tool calls. Redact detected credentials and archive traces on demand or on a schedule for later review.",
       "tags": [
         "Troubleshooting",
         "Archives"
       ]
     },
     "ja": {
-      "name": "RSI Collect",
-      "description": "選択したグループチャットの調査ログから認証情報を除いてアーカイブします。",
+      "name": "トレース収集ツール",
+      "description": "指定したグループの会話やツール呼び出しなど、調査の記録を収集します。検出した認証情報をマスクし、振り返りのために手動または定期的に保存できます。",
       "tags": [
         "トラブルシューティング",
         "アーカイブ"
